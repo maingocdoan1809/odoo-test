@@ -627,7 +627,8 @@ def script_of(data, way):
         if e["kind"] == "row":
             lines.append("o.open_row(row_text)  # row_text: the text of the record to open")
         elif e["kind"] == "button":
-            lines.append(f"o.page.locator({json.dumps(selector_of('button', e.get('name', '')))}).first.click(); o.ready()  # button {json.dumps(e.get('label', ''), ensure_ascii=False)}")
+            selector = selector_of("button", e.get("name", "")) + ":visible"
+            lines.append(f"o.page.locator({json.dumps(selector)}).click(); o.ready()  # button {json.dumps(e.get('label', ''), ensure_ascii=False)}")
     flush()
     return lines
 
@@ -699,7 +700,8 @@ def codegen(data, screen, lang="en"):
     if buttons:
         out.append("# --- buttons")
     for b in buttons:
-        out.append(f"o.page.locator({json.dumps(selector_of('button', b['name']))}).first.click(); o.ready()  # {b['label']}" + ("  (calls a method: where it leads is known only by running it)" if b["type"] == "object" else ""))
+        selector = selector_of("button", b["name"]) + ":visible"
+        out.append(f"o.page.locator({json.dumps(selector)}).click(); o.ready()  # {b['label']}" + ("  (calls a method: where it leads is known only by running it)" if b["type"] == "object" else ""))
     out.append("# --- checks")
     shown = 0
     for f in node.get("fields") or []:

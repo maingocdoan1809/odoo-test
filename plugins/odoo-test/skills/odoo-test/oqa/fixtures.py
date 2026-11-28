@@ -3,7 +3,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from . import events, live, record_names, replays, sitemap, workspace
+from . import events, live, record_names, replay_targets, replays, sitemap, workspace
 from .state import GateError
 
 
@@ -99,6 +99,10 @@ def _route(session, data, key):
     match = re.search(r'o\.goto\("([^"]+)"\)', sitemap.codegen(data, key))
     if not match:
         raise GateError("The sitemap has no route to this screen; rebuild it with `oqa sitemap build`.")
+    action = re.search(r"(?:action-|[?&#]action=)(\d+)", match.group(1))
+    node = data["nodes"].get(f"window:{action[1]}", {}) if action else {}
+    if node.get("xmlid"):
+        return replay_targets.action_token(node["xmlid"])
     base = urlsplit(workspace.load(session.ws)["url"])
     path = base.path.rstrip("/")
     return f"{base.scheme}://{base.netloc}" + re.sub(r"^/odoo\b", path or "/odoo", match.group(1))      # absolute: the browser sandbox has no URL() to resolve a relative one
@@ -118,7 +122,7 @@ def check_reference(session, case, model, text):
     return rows[0][1]
 
 
-def ui_lines(session, case, form, route, values, check=None):
+def ui_lines(session, case, form, route, values, check=None, *, save_spec=None):
     """The Playwright lines that create one record through the form. Values by field type:
     char/text/number: the value; date: 'text as the page shows it', or {"$date": -180} for 180 days before today (Odoo user timezone and date format);
     many2one: {"$ref": "text"} an existing record (read only, must match exactly one) or {"$fixture": "KEY"} a record this run created, typed by that name; selection: the label; boolean: true/false."""
@@ -127,7 +131,8 @@ def ui_lines(session, case, form, route, values, check=None):
     unknown = sorted(set(values) - {n for n, f in fields.items() if not f.get("readonly")})
     if unknown:
         raise GateError(f"Not writable fields of {form['model']}: {', '.join(unknown)}.")
-    lines = [f"await page.goto({json.dumps(route)});", "await page.locator('.o_list_button_add, .o_form_button_create').first().click();"]
+    destination = route if route.startswith("$OQA_ACTION(") else json.dumps(route)
+    lines = [f"await page.goto({destination});", "await page.locator('.o_list_button_add:visible, .o_form_button_create:visible').click();"]
     for name, value in values.items():
         field, widget = fields[name], f".o_field_widget[name={json.dumps(name)}]"
         kind = field.get("type")
@@ -141,7 +146,7 @@ def ui_lines(session, case, form, route, values, check=None):
                 text = value["$ref"]
                 if check:
                     check(field["relation"], text)
-                label = json.dumps(text)
+                label = f"$OQA_NAME({json.dumps(field['relation'])}, {json.dumps(text)})"
             elif value is None or value is False:
                 lines.append(f"await page.locator({json.dumps(widget + ' input')}).fill('');")
                 continue
@@ -159,9 +164,14 @@ def ui_lines(session, case, form, route, values, check=None):
         elif kind == "boolean":
             lines.append(f"await page.locator({json.dumps(widget + ' input[type=checkbox]')}).{'check' if value else 'uncheck'}();")
         else:
-            lines.append(f"await page.locator({json.dumps(widget + ' input, ' + widget + ' textarea')}).first().fill({json.dumps(str(value))});")
-    lines.append("await page.locator('.o_form_button_save').click();")
-    lines.append("await page.locator('.o_form_button_save').waitFor({state: 'hidden'});")
+            lines.append(f"await page.locator({json.dumps(widget + ' input:visible, ' + widget + ' textarea:visible')}).fill({json.dumps(str(value))});")
+    recovery = ""
+    if save_spec:
+        remember = " ".join(REMEMBER.split())
+        recovery = (".catch(async error => { if (error.name !== 'TimeoutError') throw error; "
+                    f"await page.evaluate({remember}, {json.dumps(save_spec)}).catch(() => {{ throw error; }}); }})")
+    lines.append("await page.locator('.o_form_button_save:visible').click()" + recovery + ";")
+    lines.append("await page.locator('.o_form_button_save').waitFor({state: 'hidden'})" + recovery + ";")
     return lines
 
 
@@ -189,10 +199,11 @@ def ui_create(session, case, screen, key_field, values):
             if match:
                 values[name] = {"$fixture": match["key"]}
     browser_id = live.browser_case(session, case)
+    save_spec = {"model": form["model"], "field": key_field, "key": value}
     lines = ui_lines(session, case, form, _route(session, data, key), values,
-                     check=lambda model, text: check_reference(session, case, model, text))
+                     check=lambda model, text: check_reference(session, case, model, text), save_spec=save_spec)
     live.run_actions(browser_id, lines)
-    spec = json.dumps({"model": form["model"], "field": key_field, "key": value})
+    spec = json.dumps(save_spec)
     remember = "await page.evaluate(" + " ".join(REMEMBER.split()) + f", {spec});"
     lookup = "async page => { " + remember + " return page.evaluate(key => sessionStorage.getItem('oqa:fixture:' + key), " + json.dumps(value) + "); }"
     result = live._run(browser_id, "--raw", "run-code", lookup).strip().strip('"')

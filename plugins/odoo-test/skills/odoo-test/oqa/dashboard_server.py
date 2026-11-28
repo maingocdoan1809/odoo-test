@@ -231,12 +231,15 @@ class Dashboard(LocalApp):
                     return 200, {"error": str(error)}
             if method == "GET" and path == "/api/regression":
                 return 200, regression.matrix(paths.resolve_workspace(query.get("ws")))
-            if method == "GET" and path == "/api/video":
+            if method == "GET" and path in ("/api/video", "/api/trace"):
                 ws = paths.resolve_workspace(query.get("ws"))
-                root = (paths.workspace_dir(ws) / "videos").resolve()
+                trace = path == "/api/trace"
+                root = (paths.workspace_dir(ws) / ("traces" if trace else "videos")).resolve()
                 target = Path(query.get("path", "")).resolve()
-                if root not in target.parents or target.suffix.lower() != ".webm" or not target.is_file():
-                    return 404, {"error": "no such video"}
+                if root not in target.parents or target.suffix.lower() != (".zip" if trace else ".webm") or not target.is_file():
+                    return 404, {"error": "no such trace" if trace else "no such video"}
+                if trace:
+                    return 200, target.read_bytes(), "application/zip", {"Content-Disposition": _attachment(target.name)}
                 return 200, target.read_bytes(), "video/webm"
             if method == "POST" and path == "/api/regress":
                 video = body.get("video", "fail")
@@ -252,7 +255,7 @@ class Dashboard(LocalApp):
                 folder.mkdir(exist_ok=True)
                 entry = Path(__file__).resolve().parent.parent / "oqa.py"
                 with (folder / f"regress-{env}.log").open("ab") as out:
-                    subprocess.Popen([sys.executable, str(entry), "regress", "--ws", ws, "--env", env, *(["--cases", case] if case else []),
+                    subprocess.Popen([sys.executable, str(entry), "regress", "--ws", ws, "--env", env, "--reuse-browser", *(["--cases", case] if case else []),
                                       # a video you mean to watch keeps the viewing pauses so each step note can be read; otherwise the run is fast
                                       *(["--action-delay-ms", str(live.DEFAULT_ACTION_DELAY_MS), "--step-delay-ms", str(live.DEFAULT_STEP_DELAY_MS)] if video == "on" else ["--fast"]),
                                       "--video", video, *(["--caption-language", caption_language] if caption_language else []),
@@ -307,7 +310,8 @@ class Dashboard(LocalApp):
                 with log.open("ab") as out:
                     subprocess.Popen([sys.executable, str(entry), "live", "replay", case, "--ws", session.ws, "--session", session.id,
                                       "--action-delay-ms", str(action_delay), "--step-delay-ms", str(step_delay), "--video", video, "--env", env,
-                                      *(["--caption-language", caption_language] if caption_language else []), *(["--fast"] if fast else [])],
+                                      *(["--caption-language", caption_language] if caption_language else []), *(["--fast"] if fast else []),
+                                      *(["--reuse-browser"] if case == "all" else [])],
                                      stdout=out, stderr=out,
                                      stdin=subprocess.DEVNULL, start_new_session=True,
                                      creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)

@@ -109,6 +109,16 @@ def materials(session):
             lines.append(f"{case or 'all'}: user answer: {e.get('answer')}")
     for note in claims.notes(session, 80):
         lines.append(f"{note.get('case') or 'all'}: note by {note.get('agent') or 'coordinator'}: {note.get('text')}")
+    from . import replays
+
+    for case, slot in replays.load(session).items():
+        for env, run in (slot.get("envs") or {}).items():
+            if run.get("status") != "PASS":
+                continue
+            for route in run.get("verified_routes", []):
+                controls = ", ".join(route.get("controls", []))
+                lines.append(f"{case}: replay-verified technical route {route['xmlid']} ({route.get('model') or 'model unrecorded'}), "
+                             f"environment {env}, profile {route['profile']}" + (f"; locator candidates {controls}" if controls else ""))
     state = session.state()
     for case, result in (state.get("results") or {}).items():
         if result.get("status") != "PASS":

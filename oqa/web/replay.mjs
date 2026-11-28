@@ -48,10 +48,10 @@ await mkdir(runDir, { recursive: true });
 // `oqa results import` puts it on the dashboard. Passwords are never written here.
 const started = Date.now();
 const environment = process.env.OQA_ENV || "main";
-let failedStep = null, reason = "";
+let failedStep = null, reason = "", category = null, phase = "setup";
 async function saveResult(status) {
   const result = { schema: 1, workspace: manifest.workspace || null, script: manifest.cases[caseId].script || null, case: caseId, env: environment,
-    status, at: new Date().toISOString().slice(0, 19).replace("T", " "), run_id: `r${stamp}`, failed_step: failedStep, reason: reason.slice(0, 600),
+    status, at: new Date().toISOString().slice(0, 19).replace("T", " "), run_id: `r${stamp}`, failed_step: failedStep, reason: reason.slice(0, 600), category,
     base_url: base.origin, video: videoPath, total_s: Math.round((Date.now() - started) / 100) / 10, source: "manual" };
   await writeFile(`${runDir}/result.json`, JSON.stringify(result, null, 2));
 }
@@ -78,7 +78,21 @@ const browser = await chromium.launch({ headless: process.env.OQA_HEADLESS === "
 try {
   const accounts = JSON.parse(process.env.OQA_PROFILES || "{}");
   const initial = manifest.cases[caseId].profile;
+  let currentProfile = initial;
   const pages = new Map();
+  async function matchesAccount(page, account) {
+    try {
+      const response = await page.request.post("/web/session/get_session_info", {
+        data: {jsonrpc: "2.0", method: "call", params: {}}, timeout: 8000
+      });
+      const {result} = await response.json();
+      return Boolean(result?.uid && (!account.login || result.username === account.login)
+        && (!process.env.OQA_DB || result.db === process.env.OQA_DB));
+    } catch (_) {
+      return false;
+    }
+  }
+
   async function signIn(profile) {
     if (pages.has(profile)) return pages.get(profile);
     const account = accounts[profile] || (profile === initial ? {
@@ -92,23 +106,38 @@ try {
     if (videoMode !== "off") await context.addInitScript(noteScript);
     const page = await context.newPage();
     videoPages.push(page);
-    if (!account.storageState) {
+    if (account.storageState) {
+      await page.goto(base.href, {waitUntil: "domcontentloaded"});
+      await page.locator(".o_web_client, input[name=login], input[name=totp_token], .o_database_list").first().waitFor({timeout: 30000});
+    }
+    if (!account.storageState || !await matchesAccount(page, account)) {
       if (!account.login || !account.password) {
         throw new Error("Supply credentials for profile " + profile);
       }
       const login = new URL("/web/login", base);
       if (process.env.OQA_DB) login.searchParams.set("db", process.env.OQA_DB);
-      await page.goto(login.href);
+      if (account.storageState) await context.clearCookies();
+      await page.goto(login.href, {waitUntil: "domcontentloaded"});
+      if (new URL(page.url()).origin !== login.origin) throw new Error("Odoo redirected login for " + profile + " to a different origin.");
       await page.locator("input[name=login]").fill(account.login);
       await page.locator("input[name=password]").fill(account.password);
-      await page.locator("button[type=submit]").click();
+      await page.locator("form:has(input[name=login]) button[type=submit]").click();
+      await page.locator(".o_web_client, .alert-danger, input[name=totp_token]").first().waitFor({timeout: 30000});
+      if (await page.locator(".alert-danger:visible, input[name=totp_token]:visible").count()) {
+        throw new Error("Odoo refused the stored credentials or requires a two-factor code for " + profile + ".");
+      }
       await page.locator(".o_web_client").waitFor();
+      if (!await matchesAccount(page, account)) throw new Error("Odoo signed into the wrong account or database for " + profile + ".");
     }
     pages.set(profile, page);
     return page;
   }
   for (const step of manifest.cases[caseId].steps) {
-    const page = await signIn(step.profile || initial);
+    phase = "setup";
+    failedStep = step.n;
+    currentProfile = step.profile || currentProfile;
+    const page = await signIn(currentProfile);
+    phase = "action";
     if (videoMode !== "off") {                       // a note that cannot be drawn never fails the run
       const text = `Step ${step.n}/${manifest.cases[caseId].steps.length}: ${step.action || ""}`.slice(0, 200);
       await page.evaluate(([src, note]) => { try { if (!window.__oqaDraw) (0, eval)(`(${src})()`); sessionStorage.setItem("__oqa_note", note); window.__oqaDraw && window.__oqaDraw(); } catch (e) {} }, [noteScript.toString(), text]).catch(() => {});
@@ -129,6 +158,7 @@ try {
       } else {
         await execute(code);
       }
+      phase = "assertion";
       if (step.checks) {
         for (const source of step.checks) await new AsyncFunction("page", fresh(rebase(source)))(page);
       } else {
@@ -145,8 +175,11 @@ try {
     }
   }
   outcome = "PASS";
+  failedStep = null;
 } catch (error) {
   if (!reason) reason = String(error && error.message || error).split("\n")[0];
+  if (phase === "setup" || reason.includes("OQA_PRECONDITION:")) outcome = "BLOCKED";
+  category = outcome === "BLOCKED" ? "precondition" : phase === "action" ? "automation" : "assertion";
 } finally {
   // A video file exists only once its page is closed.
   const recorded = videoPages.map(page => page.video() ? page.video().path().catch(() => null) : null);
@@ -158,6 +191,6 @@ try {
 await saveResult(outcome);
 if (outcome === "PASS") console.log(`${caseId}: PASS on ${environment}. Evidence: ${runDir}`);
 else {
-  console.error(`${caseId}: FAIL on ${environment}${failedStep ? `, step ${failedStep}` : ""}: ${reason}. Evidence: ${runDir}`);
+  console.error(`${caseId}: ${outcome} on ${environment}${failedStep ? `, step ${failedStep}` : ""}: ${reason}. Evidence: ${runDir}`);
   process.exitCode = 1;
 }

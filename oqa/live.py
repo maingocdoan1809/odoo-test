@@ -21,9 +21,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import analysis as analysis_mod
-from . import captions, connect, evidence, events, memory, paths, record_names, replays, textfix, workspace
+from . import captions, connect, evidence, events, memory, paths, record_names, replay_targets, replays, textfix, workspace
 from .state import GateError, Session
-from .store import read_json, write_json
+from .store import locked, read_json, write_json
 
 WORK = Path.home() / ".odoo-test" / "pw-work"            # playwright-cli only reads and writes under the folder it was opened in
 
@@ -182,7 +182,7 @@ def replay_checks(block, timeout):
     frame = block["frame"] if block.get("check_target") else None
     values = block.get("check_values", [])
     check = outcome_check(block["shows"], values, timeout, frame) if frame or values else literal_check(block["shows"], timeout)
-    return [SETTLE, check, *block.get("assertions", [])]
+    return [block.get("transition") or SETTLE, check, *block.get("assertions", [])]
 
 
 SETTLE_MAX_MS = 3000
@@ -224,6 +224,7 @@ def run_actions(browser_id, lines):
         return ""
 
     for line in lines:
+        line = replay_targets.expand(line)
         upload = _CSV_ACTION.fullmatch(line.strip())
         if upload:
             result = flush() or result
@@ -242,22 +243,24 @@ def _strategy_case(session, case):
 
 
 def _env_state(session, ws, profile, headed):
-    """The signed-in state of `profile` on another environment than main: signed in fresh with that environment's own login and password, kept under the
-    session (auth_env/, never read by the assistant). Nothing from the main environment's saved sign-in is reused there."""
+    """Cache the environment's own login within this run. open_browser refreshes it if Odoo redirects to login."""
     from . import browser
     from .secrets import default_store
 
     account = next(account for account in ws["profiles"] if account["name"] == profile)
-    target = session.dir / "auth_env" / ws["env"] / f"{profile}.json"
-    target.parent.mkdir(parents=True, exist_ok=True)
+    identity = json.dumps([ws["url"], ws.get("db"), account["login"]])
+    key = hashlib.sha256(identity.encode()).hexdigest()[:16]
+    target = session.dir / "auth_env" / ws["env"] / f"{profile}-{key}.json"
     try:
-        with browser.launch(headless=not headed) as new_page:
-            context, page = new_page()
-            connect.login(page, ws, account, default_store())
-            context.storage_state(path=str(target))
+        with locked(target, timeout=45):
+            if not target.is_file():
+                with browser.launch(headless=not headed) as new_page:
+                    context, page = new_page()
+                    connect.login(page, ws, account, default_store())
+                    write_json(target, context.storage_state())
+                os.chmod(target, 0o600)
     except Exception as error:
-        raise GateError(f"Could not sign {profile} in on environment {ws['env']} ({ws['url']}): {str(error).splitlines()[0]}") from error
-    os.chmod(target, 0o600)
+        raise replay_targets.Blocked(f"Could not sign {profile} in on environment {ws['env']} ({ws['url']}): {str(error).splitlines()[0]}") from error
     return str(target)
 
 
@@ -271,7 +274,7 @@ def open_browser(session, case, headed=False, refresh=True, profile_override=Non
         raise GateError(f"Unknown workspace profile {profile}.")
     state = _env_state(session, ws, profile, headed) if ws["env"] != workspace.MAIN_ENV else connect.storage_path(session, profile)
     if not state:
-        raise GateError(f"No signed-in state for profile {profile}: run `oqa connect` first.")
+        raise replay_targets.Blocked(f"No signed-in state for profile {profile}: run `oqa connect` first.")
     work = _home()
     (work / ".playwright-cli").mkdir(parents=True, exist_ok=True)
     chromium = sorted(Path.home().glob(".cache/ms-playwright/chromium-*/chrome-linux64/chrome"))      # the Chromium oqa itself uses: no Chrome has to be installed
@@ -283,7 +286,7 @@ def open_browser(session, case, headed=False, refresh=True, profile_override=Non
     binary_options = ({"executablePath": str(chromium[-1])} if chromium else
                       {"channel": channel} if channel else {})
     write_json(config, {"browser": {"browserName": "chromium", "launchOptions": {"headless": not headed, **binary_options},
-                                    "contextOptions": {"viewport": dict(VIEWPORT)}}})
+                                    "contextOptions": {"viewport": dict(VIEWPORT), "baseURL": ws["url"]}}})
     private = work / ".playwright-cli" / f"state-{sname(browser_id)}-{os.getpid()}.json"
     shutil.copyfile(state, private)
     os.chmod(private, 0o600)
@@ -298,7 +301,7 @@ def open_browser(session, case, headed=False, refresh=True, profile_override=Non
     finally:
         private.unlink(missing_ok=True)
     landed = re.search(r"Page URL: (\S+)", out)
-    if landed and "/login" in landed.group(1):
+    if landed and any(route in landed.group(1) for route in ("/login", "/web/database/selector")):
         if refresh:
             from . import browser
             from .secrets import default_store
@@ -308,12 +311,12 @@ def open_browser(session, case, headed=False, refresh=True, profile_override=Non
                 with browser.launch(headless=not headed) as new_page:
                     context, page = new_page()
                     connect.login(page, ws, account, default_store())
-                    context.storage_state(path=str(state))
+                    write_json(Path(state), context.storage_state())
             except Exception as error:
-                raise GateError(f"Could not refresh the sign-in for {profile}: {str(error).splitlines()[0]}") from error
+                raise replay_targets.Blocked(f"Could not refresh the sign-in for {profile}: {str(error).splitlines()[0]}") from error
             return open_browser(session, case, headed=headed, refresh=False,
                                 profile_override=profile, browser_id=browser_id, env=env)
-        raise GateError(f"The saved sign-in did not work (landed on {landed.group(1)}): run `oqa init` to save the password, or sign in again.")
+        raise replay_targets.Blocked(f"The saved sign-in did not work (landed on {landed.group(1)}): run `oqa init` to save the password, or sign in again.")
     return profile
 
 
@@ -873,7 +876,7 @@ def parse_script(text, steps, *, check_search=False):
             continue
         if current is None or not line:
             continue
-        meta = re.match(r"//\s*(frame-before|frame|shows|profile|check-target|check-values|assert)\s*:\s*(.*)$", line, re.I)
+        meta = re.match(r"//\s*(frame-before|frame|shows|profile|check-target|check-values|assert|transition)\s*:\s*(.*)$", line, re.I)
         if meta:
             key, value = meta.group(1).lower(), meta.group(2).strip()
             if key == "frame-before":
@@ -888,11 +891,16 @@ def parse_script(text, steps, *, check_search=False):
                     current["check_values"] = values
                 except ValueError:
                     problems.append(f"step {current['n']}: check-values must be a JSON list of visible values")
-            elif key == "assert":
+            elif key in ("assert", "transition"):
                 if value.startswith("await page.waitForFunction("):
-                    current.setdefault("assertions", []).append(value)
+                    if key == "transition":
+                        if current.get("transition"):
+                            problems.append(f"step {current['n']}: use one transition check")
+                        current["transition"] = value
+                    else:
+                        current.setdefault("assertions", []).append(value)
                 else:
-                    problems.append(f"step {current['n']}: assert must be an await page.waitForFunction(...) check")
+                    problems.append(f"step {current['n']}: {key} must be an await page.waitForFunction(...) check")
             else:
                 current[key] = value
         elif line.startswith(ACTION_PREFIXES):
@@ -900,6 +908,10 @@ def parse_script(text, steps, *, check_search=False):
                 problems.append(f"step {current['n']}: wait for an observable condition instead of a fixed delay")
             if LITERAL_RECORD.search(line):
                 problems.append(f"step {current['n']}: open the run's record by its fixture key or search its unique code instead of using a literal record ID")
+            try:
+                line = replay_targets.expand(line)
+            except GateError as error:
+                problems.append(f"step {current['n']}: {error}")
             current["code"].append(line if line.endswith(";") else line + ";")
         elif not line.startswith("//"):
             problems.append(f"step {current['n']}: only `await page...` lines are replayed, not: {line[:60]}")
@@ -933,6 +945,8 @@ def preserved_checks(original, replacement):
             problems.append(f"step {before['n']}: keep all checked outcome values")
         if len(after.get("assertions", ())) < len(before.get("assertions", ())):
             problems.append(f"step {before['n']}: keep the explicit outcome assertions")
+        if before.get("transition") and not after.get("transition"):
+            problems.append(f"step {before['n']}: keep the explicit transition check")
     return problems
 
 
@@ -1049,7 +1063,7 @@ def _visible_replay(session, ws, item, path, blocks, problems, run, movie, video
             replays.record(*args, **kwargs)
 
     case = item["id"]
-    timing, failed, kept = {}, None, {}
+    timing, failed, kept, category = {}, None, {}, None
     try:
         if problems:
             raise GateError("\n".join(problems))
@@ -1063,11 +1077,16 @@ def _visible_replay(session, ws, item, path, blocks, problems, run, movie, video
                              "label": captions.text(actions[block["n"]], run["caption_language"], total=len(blocks))})
         initial = item.get("profile") or ws["profiles"][0]["name"]
         with tempfile.TemporaryDirectory(prefix="oqa-replay-") as temp:
-            output = replay_browser.run(session, ws, initial, prepared, run, Path(temp) if movie else None)
+            trace_dir = Path(temp) / "trace"
+            if keep:
+                trace_dir.mkdir()
+            settings = {**run, "headless": not run["headed"], "timeout": timeout, "traceDir": str(trace_dir) if keep else None}
+            output = replay_browser.run(session, ws, initial, prepared, settings, Path(temp) if movie else None)
             timing = output["timing"]
             failed = output.get("failed_step")
             outcome = output["status"]
-            if movie and (video == "on" or outcome == "FAIL"):
+            category = output.get("category")
+            if movie and (video == "on" or outcome in ("FAIL", "BLOCKED")):
                 for index, candidate in enumerate(output.get("videos", []), 1):
                     file = Path(candidate).resolve()
                     if Path(temp).resolve() not in file.parents or not file.is_file():
@@ -1077,14 +1096,25 @@ def _visible_replay(session, ws, item, path, blocks, problems, run, movie, video
                     shutil.move(str(file), str(destination))
                     kept.setdefault("video", str(destination))
                     kept.setdefault("videos", []).append(str(destination))
+            if keep and outcome in ("FAIL", "BLOCKED"):
+                for index, candidate in enumerate(output.get("traces", []), 1):
+                    file = Path(candidate).resolve()
+                    if trace_dir.resolve() not in file.parents or not file.is_file():
+                        continue
+                    destination = paths.workspace_dir(session.ws) / "traces" / run["run_id"] / f"trace-{index}.zip"
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(file), str(destination))
+                    kept.setdefault("traces", []).append(str(destination))
             reason = output.get("reason")
-            if outcome == "FAIL":
+            if outcome in ("FAIL", "BLOCKED"):
                 reason = reason or "Replay failed."
-                raise GateError(f"Step {failed} in {path.name}: {reason}" if failed else reason)
+                error_type = replay_targets.Blocked if outcome == "BLOCKED" else GateError
+                raise error_type(f"Step {failed} in {path.name}: {reason}" if failed else reason)
             record(session, case, outcome, timing=timing, **run, **kept,
                    **({"reason": reason, "failed_step": failed} if reason else {}))
     except GateError as error:
-        record(session, case, "FAIL", reason=str(error)[:600], failed_step=failed, timing=timing, **run, **kept)
+        record(session, case, replay_targets.status(error), reason=str(error)[:600], failed_step=failed, timing=timing,
+               **({"category": category} if category else {}), **run, **kept)
         raise
     return {"session": session.id, "case": case, "env": run["env"], "status": "CANCELLED" if outcome == "CANCELLED" else "COMPLETED",
             "replay": outcome, "action_delay_ms": run["action_delay_ms"], "step_delay_ms": run["step_delay_ms"],
@@ -1137,12 +1167,17 @@ def replay(session, case, headed=True, action_delay_ms=DEFAULT_ACTION_DELAY_MS,
            "action_delay_ms": action_delay_ms, "step_delay_ms": step_delay_ms, "caption_language": language,
            "fixture_sources": sources}
     clock, failed = _Clock(), None
-    blocks, problems = parse_script(path.read_text(encoding="utf-8"), item["steps"])
+    script = path.read_text(encoding="utf-8")
+    blocks, problems = parse_script(script, item["steps"])
+    if not problems:
+        verified_routes = replay_targets.observations(script, item.get("profile") or ws["profiles"][0]["name"])
+        if verified_routes:
+            run["verified_routes"] = verified_routes
     timeout = 1000 * (item.get("timeout_s") or 8)
-    from . import regression
+    from . import regression, replay_browser
 
     movie = video_file(session.ws, regression.key_of(session.state()["file"], case), env, run["run_id"]) if video != "off" else None
-    if headed:
+    if headed or replay_browser.pooled():
         return _visible_replay(session, ws, item, path, blocks, problems, run, movie, video, fresh, keep)
     capture = _home() / ".playwright-cli" / "videos" / f"{browser_id}-{run['run_id']}.webm" if movie else None
     recording = False
@@ -1199,9 +1234,10 @@ def replay(session, case, headed=True, action_delay_ms=DEFAULT_ACTION_DELAY_MS,
                 raise GateError(f"Step {block['n']} in {path.name}: {error}") from error
         kept = stop_video("PASS")             # inside the try: the `finally` below must not meet a recording that already succeeded
     except GateError as error:
+        status = replay_targets.status(error)
         kept = stop_video("FAIL")
         if keep:
-            replays.record(session, case, "FAIL", reason=str(error)[:600], failed_step=failed, timing=clock.report(), **({"video": kept} if kept else {}), **run)
+            replays.record(session, case, status, reason=str(error)[:600], failed_step=failed, timing=clock.report(), **({"video": kept} if kept else {}), **run)
         raise
     finally:
         if recording:
@@ -1218,24 +1254,28 @@ def replay(session, case, headed=True, action_delay_ms=DEFAULT_ACTION_DELAY_MS,
 
 
 def replay_all(session, cases=None, headed=False, action_delay_ms=DEFAULT_ACTION_DELAY_MS,
-               step_delay_ms=DEFAULT_STEP_DELAY_MS, fast=False, env=None, video="off", caption_language=None):
+               step_delay_ms=DEFAULT_STEP_DELAY_MS, fast=False, env=None, video="off", caption_language=None, reuse_browser=False):
     """Replay every case of the session that has a saved script (or the listed ones). Each outcome is recorded; one failure does not stop the rest."""
     action_delay_ms, step_delay_ms = replay_delays(action_delay_ms, step_delay_ms, fast)
     order = read_json(session.dir / "strategy.json")["order"]
     wanted = [case for case in order if (cases is None or case in cases) and script_file(session, case).is_file()]
     if not wanted:
         raise GateError("This session has no saved scripts to replay.")
+    from . import replay_browser
+
     out = []
-    for case in wanted:
-        try:
-            result = replay(session, case, headed=headed, action_delay_ms=action_delay_ms, step_delay_ms=step_delay_ms,
-                            fast=fast, env=env, video=video, caption_language=caption_language)
-            if result["replay"] == "CANCELLED":
-                out.append({"case": case, "replay": "CANCELLED", "reason": result["reason"]})
-                break
-            out.append({"case": case, "replay": "PASS", "total_s": result["timing"]["total_s"]})
-        except GateError as error:
-            out.append({"case": case, "replay": "FAIL", "reason": str(error)[:300]})
+    with replay_browser.batch(reuse_browser):
+        for case in wanted:
+            try:
+                result = replay(session, case, headed=headed, action_delay_ms=action_delay_ms, step_delay_ms=step_delay_ms,
+                                fast=fast, env=env, video=video, caption_language=caption_language)
+                if result["replay"] == "CANCELLED":
+                    out.append({"case": case, "replay": "CANCELLED", "reason": result["reason"]})
+                    break
+                timing = result["timing"]
+                out.append({"case": case, "replay": "PASS", "total_s": timing["total_s"], "timing": timing})
+            except GateError as error:
+                out.append({"case": case, "replay": replay_targets.status(error), "reason": str(error)[:300]})
     return out
 
 

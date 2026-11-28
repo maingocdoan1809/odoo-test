@@ -133,31 +133,52 @@ def matrix(ws):
     return {"environments": envs, "scripts": rows, "replay_caption_language": config.get("replay_caption_language", "vi")}
 
 
-def run(ws, env, cases=None, headed=False, video="fail", **delays):
+def run(ws, env, cases=None, headed=False, video="fail", reuse_browser=False, **delays):
     """Replay every saved script of the workspace on one environment (or only those whose case id is listed). One failure does not stop the rest."""
-    from . import live
+    from . import live, replay_browser, replay_targets
 
     env = workspace.for_env(workspace.load(ws), env)["env"]
     chosen = [(key, found) for key, found in sources(ws).items() if cases is None or found[1] in cases]
     if not chosen:
         raise GateError("This workspace has no saved script that can be replayed (a script needs a confirmed session that holds its case).")
     rows = []
-    for key, (session, case) in chosen:
-        try:
-            result = live.replay(session, case, headed=headed, env=env, video=video, **delays)
-            if result["replay"] == "CANCELLED":
-                rows.append({"script": key, "case": case, "env": env, "replay": "CANCELLED", "reason": result["reason"]})
-                break
-            rows.append({"script": key, "case": case, "env": env, "replay": "PASS", "total_s": result["timing"]["total_s"]})
-        except GateError as error:
-            failed = replays.latest(session, case) or {}
-            rows.append({"script": key, "case": case, "env": env, "replay": "FAIL", "reason": str(error)[:300], **({"video": failed["video"]} if failed.get("video") else {})})
+    with replay_browser.batch(reuse_browser):
+        for key, (session, case) in chosen:
+            try:
+                result = live.replay(session, case, headed=headed, env=env, video=video, **delays)
+                if result["replay"] == "CANCELLED":
+                    rows.append({"script": key, "case": case, "env": env, "replay": "CANCELLED", "reason": result["reason"]})
+                    break
+                timing = result["timing"]
+                rows.append({"script": key, "case": case, "env": env, "replay": "PASS", "total_s": timing["total_s"], "timing": timing})
+            except GateError as error:
+                failed = replays.load(session).get(case, {}).get("envs", {}).get(env, {})
+                evidence = {name: failed[name] for name in ("video", "traces", "category", "failed_step", "timing") if name in failed}
+                rows.append({"script": key, "case": case, "env": env, "replay": replay_targets.status(error), "reason": str(error)[:300], **evidence})
     return rows
 
 
+def summarize(rows):
+    """First-pass outcomes and elapsed-time distribution for one regression invocation."""
+    import math
+    from statistics import median
+
+    timings = [row["timing"] for row in rows if row.get("timing", {}).get("total_s") is not None]
+    elapsed = sorted(timing["total_s"] for timing in timings)
+    return {
+        "cases": len(rows),
+        "first_pass": sum(row["replay"] == "PASS" for row in rows),
+        "timed_cases": len(elapsed),
+        "p50_s": round(median(elapsed), 2) if elapsed else None,
+        "p95_s": elapsed[math.ceil(len(elapsed) * 0.95) - 1] if elapsed else None,
+        "phase_totals_s": {key: round(sum(timing.get(key, 0) for timing in timings), 2)
+                           for key in ("setup_s", "actions_s", "check_s", "evidence_s", "pause_s")
+                           if any(key in timing for timing in timings)},
+    }
+
+
 def import_results(ws, target):
-    """Put the result.json of runs made by hand (node replay.mjs) into the workspace's regression results. Returns the imported entries; refuses what it cannot
-    place (another workspace, an unknown environment or script, a status that is not PASS or FAIL) naming the file, and imports nothing from a refused file."""
+    """Import standalone replay results after validating their workspace, environment and script."""
     import json
     from pathlib import Path
 
@@ -178,8 +199,8 @@ def import_results(ws, target):
             data = json.loads(file.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
             raise GateError(f"{file}: not a readable result.json ({error}).") from error
-        if not isinstance(data, dict) or data.get("status") not in ("PASS", "FAIL"):
-            raise GateError(f"{file}: status must be PASS or FAIL.")
+        if not isinstance(data, dict) or data.get("status") not in ("PASS", "FAIL", "BLOCKED"):
+            raise GateError(f"{file}: status must be PASS or FAIL, or BLOCKED when a prerequisite is missing.")
         if data.get("workspace") not in (None, ws):
             raise GateError(f"{file}: it ran for workspace '{data.get('workspace')}', not '{ws}'.")
         env = envs.get(str(data.get("env", "main")).lower())
@@ -193,7 +214,7 @@ def import_results(ws, target):
             if len(matches) != 1:
                 raise GateError(f"{file}: script '{key}' is not a saved script uniquely identified in workspace '{ws}'.")
             key = next(iter(matches))
-        keep = ("status", "at", "run_id", "failed_step", "reason", "total_s", "base_url", "source", "video")
+        keep = ("status", "at", "run_id", "failed_step", "reason", "total_s", "base_url", "source", "video", "category")
         entries.append((key, env, {k: data[k] for k in keep if k in data}))
     done = load(ws)
     for key, env, entry in entries:

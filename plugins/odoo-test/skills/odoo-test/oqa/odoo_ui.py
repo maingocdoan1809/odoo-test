@@ -27,15 +27,13 @@ class Odoo:
 
     # --- waiting and moving around -----------------------------------------------------
     def ready(self):
-        """The web client is up, not busy, and what it shows has stopped changing (records loaded, widgets rendered). Used by every helper and by `oqa try`,
-        so exploring and running agree on when a page is "done". It never raises on a page that keeps moving: it returns after at most the case's timeout."""
+        """Wait for the web client and visible Odoo loading indicators, then give the view a short window to settle.
+
+        Callers that need a particular view or business state should also wait for its locator or assertion.
+        """
         p = self.page
         p.wait_for_selector(".o_web_client", state="visible")
         p.wait_for_function(BUSY_FREE)
-        try:
-            p.wait_for_load_state("networkidle", timeout=3000)       # the menus and the first view arrive after the shell; long polling may keep it from ever idling
-        except Exception:
-            pass
         self._quiet()
         return self
 
@@ -78,16 +76,16 @@ class Odoo:
     # --- finding things --------------------------------------------------------------------
     def button(self, text):
         """A visible button in the current view or dialog, by its text. Depends on the language of the page: prefer `button[name='...']` (the sitemap gives it)."""
-        scope = self.page.locator(".modal:visible, .o_control_panel, .o_form_view, .o_content").first
-        found = scope.get_by_role("button", name=text, exact=True)
-        return (found if found.count() else self.page.get_by_role("button", name=text, exact=True)).first
+        dialogs = self.page.locator(".modal:visible")
+        scope = dialogs if dialogs.count() else self.page
+        return scope.get_by_role("button", name=text, exact=True)
 
     def field(self, name):
         """The input of a form field, by its technical name (the `name=` of the widget)."""
         return self.page.locator(f".o_field_widget[name='{name}'] input, .o_field_widget[name='{name}'] textarea, .o_field_widget[name='{name}'] select").first
 
     def row(self, text):
-        return self.page.locator(".o_data_row", has_text=text).first
+        return self.page.locator(".o_data_row:visible", has_text=text)
 
     # --- looking things up (read only) ---------------------------------------------------
     def rpc(self, model, method, args=None, kwargs=None):
