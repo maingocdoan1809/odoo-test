@@ -550,10 +550,17 @@ def cmd_regress(args):
         return table, "\n".join(lines) if table["scripts"] else "No saved script in this workspace yet."
     wanted = [c.strip() for c in args.cases.split(",") if c.strip()] if args.cases else None
     rows = regression.run(ws, args.env, wanted, headed=args.headed, video=args.video or default_video(args), action_delay_ms=args.action_delay_ms,
-                          step_delay_ms=args.step_delay_ms, fast=args.fast, caption_language=args.caption_language)
+                          step_delay_ms=args.step_delay_ms, fast=args.fast, caption_language=args.caption_language,
+                          reuse_browser=args.reuse_browser)
     bad = [row for row in rows if row["replay"] != "PASS"]
-    lines = [f"{row['script']} on {row['env']}: {row['replay']}" + (f" ({row['total_s']}s)" if row["replay"] == "PASS" else f" - {row['reason']}") + (f"\n    video: {row['video']}" if row.get("video") else "") for row in rows]
-    return {"environment": rows[0]["env"], "runs": rows, "failed": len(bad)}, "\n".join(lines) + f"\nRegression on {rows[0]['env']}: PASS {len(rows) - len(bad)}/{len(rows)}."
+    lines = [f"{row['script']} on {row['env']}: {row['replay']}" + (f" ({row['total_s']}s)" if row["replay"] == "PASS" else f" - {row['reason']}")
+             + (f"\n    video: {row['video']}" if row.get("video") else "")
+             + "".join(f"\n    trace: {trace}" for trace in row.get("traces", [])) for row in rows]
+    metrics = regression.summarize(rows)
+    lines.append(f"Regression on {rows[0]['env']}: PASS {metrics['first_pass']}/{metrics['cases']}.")
+    if metrics["timed_cases"]:
+        lines.append(f"p50 {metrics['p50_s']}s · p95 {metrics['p95_s']}s ({metrics['timed_cases']} measured cases)")
+    return {"environment": rows[0]["env"], "runs": rows, "failed": len(bad), "metrics": metrics}, "\n".join(lines)
 
 
 def cmd_results(args):
@@ -650,16 +657,19 @@ def cmd_live(args):
         parts = [f"===== script rewrite · case {r['case']} =====\n{r['brief']}" if "brief" in r else f"{r['case']}: {r['problem']}" for r in rows]
         return {"rewrites": rows}, "\n\n".join(parts) + "\n\nGive each brief to one sub-agent of your own host; each ends with PASS or FAIL by itself."
     if args.action == "replay":
+        from . import replay_browser
+
         if args.case == "all":
             rows = live.replay_all(session, headed=not args.headless, action_delay_ms=args.action_delay_ms,
                                    step_delay_ms=args.step_delay_ms, fast=args.fast, env=args.env, video=args.video or default_video(args),
-                                   caption_language=args.caption_language)
+                                   caption_language=args.caption_language, reuse_browser=args.reuse_browser)
             bad = [row for row in rows if row["replay"] != "PASS"]
             lines = [f"{row['case']}: Replay {row['replay']}" + (f" ({row['total_s']}s)" if row["replay"] == "PASS" else f" - {row['reason']}") for row in rows]
             return {"replays": rows, "failed": len(bad)}, "\n".join(lines) + f"\nReplay PASS {len(rows) - len(bad)}/{len(rows)}."
-        result = live.replay(session, args.case, headed=not args.headless,
-                             action_delay_ms=args.action_delay_ms, step_delay_ms=args.step_delay_ms, fast=args.fast, env=args.env,
-                             video=args.video or default_video(args), caption_language=args.caption_language)
+        with replay_browser.batch(args.reuse_browser):
+            result = live.replay(session, args.case, headed=not args.headless,
+                                 action_delay_ms=args.action_delay_ms, step_delay_ms=args.step_delay_ms, fast=args.fast, env=args.env,
+                                 video=args.video or default_video(args), caption_language=args.caption_language)
         if result["replay"] == "CANCELLED":
             return {**result, "failed": 1}, result["reason"]
         t = result["timing"]
@@ -1207,6 +1217,7 @@ def build_parser():
     p.add_argument("--matrix", action="store_true", help="only show the latest result of each script on each environment")
     p.add_argument("--cases", help="only these case ids, comma-separated")
     p.add_argument("--headed", action="store_true", help="show the browser (regression runs without a window by default)")
+    p.add_argument("--reuse-browser", action="store_true", help="reuse a browser and sign-in across cases, with a separate context for each case and role")
     p.add_argument("--caption-language", choices=("vi", "en", "ja"), help="override the workspace caption language")
     p.add_argument("--action-delay-ms", type=int, default=0, help="pause after each action in milliseconds (default 0)")
     p.add_argument("--step-delay-ms", type=int, default=0, help="pause after each checked step in milliseconds (default 0)")
@@ -1235,6 +1246,7 @@ def build_parser():
     p.add_argument("--script", help="end PASS or live script: the file with the Playwright code playwright-cli printed for your actions (kept as the case's script)")
     p.add_argument("--reason", help="end: why, when the case is not PASS")
     p.add_argument("--headless", action="store_true", help="replay: no visible window (the default shows the browser)")
+    p.add_argument("--reuse-browser", action="store_true", help="replay: reuse a browser and sign-in across cases, with separate contexts")
     p.add_argument("--action-delay-ms", type=int, default=live.DEFAULT_ACTION_DELAY_MS,
                    help="replay: pause after each action in milliseconds (0 disables)")
     p.add_argument("--step-delay-ms", type=int, default=live.DEFAULT_STEP_DELAY_MS,

@@ -2,7 +2,9 @@
 
 Workspace liệt kê các môi trường (`main` cùng staging, production... với tài khoản và mật khẩu riêng) trong `oqa init`.
 
-- `oqa regress --env NAME` chạy lại mọi script đã lưu ở môi trường đó, đổi URL của Odoo trong script sang môi trường được chọn và ghi PASS/FAIL theo từng script và môi trường (thoát với mã 1 nếu có FAIL).
+- `oqa regress --env NAME` chạy lại mọi script đã lưu ở môi trường đó, đổi URL của Odoo sang môi trường được chọn và ghi kết quả theo script và môi trường. Mã thoát 1 khi có case FAIL, BLOCKED hoặc CANCELLED.
+- `oqa regress --env NAME --fast --reuse-browser` giữ một browser cho cả lượt, nạp phiên đúng tài khoản vào context riêng cho từng case và vai trò. Thêm `--headed` để theo dõi trên cửa sổ thật. Kết quả JSON có số case pass ngay lượt đầu, p50, p95 và thời gian chuẩn bị, thao tác, assertion, kết thúc thu bằng chứng.
+- Lượt replay dùng lại browser lưu trace nội bộ khi FAIL hoặc BLOCKED. Tải trace ở chi tiết testcase trên dashboard hoặc lấy đường dẫn từ kết quả JSON, rồi mở bằng `playwright show-trace <file.zip>`. Trace có nội dung của phiên kiểm thử.
 - `oqa regress --matrix` và tab Scripts trên dashboard hiển thị bảng kết quả, mỗi script nối với testcase qua đường dẫn workbook và ID case.
 - Script chạy tay (`node replay.mjs`, `OQA_ENV=NAME`) ghi `result.json` và thoát 0/1; `oqa results import <folder>` đưa kết quả lên dashboard.
 - `--video on|fail` quay video kèm ghi chú từng bước (`fail` chỉ giữ video của cả lần chạy khi script FAIL, lần PASS không giữ video; tắt khi dùng `--fast`).

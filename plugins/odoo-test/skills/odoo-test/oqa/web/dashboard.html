@@ -422,8 +422,8 @@ try {
   }
 } catch (e) {}
 const saveFast = () => { try { localStorage.setItem("oqaReplayFast", JSON.stringify({ fast: S.fast, prev: S.fastPrev })); } catch (err) {} };
-const RSTATUS = { PASS: "Replay PASS", FAIL: "Replay FAIL", CANCELLED: "Replay đã hủy", "NOT RUN": "Replay NOT RUN" };
-const replayTag = k => ["PASS", "FAIL"].includes(k.live_status) ? `<span class="tag ${k.replay_status === "FAIL" ? "attn" : ""}" title="${esc(k.replay && k.replay.at || "Chưa chạy lại script")}">${RSTATUS[k.replay_status] || k.replay_status}</span>` : "";
+const RSTATUS = { PASS: "Replay PASS", FAIL: "Replay FAIL", BLOCKED: "Replay BLOCKED", CANCELLED: "Replay đã hủy", "NOT RUN": "Replay NOT RUN" };
+const replayTag = k => ["PASS", "FAIL"].includes(k.live_status) ? `<span class="tag ${["FAIL", "BLOCKED"].includes(k.replay_status) ? "attn" : ""}" title="${esc(k.replay && k.replay.at || "Chưa chạy lại script")}">${RSTATUS[k.replay_status] || k.replay_status}</span>` : "";
 S.workspaces = []; S.tab = "progress"; S.casesCollapsed = false;
 try { S.casesCollapsed = localStorage.getItem("oqaCasesCollapsed") === "1"; } catch (e) {}
 const M = { ws: "", lang: "", q: "", kind: "", key: "", mode: "buttons", view: "", match: "", required: false, data: null, results: null, screen: null, loading: false, error: "", request: 0, detailRequest: 0 };
@@ -692,7 +692,7 @@ function sessionBar(v) {
   const running = LIVE.reduce((n, k) => n + (c[k] || 0), 0), other = Math.max(0, total - passed - failed - running);
   const canReplay = v.cases.some(k => k.can_replay);
   const rc = v.replay_counts || {};
-  const replaySummary = ["PASS", "FAIL", "CANCELLED", "NOT RUN"].filter(k => rc[k]).map(k => `${rc[k]} ${k === "CANCELLED" ? "đã hủy" : k}`).join(" · ");
+  const replaySummary = ["PASS", "FAIL", "BLOCKED", "CANCELLED", "NOT RUN"].filter(k => rc[k]).map(k => `${rc[k]} ${k === "CANCELLED" ? "đã hủy" : k}`).join(" · ");
   const flowing = v.phase !== "DONE" && !v.stopped, lastDone = v.phases.reduce((at, p, i) => p.state === "done" ? i : at, -1);
   const pipe = v.phases.map((p, i) => `<li class="${p.state}${flowing && i === lastDone ? " flow" : ""}" style="--i:${i}"><i></i><span>${esc(PHASE[p.phase])}</span><small>${p.at ? esc(clock(p.at)) : ""}</small></li>`).join("");
   const enter = S.pipeShown !== v.session;          // the timeline draws itself once when a session is opened, not on every refresh
@@ -830,6 +830,7 @@ function dispatchBar(k) {
 
 /** After the case ended (PASS or FAIL): run its saved script again, same account and Odoo, with the browser in view. */
 const videoUrl = (ws, path) => `/api/video?ws=${encodeURIComponent(ws)}&path=${encodeURIComponent(path)}&t=${TOKEN}`;
+const traceUrl = (ws, path) => `/api/trace?ws=${encodeURIComponent(ws)}&path=${encodeURIComponent(path)}&t=${TOKEN}`;
 const CAPTION_LANGUAGES = { vi: "Tiếng Việt", en: "English", ja: "日本語" };
 try { S.replayCaptionLanguage = localStorage.getItem("oqaReplayCaptionLanguage"); } catch (_) {}
 const captionLanguage = (fallback = S.view?.replay_caption_language) => Object.hasOwn(CAPTION_LANGUAGES, S.replayCaptionLanguage) ? S.replayCaptionLanguage : (fallback || "vi");
@@ -845,6 +846,7 @@ function replayBar(k) {
     <button class="btn sm" data-regenerate="${esc(k.id)}" ${k.can_replay && !(k.generalized && k.generalized.status === "RUNNING") ? "" : "disabled"} title="Agent điều phối giao cho sub-agent viết lại script để không phụ thuộc id, dữ liệu hay trạng thái của lần chạy này, rồi tự chạy lại 2 lần để kiểm">Tạo lại script (generic)</button>
     ${k.generalized ? `<span class="muted" style="font-size:12px">Script generic: ${esc(k.generalized.status === "RUNNING" ? "đang viết lại và kiểm tra…" : k.generalized.status === "PASS" ? "đã tạo, replay 2 lần đạt" : k.generalized.status === "STALE" ? "lần viết lại trước bị gián đoạn, có thể tạo lại" : k.generalized.status === "UNVERIFIED" ? "đã viết lại, chưa replay kiểm" : "không đạt, đã giữ script cũ")}</span>` : ""}
     ${videos.map((file, i) => `<a class="btn sm" href="${videoUrl(S.sel.ws, file)}" target="_blank" rel="noopener">Xem video${videos.length > 1 ? ` ${i + 1}` : ""}</a>`).join("")}
+    ${(k.replay?.traces || []).map((file, i) => `<a class="btn sm" href="${traceUrl(S.sel.ws, file)}">Tải trace ${i + 1}</a>`).join("")}
     <span class="muted" id="replayMsg" style="font-size:12px">${k.can_replay ? "Kết quả chạy lại hiển thị riêng (Replay), không đổi kết quả Live." : "Chưa có script đã lưu."}</span>
     <details class="opts" data-key="replayopts" ${isOpen("replayopts", false)}><summary>Tuỳ chọn chạy lại</summary><div class="opts-body">
       ${captionSelect(captionLanguage())}
@@ -854,7 +856,7 @@ function replayBar(k) {
 }
 
 const CATEGORY = { application: "Lỗi ứng dụng", automation: "Lỗi automation", precondition: "Thiếu điều kiện kiểm thử" };
-const timingText = r => { const t = r.timing; return t.total_s == null ? "" : `${r.fast ? "Chạy nhanh · " : ""}${t.total_s}s (nghỉ trình diễn ${t.pause_s}s, ${t.calls} lần gọi trình duyệt ${t.call_s}s)`; };
+const timingText = r => { const t = r.timing; return t.total_s == null ? "" : `${r.fast ? "Chạy nhanh · " : ""}${t.total_s}s (${t.setup_s == null ? "" : `chuẩn bị ${t.setup_s}s, `}nghỉ trình diễn ${t.pause_s}s, ${t.calls} lần gọi trình duyệt ${t.call_s}s)`; };
 function historyBox(k) {
   if (!(k.history || []).length) return "";
   return `<details class="card fold" data-key="history-${esc(k.id)}" ${isOpen("history-" + k.id, false)}><summary>Lịch sử kết luận <span class="muted">· ${k.history.length} lần được sửa</span></summary><ul>${k.history.map(h => `<li>${esc(h.at || "")} · ${esc(h.status)}${h.category ? " · " + esc(CATEGORY[h.category] || h.category) : ""} · ${esc(h.reason || "")}${h.superseded_by ? " → " + esc(h.superseded_by) : ""}</li>`).join("")}</ul></details>`;

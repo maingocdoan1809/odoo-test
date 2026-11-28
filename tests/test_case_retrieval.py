@@ -17,7 +17,7 @@ def make_case(ws, tmp_path):
     sitemap.save(ws["name"], {
         "nodes": {
             "menu:1": {"kind": "menu", "label": "OQA / Requests"},
-            "window:2": {"kind": "action", "label": "Requests", "model": "oqa.harness.request"},
+            "window:2": {"kind": "action", "label": "Requests", "model": "oqa.harness.request", "xmlid": "oqa_harness.request_action"},
             "window:3": {"kind": "action", "label": "Taxes", "model": "account.tax"},
         },
         "edges": [{"from": "menu:1", "to": "window:2", "kind": "opens"}],
@@ -49,6 +49,7 @@ def test_analysis_and_on_demand_retrieve_scoped_rules_and_routes(ws, tmp_path):
     assert case["previous"] is None
     assert context["sitemap"][0]["key"] == "menu:1"
     assert context["sitemap"][0]["action"] == "window:2"
+    assert context["sitemap"][0]["xmlid"] == "oqa_harness.request_action"
     assert context["sitemap"][0]["label"] == "OQA / Requests"
     assert len(context["knowledge"]) == 1
     assert "Hiện lỗi item khác site" in context["knowledge"][0]
@@ -95,7 +96,8 @@ def test_navigation_ranks_the_menu_whose_view_has_the_requested_column(ws):
             "window:1": {"kind": "action", "label": "Queue", "model": "request"},
             "window:2": {"kind": "action", "label": "Queue", "model": "request"},
             "view:1": {"kind": "view", "label": "Request list", "fields": [{"label": "Loading Site"}]},
-            "view:2": {"kind": "view", "label": "Request list", "fields": [{"label": "Storage Site"}]},
+            "view:2": {"kind": "view", "label": "Request list", "fields": [{"label": "Storage Site", "name": "warehouse_id"}],
+                       "buttons": [{"label": "Confirm", "name": "action_confirm_request"}]},
         },
         "edges": [
             {"from": f"{source}:{number}", "to": f"{target}:{number}", "kind": kind}
@@ -108,6 +110,8 @@ def test_navigation_ranks_the_menu_whose_view_has_the_requested_column(ws):
         hit = context.lookup(case, **options)["sitemap"][0]
         assert hit["key"] == "menu:2"
         assert hit["match"] == "field 'Storage Site'"
+    assert context.lookup({"title": "Mở Queue có warehouse_id"})["sitemap"][0]["match"] == "field 'warehouse_id'"
+    assert context.lookup({"title": "Mở Queue có action_confirm_request"})["sitemap"][0]["match"] == "button 'action_confirm_request'"
 
 
 def test_unreadable_map_still_allows_analysis_and_knowledge(ws, tmp_path):

@@ -57,7 +57,7 @@ class WorkspaceContext:
                 controls = self.controls.setdefault(edge["from"], set())
                 for kind in ("fields", "buttons"):
                     for control in target.get(kind) or []:
-                        for label in (control.get("label"), *(control.get("labels") or {}).values()):
+                        for label in (control.get("label"), *(control.get("labels") or {}).values(), control.get("name")):
                             words = frozenset(knowledge.terms(label))
                             if len(words) >= 2:
                                 controls.add((kind[:-1], label, words))
@@ -104,6 +104,7 @@ class WorkspaceContext:
             results.append((score, {
                 "key": target, "label": _short(route or node.get("label"), 135),
                 "model": _short(node.get("model"), 65), "match": _short(match, 80),
+                **({"xmlid": node["xmlid"]} if node.get("kind") == "action" and node.get("xmlid") else {}),
                 **({"action": key} if key != target else {}),
             }))
             if len(results) == limit:

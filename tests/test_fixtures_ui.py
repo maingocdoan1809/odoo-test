@@ -68,8 +68,9 @@ def test_ui_lines_use_technical_names_and_only_read_existing_records(session, ws
     assert seen == [("res.users", "BichBTNadmin")]                        # the existing record is only checked, never created
     text = "\n".join(lines)
     assert lines[0] == 'await page.goto("/system/action-624");' and '.o_field_widget[name=\\"memo\\"]' in text
-    assert "getByRole('option', {name: \"BichBTNadmin\", exact: true})" in text and "selectOption({label: \"Active\"})" in text and ".check()" in text
-    assert lines[-2:] == ["await page.locator('.o_form_button_save').click();", "await page.locator('.o_form_button_save').waitFor({state: 'hidden'});"]
+    assert 'getByRole(\'option\', {name: $OQA_NAME("res.users", "BichBTNadmin"), exact: true})' in text
+    assert "selectOption({label: \"Active\"})" in text and ".check()" in text
+    assert lines[-2:] == ["await page.locator('.o_form_button_save:visible').click();", "await page.locator('.o_form_button_save').waitFor({state: 'hidden'});"]
     assert all(line.startswith("await page.") for line in lines) and "evaluate(" in text
     assert not any(word in text for word in ("call_kw/license", "'create'", "innerHTML", "setAttribute", ".value ="))
 
@@ -141,7 +142,8 @@ def test_fixture_apply_uses_the_form_and_tracks_a_saved_record(session, ws, monk
 
     assert result["id"] == "17"
     assert actions[0] == 'await page.goto("/odoo/users");'
-    assert any(".o_form_button_save').click()" in line for line in actions)
+    assert any(".o_form_button_save:visible').click()" in line for line in actions)
+    assert any("error.name !== 'TimeoutError'" in line and "'search_read'" in line for line in actions)
     assert "'search_read'" in lookups[-1] and "'create'" not in lookups[-1]
     assert "'oqa:fixture:'" in result["code"]
     assert fixtures.created(session) == [{"model": "license.user", "field": "memo", "key": key}]

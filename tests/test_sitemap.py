@@ -238,7 +238,7 @@ def test_a_path_carries_the_script_that_walks_it(data):
 def test_codegen_writes_lines_for_a_screen_from_the_map_alone(data, tmp_path):
     text = sitemap.codegen(data, "Orders")
     assert text.splitlines()[0].startswith("# sale.order form") and "o.goto(" in text and "o.new()" in text and "o.save()" in text
-    assert "o.page.locator(\"button[name='action_confirm']\")" in text                              # a button, by its technical name
+    assert "o.page.locator(\"button[name='action_confirm']:visible\").click()" in text
     assert "required" not in text.split("# --- fields")[0]
     body = [l.split("  #")[0] for l in text.splitlines() if l and not l.startswith("#")]
     compile("row_text = ''\n" + "\n".join(body), "codegen", "exec")                                 # every line is valid Python

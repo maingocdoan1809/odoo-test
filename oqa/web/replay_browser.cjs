@@ -1,5 +1,6 @@
 // A replay owns its browser. A closed page never goes through the CLI's implicit tab creation.
 const { readFileSync } = require("node:fs");
+const { createInterface } = require("node:readline");
 const { setTimeout: wait } = require("node:timers/promises");
 const { performance } = require("node:perf_hooks");
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
@@ -53,33 +54,56 @@ function drawFrame(box) {
   host.hidden = false;
 }
 
-async function replay(config) {
-  const { chromium } = require(config.module);
+async function replay(config, browser, authStates, launchMs) {
   const started = performance.now();
   const stop = new AbortController();
-  const browser = await chromium.launch({ headless: false, ...(config.channel ? { channel: config.channel } : {}) });
-  const result = { status: "FAIL", timing: { steps: [], calls: 0, call_s: 0, pause_s: 0 } };
+  const result = { status: "FAIL", timing: { steps: [], calls: 0, call_s: 0, pause_s: 0, setup_s: launchMs / 1000 } };
   const pages = [];
+  const contexts = [];
+  const traced = new Set();
+  const rolePages = new Map();
+  const overlays = !config.headless || config.videoDir;
   let closing = false;
-  let active, profile, step;
-  browser.on("disconnected", () => { if (!closing) stop.abort(); });
+  let active, profile, step, phase = "setup";
+  const disconnected = () => { if (!closing) stop.abort(); };
+  browser.on("disconnected", disconnected);
   const check = () => { if (stop.signal.aborted || active?.isClosed()) throw new Error("The replay window was closed."); };
+
+  async function matchesAccount(page, account) {
+    try {
+      const response = await page.request.post("/web/session/get_session_info", {
+        data: { jsonrpc: "2.0", method: "call", params: {} }, timeout: 8000
+      });
+      const { result } = await response.json();
+      return Boolean(result?.uid && result.username === account.login && (!config.db || result.db === config.db));
+    } catch (_) {
+      return false;
+    }
+  }
 
   async function open(name) {
     check();
+    if (rolePages.has(name)) {
+      active = rolePages.get(name);
+      profile = name;
+      if (overlays) await active.bringToFront();
+      return;
+    }
     const account = config.accounts[name];
-    if (!account.state && !account.password) throw new Error("No signed-in state for profile " + name + ".");
+    const key = JSON.stringify([config.workspace, config.env, config.url, config.db, name, account.login]);
+    const state = authStates.get(key) || account.state;
+    if (!state && !account.password) throw new Error("No signed-in state for profile " + name + ".");
     const context = await browser.newContext({
       viewport: config.viewport, baseURL: config.url,          // the same screen size as the evidence pictures (oqa/browser.py VIEWPORT)
-      ignoreHTTPSErrors: true, storageState: account.state || undefined,
+      ignoreHTTPSErrors: true, storageState: state || undefined,
       ...(config.videoDir ? { recordVideo: { dir: config.videoDir, size: { width: 1280, height: 720 } } } : {})
     });
+    contexts.push(context);
     check();
-    await context.addInitScript(drawCaption);
+    if (overlays) await context.addInitScript(drawCaption);
     check();
     const page = await context.newPage();
     pages.push(page);
-    const previous = active;
     page.on("close", () => { if (!closing && active === page) stop.abort(); });
     page.on("dialog", dialog => {
       if (page.listenerCount("dialog") > 1) return;
@@ -89,19 +113,34 @@ async function replay(config) {
     check();
     active = page;
     profile = name;
-    if (previous) await previous.context().close();
     check();
-    if (account.state) await page.goto(config.url);
-    if (!account.state || /\/login|\/web\/database\/selector/.test(new URL(page.url()).pathname)) {
-      if (!account.password) throw new Error("Saved sign-in expired for profile " + name + ".");
+    if (state) {
+      await page.goto(config.url, { waitUntil: "domcontentloaded" });
+      await page.locator(".o_web_client, input[name=login], input[name=totp_token], .o_database_list").first().waitFor({ timeout: 30000 });
+    }
+    if (!state || !await matchesAccount(page, account)) {
+      if (!account.password) throw new Error("Saved sign-in is unavailable for account or database of profile " + name + ".");
+      if (state) await context.clearCookies();
       const url = new URL("/web/login", config.url);
       if (config.db) url.searchParams.set("db", config.db);
-      await page.goto(url.href);
+      await page.goto(url.href, { waitUntil: "domcontentloaded" });
+      if (new URL(page.url()).origin !== url.origin) throw new Error("The login page redirected to a different origin for " + name + ".");
       await page.locator("input[name=login]").fill(account.login);
       await page.locator("input[name=password]").fill(account.password);
-      await page.locator("button[type=submit]").click();
+      await page.locator("form:has(input[name=login]) button[type=submit]").click();
+      await page.locator(".o_web_client, .alert-danger, input[name=totp_token]").first().waitFor({ timeout: 30000 });
+      if (await page.locator(".alert-danger:visible, input[name=totp_token]:visible").count()) {
+        throw new Error("Odoo refused the stored credentials or requires a two-factor code for " + name + ".");
+      }
       await page.locator(".o_web_client").waitFor();
+      if (!await matchesAccount(page, account)) throw new Error("Odoo signed into the wrong account or database for " + name + ".");
+      authStates.set(key, await context.storageState());
     }
+    page.setDefaultTimeout(config.timeout || 8000);
+    if (config.traceDir) {
+      await context.tracing.start({ screenshots: true, snapshots: true, sources: false }).then(() => traced.add(context)).catch(() => {});
+    }
+    rolePages.set(name, page);
   }
 
   async function actions(lines, kind) {
@@ -156,15 +195,22 @@ async function replay(config) {
       step = { n: block.n, actions_s: 0, check_s: 0, pause_s: 0, calls: 0 };
       result.timing.steps.push(step);
       const name = block.profile || profile || config.initial;
-      if (name !== profile) await open(name);
+      if (name !== profile) {
+        phase = "setup";
+        const setupStart = performance.now();
+        try { await open(name); } finally { result.timing.setup_s += (performance.now() - setupStart) / 1000; }
+      }
       check();
-      await frame(null);
-      await active.evaluate(drawCaption, block.label);
+      phase = "action";
+      if (overlays) {
+        await frame(null);
+        await active.evaluate(drawCaption, block.label);
+      }
       let target;
-      if (block.frame_locator) {
+      if (overlays && block.frame_locator) {
         try { target = await new AsyncFunction("page", "return " + block.frame_locator)(active); } catch (_) {}
       }
-      const before = block.before && block.code.length;
+      const before = overlays && block.before && block.code.length;
       const leading = before ? block.code.slice(0, -1) : block.code;
       if (config.action_delay_ms) {
         for (const action of leading) {
@@ -180,8 +226,9 @@ async function replay(config) {
         await frame(null);
         await pause(config.action_delay_ms);
       }
+      phase = "assertion";
       await actions(block.check, "check_s");
-      if (!before) await frame(target);
+      if (overlays && !before) await frame(target);
       await pause(config.step_delay_ms, before ? null : target);
     }
     check();
@@ -193,18 +240,39 @@ async function replay(config) {
       result.reason = "Đã hủy vì cửa sổ Replay được đóng.";
     } else {
       result.reason = String(error.message || error).slice(0, 600);
+      const precondition = phase === "setup" || result.reason.includes("OQA_PRECONDITION:");
+      if (precondition) result.status = "BLOCKED";
+      result.category = precondition ? "precondition" : phase === "action" ? "automation" : "assertion";
     }
   } finally {
     closing = true;
-    await browser.close().catch(() => {});
+    browser.off("disconnected", disconnected);
+    result.traces = [];
+    const evidenceStarted = performance.now();
+    for (const [index, context] of contexts.entries()) {
+      if (traced.has(context)) {
+        const path = require("node:path").join(config.traceDir, "trace-" + (index + 1) + ".zip");
+        const failure = ["FAIL", "BLOCKED"].includes(result.status);
+        try {
+          await context.tracing.stop(failure ? {path} : {});
+          if (failure) result.traces.push(path);
+        } catch (_) {} // A closed window or failed trace must not replace the case result.
+      }
+      await context.close().catch(() => {});
+    }
+    result.timing.evidence_s = (performance.now() - evidenceStarted) / 1000;
   }
   result.videos = (await Promise.all(pages.map(page => page.video()?.path().catch(() => null)))).filter(Boolean);
+  result.timing.actions_s = 0;
+  result.timing.check_s = 0;
   for (const step of result.timing.steps) {
     result.timing.calls += step.calls;
     result.timing.call_s += step.actions_s + step.check_s;
     result.timing.pause_s += step.pause_s;
+    result.timing.actions_s += step.actions_s;
+    result.timing.check_s += step.check_s;
   }
-  result.timing.total_s = (performance.now() - started) / 1000;
+  result.timing.total_s = (performance.now() - started + launchMs) / 1000;
   for (const values of [result.timing, ...result.timing.steps]) {
     for (const key of Object.keys(values)) {
       if (key.endsWith("_s")) values[key] = Math.round(values[key] * 100) / 100;
@@ -213,7 +281,38 @@ async function replay(config) {
   return result;
 }
 
-replay(JSON.parse(readFileSync(0, "utf8"))).then(
-  outcome => process.stdout.write(JSON.stringify(outcome)),
-  error => process.stdout.write(JSON.stringify({ status: "FAIL", reason: String(error.message || error).slice(0, 600), timing: {} }))
-);
+async function run(config, current, authStates) {
+  const started = performance.now();
+  try {
+    let launchMs = 0;
+    if (!current.browser?.isConnected()) {
+      const { chromium } = require(config.module);
+      current.browser = await chromium.launch({
+        headless: !!config.headless, ...(config.channel ? { channel: config.channel } : {})
+      });
+      launchMs = performance.now() - started;
+    }
+    return await replay(config, current.browser, authStates, launchMs);
+  } catch (error) {
+    return { status: "BLOCKED", category: "automation", reason: String(error.message || error).slice(0, 600), timing: {} };
+  }
+}
+
+async function main() {
+  const current = {};
+  const authStates = new Map();
+  try {
+    if (process.argv.includes("--batch")) {
+      const input = createInterface({input: process.stdin, crlfDelay: Infinity});
+      for await (const line of input) {
+        if (line) process.stdout.write(JSON.stringify(await run(JSON.parse(line), current, authStates)) + "\n");
+      }
+    } else {
+      process.stdout.write(JSON.stringify(await run(JSON.parse(readFileSync(0, "utf8")), current, authStates)));
+    }
+  } finally {
+    await current.browser?.close().catch(() => {});
+  }
+}
+
+main().catch(error => { process.stderr.write(String(error)); process.exitCode = 1; });

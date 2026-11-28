@@ -20,4 +20,4 @@ def test_both_replay_runners_use_the_same_viewport():
 
 def test_live_evidence_browser_takes_the_same_viewport():
     text = (Path(__file__).resolve().parents[1] / "oqa" / "live.py").read_text(encoding="utf-8")
-    assert '"contextOptions": {"viewport": dict(VIEWPORT)}' in text
+    assert '"contextOptions": {"viewport": dict(VIEWPORT)' in text
