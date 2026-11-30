@@ -544,7 +544,7 @@ def act(session, case, command, arguments, code=None, record=False):
         if record:
             events.append(session.dir, "action_recorded", case=case, attempt=attempt, code=code)
         return {"case": case, "output": output}, output
-    elif command not in ("snapshot", "click", "fill", "press", "goto", "select", "type",
+    elif command not in ("snapshot", "find", "click", "fill", "press", "goto", "select", "type",
                          "check", "uncheck", "dialog-accept", "dialog-dismiss"):
         raise GateError("Choose a live browser action with --browser-command.")
     output = _run(browser_case(session, case), command, *arguments)

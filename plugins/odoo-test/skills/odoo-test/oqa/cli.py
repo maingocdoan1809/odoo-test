@@ -540,6 +540,8 @@ def default_video(args):
 
 def cmd_regress(args):
     """Run every saved script of the workspace on one environment (regression), or show the latest result of each script on each environment."""
+    from time import perf_counter
+
     from . import regression
 
     ws = paths.resolve_workspace(args.ws)
@@ -549,18 +551,21 @@ def cmd_regress(args):
         lines = ["  ".join(head)] + ["  ".join([row["key"]] + [f"{row['results'][e]['status']}" + (f" ({row['results'][e]['at']})" if row["results"][e].get("at") else "") for e in table["environments"]]) for row in table["scripts"]]
         return table, "\n".join(lines) if table["scripts"] else "No saved script in this workspace yet."
     wanted = [c.strip() for c in args.cases.split(",") if c.strip()] if args.cases else None
+    started = perf_counter()
     rows = regression.run(ws, args.env, wanted, headed=args.headed, video=args.video or default_video(args), action_delay_ms=args.action_delay_ms,
                           step_delay_ms=args.step_delay_ms, fast=args.fast, caption_language=args.caption_language,
-                          reuse_browser=args.reuse_browser)
+                          reuse_browser=args.reuse_browser, jobs=args.jobs)
     bad = [row for row in rows if row["replay"] != "PASS"]
+    shown = bad if args.summary else rows
     lines = [f"{row['script']} on {row['env']}: {row['replay']}" + (f" ({row['total_s']}s)" if row["replay"] == "PASS" else f" - {row['reason']}")
              + (f"\n    video: {row['video']}" if row.get("video") else "")
-             + "".join(f"\n    trace: {trace}" for trace in row.get("traces", [])) for row in rows]
+             + "".join(f"\n    trace: {trace}" for trace in row.get("traces", [])) for row in shown]
     metrics = regression.summarize(rows)
-    lines.append(f"Regression on {rows[0]['env']}: PASS {metrics['first_pass']}/{metrics['cases']}.")
+    metrics["wall_s"] = round(perf_counter() - started, 2)
+    lines.append(f"Regression on {rows[0]['env']}: PASS {metrics['first_pass']}/{metrics['cases']} in {metrics['wall_s']}s.")
     if metrics["timed_cases"]:
         lines.append(f"p50 {metrics['p50_s']}s · p95 {metrics['p95_s']}s ({metrics['timed_cases']} measured cases)")
-    return {"environment": rows[0]["env"], "runs": rows, "failed": len(bad), "metrics": metrics}, "\n".join(lines)
+    return {"environment": rows[0]["env"], "runs": shown, "failed": len(bad), "metrics": metrics}, "\n".join(lines)
 
 
 def cmd_results(args):
@@ -1217,6 +1222,8 @@ def build_parser():
     p.add_argument("--matrix", action="store_true", help="only show the latest result of each script on each environment")
     p.add_argument("--cases", help="only these case ids, comma-separated")
     p.add_argument("--headed", action="store_true", help="show the browser (regression runs without a window by default)")
+    p.add_argument("--jobs", type=int, default=1, help="parallel headless replay workers with browser reuse (1-32; use only independent scripts with isolated data)")
+    p.add_argument("--summary", action="store_true", help="print aggregate metrics and non-PASS runs only; all case results are still saved")
     p.add_argument("--reuse-browser", action="store_true", help="reuse a browser and sign-in across cases, with a separate context for each case and role")
     p.add_argument("--caption-language", choices=("vi", "en", "ja"), help="override the workspace caption language")
     p.add_argument("--action-delay-ms", type=int, default=0, help="pause after each action in milliseconds (default 0)")

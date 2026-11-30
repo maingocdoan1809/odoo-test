@@ -133,7 +133,53 @@ def matrix(ws):
     return {"environments": envs, "scripts": rows, "replay_caption_language": config.get("replay_caption_language", "vi")}
 
 
-def run(ws, env, cases=None, headed=False, video="fail", reuse_browser=False, **delays):
+def _check_parallel_dependencies(chosen):
+    plans = {}
+    keys = {key for key, _ in chosen}
+    for _, (session, case) in chosen:
+        if session.id not in plans:
+            plans[session.id] = {item["id"]: item for item in read_json(session.dir / "analysis.json")["cases"]}
+        workbook = session.state()["file"]
+        for parent in plans[session.id][case].get("depends_on") or []:
+            if key_of(workbook, parent) in keys:
+                raise GateError(f"{case} depends on {parent}. Run with --jobs 1 or select independent cases.")
+
+
+def _parallel_replays(chosen, run_one, jobs):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, Lock
+
+    from . import replay_browser
+
+    pending = iter(enumerate(chosen))
+    lock, stop = Lock(), Event()
+
+    def worker():
+        results = []
+        with replay_browser.batch(True):
+            while True:
+                with lock:
+                    task = None if stop.is_set() else next(pending, None)
+                if task is None:
+                    return results
+                index, entry = task
+                try:
+                    row = run_one(entry)
+                except BaseException:
+                    stop.set()
+                    raise
+                results.append((index, row))
+                if row["replay"] == "CANCELLED":
+                    stop.set()
+
+    worker_count = min(jobs, len(chosen))
+    with ThreadPoolExecutor(max_workers=worker_count) as executor:
+        workers = [executor.submit(worker) for _ in range(worker_count)]
+        ordered = sorted(result for future in workers for result in future.result())
+    return [row for _, row in ordered]
+
+
+def run(ws, env, cases=None, headed=False, video="fail", reuse_browser=False, jobs=1, **delays):
     """Replay every saved script of the workspace on one environment (or only those whose case id is listed). One failure does not stop the rest."""
     from . import live, replay_browser, replay_targets
 
@@ -141,20 +187,37 @@ def run(ws, env, cases=None, headed=False, video="fail", reuse_browser=False, **
     chosen = [(key, found) for key, found in sources(ws).items() if cases is None or found[1] in cases]
     if not chosen:
         raise GateError("This workspace has no saved script that can be replayed (a script needs a confirmed session that holds its case).")
+    if not 1 <= jobs <= 32:
+        raise GateError("--jobs must be between 1 and 32.")
+    if jobs > 1:
+        if headed:
+            raise GateError("--jobs greater than 1 requires headless regression.")
+        _check_parallel_dependencies(chosen)
+
+    def run_one(entry):
+        key, (session, case) = entry
+        row = {"script": key, "case": case, "env": env}
+        try:
+            result = live.replay(session, case, headed=headed, env=env, video=video, **delays)
+            if result["replay"] == "CANCELLED":
+                return {**row, "replay": "CANCELLED", "reason": result["reason"]}
+            timing = result["timing"]
+            return {**row, "replay": "PASS", "total_s": timing["total_s"], "timing": timing}
+        except GateError as error:
+            failed = replays.load(session).get(case, {}).get("envs", {}).get(env, {})
+            evidence = {name: failed[name] for name in ("video", "traces", "category", "failed_step", "timing") if name in failed}
+            return {**row, "replay": replay_targets.status(error), "reason": str(error)[:300], **evidence}
+
+    if jobs > 1:
+        return _parallel_replays(chosen, run_one, jobs)
+
     rows = []
     with replay_browser.batch(reuse_browser):
-        for key, (session, case) in chosen:
-            try:
-                result = live.replay(session, case, headed=headed, env=env, video=video, **delays)
-                if result["replay"] == "CANCELLED":
-                    rows.append({"script": key, "case": case, "env": env, "replay": "CANCELLED", "reason": result["reason"]})
-                    break
-                timing = result["timing"]
-                rows.append({"script": key, "case": case, "env": env, "replay": "PASS", "total_s": timing["total_s"], "timing": timing})
-            except GateError as error:
-                failed = replays.load(session).get(case, {}).get("envs", {}).get(env, {})
-                evidence = {name: failed[name] for name in ("video", "traces", "category", "failed_step", "timing") if name in failed}
-                rows.append({"script": key, "case": case, "env": env, "replay": replay_targets.status(error), "reason": str(error)[:300], **evidence})
+        for entry in chosen:
+            row = run_one(entry)
+            rows.append(row)
+            if row["replay"] == "CANCELLED":
+                break
     return rows
 
 
