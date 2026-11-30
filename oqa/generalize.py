@@ -135,7 +135,7 @@ def _ready(session, case):
 
 
 def _agent_brief(session, case, text):
-    from .dispatch import _oqa_preamble
+    from .hostcmd import preamble as _oqa_preamble
 
     target = candidate_file(session, case)
     return (f"You rewrite the saved script of case {case} (oqa session {session.id}, workspace {session.ws}) so that it works on every run. The live result and the pictures are final: "

@@ -62,16 +62,16 @@ def stop(session, home, transcript=None):
     return run("stop.py", payload, home, OQA_WS=session.ws, OQA_SESSION=session.id)
 
 
-def test_stop_pushes_back_twice_then_lets_go(session, home, tmp_path):
+def test_stop_pushes_back_a_few_times_then_lets_go(session, home, tmp_path):
     assert stop(session, home).returncode == 0                   # still analysing: stopping is fine
     executing(session, tmp_path)
-    first = stop(session, home)
-    time.sleep(0.4)                                               # the assistant keeps working between two stops (the same event reaching two hooks is within ms)
-    second = stop(session, home)
-    time.sleep(0.4)
-    third = stop(session, home)
-    assert (first.returncode, second.returncode, third.returncode) == (2, 2, 0)
-    assert "ORD-001" in first.stderr and "1/2" in first.stderr and "2/2" in second.stderr
+    codes = []
+    for _ in range(6):
+        codes.append(stop(session, home))
+        time.sleep(0.4)                                           # the assistant keeps working between two stops (the same event reaching two hooks is within ms)
+    first, second = codes[0], codes[1]
+    assert [c.returncode for c in codes] == [2, 2, 2, 2, 2, 0]
+    assert "oqa next" in first.stderr and "1/5" in first.stderr and "2/5" in second.stderr
 
 
 def test_the_same_stop_reaching_two_hooks_counts_once(session, home, tmp_path):
@@ -81,9 +81,9 @@ def test_the_same_stop_reaching_two_hooks_counts_once(session, home, tmp_path):
     one = stop(session, home, transcript)
     time.sleep(0.8)                                                # however slow the second hook starts, it is the same event: the transcript has not grown
     two = stop(session, home, transcript)
-    assert (one.returncode, two.returncode) == (2, 2) and "1/2" in one.stderr and "1/2" in two.stderr
+    assert (one.returncode, two.returncode) == (2, 2) and "1/5" in one.stderr and "1/5" in two.stderr
     transcript.write_text("one\ntwo\n", encoding="utf-8")          # the assistant went on and stopped again: a new event
-    assert "2/2" in stop(session, home, transcript).stderr
+    assert "2/5" in stop(session, home, transcript).stderr
 
 
 def test_stop_resets_when_there_is_progress_and_is_fine_when_the_user_is_asked(session, home, tmp_path):
@@ -92,7 +92,7 @@ def test_stop_resets_when_there_is_progress_and_is_fine_when_the_user_is_asked(s
     session.begin_attempt("ORD-001")
     session.finish_case("ORD-001", "BLOCKED", "x")
     after = stop(session, home)
-    assert after.returncode == 2 and "1/2" in after.stderr                                      # progress made: the count starts again
+    assert after.returncode == 2 and "1/5" in after.stderr                                      # progress made: the count starts again
     session.ask("Which customer?")
     assert stop(session, home).returncode == 2                                                 # waiting for the user but nobody listens: push back
     autostart.beat(session)

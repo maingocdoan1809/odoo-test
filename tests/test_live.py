@@ -53,10 +53,14 @@ def test_live_finds_a_control_without_recording_an_action(live, monkeypatch):
     session, ws, store = live
     approve(session, ws, store)
     monkeypatch.setattr(livemod, "open_browser", lambda *args, **kwargs: "Admin")
+    from oqa import agents, claims
+
+    agents.register(session, "executor", "exec-1")
+    claims.claim(session, "exec-1", "T-1")
     livemod.start(session, "T-1")
     calls = []
     monkeypatch.setattr(livemod, "_run", lambda *args: calls.append(args) or "button Save [ref=e5]")
-    assert cli.main(["live", "act", "T-1", "--ws", session.ws, "--session", session.id,
+    assert cli.main(["live", "act", "T-1", "--agent", "exec-1", "--ws", session.ws, "--session", session.id,
                      "--browser-command", "find", "--browser-arg", "Save"]) == 0
     assert calls == [(livemod.browser_case(session, "T-1"), "find", "Save")]
     assert not any(event["kind"] == "action_recorded" for event in events.read(session.dir))

@@ -4,7 +4,7 @@ import json
 import pytest
 
 from conftest import filled
-from oqa import cli, dispatch, events, knowledge, knowledge_flow, report
+from oqa import cli, events, knowledge, knowledge_flow, report
 from oqa.case_context import build
 from oqa.state import GateError
 from test_evidence_replay import approved
@@ -73,22 +73,24 @@ def test_the_agent_picks_by_meaning_and_the_picked_facts_lead_the_case_packet(se
 
 
 def test_planner_can_publish_knowledge_with_the_first_operation_plan(session, ws):
-    from oqa import operation_plans
+    from oqa import flow, operation_plans
 
     approved(session, ws)
     learn(ws, "Saving needs the Company", screen="sale.order")
     fact = knowledge_flow.candidates(session)[0]
-    first = dispatch.plan(session)
-    planner = first["planner"]
-    case = planner["cases"][0]
-    assert first["workers"] == [] and "knowledge_ids" in planner["brief"]
+    first = flow.step(session)
+    planner = first["directives"][0]["agents"][0]
+    assert planner["role"] == "planner" and "knowledge_ids" in planner["prompt"]
+    lease = operation_plans.lease_of(session)
+    case = lease["cases"][0]
     _, items = operation_plans.approved(session)
     plan = {"browser_steps": [step["action"] for step in items[case]["steps"]], "reason": "Browser evidence"}
-    operation_plans.submit(session, case, planner["token"], plan, [fact["id"]])
-    second = dispatch.plan(session)
-    assert second["workers"][0]["case"] == case and second["planner"] is None
+    operation_plans.submit(session, case, lease["token"], plan, [fact["id"]])
+    second = flow.step(session)
+    executor = [d["agents"][0] for d in second["directives"] if d["action"] == "spawn_agent"][0]
+    assert executor["case"] == case and executor["role"] == "executor"
     assert knowledge_flow.picked(session, case)[0]["id"] == fact["id"]
-    assert dispatch.plan(session, skip_knowledge=True)["workers"] == []
+
 
 def finished(session, ws):
     approved(session, ws)

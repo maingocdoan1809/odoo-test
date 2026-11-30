@@ -1,44 +1,13 @@
-"""The host's own agents do the cases: oqa hands out the work and checks what comes back, and spawns no CLI."""
+"""What oqa checks by itself when a host agent is done with a case, and how a case is leased to the agent that works it. (Who gets which case is in test_next_flow.py.)"""
 import pytest
 
-from oqa import claims, dispatch, events, live, operation_plans
+from oqa import claims, dispatch_requests, live, prompts, settle
 from oqa.state import GateError
 from test_evidence_replay import approved
 
 
-def queue_first(session):
-    initial = dispatch.plan(session)
-    planner = initial["planner"]
-    case = planner["cases"][0]
-    _, items = operation_plans.approved(session)
-    plan = {"browser_steps": [step["action"] for step in items[case]["steps"]], "reason": "Browser evidence"}
-    operation_plans.submit(session, case, planner["token"], plan)
-    return planner
-
-
-def test_plan_claims_the_free_cases_and_writes_one_brief_each(session, ws, monkeypatch):
-    approved(session, ws)
-    planner = queue_first(session)
-    result = dispatch.plan(session)
-    assert result["planner"] is None and result["workers"][0]["case"] == planner["cases"][0]
-    assert result["workers"] and len({w["case"] for w in result["workers"]}) == len(result["workers"])
-    first = result["workers"][0]
-    assert first["agent"].startswith("host-") and first["case"] in claims.table(session)
-    brief = first["brief"]
-    assert f"{dispatch.sys.executable} {dispatch.ENTRY}" in brief and f"--ws {session.ws} --session {session.id}" in brief and f"oqa live start {first['case']}" in brief
-    assert "oqa pgadmin shot" in brief and "oqa fixture key" in brief and "Vietnamese" in brief
-    again = dispatch.plan(session)                                         # what is held is not handed out twice
-    assert not {w["case"] for w in again["workers"]} & {w["case"] for w in result["workers"]}
-
-
-def test_plan_respects_the_limit(session, ws):
-    approved(session, ws)
-    queue_first(session)
-    assert len(dispatch.plan(session, limit=1)["workers"]) == 1
-
-
-def test_dispatch_reassigns_a_stale_worker_and_resumes_its_attempt(session, ws, monkeypatch):
-    from oqa import cli, dispatch_requests
+def test_the_lease_resumes_the_open_attempt_of_a_stale_worker(session, ws, monkeypatch):
+    from oqa import cli
 
     with session.update() as state:
         state["channel"] = "path"
@@ -51,68 +20,37 @@ def test_dispatch_reassigns_a_stale_worker_and_resumes_its_attempt(session, ws, 
     monkeypatch.setattr(claims, "_now", lambda: now + claims.LEASE_S + 1)
     assert dispatch_requests.submit(session, "ORD-001")[0]["kind"] == "reassign"
 
-    queue_first(session)
-    worker = dispatch.plan(session, limit=1)["workers"][0]
-    assert worker["case"] == "ORD-001"
-    assert dispatch_requests.of_case(session, "ORD-001")["worker"] == worker["agent"]
-    with pytest.raises(GateError, match="does not hold"):
-        cli.cmd_live(cli.build_parser().parse_args(["live", "start", "ORD-001", "--agent", "previous",
-                                                    "--ws", session.ws, "--session", session.id]))
+    assert settle.lease(session, "ORD-001", "exec-2")
+    assert dispatch_requests.of_case(session, "ORD-001")["worker"] == "exec-2"
+    with pytest.raises(GateError, match="does not hold|not a live executor"):
+        cli.cmd_live(cli.build_parser().parse_args(["live", "start", "ORD-001", "--agent", "previous", "--ws", session.ws, "--session", session.id]))
     resumed, _ = live.start(session, "ORD-001")
     assert resumed["resumed"] and resumed["attempt"] == first["attempt"]
     assert session.state()["attempts"]["ORD-001"] == 1
 
 
-def test_plan_needs_the_execute_phase(session, ws):
-    with pytest.raises(GateError):
-        dispatch.plan(session)
-
-
-def test_settle_says_when_there_is_no_result(session, ws):
+def test_a_case_without_a_result_is_reported_as_such(session, ws):
     approved(session, ws)
-    assert "no result yet" in dispatch.settle(session, "ORD-001")
+    assert settle.outcome(session, "ORD-001", "exec-1", 0, 0)["kind"] == "no_verdict"
 
 
-def test_settle_reopens_a_conclusion_that_blames_leftover_data(session, ws, monkeypatch):
+def test_a_conclusion_that_blames_leftover_data_is_reopened_once(session, ws, monkeypatch):
     approved(session, ws)
     recovered = []
     monkeypatch.setattr(live, "recover", lambda s, case, reason: recovered.append((case, reason)))
     with session.update() as state:
         state["results"]["ORD-001"] = {"status": "BLOCKED", "reason": "A record from an earlier run already exists", "category": "precondition"}
-    text = dispatch.settle(session, "ORD-001")
-    assert "looks environmental" in text and recovered and recovered[0][0] == "ORD-001"
+    result = settle.outcome(session, "ORD-001", "exec-1", 0, 0)
+    assert result["kind"] == "reopened" and "environmental" in result["text"] and recovered and recovered[0][0] == "ORD-001"
+    assert settle.outcome(session, "ORD-001", "exec-1", 0, 1)["kind"] == "ok"                 # not a second time
 
 
-def test_settle_keeps_a_real_failure_and_leaves_the_judgement_to_the_coordinator(session, ws, monkeypatch):
+def test_a_real_failure_is_kept(session, ws, monkeypatch):
     approved(session, ws)
     monkeypatch.setattr(live, "recover", lambda *a: pytest.fail("a real failure must not be reopened"))
     with session.update() as state:
         state["results"]["ORD-001"] = {"status": "FAIL", "reason": "Quantity -1 was accepted", "category": "application"}
-    assert "Judge it yourself" in dispatch.settle(session, "ORD-001")
-
-
-def test_the_brief_tells_an_agent_the_exact_commands(session, ws):
-    approved(session, ws)
-    queue_first(session)
-    brief = dispatch.plan(session, limit=1)["workers"][0]["brief"]
-    assert "oqa fixture key --case" in brief and "oqa pgadmin shot" in brief and "--verified-code" in brief
-    assert brief.index("oqa pgadmin shot") < brief.index("oqa live step ", brief.index("oqa pgadmin shot"))      # the picture comes before the step it belongs to
-
-
-def test_settle_reopens_a_pass_whose_script_does_not_replay_even_after_the_session_reached_report(session, ws, monkeypatch):
-    approved(session, ws)
-    with session.update() as state:
-        state["results"]["ORD-001"] = {"status": "PASS", "reason": "ok", "category": ""}
-        state["runs"] = {"ORD-001": 1}
-        state["attempts"] = {"ORD-001": 1}
-        session._enter(state, "REPORT", "every case has a result")
-    live.script_file(session, "ORD-001").parent.mkdir(parents=True, exist_ok=True)
-    live.script_file(session, "ORD-001").write_text("// step 1\n", encoding="utf-8")
-    monkeypatch.setattr(dispatch, "replay_check", lambda *a: "Step 3 timed out")
-    text = dispatch.settle(session, "ORD-001", reopen=True)
-    assert "does not replay" in text and "reopened once" in text
-    state = session.state()
-    assert state["phase"] == "EXECUTE" and "ORD-001" not in state["results"]
+    assert settle.outcome(session, "ORD-001", "exec-1", 0, 0)["kind"] == "ok"
 
 
 def _passed_with_a_script(session, ws):
@@ -126,26 +64,30 @@ def _passed_with_a_script(session, ws):
     live.script_file(session, "ORD-001").write_text("// step 1\n", encoding="utf-8")
 
 
-def test_a_script_that_does_not_replay_is_repaired_without_running_the_case_again(session, ws, monkeypatch):
+def test_a_script_that_does_not_replay_is_repaired_by_the_same_agent_without_running_the_case_again(session, ws, monkeypatch):
     _passed_with_a_script(session, ws)
-    monkeypatch.setattr(dispatch, "replay_check", lambda *a: "Step 1 in ORD-001.spec.js: waitForFunction Timeout 8000ms exceeded")
-    text = dispatch.settle(session, "ORD-001")                              # default: the live result is kept
-    assert "oqa dispatch --repair ORD-001" in text and "stay as they are" in text
+    monkeypatch.setattr(settle, "replay_check", lambda *a: "Step 1 in ORD-001.spec.js: waitForFunction Timeout 8000ms exceeded")
+    result = settle.outcome(session, "ORD-001", "exec-1", 0, 0)
+    assert result["kind"] == "repair" and "Timeout 8000ms" in result["problem"]
     state = session.state()
-    assert state["phase"] == "REPORT" and state["results"]["ORD-001"]["status"] == "PASS"
-    brief = dispatch.repair_brief(session, "ORD-001", "Step 1 timed out")
-    assert "do NOT run the case again" in brief and "oqa live script ORD-001 --script" in brief and "oqa live replay ORD-001" in brief
-    assert f"--ws {session.ws} --session {session.id}" in brief and "Step 1 timed out" in brief
+    assert state["phase"] == "REPORT" and state["results"]["ORD-001"]["status"] == "PASS"            # the live result stays
+    brief = prompts.render("repair", marker="[oqa:d-0001/exec-1]", agent="exec-1", session=session.id, workspace=session.ws, oqa_preamble="x", case="ORD-001",
+                           problem="Step 1 timed out", script=live.script_file(session, "ORD-001"))
+    assert "The live run of ORD-001 PASSED" in brief and "oqa live script ORD-001 --script" in brief and "oqa live replay ORD-001" in brief and "Step 1 timed out" in brief
 
 
-def test_a_workbook_is_written_even_when_a_text_has_terminal_colour_codes(tmp_path):
-    from openpyxl import Workbook
+def test_a_script_that_still_does_not_replay_after_a_repair_reopens_the_case_for_a_new_worker(session, ws, monkeypatch):
+    _passed_with_a_script(session, ws)
+    monkeypatch.setattr(settle, "replay_check", lambda *a: "Step 3 timed out")
+    result = settle.outcome(session, "ORD-001", "exec-1", 1, 0)
+    assert result["kind"] == "reopened" and "new worker" in result["text"]
+    state = session.state()
+    assert state["phase"] == "EXECUTE" and "ORD-001" not in state["results"]
+    assert "record id in a URL" in settle.REPLAY_HINT
 
-    from oqa import report
 
-    record = {"reason": "waiting for locator('article')\x1b[2m call log \x07 done", "steps": [{"actual": "ok\x1b[22m"}]}
-    clean = report.scrub(record)
-    book = Workbook()
-    book.active["A1"], book.active["A2"] = clean["reason"], clean["steps"][0]["actual"]
-    book.save(tmp_path / "x.xlsx")
-    assert clean["reason"] == "waiting for locator('article') call log  done" and clean["steps"][0]["actual"] == "ok"
+def test_after_a_reopen_the_verdict_stands_when_the_script_cannot_be_fixed(session, ws, monkeypatch):
+    _passed_with_a_script(session, ws)
+    monkeypatch.setattr(settle, "replay_check", lambda *a: "Step 3 timed out")
+    assert settle.outcome(session, "ORD-001", "exec-1", 1, 1)["kind"] == "kept"
+    assert session.state()["results"]["ORD-001"]["status"] == "PASS"

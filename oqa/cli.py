@@ -15,9 +15,9 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import quote
 
-from . import VERSION, autostart, build_id, analysis, claims, connect, memory, dashboard_server, doctor, events, globalhooks, init_server, intake, knowledge, mcp_server, paths, probe, refs, report, sitemap, workspace
+from . import VERSION, agents, autostart, build_id, analysis, claims, connect, memory, dashboard_server, doctor, events, globalhooks, init_server, intake, knowledge, mcp_server, paths, probe, refs, report, sitemap, workspace
 from .secrets import SecretStoreUnavailable, default_store
-from .state import MAX_REPAIRS, WORKER_MODEL, GateError, Session
+from .state import MAX_REPAIRS, GateError, Session
 from .store import SchemaError, read_json, write_json
 from . import live
 from .sitemap_i18n import text as sitemap_text
@@ -304,79 +304,6 @@ def _sitemap_first(args, ws_name):
         return f"Sitemap could not be built ({str(error).splitlines()[0][:160]}): run `oqa sitemap build` before exploring."
 
 
-HARD_WORDS = ("batch", "cron", "mail", "import", "export", "archive", "user", "contract", "company", "upload", "approve")
-
-
-def case_difficulty(item):
-    """A rough weight for dividing work: steps, data that must be created, edge cases, and words that usually mean a heavy setup (batch, import, users...)."""
-    text = " ".join(f"{s.get('action', '')} {s.get('expected', '')}" for s in item.get("steps") or []).lower()
-    return len(item.get("steps") or []) + 2 * len(item.get("data_needs") or []) + len(item.get("edge_cases") or []) + min(3, sum(1 for w in HARD_WORDS if w in text))
-
-
-def cmd_assign(args):
-    """Divide the cases without a result between agents: at most `--max` cases each, the total difficulty as even as possible, cases that depend on each other together."""
-    session = Session.open(args.ws, args.session)
-    state = session.state()
-    strategy = read_json(session.dir / "strategy.json") or {"order": []}
-    analysis_by_id = {c["id"]: c for c in (read_json(session.dir / "analysis.json") or {"cases": []})["cases"]}
-    todo = [c for c in strategy["order"] if c not in state["results"] and c in analysis_by_id]
-    if not todo:
-        return {"agents": []}, "Every case already has a result: nothing to divide."
-    groups, seen = [], set()
-    for c in todo:                                                  # cases that depend on each other stay with ONE agent
-        if c in seen:
-            continue
-        group, stack = [], [c]
-        while stack:
-            x = stack.pop()
-            if x in seen or x not in todo:
-                continue
-            seen.add(x)
-            group.append(x)
-            stack += [d for d in analysis_by_id[x].get("depends_on") or []] + [o for o in todo if x in (analysis_by_id[o].get("depends_on") or [])]
-        groups.append(group)
-    most = max(1, args.max)
-    count = args.agents or max(1, -(-len(todo) // most))
-    if any(len(g) > most for g in groups):
-        raise GateError(f"A group of cases that depend on each other is longer than --max {most}: raise it.")
-    bins = [{"cases": [], "score": 0} for _ in range(count)]
-    for g in sorted(groups, key=lambda g: -sum(case_difficulty(analysis_by_id[x]) for x in g)):
-        weight = sum(case_difficulty(analysis_by_id[x]) for x in g)
-        room = [b for b in bins if len(b["cases"]) + len(g) <= most]
-        if not room:
-            raise GateError(f"{len(todo)} cases do not fit {count} agents at {most} each: raise --agents or --max.")
-        target = min(room, key=lambda b: (b["score"], len(b["cases"])))
-        target["cases"] += g
-        target["score"] += weight
-    needs = {x: [d.get("what", "") for d in analysis_by_id[x].get("data_needs") or []] for x in todo}
-    prep = [x for x in todo if needs[x]]                                      # the cases that need input made first: files to import, records, users
-    for b in bins:                                                             # each agent takes the easy cases first, and the ones that wait for prepared data last
-        b["cases"].sort(key=lambda x: (x in prep, case_difficulty(analysis_by_id[x])))
-    lines = [f"{len(todo)} cases to divide between {count} agent(s), at most {most} each (difficulty = steps + 2 x data to create + edge cases + heavy-setup words):"]
-    for i, b in enumerate(bins, 1):
-        detail = ", ".join(f"{x} ({case_difficulty(analysis_by_id[x])}{', needs data' if x in prep else ''})" for x in b["cases"])
-        lines.append(f"  agent {i}: {detail}  | total difficulty {b['score']}  (easy and independent first)")
-    if prep:
-        lines.append("Data to prepare first (give it to ONE preparation agent, who makes the files and records and reports the names; the others take the cases that need none first):")
-        lines += [f"  case {x}: " + "; ".join(n[:110] for n in needs[x]) for x in prep]
-    lines.append("Give each agent only its own ids and the rules in references/agents.md. " + WORKER_MODEL)
-    return {"agents": bins, "prepare": {x: needs[x] for x in prep}}, "\n".join(lines)
-
-
-def cmd_claim(args):
-    session = Session.open(args.ws, args.session)
-    case, note = claims.claim(session, args.agent, args.case or None)
-    recent = claims.notes(session, 8)
-    text = note + ("\nShared notes (latest):\n" + "\n".join(f"  {n['ts'][11:]} [{n['agent']}{' case ' + n['case'] if n['case'] else ''}] {n['text']}" for n in recent) if recent and case else "")
-    data = {"case": case, "note": note}
-    if case and getattr(args, "packet", False):
-        from . import case_context
-
-        data["context"] = case_context.build(session, case)
-        return data, json.dumps(data, ensure_ascii=False, indent=2)
-    return data, text
-
-
 def cmd_case(args):
     from . import case_context
 
@@ -390,8 +317,8 @@ def cmd_fixture(args):
     from . import fixtures
 
     session = Session.open(args.ws, args.session)
-    if args.case:
-        claims.require_owner(session, args.case, getattr(args, "agent", None))
+    if args.case and args.action != "cleanup":
+        agents.require(session, getattr(args, "agent", None), "executor", args.case)     # only the executor holding the case prepares its data
     if args.action == "key":
         if not args.case:
             raise GateError("Key needs --case.")
@@ -444,55 +371,6 @@ def cmd_fixture(args):
     return plan, json.dumps(plan, ensure_ascii=False, indent=2)
 
 
-def cmd_release(args):
-    session = Session.open(args.ws, args.session)
-    claims.release(session, args.case)
-    return {"released": args.case}, f"Case {args.case} is free again."
-
-
-def cmd_claims(args):
-    session = Session.open(args.ws, args.session)
-    held, free = claims.table(session), claims.free_cases(session)
-    lines = [f"  case {c}: {e['agent']} ({'working' if e['fresh'] else 'quiet for over ' + str(claims.LEASE_S // 60) + ' min: free to take'})" for c, e in held.items()]
-    lines.append("  free: " + (", ".join(free) if free else "none"))
-    return {"held": held, "free": free}, "\n".join(lines)
-
-
-def cmd_dispatch(args):
-    from . import dispatch
-
-    session = Session.open(args.ws, args.session)
-    if args.repair:
-        problem = dispatch.replay_check(session, args.repair)
-        if not problem:
-            return {"case": args.repair, "repair": None}, f"{args.repair}: its saved script replays: nothing to repair."
-        brief = dispatch.repair_brief(session, args.repair, problem)
-        return {"case": args.repair, "problem": problem, "brief": brief}, f"===== script repair · case {args.repair} =====\n{brief}\nGive this brief to one sub-agent. {WORKER_MODEL} When it is done run: oqa dispatch --settle {args.repair}"
-    if args.settle:
-        text = dispatch.settle(session, args.settle, reopen=args.reopen, agent=getattr(args, "agent", None))
-        return {"case": args.settle, "settled": text}, text
-    if getattr(args, "release_planner", None):
-        from . import operation_plans
-
-        operation_plans.release(session, args.release_planner)
-        return {}, "Planner released. Run oqa dispatch --plan for the rest of the queue."
-    if args.plan:
-        cases = [c.strip() for c in args.cases.split(",") if c.strip()] if args.cases else None
-        result = dispatch.plan(session, args.limit, skip_knowledge=args.skip_knowledge, cases=cases)
-        lines = []
-        if result["planner"]:
-            lines.append("===== Start ONE operation planner =====\\n" + result["planner"]["brief"])
-        lines.extend(f"===== executor {worker['agent']} · case {worker['case']} =====\\n{worker['brief']}"
-                     for worker in result["workers"])
-        if not lines:
-            lines.append("No new agent to start. Cases awaiting plans: " + (", ".join(result["awaiting_plan"]) or "none")
-                         + ". Cases awaiting results: " + (", ".join(result["pending"]) or "none") + ".")
-        lines.append("Launch the issued agents with the host. Run oqa dispatch --plan immediately on each plan handoff or worker completion. "
-                     "When nothing can be assigned yet, listen with oqa wait --until dispatch --timeout 30. " + WORKER_MODEL)
-        return result, "\\n\\n".join(lines)
-    raise GateError("Use --plan, --settle CASE, --repair CASE or --release-planner TOKEN.")
-
-
 def cmd_planned(args):
     from . import case_plan, operation_plans, planned_run
 
@@ -504,7 +382,7 @@ def cmd_planned(args):
     session = Session.open(args.ws, args.session)
     cases = [case.strip() for case in args.cases.split(",") if case.strip()] if args.cases else None
     if args.submit:
-        if not args.planner or not cases or len(cases) != 1 or args.agent or args.replay or args.env:
+        if not args.planner or not cases or len(cases) != 1 or args.replay or args.env:
             raise GateError("Use --submit FILE --cases CASE --planner TOKEN for exactly one case.")
         try:
             plan = json.loads(Path(args.submit).expanduser().read_text(encoding="utf-8-sig"))
@@ -519,6 +397,8 @@ def cmd_planned(args):
         raise GateError("--planner is for a submission. --agent is for live execution.")
     if args.env and not args.replay:
         raise GateError("--env requires --replay; live cases use the workspace database.")
+    if not args.replay and cases:
+        agents.require(session, args.agent, "executor", cases[0])
     result = planned_run.replay(session, cases, args.env) if args.replay else planned_run.run(session, cases, agent=args.agent)
     lines = [f"{row['case']}: {row['status']} ({row['steps_checked']} steps, {row['elapsed_s']}s)"
              + (f" — {row['reason']}" if row["reason"] else "") for row in result["runs"]]
@@ -530,6 +410,10 @@ def cmd_planned(args):
     return result, "\n".join(lines) or "No approved operation plans are ready to run."
 
 
+PLANNER_TOOLS = ("context", "search", "sitemap_find", "sitemap_buttons", "sitemap_fields", "sitemap_path")
+WORKER_ACTIONS = ("start", "act", "profile", "shot", "step", "end")
+
+
 def cmd_tool(args):
     from . import worker_mcp
 
@@ -539,7 +423,9 @@ def cmd_tool(args):
         lines = [f"{r['name']}: {r['about']}\n    arguments {json.dumps(r['arguments'], ensure_ascii=False)} (required: {', '.join(r['required']) or 'none'})" for r in rows]
         return {"tools": rows}, "\n".join(lines)
     claim = claims.table(session).get(args.case) or {}
-    claims.require_owner(session, args.case, args.agent)
+    agents.require(session, args.agent, "executor", args.case)
+    if args.name in PLANNER_TOOLS:
+        raise GateError(f"{args.name} is the planner's: the route, the rules and the files of this case are in your packet. If something is missing, tell main (SendMessage to main).")
     try:
         arguments = json.loads(args.args) if args.args else {}
     except ValueError as error:
@@ -552,6 +438,9 @@ def cmd_tool(args):
 
 def cmd_note(args):
     session = Session.open(args.ws, args.session)
+    record = agents.get(session, args.agent) if args.agent else None
+    if record and record["role"] in ("executor", "planner", "digest"):
+        raise GateError("Notes are the coordinator's. Put what you learned in your final report; main records it.")
     claims.add_note(session, args.agent, " ".join(args.text), args.case or "")
     return {"ok": True}, "Note shared with every agent of this session."
 
@@ -630,6 +519,15 @@ def cmd_preflight(args):
     return {"cases": rows, "waiting": [row["case"] for row in waiting]}, "\n".join(lines)
 
 
+def cmd_next(args):
+    """The one command of the whole process: what to do now, as directives. See flow.py."""
+    from . import flow
+
+    session = Session.open(args.ws, args.session)
+    data = flow.step(session, done=args.done, report_file=args.report_file)
+    return data, json.dumps(data, ensure_ascii=False, indent=2)
+
+
 def cmd_workers(args):
     """Show or set how many case workers may run at once, for every process (the dashboard too). Each worker is a browser: this computer carries about 8."""
     from . import claims
@@ -661,7 +559,7 @@ def cmd_pgadmin(args):
         raise GateError("Give the query: --sql \"SELECT ...\"")
     if args.case:
         session = Session.open(args.ws, args.session)
-        claims.require_owner(session, args.case, getattr(args, "agent", None))
+        agents.require(session, getattr(args, "agent", None), "executor", args.case)
         result, picture = pgadmin.shot(session, ws, store, args.case, args.n, args.sql, args.caption, headless=not args.headed)
         where = f"attached to step {args.n} of {args.case}: {picture}"
     else:
@@ -675,7 +573,10 @@ def cmd_pgadmin(args):
 def cmd_live(args):
     """EXECUTE with playwright-cli: the case's own browser, the outcome of each step with a picture framed by oqa (see oqa/live.py)."""
     session = Session.open(args.ws, args.session)
-    claims.require_owner(session, args.case, getattr(args, "agent", None))
+    if args.action in WORKER_ACTIONS:
+        agents.require(session, getattr(args, "agent", None), "executor", args.case)     # the coordinator never works a case; only the executor that holds it
+    else:
+        claims.require_owner(session, args.case, getattr(args, "agent", None))
     if args.action == "start":
         return live.start(session, args.case)
     if args.action == "recover":
@@ -732,7 +633,7 @@ def cmd_live(args):
             except GateError as error:
                 rows.append({"case": case, "problem": str(error)})
         parts = [f"===== script rewrite · case {r['case']} =====\n{r['brief']}" if "brief" in r else f"{r['case']}: {r['problem']}" for r in rows]
-        return {"rewrites": rows}, "\n\n".join(parts) + f"\n\nGive each brief to one sub-agent. {WORKER_MODEL} Each ends with PASS or FAIL by itself."
+        return {"rewrites": rows}, "\n\n".join(parts) + f"\n\nGive each brief to one sub-agent (oqa next issues these as directives). Each ends with PASS or FAIL by itself."
     if args.action == "replay":
         from . import replay_browser
 
@@ -759,12 +660,6 @@ def cmd_live(args):
 
 
 
-
-
-def cmd_finish(args):
-    session = Session.open(args.ws, args.session)
-    session.declare(args.case, args.status, args.reason, args.category or "")
-    return {"case": args.case, "status": args.status}, f"{args.case} recorded as {args.status}. Next: " + session.summary()["next"]
 
 
 def _session_and_workspace(args):
@@ -1073,18 +968,18 @@ def _describe(event):
     if kind == "cases_selected":
         return f"The user chose the cases of this run: {', '.join(event['cases'])}. The strategy was rebuilt for them: wait for the confirmation."
     if kind == "cases_added":
-        return f"The user added {', '.join(event['cases'])} to this session. The session is back in EXECUTE: hand them to workers (oqa dispatch --plan), then run oqa report again when every case has a result."
+        return f"The user added {', '.join(event['cases'])} to this session. The session is back in EXECUTE: hand them to workers (oqa next), then run oqa report again when every case has a result."
     if kind == "knowledge_saved":
         return f"The user saved the knowledge summary ({event.get('saved')} fact(s) kept). Run oqa report again to close the session."
     if kind == "knowledge_skipped":
         return "The user skipped the knowledge summary. Run oqa report again to close the session."
     if kind == "operation_plan_ready":
-        return f"The planner submitted {case}. Run oqa dispatch --plan now and launch ready executors in order."
+        return f"Plan ready for {case}. Run oqa next: it hands the case to an executor at once."
     if kind == "dispatch_requested":
-        return f"The user asks the coordinator to take {case} ({event.get('request')}): run oqa dispatch --plan, then follow the planner and executor handoffs in strategy order."
+        return f"The user asks the coordinator to take {case} ({event.get('request')}): run oqa next."
     if kind == "regenerate_requested":
-        return (f"The user asks for a generic script for {'every case that has a saved script' if case == 'all' else case}: run oqa live regenerate {case} --brief, give each brief to one sub-agent of your host "
-                "(it submits its own script with --candidate and ends with PASS or FAIL).")
+        return (f"The user asks for a generic script for {'every case that has a saved script' if case == 'all' else case}: run oqa next. It hands each rewrite to an agent "
+                "(the agent submits its own script with --candidate and ends with PASS or FAIL).")
     if kind == "stopped":
         return "The user stopped the test. Stop the sub-agents you started (oqa already refuses their new work and gave back their claims) and do nothing until the user resumes it: run `oqa wait` again."
     return "The user resumed the test. Check the execution queue with oqa status."
@@ -1111,10 +1006,10 @@ def cmd_wait(args):
             if news:
                 return {"events": news}, "\n".join(_describe(e) for e in news)
             if dispatch_wait and operation_plans.expired(session):
-                return {"events": []}, "The planner lease expired. Run oqa dispatch --plan to resume unfinished planning."
+                return {"events": []}, "The planner lease expired. Run oqa next to resume unfinished planning."
             if time.monotonic() > deadline:
                 if dispatch_wait:
-                    return {"events": []}, "Refresh the queue with oqa dispatch --plan."
+                    return {"events": []}, "Run oqa next."
                 raise GateError(f"The user did nothing in {args.timeout} seconds. Run `oqa wait` again if you are still waiting for them.")
             time.sleep(0.5)
     finally:
@@ -1174,10 +1069,10 @@ def cmd_knowledge(args):
             order = (read_json(session.dir / "strategy.json", {}) or {}).get("order", [])
             cases = [c.strip() for c in (args.cases or "").split(",") if c.strip()] or order
             text = knowledge_flow.brief(session, cases)
-            return {"brief": text}, f"{text}\n\n{WORKER_MODEL}" if text else "The workspace knows nothing worth choosing from yet."
+            return {"brief": text}, text or "The workspace knows nothing worth choosing from yet."
         if args.what == "digest":
             text = knowledge_flow.digest(session)
-            return {"brief": text}, f"{text}\n\n{WORKER_MODEL}" if text else "This run left nothing to learn from: the knowledge summary is settled (empty)."
+            return {"brief": text}, text or "This run left nothing to learn from: the knowledge summary is settled (empty)."
         if args.what == "status":
             owed = knowledge_flow.pending(session)
             return {"pending": owed, "draft": knowledge_flow.review(session)}, owed or "Nothing is owed for the knowledge summary."
@@ -1189,7 +1084,7 @@ def cmd_knowledge(args):
             raise GateError(f"Cannot read {args.file} as JSON: {error}") from error
         if args.what == "pick":
             done = knowledge_flow.pick(session, data)
-            return {"picked": done}, "Picked: " + "; ".join(f"{c}: {len(v)} fact(s)" for c, v in done.items()) + ". Run oqa dispatch --plan again."
+            return {"picked": done}, "Picked: " + "; ".join(f"{c}: {len(v)} fact(s)" for c, v in done.items()) + ". Run oqa next again."
         done = knowledge_flow.draft(session, data)
         return done, (f"Draft saved: {done['count']} item(s). The user reviews them on the dashboard (Tổng kết knowledge); run oqa wait." if done["count"]
                       else "Nothing worth keeping: the knowledge summary is settled (empty).")
@@ -1231,6 +1126,7 @@ def build_parser():
     p.add_argument("--file", help="testcase workbook (.xlsx) for `new` / `cases`")
     p.add_argument("--cases", help="new: test only these cases of the workbook: ids, A..C ranges or words of the title, comma-separated (default: all of them)")
     p = add("case", cmd_case, "get original case, analysis, feedback and related workspace knowledge")
+    p.add_argument("--agent", default="", help="the agent asking (the planner)")
     p.add_argument("action", choices=["context"])
     p.add_argument("case")
     p.add_argument("--screen", default="")
@@ -1268,31 +1164,11 @@ def build_parser():
     add("confirm", cmd_confirm, "the USER approves the strategy (needs a real terminal)")
     p = add("connect", cmd_connect, "sign every profile in and record how this Odoo behaves after login")
     p.add_argument("--headed", action="store_true", help="show the browser (for a two-factor code only the user can enter)")
-    p = add("assign", cmd_assign, "divide the cases without a result between agents (max cases each, difficulty spread evenly)")
-    p.add_argument("--agents", type=int, default=0, help="how many agents (default: as few as the maximum allows)")
-    p.add_argument("--max", type=int, default=5, help="most cases per agent (default 5)")
-    p = add("claim", cmd_claim, "take the next free case (easy and independent first); a claim lasts while the case sees activity")
-    p.add_argument("--packet", action="store_true", help="include the case context for the worker")
-    p.add_argument("--agent", required=True, help="your name, the same in every call")
-    p.add_argument("--case", default="", help="take this exact case (the one you were given) instead of the next free one")
-    p = add("release", cmd_release, "give a claimed case back")
-    p.add_argument("case")
-    add("claims", cmd_claims, "who holds which case, and which cases are free")
     p = add("select", cmd_select, "which analysed cases belong to this run (before approval): select --cases A,B | --all; without arguments shows the choice")
     p.add_argument("--cases", help="the cases to run, comma-separated; the cases they depend on are added")
     p.add_argument("--all", action="store_true", help="run every ready case")
     p = add("run-more", cmd_run_more, "the USER adds cases that were left out to the same session (needs a real terminal)")
     p.add_argument("--cases", help="the cases to add, comma-separated")
-    p = add("dispatch", cmd_dispatch, "hand the approved queue to the host's own sub-agents: --plan (one brief per free case), --settle CASE, --repair CASE; oqa starts no agent itself")
-    p.add_argument("--plan", action="store_true", help="issue one planner and hand submitted cases to executors in strategy order")
-    p.add_argument("--release-planner", metavar="TOKEN", help="finish or give back the current planner lease")
-    p.add_argument("--limit", type=int, help="--plan: upper bound for case assignments (the ordered queue runs one at a time)")
-    p.add_argument("--cases", help="--plan: allow the next case only if it is listed (comma-separated IDs)")
-    p.add_argument("--skip-knowledge", action="store_true", help="--plan: skip knowledge selection in the planner brief")
-    p.add_argument("--settle", metavar="CASE", help="a host agent finished CASE: replay its script and check the conclusion against the facts")
-    p.add_argument("--agent", help="--settle: the exited executor whose claim can be released if it left no result")
-    p.add_argument("--repair", metavar="CASE", help="CASE passed live but its saved script does not replay: print a brief for one agent that fixes only the script (no live rerun)")
-    p.add_argument("--reopen", action="store_true", help="--settle: when the script of a PASS does not replay, reopen the whole case instead of repairing only the script")
     p = add("tool", cmd_tool, "a case tool that has no 'oqa live' command (save_download, upload_csv, open_import, capture_id, goto_fixture, reference, sitemap_*, ...); --list shows them")
     p.add_argument("case", nargs="?", default="")
     p.add_argument("name", nargs="?", default="")
@@ -1318,6 +1194,9 @@ def build_parser():
     p.add_argument("--step-delay-ms", type=int, default=0, help="pause after each checked step in milliseconds (default 0)")
     p.add_argument("--fast", action="store_true", help="both viewing pauses 0")
     p.add_argument("--video", choices=list(live.VIDEO_MODES), help="video with a note of each step: off | on (keep every video) | fail (keep only the video of a failed script). Default: fail, but off with --fast")
+    p = add("next", cmd_next, "what to do now, as directives: agents to start or message (model and prompt included), commands to run, who to wait for. Run it again after each one")
+    p.add_argument("--done", metavar="AGENT", help="an agent has reported: settle its case and hand out what comes next")
+    p.add_argument("--report-file", metavar="FILE", help="with --done: a file holding the agent's final report (kept for the knowledge summary)")
     p = add("preflight", cmd_preflight, "before dispatching: which cases still need a file or a second profile (read-only; ask the user once for all of them)")
     p = add("workers", cmd_workers, "show or set how many case workers may run at once (kept for every process, the dashboard too)")
     p.add_argument("number", nargs="?", type=int)
@@ -1382,11 +1261,6 @@ def build_parser():
     p.add_argument("--browser-command", help="act: playwright-cli operation in this case's browser")
     p.add_argument("--browser-arg", action="append", default=[], help="act: argument for the browser operation")
     p.add_argument("--profile", help="profile: switch the active case to another signed-in account")
-    p = add("finish", cmd_finish, "record FAIL (with evidence), BLOCKED or PENDING for a case you stop working on")
-    p.add_argument("case")
-    p.add_argument("--status", required=True, choices=["FAIL", "BLOCKED", "PENDING"])
-    p.add_argument("--reason", required=True)
-    p.add_argument("--category", choices=["automation", "precondition"], help="BLOCKED/PENDING: automation issue or missing test precondition")
     p = add("repair", cmd_repair, "after a failed run: record the cause, the evidence and the change; the next run of the case needs it")
     p.add_argument("case")
     p.add_argument("--cause", required=True)
@@ -1468,6 +1342,16 @@ def build_parser():
     return parser
 
 
+def _touch_agent(args):
+    """A command that names an agent shows the agent is alive and has seen what it was sent."""
+    agent = getattr(args, "agent", None)
+    if agent and args.command != "next":
+        try:
+            agents.touch(Session.open(args.ws, args.session), agent)
+        except Exception:
+            pass
+
+
 def main(argv=None):
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         try:
@@ -1476,6 +1360,7 @@ def main(argv=None):
             pass
     args = build_parser().parse_args(argv)
     try:
+        _touch_agent(args)
         data, text = args.func(args)
     except REFUSED as error:
         message = "\n".join(error.problems) if isinstance(error, SchemaError) else str(error)
