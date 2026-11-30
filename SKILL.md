@@ -59,7 +59,7 @@ Mỗi khi cần người dùng làm gì trên dashboard (duyệt, resume, trả 
 - Fixture tạo qua màn hình, không bằng ORM write hay sửa DOM. Chi tiết và lệnh: [fixtures](references/fixtures.md). `fixture_name` dùng thuật ngữ nghiệp vụ ngắn; công cụ tự thêm `AUTO_TEST_` và hậu tố.
 - Kế hoạch phải sống được qua lần chạy lại. Mỗi case khai báo `replay_records` (hoặc `replay_records_none_reason`). Chi tiết, tốc độ, kết quả Live/Replay: [replay](references/replay.md).
 - Chạy lại script trên môi trường khác: [regression](references/regression.md).
-- Dùng `$OQA_ACTION("module.action")` với XML ID đã xác minh và khóa nghiệp vụ của bản ghi khi cần. Sau khi bấm, chờ giá trị hoặc trạng thái đích trên đúng bản ghi. Đọc lại khóa fixture nếu thao tác lưu bị timeout. Khi chạy lại nhiều case dùng `oqa live replay all --headless --fast --reuse-browser`.
+- Dùng `$OQA_ACTION("module.action")` với XML ID đã xác minh và khóa nghiệp vụ của bản ghi khi cần. Sau khi bấm, chờ giá trị hoặc trạng thái đích trên đúng bản ghi. Đọc lại khóa fixture nếu thao tác lưu bị timeout. Khi chạy regression trên QA cho nhóm script độc lập, dùng `oqa regress --env NAME --fast --jobs 4 --summary` với workspace và danh sách case đã chọn. Với nhóm case phụ thuộc, chạy tuần tự bằng `oqa live replay all --headless --fast --reuse-browser`.
 
 ## Knowledge
 

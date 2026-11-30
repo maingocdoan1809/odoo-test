@@ -72,6 +72,64 @@ def test_regression_runs_every_script_on_the_environment_and_shows_a_matrix(sess
     assert rows[0]["replay"] == "FAIL" and regression.matrix("demo")["scripts"][0]["results"]["staging"]["status"] == "FAIL"
 
 
+def test_parallel_regression_reuses_one_pool_per_worker_and_preserves_order(session, ws, monkeypatch, capsys):
+    import json
+    from threading import Barrier
+
+    from oqa import replay_browser
+
+    approved(session, ws)
+    for case in ("ORD-001", "ORD-002"):
+        _saved_script(session, case)
+    barrier = Barrier(2)
+    pools = {}
+
+    def replay(source, case, **options):
+        pools[case] = replay_browser._active.get()
+        barrier.wait(timeout=10)
+        if case == "ORD-002":
+            replays.record(source, case, "FAIL", reason="Assertion failed", failed_step=1, env=options["env"])
+            raise GateError("Assertion failed")
+        replays.record(source, case, "PASS", env=options["env"])
+        return {"replay": "PASS", "timing": {"total_s": 1}}
+
+    monkeypatch.setattr(live, "replay", replay)
+    command = ["regress", "--ws", session.ws, "--env", "main", "--fast", "--jobs", "2", "--json"]
+    assert cli.main(command) == 1
+    output = json.loads(capsys.readouterr().out)
+    rows = output["runs"]
+
+    assert [(row["case"], row["replay"]) for row in rows] == [("ORD-001", "PASS"), ("ORD-002", "FAIL")]
+    assert output["metrics"]["wall_s"] >= 0
+    assert set(pools) == {"ORD-001", "ORD-002"}
+    assert all(isinstance(pool, replay_browser.BrowserPool) for pool in pools.values())
+    assert len(set(pools.values())) == 2
+    assert rows[1]["failed_step"] == 1
+    assert {row["results"]["main"]["status"] for row in regression.matrix(session.ws)["scripts"]} == {"PASS", "FAIL"}
+
+    monkeypatch.setattr(regression, "run", lambda *args, **options: rows)
+    assert cli.main([*command, "--summary"]) == 1
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["runs"] == [rows[1]]
+    assert summary["metrics"]["cases"] == 2 and summary["metrics"]["first_pass"] == 1
+
+
+def test_parallel_regression_refuses_declared_dependencies(session, ws, monkeypatch):
+    from oqa.store import read_json, write_json
+
+    approved(session, ws)
+    path = session.dir / "analysis.json"
+    document = read_json(path)
+    document["cases"][1]["depends_on"] = ["ORD-001"]
+    write_json(path, document)
+    for case in ("ORD-001", "ORD-002"):
+        _saved_script(session, case)
+    monkeypatch.setattr(live, "replay", lambda *args, **options: pytest.fail("replay started before dependency check"))
+
+    with pytest.raises(GateError, match="ORD-002 depends on ORD-001"):
+        regression.run(session.ws, "main", jobs=2)
+
+
 def test_the_command_fails_when_a_script_fails_so_a_pipeline_can_stop(session, staged, monkeypatch, capsys):
     monkeypatch.setattr(live, "run_actions", lambda browser, lines: (_ for _ in ()).throw(GateError("boom")) if any("includes" in l for l in lines) else "")
     assert cli.main(["regress", "--ws", "demo", "--env", "staging", "--json"]) == 1
