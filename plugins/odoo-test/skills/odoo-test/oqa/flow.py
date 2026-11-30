@@ -203,33 +203,47 @@ def _execute(session, fs):
     strategy, items = operation_plans.approved(session)
     out = []
     _expire(session, fs)
-    out += _ask_needs(session, fs, items)
-    if out:
-        return out
     order = strategy["order"]
     plans = operation_plans.current(session, items)
+    hold = _hold(session, fs, plans)
     out += _planner(session, fs, order, items, plans)
     plans = operation_plans.current(session, items)
-    out += _executors(session, fs, order, items, plans)
+    out += _executors(session, fs, order, items, plans, hold)
+    if not out:
+        out += _ask_needs(session, fs, plans, hold)
     return out
 
 
-def _ask_needs(session, fs, items):
-    """What planners flagged as only a person's to decide: one question for all of them (a pending question stops every worker, so ask once)."""
-    plans = operation_plans.current(session, items)
+def _hold(session, fs, plans):
+    """Cases whose planner found something only the user can decide (a missing file, a role, a trade-off) and that the user has not answered yet. They wait; every other
+    case goes on."""
     results = session.state()["results"]
-    lines, cases = [], []
-    for case, plan in plans.items():
-        if case in results or case in fs["asked"] or not plan.get("needs_user"):
-            continue
-        cases.append(case)
-        lines += [f"[{case}] {q}" for q in plan["needs_user"]]
-    if not lines:
+    return {case for case, plan in plans.items() if case not in results and case not in fs["asked"] and plan.get("needs_user")}
+
+
+def _ask_needs(session, fs, plans, hold):
+    """Ask the user about the held cases, ONCE for all of them, and only when nothing else can run: a pending question stops every worker, so it must not come while
+    other cases still have work."""
+    if not hold or busy_count(session) or flow_pending(session, plans, hold):
         return []
-    fs["asked"] += cases
+    lines = [f"[{case}] {q}" for case in sorted(hold) for q in plans[case]["needs_user"]]
+    fs["asked"] += sorted(hold)
     question = "\n".join(lines)
     session.ask(question)
-    return [_ask(session, "4.1", "Planners found things only the user can decide; asked once for all of them.", "The user owes an answer on the dashboard:\n" + question)]
+    return [_ask(session, "4.1", "Everything that could run has run; the held cases need the user.", "The user owes an answer on the dashboard:\n" + question)]
+
+
+def flow_pending(session, plans, hold):
+    """True while a case other than the held ones still has something to do: it is waiting for its plan, or has one and could be given to an executor."""
+    state = session.state()
+    strategy, items = operation_plans.approved(session)
+    others = [c for c in strategy["order"] if c not in state["results"] and c not in hold]
+    lease = operation_plans.lease_of(session)
+    if lease and any(c not in plans for c in lease.get("cases") or []):
+        return True                                                    # the planner is still working on a case of its window
+    if any(c not in plans for c in others if not any(d in hold for d in items[c].get("depends_on") or [])):
+        return True
+    return any(c in plans for c in claims.free_cases(session) if c not in hold)
 
 
 def _priority(session, order):
@@ -265,7 +279,7 @@ def _planner(session, fs, order, items, plans):
                    "Plan the cases ahead of the executors", cases=", ".join(cases), token=token, notes=note)]
 
 
-def _executors(session, fs, order, items, plans):
+def _executors(session, fs, order, items, plans, hold=frozenset()):
     state = session.state()
     cap = claims.max_workers()
     held = claims.table(session)
@@ -279,7 +293,8 @@ def _executors(session, fs, order, items, plans):
     for name in scheduler.retire(workers, life, bool(remaining)):
         agents.update(session, name, alive=False)
     workers = [(name, history) for name, history in workers if name not in scheduler.retire(workers, life, bool(remaining))]
-    ready = [(c, profiles[c]) for c in claims.free_cases(session) if c in plans and c not in state["results"]]
+    stuck = {c for c, n in fs.get("lost", {}).items() if n >= MAX_LOST_PER_CASE}
+    ready = [(c, profiles[c]) for c in claims.free_cases(session) if c in plans and c not in state["results"] and c not in hold and c not in stuck]
     avoid = {case: set(names) for case, names in fs["avoid"].items()}
     out = []
     for case, worker, why in scheduler.choose(ready, workers, busy, cap, life, avoid):
@@ -306,7 +321,12 @@ def _executors(session, fs, order, items, plans):
     return out
 
 
+MAX_LOST_PER_CASE = 3        # agents that failed on one case: after this many it is not given to another (a loop would spend tokens for nothing); the user decides
+
+
 def _lose(session, fs, name, rec, reason):
+    if rec["role"] == "executor" and rec.get("cur"):
+        fs.setdefault("lost", {})[rec["cur"]] = fs.get("lost", {}).get(rec["cur"], 0) + 1
     agents.update(session, name, alive=False, cur=None, awaiting=None)
     events.append(session.dir, "agent_lost", agent=name, reason=reason)
     if rec["role"] == "executor" and rec.get("cur"):
@@ -455,14 +475,15 @@ def view(session):
             continue
         parents = [d for d in items[case].get("depends_on") or [] if state["results"].get(d, {}).get("status") != "PASS"]
         if case in plans:
-            pipeline[case] = "planned"
-            waiting[case] = f"{parents[0]} must PASS first" if parents else (f"all {cap} executor slots are busy" if busy >= cap else "")
+            pipeline[case] = "asking" if plans[case].get("needs_user") and case not in fs["asked"] else "planned"
+            waiting[case] = ("the user's answer (asked once everything else has run)" if pipeline[case] == "asking" else
+                             f"{parents[0]} must PASS first" if parents else (f"all {cap} executor slots are busy" if busy >= cap else ""))
         elif lease and case in (lease.get("cases") or []):
             pipeline[case] = "planning"
         else:
             pipeline[case] = "todo"
             waiting[case] = "the planner's next window"
-        if not waiting.get(case) and pipeline[case] == "planned":
+        if not waiting.get(case) and pipeline[case] in ("planned", "asking"):
             orphans.append(case)
     return {"pipeline": pipeline, "waiting_on": {c: w for c, w in waiting.items() if w}, "orphans": orphans,
             "capacity": {"cap": cap, "busy": busy, "agent_cases": scheduler.life()}}
