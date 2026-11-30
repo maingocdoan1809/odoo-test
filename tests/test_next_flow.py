@@ -149,18 +149,33 @@ def test_an_agent_that_never_started_is_replaced(session, ws, monkeypatch):
     assert any(d["action"] == "spawn_agent" and d["agents"][0].get("case") == case and d["agents"][0]["agent_id"] != agent for d in answer["directives"])
 
 
-def test_needs_user_from_the_planner_is_asked_once_for_all_cases(session, ws):
+def test_a_case_that_needs_the_user_waits_while_the_others_run_and_is_asked_once_at_the_end(session, ws):
     approved(session, ws)
     flow.step(session)
-    cases = operation_plans.lease_of(session)["cases"]
     lease = operation_plans.lease_of(session)
     _, items = operation_plans.approved(session)
-    for case in cases[:2]:
-        plan = {"browser_steps": [s["action"] for s in items[case]["steps"]], "reason": "r", "needs_user": [f"which file for {case}?"]}
+    held = "ORD-002"
+    for case in lease["cases"]:
+        plan = {"browser_steps": [s["action"] for s in items[case]["steps"]], "reason": "r"}
+        if case == held:
+            plan["needs_user"] = [f"which file for {case}?"]
         operation_plans.submit(session, case, lease["token"], plan)
     answer = flow.step(session)
-    ask = directive_of(answer, "ask_user")
-    assert all(f"which file for {c}" in ask["say"] for c in cases[:2]) and session.state()["waiting"]
+    assert not session.state()["waiting"] and not [d for d in answer["directives"] if d["action"] == "ask_user"]     # others still have work: nobody is stopped
+    assert answer["pipeline"][held] == "asking" and "answer" in answer["waiting_on"][held]
+    assert all(d["agents"][0]["case"] != held for d in answer["directives"] if d["action"] == "spawn_agent")
+    asked = None
+    for _ in range(6):
+        busy = [(n, r) for n, r in agents.load(session).items() if not n.startswith("_") and r["role"] == "executor" and r["alive"] and r["cur"]]
+        for name, rec in busy:
+            agents.touch(session, name)
+            close(session, rec["cur"])
+            answer = flow.step(session, done=name)
+        answer = flow.step(session)
+        asked = [d for d in answer["directives"] if d["action"] == "ask_user"]
+        if asked:
+            break
+    assert asked and f"which file for {held}" in asked[0]["say"] and session.state()["waiting"]
     assert flow.step(session)["directives"][0]["action"] == "ask_user"          # still waiting: the same question, not a new one
 
 
