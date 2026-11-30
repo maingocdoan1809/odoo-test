@@ -72,17 +72,23 @@ def test_the_agent_picks_by_meaning_and_the_picked_facts_lead_the_case_packet(se
     assert any("Company field" in line for line in build(session, "ORD-001", only="knowledge")["knowledge"])
 
 
-def test_plan_asks_for_the_picks_first_and_then_hands_out_the_workers(session, ws):
+def test_planner_can_publish_knowledge_with_the_first_operation_plan(session, ws):
+    from oqa import operation_plans
+
     approved(session, ws)
     learn(ws, "Saving needs the Company", screen="sale.order")
+    fact = knowledge_flow.candidates(session)[0]
     first = dispatch.plan(session)
-    assert first["workers"] == [] and "Known facts" in first["knowledge_brief"] and first["knowledge_cases"]
-    assert not any(e["kind"] == "case_claimed" for e in events.read(session.dir))                # nothing was claimed yet
-    knowledge_flow.pick(session, {c: [] for c in first["knowledge_cases"]})
+    planner = first["planner"]
+    case = planner["cases"][0]
+    assert first["workers"] == [] and "knowledge_ids" in planner["brief"]
+    _, items = operation_plans.approved(session)
+    plan = {"browser_steps": [step["action"] for step in items[case]["steps"]], "reason": "Browser evidence"}
+    operation_plans.submit(session, case, planner["token"], plan, [fact["id"]])
     second = dispatch.plan(session)
-    assert second["workers"] and not second.get("knowledge_brief")
-    assert dispatch.plan(session, skip_knowledge=True)["workers"] == []                              # what is held is not handed out twice
-
+    assert second["workers"][0]["case"] == case and second["planner"] is None
+    assert knowledge_flow.picked(session, case)[0]["id"] == fact["id"]
+    assert dispatch.plan(session, skip_knowledge=True)["workers"] == []
 
 def finished(session, ws):
     approved(session, ws)

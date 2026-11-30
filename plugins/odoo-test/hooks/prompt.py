@@ -35,12 +35,12 @@ def note(prompt):
             elif opened == "opened":
                 lines.append("The dashboard was running but no tab was open: a tab has just been opened for the user.")
             if state["phase"] == "EXECUTE" and not state.get("waiting"):
-                lines.append("Cases are done by sub-agents, one per case: run `oqa dispatch --plan`, give each brief to one agent of the host (Agent tool, all in one message), then `oqa dispatch --settle <case>` as each finishes. Do not run a case yourself. Whatever else needs a model (a generic script, a script repair) also goes to a sub-agent of the host, never to a CLI you start from oqa. " + WORKER_MODEL)
+                lines.append("Run `oqa dispatch --plan` and start its single planner and any separate executor it issues. Dispatch again after each plan submission or executor completion. Run `oqa dispatch --settle CASE --agent ID` when an executor exits, and listen between handoffs with `oqa wait --until dispatch`. " + WORKER_MODEL)
             if state["phase"] == "REPORT" and not state.get("waiting"):
                 lines.append("All cases have a result: run `oqa report`. If it says the knowledge summary is owed, run `oqa knowledge digest`, give the brief to ONE sub-agent, then `oqa wait` for the user to save or skip it on the dashboard. " + WORKER_MODEL)
             news = session.news()
             if news:
-                lines.append("The user acted on the dashboard since you were last told (run `oqa wait` to read and clear it): " + "; ".join(e["kind"] for e in news) + ".")
+                lines.append("The session has news since you were last told (run `oqa wait` to read and clear it): " + "; ".join(e["kind"] for e in news) + ".")
             if state["waiting"] or state["phase"] == "CONFIRM":
                 if not autostart.wait_running(session):
                     lines.append("The user owes an action and no `oqa wait` is running: start it in the background now.")

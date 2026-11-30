@@ -6,20 +6,22 @@ from time import perf_counter
 from urllib.parse import urljoin
 from uuid import uuid4
 
-from . import analysis, browser, captions, case_plan, claims, connect, events, evidence, fixtures, live, record_names, replays, workspace
+from . import analysis, browser, captions, case_plan, claims, connect, events, evidence, fixtures, live, operation_plans, record_names, replays, workspace
 from .case_operations import CaseOperations, MissingPrecondition, UnexpectedOutcome
 from .secrets import default_store
 from .state import GateError
-from .store import read_json
 
 
-def _approved(session):
-    strategy = read_json(session.dir / "strategy.json") or {}
-    document = read_json(session.dir / "analysis.json")
-    if strategy.get("sha") != session.state().get("strategy_sha") or not analysis.verify_strategy(strategy, document):
-        raise GateError("The approved strategy is missing or the case plan has changed.")
-    return strategy, {case["id"]: case for case in document["cases"]}
-
+def _execution_items(items, plans):
+    resolved = dict(items)
+    for case, plan in plans.items():
+        item = items[case]
+        if "operations" in plan:
+            resolved[case] = operation_plans.with_operations(item, plan["operations"])
+        else:
+            resolved[case] = {**item, "steps": [{key: value for key, value in step.items() if key != "operation"}
+                                                for step in item["steps"]]}
+    return resolved
 
 def _ready_plan(item):
     steps = item["steps"]
@@ -30,16 +32,14 @@ def _ready_plan(item):
     return not re.search(r"\bpgadmin\b|database|cơ sở dữ liệu|\bcsdl\b", evidence_text, re.I)
 
 
-def dispatchable(session, cases):
-    """Ready plans for the shared browser. A reopened failed plan goes to a worker."""
-    document = read_json(session.dir / "analysis.json", {}) or {}
-    items = {item["id"]: item for item in document.get("cases", [])}
-    candidates = [case for case in cases if case in items and _ready_plan(items[case])]
-    if not candidates:
-        return []
-    finished = {event["case"]: event for event in events.read(session.dir)
-                if event["kind"] == "attempt_finished" and event["case"] in candidates}
-    return [case for case in candidates if case not in finished or finished[case].get("status") == "STOPPED"]
+def dispatchable(session, case, item, plan):
+    """Choose catalog execution when a submitted plan can run without the live worker."""
+    if "operations" not in plan or not _ready_plan(operation_plans.with_operations(item, plan["operations"])):
+        return False
+    for event in reversed(events.read(session.dir)):
+        if event.get("case") == case and event["kind"] in ("executor_exited", "attempt_finished"):
+            return event["kind"] == "attempt_finished" and event["status"] == "STOPPED"
+    return True
 
 
 def _login(page, config, profile):
@@ -141,10 +141,16 @@ def _case(session, item, page, config):
     return {"case": ident, "status": status, "steps_checked": len(recorded), "elapsed_s": elapsed, "reason": reason}
 
 
-def run(session, cases=None):
+def run(session, cases=None, *, agent=None):
     """Run the selected ready plans, consuming at most one browser slot."""
     session.require("EXECUTE")
-    strategy, items = _approved(session)
+    strategy, items = operation_plans.approved(session)
+    plans = operation_plans.current(session, items)
+    items = _execution_items(items, plans)
+    if agent:
+        if not cases or len(cases) != 1 or cases[0] not in plans:
+            raise GateError("An executor runs only its own submitted operation plan.")
+        claims.require_owner(session, cases[0], agent)
     if cases and set(cases) - set(strategy["order"]):
         raise GateError("Requested cases must be in the approved strategy.")
     requested = [case for case in strategy["order"] if cases is None or case in cases]
@@ -152,23 +158,26 @@ def run(session, cases=None):
     unused = [case for case in requested if case not in selected]
     for case in selected:
         case_plan.validate(items[case]["steps"])
-    if not set(selected) & set(claims.free_cases(session)):
+    if not selected or (not agent and not set(selected) & set(claims.free_cases(session))):
         return {"runs": [], "not_supported": unused, "waiting": selected, "browser_launches": 0}
     config = workspace.load(session.ws)
     profiles = {profile["name"]: profile for profile in config["profiles"]}
     states, results = {}, []
-    owner = "planned-" + uuid4().hex[:8]
+    owner = agent or "planned-" + uuid4().hex[:8]
     with browser.launch() as new_page:
         for ident in selected:
             if session.state()["phase"] != "EXECUTE":
                 break
             session.require("EXECUTE")
-            _approved(session)
-            if live._open_attempt(session, ident) or ident not in claims.free_cases(session):
+            operation_plans.approved(session)
+            if live._open_attempt(session, ident):
                 continue
-            claimed, _ = claims.claim(session, owner, ident)
-            if not claimed:
-                continue
+            if agent:
+                claims.require_owner(session, ident, agent)
+            else:
+                claimed, _ = claims.claim(session, owner, ident)
+                if not claimed:
+                    continue
             profile = items[ident]["profile"]
             context = None
             try:
@@ -187,9 +196,8 @@ def run(session, cases=None):
             finally:
                 if context is not None:
                     context.close()
-                current = claims.table(session).get(ident, {})
-                if current.get("agent") == owner or ident in session.state()["results"]:
-                    claims.release(session, ident, missing_ok=True)
+                if not agent:
+                    claims.release(session, ident, missing_ok=True, agent=owner)
     finished = {row["case"] for row in results}
     return {"runs": results, "not_supported": unused,
             "waiting": [case for case in selected if case not in finished], "browser_launches": 1}
@@ -198,7 +206,8 @@ def run(session, cases=None):
 def replay(session, cases=None, env=None):
     """Replay plans that passed live, keeping their original live results and pictures."""
     state = session.require("EXECUTE", "REPORT", "DONE")
-    strategy, items = _approved(session)
+    strategy, items = operation_plans.approved(session)
+    items = _execution_items(items, operation_plans.current(session, items))
     if cases and set(cases) - set(strategy["order"]):
         raise GateError("Requested cases must be in the approved strategy.")
     proved = {event["case"] for event in events.read(session.dir)

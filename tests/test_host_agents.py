@@ -1,14 +1,26 @@
 """The host's own agents do the cases: oqa hands out the work and checks what comes back, and spawns no CLI."""
 import pytest
 
-from oqa import claims, dispatch, events, live
+from oqa import claims, dispatch, events, live, operation_plans
 from oqa.state import GateError
 from test_evidence_replay import approved
 
 
+def queue_first(session):
+    initial = dispatch.plan(session)
+    planner = initial["planner"]
+    case = planner["cases"][0]
+    _, items = operation_plans.approved(session)
+    plan = {"browser_steps": [step["action"] for step in items[case]["steps"]], "reason": "Browser evidence"}
+    operation_plans.submit(session, case, planner["token"], plan)
+    return planner
+
+
 def test_plan_claims_the_free_cases_and_writes_one_brief_each(session, ws, monkeypatch):
     approved(session, ws)
+    planner = queue_first(session)
     result = dispatch.plan(session)
+    assert result["planner"] is None and result["workers"][0]["case"] == planner["cases"][0]
     assert result["workers"] and len({w["case"] for w in result["workers"]}) == len(result["workers"])
     first = result["workers"][0]
     assert first["agent"].startswith("host-") and first["case"] in claims.table(session)
@@ -21,6 +33,7 @@ def test_plan_claims_the_free_cases_and_writes_one_brief_each(session, ws, monke
 
 def test_plan_respects_the_limit(session, ws):
     approved(session, ws)
+    queue_first(session)
     assert len(dispatch.plan(session, limit=1)["workers"]) == 1
 
 
@@ -38,6 +51,7 @@ def test_dispatch_reassigns_a_stale_worker_and_resumes_its_attempt(session, ws, 
     monkeypatch.setattr(claims, "_now", lambda: now + claims.LEASE_S + 1)
     assert dispatch_requests.submit(session, "ORD-001")[0]["kind"] == "reassign"
 
+    queue_first(session)
     worker = dispatch.plan(session, limit=1)["workers"][0]
     assert worker["case"] == "ORD-001"
     assert dispatch_requests.of_case(session, "ORD-001")["worker"] == worker["agent"]
@@ -79,6 +93,7 @@ def test_settle_keeps_a_real_failure_and_leaves_the_judgement_to_the_coordinator
 
 def test_the_brief_tells_an_agent_the_exact_commands(session, ws):
     approved(session, ws)
+    queue_first(session)
     brief = dispatch.plan(session, limit=1)["workers"][0]["brief"]
     assert "oqa fixture key --case" in brief and "oqa pgadmin shot" in brief and "--verified-code" in brief
     assert brief.index("oqa pgadmin shot") < brief.index("oqa live step ", brief.index("oqa pgadmin shot"))      # the picture comes before the step it belongs to

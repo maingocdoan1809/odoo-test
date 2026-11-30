@@ -10,7 +10,7 @@
 - `oqa fixture plan SCREEN` returns writable fields, the model and route. `oqa fixture ui SCREEN --case CASE --key FIELD --values JSON_FILE` uses the live case's account, requires a prefixed unique key and includes its setup in the next replayable step. A related field may use `{"$fixture":"PREFIX_key"}` from the same browser session. `--values-json` accepts inline values.
 - `oqa live step` accepts `--verified-code JS_FILE --shows TEXT` to build its replay script from the selected actions. The result of live start includes its browser session name. Dashboard `GET /api/scripts?ws=WS&id=SESSION&t=TOKEN` exports an executable bundle. Reruns use the saved case script.
 - Path runs write a result copy from the workbook version read at intake. If that version is unavailable, they still export the evidence workbook. Add-in runs apply result cells and evidence sheets through desktop Excel. If Excel write-back is unavailable, the CLI returns the staged result and its write-back error.
-- `oqa dispatch --plan|--settle|--repair` hands the approved queue to the host's own sub-agents (Claude Code, Copilot CLI, ...); oqa starts no model or CLI of its own. A worker acts only through `oqa live ...` and `oqa tool CASE NAME --args JSON` (case-scoped tools). The five-slot limit applies across all case workers.
+- `oqa dispatch --plan|--settle|--repair` hands the approved queue to the host's own sub-agents (Claude Code, Copilot CLI, ...); oqa starts no model or CLI of its own. The planner publishes one case at a time. The queue dispatches a separate executor in strategy order.
 - Dashboard replay and `oqa live replay CASE` open a headed browser on the case's saved profile and execute its saved actions and assertions. They use the original test session. Evidence-based verification runs in the harness are a separate operation.
 - Replay accepts `--action-delay-ms N` (default 700) and `--step-delay-ms N` (default 1500), whole milliseconds from 0 to 60000. Pauses run after each action and after the step's assertion respectively; 0 disables either. `POST /api/replay` accepts the corresponding `action_delay_ms` and `step_delay_ms` integers. Dashboard inputs persist in that browser. Application `timeout_s` stays separate. Exported ZIP runners accept `OQA_ACTION_DELAY_MS` / `OQA_STEP_DELAY_MS` and show the browser unless `OQA_HEADLESS=1`.
 - `oqa live shot CASE --n N --target LOCATOR [--caption TEXT]` retains each pre-action/intermediate capture and appends the step result image on `live step`. Targets must resolve to one element, rather than silently choosing the first match. Dashboard and Excel show all images in capture order. Existing `--from-pre` and post-step supplemental captures remain available.
@@ -135,7 +135,9 @@ A supported case may add an `operation` to every numbered step. Each operation h
 
 For the product import validation operations, reference the basename of the case's registered CSV. The declared placeholder supplies the unique name of the valid row. The rejection check names the expected field and a one-based data row, excluding the header. It runs Odoo's Test action and verifies that the CSV did not leave products behind.
 
-The normal `oqa dispatch --plan` command runs eligible operation plans before handing remaining cases to workers. Use `oqa planned --cases ID1,ID2` to run only approved operation plans. The runner uses one headless browser and a separate context per case. It writes case and step events and annotated evidence for the dashboard and `oqa report`. Cases without a complete supported plan, cases with database evidence, and reopened failed plans use the regular worker workflow. Use `oqa planned --replay --cases ID1,ID2` for a fresh replay of previously passed plans. Replay keeps live results and evidence intact. Specify an existing workspace environment with `--env NAME` when needed.
+After confirmation, `oqa dispatch --plan` issues at most one planner brief and hands off the next ready case to a separate executor. A planner calls `oqa planned --submit FILE --cases CASE --planner TOKEN` with one JSON object per case. Submit `{"operations":[...]}` in approved step order or `{"browser_steps":[...],"reason":"..."}` with an instruction for each step. `knowledge_ids` is optional. Submission records the plan against the approved case and wakes the coordinator via `oqa wait --until dispatch`.
+
+The executor calls `oqa planned --cases CASE --agent ID` for catalog plans. The runner writes step evidence and a verdict for the dashboard and workbook. Database evidence, unsupported operations, and reopened failed plans use the browser workflow. For explicit runs of approved catalog plans use `oqa planned --cases ID1,ID2`. For replay use `oqa planned --replay --cases ID1,ID2`, optionally with an existing environment from the workspace via `--env NAME`.
 
 ## refs.json (files the user points at)
 
@@ -159,6 +161,7 @@ One JSON object per line, appended in order; each has `ts` and `kind`. Readers s
 | ref_added | path, by, [name, what: file\|folder, case]: the user shared a file by its path (the assistant is told by `oqa wait`) |
 | confirmed | by, strategy_sha |
 | case_planned | case, title, steps[{n, action, expected}], order |
+| operation_plan_ready | case, plan, analysis_sha |
 | stopped / resumed | by (the user's Stop and Resume) |
 | hint | case, text (the user's advice; the case goes back in the queue with a fresh budget) |
 | attempt_finished | case, attempt, status PASS\|FAIL\|STOPPED, reason, [failed_step, script_sha] |
