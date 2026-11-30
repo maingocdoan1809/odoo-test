@@ -72,6 +72,7 @@ def test_ui_lines_use_technical_names_and_only_read_existing_records(session, ws
     assert "selectOption({label: \"Active\"})" in text and ".check()" in text
     assert lines[-2:] == ["await page.locator('.o_form_button_save:visible').click();", "await page.locator('.o_form_button_save').waitFor({state: 'hidden'});"]
     assert all(line.startswith("await page.") for line in lines) and "evaluate(" in text
+    assert ".o-kanban-button-new:visible" in lines[1]                    # Employees opens as a kanban, whose New button is not a list or form one
     assert not any(word in text for word in ("call_kw/license", "'create'", "innerHTML", "setAttribute", ".value ="))
 
 

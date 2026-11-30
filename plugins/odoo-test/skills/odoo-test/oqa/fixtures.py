@@ -132,7 +132,7 @@ def ui_lines(session, case, form, route, values, check=None, *, save_spec=None):
     if unknown:
         raise GateError(f"Not writable fields of {form['model']}: {', '.join(unknown)}.")
     destination = route if route.startswith("$OQA_ACTION(") else json.dumps(route)
-    lines = [f"await page.goto({destination});", "await page.locator('.o_list_button_add:visible, .o_form_button_create:visible').click();"]
+    lines = [f"await page.goto({destination});", "await page.locator('.o_list_button_add:visible, .o_form_button_create:visible, .o-kanban-button-new:visible').click();"]
     for name, value in values.items():
         field, widget = fields[name], f".o_field_widget[name={json.dumps(name)}]"
         kind = field.get("type")

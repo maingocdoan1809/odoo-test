@@ -614,6 +614,32 @@ def cmd_regress(args):
     return {"environment": rows[0]["env"], "runs": shown, "failed": len(bad), "metrics": metrics}, "\n".join(lines)
 
 
+def cmd_preflight(args):
+    """What each case still needs before workers are sent (a file, a second profile): read-only, so the user is asked once for the whole run."""
+    from . import preflight
+
+    session = Session.open(args.ws, args.session)
+    rows = preflight.check(session)
+    waiting = [row for row in rows if not row["ready"]]
+    lines = []
+    for row in waiting:
+        lines.append(f"{row['case']}: {row['title']}")
+        for need in row["needs"]:
+            lines.append(f"    - {need['kind']}{'' if need['sure'] else ' (check)'}: {need['why']}. Fix: {need['ask']}")
+    lines.append(f"Preflight: {len(rows) - len(waiting)}/{len(rows)} cases need nothing from you." + (" Ask the user for the rest once, then run again." if waiting else ""))
+    return {"cases": rows, "waiting": [row["case"] for row in waiting]}, "\n".join(lines)
+
+
+def cmd_workers(args):
+    """Show or set how many case workers may run at once, for every process (the dashboard too). Each worker is a browser: this computer carries about 8."""
+    from . import claims
+
+    if args.number is not None:
+        claims.set_max_workers(args.number)
+    limit = claims.max_workers()
+    return {"max_workers": limit}, f"Case workers at once: {limit}" + (" (set by $OQA_MAX_WORKERS in this shell)." if os.environ.get("OQA_MAX_WORKERS") else ".")
+
+
 def cmd_results(args):
     """Put the result.json of runs made by hand (node replay.mjs from the scripts ZIP) onto the dashboard."""
     from . import regression
@@ -1013,6 +1039,11 @@ def _install_skill(target, *, force):
 
 def cmd_ask(args):
     session = Session.open(args.ws, args.session)
+    if args.withdraw:
+        asked = session.withdraw()
+        return {"withdrawn": asked["question"]}, "Question withdrawn: the workers can continue. Nothing was granted to any case."
+    if not args.question:
+        raise GateError("What do you want to ask?")
     session.ask(args.question, args.case)
     return {"waiting": True}, "Question recorded. Show it to the user and stop until they answer; then run `oqa answer`."
 
@@ -1287,6 +1318,9 @@ def build_parser():
     p.add_argument("--step-delay-ms", type=int, default=0, help="pause after each checked step in milliseconds (default 0)")
     p.add_argument("--fast", action="store_true", help="both viewing pauses 0")
     p.add_argument("--video", choices=list(live.VIDEO_MODES), help="video with a note of each step: off | on (keep every video) | fail (keep only the video of a failed script). Default: fail, but off with --fast")
+    p = add("preflight", cmd_preflight, "before dispatching: which cases still need a file or a second profile (read-only; ask the user once for all of them)")
+    p = add("workers", cmd_workers, "show or set how many case workers may run at once (kept for every process, the dashboard too)")
+    p.add_argument("number", nargs="?", type=int)
     p = add("results", cmd_results, "import results of scripts run by hand: results import <result.json or the evidence folder>")
     p.add_argument("what", choices=["import"])
     p.add_argument("path", help="a result.json written by replay.mjs, or a folder holding several")
@@ -1396,9 +1430,10 @@ def build_parser():
     p = add("install", cmd_install, "copy this skill into a skills folder")
     p.add_argument("--to", required=True, help="the skills folder (e.g. ~/.claude/skills or %%USERPROFILE%%/.excel-partner/skills)")
     p.add_argument("--force", action="store_true", help="replace an existing copy")
-    p = add("ask", cmd_ask, "ask the user something and wait")
-    p.add_argument("question")
+    p = add("ask", cmd_ask, "ask the user something and wait: only for what a person must decide; a technical matter is settled by the main session (and a question asked here freezes every worker)")
+    p.add_argument("question", nargs="?", default="")
     p.add_argument("--case")
+    p.add_argument("--withdraw", action="store_true", help="take back your own question (a technical one you settled yourself): the workers continue, nothing is granted")
     p = add("wait", cmd_wait, "block until the user acts on the dashboard (confirm, answer, hint, stop, resume), then say what")
     p.add_argument("--timeout", type=int, default=3600)
     p.add_argument("--until", choices=["reviews", "dispatch"], help="wait for completed reviews or the next dispatch handoff")

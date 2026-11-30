@@ -119,10 +119,20 @@ def _mtime(path):
         return 0
 
 
+def _blocker(attempts, mine, reason):
+    """What stopped the AI, for the box that asks the user for a hint: the last attempt that did not pass (its step and reason) and the latest diagnosis the worker gave."""
+    bad = next((a for a in reversed(attempts) if a["status"] not in ("PASS", "RUNNING", "STOPPED")), None)
+    diagnosis = next(({key: e.get(key, "") for key in ("category", "detail", "tried", "need")} for e in reversed(mine) if e["kind"] == "diagnosis"), None)
+    if not bad and not diagnosis and not reason:
+        return None
+    return {"attempt": bad["n"] if bad else None, "status": bad["status"] if bad else "", "failed_step": bad.get("failed_step") if bad else None,
+            "reason": (bad or {}).get("reason") or reason or "", "diagnosis": diagnosis}
+
+
 def worker_load(records):
     """How many case workers are on the session right now: a case with a live claim, or one the runner is working on. The limit is the claim limit."""
     active = [r["id"] for r in records if r["owner_fresh"] or r["status"] in LIVE]
-    return {"active": len(active), "limit": claims.MAX_WORKERS, "cases": active}
+    return {"active": len(active), "limit": claims.max_workers(), "cases": active}
 
 
 def case_records(session: Session):
@@ -205,7 +215,7 @@ def case_records(session: Session):
                     "review_pending": ident in state.get("reviews", {}),
                     "review_skipped": state.get("skipped_reviews", {}).get(ident, ""),
                     "hints": (state.get("hints") or {}).get(ident, []), "used": state["attempts"].get(ident, 0),
-                    "exhausted": state["attempts"].get(ident, 0) >= 1 + (1 if state.get("channel") else MAX_REPAIRS),
+                    "blocker": _blocker(attempts, mine, reason), "exhausted": state["attempts"].get(ident, 0) >= 1 + (1 if state.get("channel") else MAX_REPAIRS),
                     "can_hint": state["phase"] in ("EXECUTE", "REPORT") and ident in strategy["order"] and status != "PASS" and bool(attempts or result or state["attempts"].get(ident))})
     return out
 

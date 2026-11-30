@@ -42,7 +42,7 @@ def kind_for(session, case, state=None, log=None):
 def slots(session):
     """(taken, limit): the workers that hold a case now. The same count limits automatic dispatch and the user's requests."""
     taken = sum(1 for entry in claims.table(session).values() if entry["fresh"])
-    return taken, claims.MAX_WORKERS
+    return taken, claims.max_workers()
 
 
 def submit(session, case, by="dashboard"):
