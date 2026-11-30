@@ -40,7 +40,7 @@ def test_a_case_goes_through_plan_agent_settle_and_a_generic_rewrite(live, pw, t
     answer = next_(session, capsys)                                                                  # the plan is ready: an executor takes the case now
     spawned = {d["agents"][0]["case"]: d["agents"][0] for d in answer["directives"] if d["action"] == "spawn_agent" and d["agents"][0]["role"] == "executor"}
     agent = spawned["T-1"]["agent_id"]
-    assert spawned["T-1"]["host"]["claude_code"]["model"] == "haiku" and f"oqa live start T-1 --agent {agent}" in spawned["T-1"]["prompt"] and "oqa tool T-1 NAME" in spawned["T-1"]["prompt"]
+    assert spawned["T-1"]["host"]["claude_code"]["model"] == "haiku" and f"live start T-1 --agent {agent} --ws live" in spawned["T-1"]["prompt"] and "tool T-1 NAME --args" in spawned["T-1"]["prompt"] and f"--agent {agent} --ws live" in spawned["T-1"]["prompt"]
     assert "T-2" not in spawned                                                                      # it depends on T-1
 
     code, _, err = oqa(session, "tool", "T-1", "capture_id", "--agent", "someone-else", capsys=capsys)

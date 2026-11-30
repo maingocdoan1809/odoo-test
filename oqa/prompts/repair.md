@@ -12,7 +12,7 @@ The replay failed with:
 DO
 1. The script is {{script}}. Each step is a block: `// step N`, `// frame: <locator>`, `// shows: <exact visible text>`, then `await page...` lines. Find the step named in the error.
 2. Typical causes: `shows` is text the page does not carry as visible text (a placeholder, a tooltip, an attribute): use a visible heading, value or label; a locator that matches nothing or several elements; a click after which the next line runs before the page is ready (wait for what the next line needs); a name typed by hand instead of the run's key.
-3. Fix only what fails. Write the corrected script to a scratch file and install it: `oqa live script {{case}} --script <file>`. Do not pass --agent to script and replay commands.
+3. Fix only what fails. Write the corrected script to a file in `{{scratch}}` (nowhere else) and install it: `oqa live script {{case}} --script <file>`.
 4. Run `oqa live replay {{case}} --headless --fast`. If it fails, read the new error, fix, repeat: at most 3 tries.
 
 DO NOT

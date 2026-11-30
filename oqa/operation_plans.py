@@ -93,7 +93,7 @@ def with_operations(item, operations):
                                for step, operation in zip(item["steps"], operations)]}
 
 
-EXTRAS = ("group_hint", "needs_user")
+EXTRAS = ("group_hint", "needs_user", "start")
 
 
 def _check_extras(plan):
@@ -103,6 +103,9 @@ def _check_extras(plan):
         if (not isinstance(hint, dict) or not isinstance(hint.get("screens"), list) or not all(isinstance(s, str) for s in hint["screens"])
                 or not isinstance(hint.get("difficulty", 1), int) or not 1 <= hint.get("difficulty", 1) <= 5):
             raise GateError('group_hint must be {"screens": [names], "module": text, "profile": text, "difficulty": 1-5, "shares_with": [case ids]}.')
+    start = plan.get("start")
+    if start is not None and (not isinstance(start, str) or not start.startswith("/")):
+        raise GateError('start is the path of the first screen\'s action URL, for example "/odoo/action-90" (no record id).')
     asks = plan.get("needs_user")
     if asks is not None and (not isinstance(asks, list) or not all(isinstance(a, str) and a.strip() for a in asks)):
         raise GateError("needs_user is a list of questions.")

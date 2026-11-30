@@ -183,7 +183,7 @@ def test_the_executor_prompt_can_be_built_and_keeps_its_literal_braces(session, 
 
     executing(session, tmp_path)
     brief = prompts.render("executor", marker="[oqa:d-0001/exec-1]", agent="exec-1", session=session.id, workspace=session.ws, oqa_preamble="x", case="ORD-001",
-                           packet='{"a": {"b": 1}}')
+                           packet='{"a": {"b": 1}}', scratch="/tmp/oqa-x")
     assert "case executor exec-1" in brief and "oqa tool ORD-001 NAME" in brief and '{"a": {"b": 1}}' in brief and "{{" not in brief
 
 

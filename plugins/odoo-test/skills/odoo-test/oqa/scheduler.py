@@ -8,7 +8,7 @@ import os
 from .store import read_json
 
 DEFAULT_LIFE = 6
-LOOKAHEAD = 2        # the planner works at most this many times the worker cap ahead of the executors
+LOOKAHEAD = 1        # plans kept ready beyond the worker slots: the planner stays this many cases ahead of the executors, never further
 
 
 def settings_file():

@@ -230,6 +230,57 @@ def test_no_case_is_ever_an_orphan(session, ws, monkeypatch, seed):
     assert session.state()["phase"] in ("EXECUTE", "REPORT")
 
 
+def test_every_command_in_an_agent_prompt_is_written_out_in_full(session, ws):
+    import re
+    import sys
+
+    approved(session, ws)
+    flow.step(session)
+    case = operation_plans.lease_of(session)["cases"][0]
+    submit_plan(session, case)
+    entry = directive_of(flow.step(session), "spawn_agent")["agents"][0]
+    prompt, agent = entry["prompt"], entry["agent_id"]
+    commands = re.findall(r"`([^`]*oqa[^`]*)`", prompt)
+    assert commands and all(not c.startswith("oqa ") for c in commands if " live " in c or " fixture " in c)
+    assert all(f"--ws {session.ws} --session {session.id}" in c for c in commands if " live " in c or " fixture " in c or " pgadmin " in c)
+    assert all(f"--agent {agent}" in c for c in commands if re.search(r" (live (start|act|step|end|shot)|fixture|pgadmin|tool) ", c))
+    assert sys.executable in prompt and "`oqa live" not in prompt
+
+
+def test_a_slot_stays_taken_until_the_agent_has_reported(session, ws, monkeypatch):
+    monkeypatch.setenv("OQA_MAX_WORKERS", "1")
+    approved(session, ws)
+    flow.step(session)
+    cases = operation_plans.lease_of(session)["cases"]
+    submit_plan(session, cases[0])
+    submit_plan(session, cases[1])
+    first = directive_of(flow.step(session), "spawn_agent")["agents"][0]
+    close(session, first["case"])                                             # the case has its result; its agent has not reported yet
+    answer = flow.step(session)
+    assert not [d for d in answer["directives"] if d["action"] in ("spawn_agent", "message_agent") and d["agents"][0]["role"] == "executor"]
+    assert flow.busy_count(session) == 1
+    agents.touch(session, first["agent_id"])
+    answer = flow.step(session, done=first["agent_id"])
+    assert directive_of(answer, "message_agent")["agents"][0]["to"] == first["agent_id"]       # the same agent, not a new one
+
+
+def test_the_case_of_a_lost_agent_is_free_again_at_once(session, ws):
+    approved(session, ws)
+    flow.step(session)
+    case = operation_plans.lease_of(session)["cases"][0]
+    submit_plan(session, case)
+    agent = directive_of(flow.step(session), "spawn_agent")["agents"][0]["agent_id"]
+    agents.touch(session, agent)
+    session.begin_attempt(case)
+    events.append(session.dir, "case_started", case=case, attempt=1)               # the agent got as far as starting it
+    for _ in range(2):
+        answer = flow.step(session, done=agent)
+        agents.touch(session, agent) if agents.get(session, agent)["alive"] else None
+    assert not agents.get(session, agent)["alive"]
+    replacement = [d for d in answer["directives"] if d["action"] == "spawn_agent" and d["agents"][0].get("case") == case]
+    assert replacement and replacement[0]["agents"][0]["agent_id"] != agent
+
+
 # --- the pure scheduler ----------------------------------------------------------------------
 def prof(case, screens=(), module="", d=2, parents=()):
     return {"id": case, "screens": set(screens), "module": module, "profile": "", "difficulty": d, "parents": set(parents)}
@@ -292,7 +343,9 @@ def test_the_coordinator_cannot_run_the_executors_commands(session, ws, capsys):
     agents.register(session, "executor", name)
     assert cli.main(["note", "my lesson", "--agent", name, "--ws", session.ws, "--session", session.id]) == 2
     assert "coordinator's" in capsys.readouterr().err
-    assert cli.main(["tool", "ORD-001", "search", "--agent", name, "--ws", session.ws, "--session", session.id]) == 2
+    assert cli.main(["tool", "ORD-001", "context", "--agent", name, "--ws", session.ws, "--session", session.id]) == 2        # the planner's lookup
+    from oqa import cli as _cli
+    assert "search" not in _cli.PLANNER_TOOLS                                                                              # the Odoo search box is the executor's own action
 
 
 # --- prompts --------------------------------------------------------------------------------------
@@ -310,3 +363,22 @@ def test_every_agent_prompt_has_its_sections_and_no_loose_placeholder():
 def test_a_prompt_with_a_missing_value_is_refused():
     with pytest.raises(ValueError, match="needs"):
         prompts.render("planner", marker="x")
+
+
+def test_a_read_that_meets_a_file_being_swapped_in_tries_again(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from oqa.store import read_json, write_json
+
+    target = tmp_path / "agents.json"
+    write_json(target, {"a": 1})
+    real, calls = Path.read_text, []
+
+    def flaky(self, *args, **kwargs):
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError(13, "Permission denied")        # Windows, while another process replaces the file
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky)
+    assert read_json(target) == {"a": 1} and len(calls) == 3

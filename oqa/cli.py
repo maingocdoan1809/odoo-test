@@ -410,7 +410,7 @@ def cmd_planned(args):
     return result, "\n".join(lines) or "No approved operation plans are ready to run."
 
 
-PLANNER_TOOLS = ("context", "search", "sitemap_find", "sitemap_buttons", "sitemap_fields", "sitemap_path")
+PLANNER_TOOLS = ("context", "sitemap_find", "sitemap_buttons", "sitemap_fields", "sitemap_path")
 WORKER_ACTIONS = ("start", "act", "profile", "shot", "step", "end")
 
 
@@ -575,6 +575,8 @@ def cmd_live(args):
     session = Session.open(args.ws, args.session)
     if args.action in WORKER_ACTIONS:
         agents.require(session, getattr(args, "agent", None), "executor", args.case)     # the coordinator never works a case; only the executor that holds it
+    elif args.action in ("script", "replay") and getattr(args, "agent", None) and args.case != "all":
+        agents.require_repair(session, args.agent, args.case)
     else:
         claims.require_owner(session, args.case, getattr(args, "agent", None))
     if args.action == "start":

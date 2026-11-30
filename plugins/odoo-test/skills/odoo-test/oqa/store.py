@@ -18,13 +18,24 @@ class SchemaError(Exception):
         super().__init__(f"{what}: " + "; ".join(self.problems))
 
 
+def _read_text(path):
+    """Windows refuses a read for a few milliseconds while another process swaps the file in (os.replace): read again instead of failing."""
+    for wait in (0.01, 0.02, 0.05, 0.1, 0.1, 0.2, 0.3, 0.5, 0.5, 1.0, None):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
 def read_json(path, default=None):
     """The parsed file; `default` when it does not exist. A newer schema_version than this code knows is an error, not a guess."""
     path = Path(path)
     if not path.exists():
         return default
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(_read_text(path))
     except ValueError as error:
         raise SchemaError(f"{path.name} is not valid JSON ({error})", path.name)
     version = data.get("schema_version") if isinstance(data, dict) else None

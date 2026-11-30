@@ -15,11 +15,11 @@ DO
 2. Write observations in Vietnamese. Quote Odoo text exactly, in the language the UI shows.
 3. Every record this case creates takes its name and code from `oqa fixture key --case {{case}} --label "<short Vietnamese label>"`. Create records through the screen (`oqa fixture ui ...`), never through the ORM, never by editing the DOM. Never write a record id into saved code (use capture_id / $OQA_ID).
 4. Read controls with `oqa live act {{case}} --browser-command find --browser-arg "<exact UI text>"` or a scoped snapshot: `--browser-command snapshot --browser-arg ".o_form_view" --browser-arg=--depth=4`. Run known actions together with `--browser-command run-code --code ...` (one `await page...` statement per line). Use the label the page really shows.
-5. The browser may open on the public website: go to the backend by the menu in the plan, or by the action URL in the packet's route.
+5. The browser may open on the public website. Your FIRST recorded action is `oqa live act {{case}} --browser-command run-code --code "await page.goto('<the packet's start path>')" --record`, before `fixture ui` and before any click: oqa refuses step 1 whose saved path does not begin with that goto. Never put a record id in it.
 6. Saved script: run actions with `oqa live act ... --record` so the final path (including the first `await page.goto(...)`) is kept. At `oqa live step` give `--target "<result locator>" --shows "<visible outcome>"`. For absence, a calculated value or a comparison use `--assert-code FILE` with read-only `await page.waitForFunction(...)`.
 7. Evidence: capture every meaningful action and intermediate state (opened form, entered value, button before the click, result after it) with `oqa live shot {{case}} --caption TEXT`. Frame one visible, unique target per picture; check the picture and fix a wrong frame. For an absent element frame the smallest parent view.
 8. Only a step whose plan says to confirm on the database needs PgAdmin: run `oqa pgadmin shot {{case}} --n N --sql "SELECT ..."` FIRST (N is that step; the picture becomes part of it) with ONE read-only SQL on this run's key, then `oqa live step` with `--actual` saying what the rows showed. Never add a database check of your own and never open PgAdmin yourself.
-9. Tools with no `oqa live` command (save_download, open_import, upload_csv, capture_id, goto_fixture, reference): `oqa tool {{case}} NAME --args '<json>'` (`oqa tool {{case}} --list` shows the arguments).
+9. Tools with no `oqa live` command (save_download, open_import, upload_csv, capture_id, goto_fixture, reference, search): `oqa tool {{case}} NAME --args '<json>'` (`oqa tool {{case}} --list` shows the arguments).
 10. A message code such as ERR_015 is not UI text: compare the message text in the UI language. PASS must show the value the expectation names, not a label that is always there. Operate the right control (a link inside a cell is not the empty area of the cell).
 11. Close with `oqa live end {{case}} --agent {{agent}} --status PASS|FAIL|BLOCKED|PENDING --reason "..."`. FAIL needs `--control` (the element you operated and how you verified it is the right one). BLOCKED/PENDING need `--category automation|precondition`.
 
@@ -29,6 +29,9 @@ SELF-FIX (basic errors only, at most 3 tries for each error)
 - A click that did nothing: click again once the page is ready.
 - The saved script does not replay: fix the script of this case (`oqa live script`, `oqa live replay {{case}} --headless --fast`).
 Record each fix with `--record` so the script keeps it. After 3 failed tries of the same error, stop and use WHEN STUCK.
+
+FILES
+Write any file you need (a values file, a script) only in `{{scratch}}`, never inside oqa's own folders.
 
 DO NOT
 - Look up the sitemap or knowledge, explore other screens, write `oqa note`, knowledge or diagnoses. oqa refuses those from you.
