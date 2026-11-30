@@ -79,10 +79,17 @@ def _picture(session, case, attempt, step, operations, language, total, status):
             "caption": label, "target": step["operation"]["name"], "box": rect}
 
 
+def _operations(session, case, page, config, fixture_key, timeout):
+    from .worker_mcp import _reference
+
+    return CaseOperations(page, config["url"], fixture_key, timeout=timeout,
+                          reference=lambda name: _reference(session, case, name))
+
+
 def _case(session, item, page, config):
     ident, steps = item["id"], item["steps"]
-    operations = CaseOperations(page, config["url"], lambda label: fixtures.run_key(session, ident, label),
-                                timeout=1000 * item.get("timeout_s", 8))
+    operations = _operations(session, ident, page, config, lambda label: fixtures.run_key(session, ident, label),
+                             1000 * item.get("timeout_s", 8))
     attempt = session.begin_attempt(ident)
     events.append(session.dir, "case_started", case=ident, attempt=attempt, runner="planned")
     start = perf_counter()
@@ -220,8 +227,8 @@ def replay(session, cases=None, env=None):
             run_id = "r" + uuid4().hex[:10]
             base = record_names.replay_stem(config["test_prefix"], record_names.case_slug(session, ident, item))
             prefix = f"{base}{run_id}_"
-            operations = CaseOperations(page, config["url"], lambda label: prefix + record_names.slug(label),
-                                        timeout=1000 * item.get("timeout_s", 8))
+            operations = _operations(session, ident, page, config, lambda label: prefix + record_names.slug(label),
+                                     1000 * item.get("timeout_s", 8))
             checked, failed_step = 0, None
 
             def record(step, action):

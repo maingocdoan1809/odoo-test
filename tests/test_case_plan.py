@@ -166,3 +166,14 @@ def test_an_unsuccessful_native_attempt_is_not_repeated_by_automatic_dispatch(se
                   reason="Screen not supported", runner="planned")
     decision = dispatch.plan(session, skip_knowledge=True)
     assert [worker["case"] for worker in decision["workers"]] == [case]
+
+
+def test_import_plan_needs_a_registered_name_and_the_preview_from_this_run():
+    upload = step(1, "product_import.prepare", "csv", reference="products.csv", placeholder="valid_name")
+    reject = step(2, "product_import.expect_rejected", "reject", preview={"$step": "csv"}, field="name", row=2)
+    case_plan.validate([upload, reject])
+    with pytest.raises(ValueError, match="earlier import_preview"):
+        case_plan.validate([reject, upload])
+    upload["operation"]["args"]["reference"] = "../products.csv"
+    with pytest.raises(ValueError, match="must be csv"):
+        case_plan.validate([upload, reject])
