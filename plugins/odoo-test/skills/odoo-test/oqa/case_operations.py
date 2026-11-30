@@ -1,5 +1,7 @@
 """Odoo browser operations that approved data-only case plans can use."""
 
+import csv
+import io
 import re
 from decimal import Decimal, InvalidOperation
 from time import monotonic, sleep
@@ -25,13 +27,14 @@ class UnexpectedOutcome(GateError):
 class CaseOperations:
     """Use the signed-in user's rights and keep writes on the normal Odoo UI."""
 
-    def __init__(self, page, url, fixture_key, timeout=10000):
+    def __init__(self, page, url, fixture_key, timeout=10000, reference=None):
         from playwright.sync_api import expect
 
         self.expect = expect
         self.page = page
         self.odoo = Odoo(page, url, timeout=timeout)
         self.fixture_key = fixture_key
+        self.reference = reference
         self.routes = {}
         self.customer = None
         self.product = None
@@ -55,6 +58,8 @@ class CaseOperations:
             "ledger.open": self.open_ledger,
             "ledger.expect_line": self.expect_ledger_line,
             "ledger.reconcile": self.reconcile_ledger,
+            "product_import.prepare": self.prepare_product_import,
+            "product_import.expect_rejected": self.expect_import_rejected,
         }
 
     def _route(self, action):
@@ -341,3 +346,63 @@ class CaseOperations:
             raise GateError(f"Expected the same ledger entries with debit and credit {total}; observed {lines}")
         return {"invoice_id": self.invoice["id"], "line_ids": [line["id"] for line in lines],
                 "debit": debit, "credit": credit}
+
+    def prepare_product_import(self, reference, placeholder):
+        from .worker_mcp import render_csv
+
+        if self.reference is None:
+            raise MissingPrecondition("The runner did not supply approved case references")
+        try:
+            source = self.reference(reference)
+            marker = self.fixture_key("import-valid-row")
+            content = render_csv(source, {placeholder: marker})
+        except (OSError, ValueError, GateError) as error:
+            raise MissingPrecondition(f"Cannot read the approved import file: {error}") from error
+        rows = list(csv.DictReader(io.StringIO(content)))
+        if sum(row.get("Name") == marker for row in rows) != 1:
+            raise MissingPrecondition("The CSV needs exactly one product Name using the declared fixture placeholder")
+        if self._name_record("product.template", marker):
+            raise MissingPrecondition("The product import fixture key already exists")
+        latest = self.odoo.rpc("product.template", "search_read", [[]],
+                               {"fields": ["id"], "order": "id desc", "limit": 1, "context": {"active_test": False}})
+        self._goto("sale.product_template_action")
+        self.page.get_by_role("button", name="Actions menu").click()
+        self.page.locator(".o_import_menu:visible").click()
+        with self.page.expect_file_chooser() as chooser:
+            self.page.get_by_role("button", name="Upload Data File", exact=True).click()
+        chooser.value.set_files({"name": source.name, "mimeType": "text/csv", "buffer": content.encode("utf-8")})
+        self.target = self.page.locator(".o_import_action:visible")
+        self.expect(self.page.get_by_role("button", name="Test", exact=True)).to_be_visible()
+        self.expect(self.target).to_contain_text(marker[:44])
+        empty_names = [n for n, record in enumerate(rows, 1) if not (record.get("Name") or "").strip()]
+        return {"marker": marker, "latest_id": latest[0]["id"] if latest else 0, "rows": len(rows),
+                "rows_without_name": empty_names}
+
+    def expect_import_rejected(self, preview, field, row):
+        if row not in preview["rows_without_name"]:
+            raise MissingPrecondition(f"The CSV does not have an empty Name in data row {row}")
+        with self.page.expect_response(lambda response: "base_import.import/execute_import" in response.url) as pending:
+            self.page.get_by_role("button", name="Test", exact=True).click()
+        response = pending.value
+        kwargs = response.request.post_data_json["params"]["kwargs"]
+        if kwargs.get("dryrun") is not True:
+            raise GateError("The completed request did not come from the import Test action")
+        outcome = response.json()
+        messages = (outcome.get("result") or {}).get("messages")
+        if not isinstance(messages, list):
+            raise GateError("Odoo did not report the import test result")
+        self.target = self.page.locator(".o_import_action:visible")
+        matching = next((item for item in messages if item.get("type") == "error" and item.get("field") == field
+                         and (item.get("rows") or {}).get("from") == row - 1), None)
+        if not matching:
+            raise UnexpectedOutcome(f"Import Test gave no blocking {field} error for data row {row}: {messages}")
+        note = matching["message"].splitlines()[0]
+        self.target = self.page.get_by_text(note, exact=False)
+        self.expect(self.target).to_be_visible()
+        if self._name_record("product.template", preview["marker"]):
+            raise UnexpectedOutcome("Import Test saved the product from the valid CSV row")
+        created = self.odoo.rpc("product.template", "search_read", [[["id", ">", preview["latest_id"]]]],
+                                {"fields": ["id"], "limit": 2, "context": {"active_test": False}})
+        if created:
+            raise MissingPrecondition("New products appeared during this check and could not be attributed to the CSV")
+        return {"row": row, "field": field, "error": note, "dry_run": True, "new_products": []}

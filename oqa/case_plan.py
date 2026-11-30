@@ -21,6 +21,8 @@ OPERATIONS = {
     "ledger.open": ({}, "journal"),
     "ledger.expect_line": ({"entries": "journal", "account_type": "account_type", "debit": "money", "credit": "money"}, "record"),
     "ledger.reconcile": ({"previous": "journal", "total": "money"}, "record"),
+    "product_import.prepare": ({"reference": "csv", "placeholder": "identifier"}, "import_preview"),
+    "product_import.expect_rejected": ({"preview": "import_preview", "field": "product_import_field", "row": "row"}, "record"),
 }
 
 _PREREQUISITES = {
@@ -32,11 +34,13 @@ _PREREQUISITES = {
     "invoice.post": ("invoice.create",),
     "ledger.open": ("invoice.post",),
 }
-_RUN_ONCE = {"customer.create", "product.create", "invoice.create", "invoice.post"}
+_RUN_ONCE = {"customer.create", "product.create", "invoice.create", "invoice.post",
+             "product_import.prepare", "product_import.expect_rejected"}
 _CHOICES = {
     "policy": ("order", "delivery"),
     "invoice_state": ("draft", "posted"),
     "account_type": ("asset_receivable", "income"),
+    "product_import_field": ("name",),
 }
 _IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}\Z")
 
@@ -50,6 +54,10 @@ def _matches(value, kind):
         return isinstance(value, str) and bool(_IDENTIFIER.fullmatch(value))
     if kind == "money":
         return type(value) in (int, float) and 0 <= value <= 1_000_000_000
+    if kind == "row":
+        return type(value) is int and 1 <= value <= 10000
+    if kind == "csv":
+        return isinstance(value, str) and len(value) <= 180 and bool(re.fullmatch(r"[^/:\\]+\.csv", value, re.I))
     if kind in _CHOICES:
         return isinstance(value, str) and value in _CHOICES[kind]
     return False
