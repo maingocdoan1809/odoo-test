@@ -397,3 +397,50 @@ def test_a_read_that_meets_a_file_being_swapped_in_tries_again(tmp_path, monkeyp
 
     monkeypatch.setattr(Path, "read_text", flaky)
     assert read_json(target) == {"a": 1} and len(calls) == 3
+
+
+def test_a_case_that_keeps_losing_its_agents_is_not_given_to_a_fourth(session, ws):
+    approved(session, ws)
+    flow.step(session)
+    case = operation_plans.lease_of(session)["cases"][0]
+    submit_plan(session, case)
+    seen = []
+
+    def step(**kw):
+        answer = flow.step(session, **kw)
+        seen.extend(d["agents"][0]["agent_id"] for d in answer["directives"]
+                    if d["action"] == "spawn_agent" and d["agents"][0]["role"] == "executor" and d["agents"][0].get("case") == case)
+
+    step()
+    for _ in range(12):
+        alive = [n for n, r in agents.load(session).items() if not n.startswith("_") and r["role"] == "executor" and r["alive"] and r.get("cur") == case]
+        if not alive:
+            break
+        agents.touch(session, alive[0])
+        step(done=alive[0])                                                  # it stops without closing the case: told once, then lost
+    assert len(seen) == flow.MAX_LOST_PER_CASE, seen
+    assert flow.view(session)["pipeline"][case] != "executing"
+
+
+def test_a_planner_that_keeps_coming_back_without_a_plan_is_not_sent_more_windows(session, ws):
+    approved(session, ws)
+    flow.step(session)
+    planner = [n for n, r in agents.load(session).items() if not n.startswith("_") and r["role"] == "planner"][0]
+    messages, asked = 0, False
+    for _ in range(8):
+        agents.touch(session, planner)
+        answer = flow.step(session, done=planner)                           # it ends without submitting anything
+        messages += sum(1 for d in answer["directives"] if d["action"] == "message_agent" and d["agents"][0]["role"] == "planner")
+        asked = asked or any(d["action"] == "ask_user" for d in answer["directives"])
+    assert messages <= flow.MAX_EMPTY_WINDOWS and asked
+
+
+def test_an_executor_cannot_recover_diagnose_or_hand_over_a_case(session, ws, capsys):
+    from oqa import cli
+
+    approved(session, ws)
+    name = agents.next_id(session, "executor")
+    agents.register(session, "executor", name)
+    for action in ("recover", "diagnose", "handover"):
+        assert cli.main(["live", action, "ORD-001", "--agent", name, "--ws", session.ws, "--session", session.id]) == 2
+        assert "coordinator's" in capsys.readouterr().err

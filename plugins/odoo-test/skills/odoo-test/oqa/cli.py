@@ -412,6 +412,7 @@ def cmd_planned(args):
 
 PLANNER_TOOLS = ("context", "sitemap_find", "sitemap_buttons", "sitemap_fields", "sitemap_path")
 WORKER_ACTIONS = ("start", "act", "profile", "shot", "step", "end")
+COORDINATOR_ACTIONS = ("recover", "diagnose", "handover", "regenerate")
 
 
 def cmd_tool(args):
@@ -573,6 +574,8 @@ def cmd_pgadmin(args):
 def cmd_live(args):
     """EXECUTE with playwright-cli: the case's own browser, the outcome of each step with a picture framed by oqa (see oqa/live.py)."""
     session = Session.open(args.ws, args.session)
+    if args.action in COORDINATOR_ACTIONS and getattr(args, "agent", None) and agents.get(session, args.agent):
+        raise GateError(f"oqa live {args.action} is the coordinator's. Tell main (SendMessage to main) what you need and wait; main decides whether to recover, diagnose or hand the case over.")
     if args.action in WORKER_ACTIONS:
         agents.require(session, getattr(args, "agent", None), "executor", args.case)     # the coordinator never works a case; only the executor that holds it
     elif args.action in ("script", "replay") and getattr(args, "agent", None) and args.case != "all":

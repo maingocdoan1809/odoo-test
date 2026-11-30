@@ -27,6 +27,7 @@ class Host:
         self.session, self.timeout, self.claude_sessions, self.pool, self.running = session, timeout, {}, ThreadPoolExecutor(max_workers=16), {}
         self.counts = {"spawned": 0, "messaged": 0}
         self.models = {}
+        self.api_error = False                      # the Claude API refused (usage limit, outage): no agent can work, so do not start more
 
     def start(self, entry, message=False):
         agent = entry["agent_id"]
@@ -41,7 +42,7 @@ class Host:
         folder.mkdir(parents=True, exist_ok=True)
         scratch = Path(tempfile.gettempdir()) / "oqa" / self.session.id / agent         # where the agent writes its files: the same folder its prompt names
         scratch.mkdir(parents=True, exist_ok=True)
-        args = [shutil.which("claude"), "--print", "--output-format", "json", "--model", model, "--disable-slash-commands", "--permission-mode", "dontAsk", "--allowedTools", "Bash"]
+        args = [shutil.which("claude"), "--print", "--output-format", "json", "--model", model, "--disable-slash-commands", "--permission-mode", "dontAsk", "--allowedTools", "Bash,Write,Edit,Read"]
         if self.claude_sessions.get(agent):
             args += ["--resume", self.claude_sessions[agent]]
         try:
@@ -53,6 +54,8 @@ class Host:
             log.write(done.stdout + done.stderr + "\n----\n")
         try:
             data = json.loads(done.stdout)
+            if data.get("terminal_reason") == "api_error":
+                self.api_error = True
             self.claude_sessions[agent] = data.get("session_id") or self.claude_sessions.get(agent)
             return str(data.get("result") or "")
         except ValueError:
@@ -88,6 +91,9 @@ def run(session, worker_model="haiku", coordinator_model="sonnet", timeout=480, 
     while time.monotonic() - began < limit:
         state = session.state()
         if state["phase"] != "EXECUTE" or state.get("stopped") or state.get("waiting"):
+            break
+        if host.api_error:
+            print("The Claude API refused the agents (usage limit or outage): stopping the harness.", flush=True)
             break
         reports = host.finished()
         if not reports and not host.running and all(d["action"] == "wait" for d in answer["directives"]):
