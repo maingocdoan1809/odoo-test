@@ -129,6 +129,12 @@ oqa knowledge learn --screen oqa.harness.request --kind rule --action "lưu" \
   --evidence "Thông báo lỗi hiển thị và dòng sai chưa được lưu" --ref "Request design §4.2"
 ```
 
+### Approved operation plans
+
+A supported case may add an `operation` to every numbered step. Each operation has an `id`, a supported `name` from `oqa planned --catalog`, and named `args`. An argument such as `{"$step":"old_quote"}` can refer to an earlier operation result of the required type. The strategy shows each operation and its arguments for approval.
+
+Run approved cases with `oqa planned --cases ID1,ID2`. The runner uses one headless browser and a separate context per case. It writes the case and step events and annotated evidence used by the dashboard and `oqa report`. Cases without a complete supported plan, or with a database evidence step, use the regular worker workflow. Use `oqa planned --replay --cases ID1,ID2` for a fresh replay of previously passed plans. Replay keeps live results and evidence intact. Specify an existing workspace environment with `--env NAME` when needed.
+
 ## refs.json (files the user points at)
 
 `{schema_version, items:[{path, name, kind: file|folder, by: user|answer|terminal, case, added}]}`. The user pastes a PATH (the dashboard's *Tệp tham chiếu* box, or a path written inside an answer, or `oqa ref add`): nothing is uploaded or copied, the assistant reads the file where it is with `oqa ref show`. Paths under a session's `auth` folder, or naming `storageState` / credentials, are refused. Workers read them with `oqa ref show NAME`.

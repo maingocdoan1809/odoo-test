@@ -27,7 +27,7 @@ import json
 import re
 from pathlib import Path
 
-from . import SCHEMA_VERSION, events, intake, memory, record_names, refs
+from . import SCHEMA_VERSION, case_plan, events, intake, memory, record_names, refs
 from .store import SchemaError
 
 VERDICTS = ("ready", "needs_user", "blocked")
@@ -174,6 +174,11 @@ def validate(analysis, cases_doc, workspace, choices=None):
                     labels = step["captions"]
                     if not isinstance(labels, dict) or any(k not in ("vi", "en", "ja") or not isinstance(v, str) for k, v in labels.items()):
                         problems.append(f"{at}: step {position} captions must map vi, en or ja to text")
+        if verdict == "ready" and case_plan.present(steps):
+            try:
+                case_plan.validate(steps)
+            except ValueError as error:
+                problems.append(f"{at}: {error}")
         problems += _conflict_problems(at, c, steps if isinstance(steps, list) else [], choices)
         if verdict == "ready" and ("replay_records" in c or "replay_records_none_reason" in c):
             problems += _replay_problems(at, c)
@@ -482,7 +487,9 @@ def strategy(analysis, cases_doc, workspace, selected=None):
         lines.append(f"- {t['edge']}: " + ("; ".join(c.get("edge_cases") or []) or c.get("edge_cases_none_reason", "")))
         lines += [f"- {t['steps']}:"] + [f"  {s['n']}. {s['action']} → {s['expected']}"
                   + (f" [{t['basis']}: {_basis(s)}]" if _basis(s) else "")
-                  + (f" [Evidence: {s['evidence']}]" if s.get("evidence") else "") for s in c["steps"]] + [""]
+                  + (f" [Evidence: {s['evidence']}]" if s.get("evidence") else "")
+                  + (f" [Operation: {case_plan.describe(s['operation'])}]" if s.get("operation") else "")
+                  for s in c["steps"]] + [""]
     if warned:
         lines += [f"## {t['warn']} ({len(warned)})", ""] + [
             f"- {w['case']} bước {w['step']} ({w['ref']}): {t['tc']}: {w['testcase']} ≠ {t['bd']}: {w['bd']}" for w in warned] + [""]

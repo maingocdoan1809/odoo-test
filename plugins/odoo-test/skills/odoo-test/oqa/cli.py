@@ -484,6 +484,29 @@ def cmd_dispatch(args):
     raise GateError("oqa starts no agent of its own: use --plan (the free cases, one brief each), --settle CASE or --repair CASE, and give each brief to one sub-agent of your own host.")
 
 
+def cmd_planned(args):
+    from . import case_plan, planned_run
+
+    if args.catalog:
+        items = [{"name": name, "args": params, "output": output}
+                 for name, (params, output) in case_plan.OPERATIONS.items()]
+        return {"operations": items}, "\n".join(
+            f"{item['name']} {json.dumps(item['args'], ensure_ascii=False)} → {item['output']}" for item in items)
+    session = Session.open(args.ws, args.session)
+    cases = [case.strip() for case in args.cases.split(",") if case.strip()] if args.cases else None
+    if args.env and not args.replay:
+        raise GateError("--env requires --replay; live cases use the workspace database.")
+    result = planned_run.replay(session, cases, args.env) if args.replay else planned_run.run(session, cases)
+    lines = [f"{row['case']}: {row['status']} ({row['steps_checked']} steps, {row['elapsed_s']}s)"
+             + (f" — {row['reason']}" if row["reason"] else "") for row in result["runs"]]
+    if result["not_supported"]:
+        lines.append("Use regular dispatch for: " + ", ".join(result["not_supported"]))
+    if result["waiting"]:
+        lines.append("Waiting or already held: " + ", ".join(result["waiting"]))
+    result["failed"] = sum(row["status"] != "PASS" for row in result["runs"])
+    return result, "\n".join(lines) or "No approved operation plans are ready to run."
+
+
 def cmd_tool(args):
     from . import worker_mcp
 
@@ -1233,6 +1256,11 @@ def build_parser():
     p = add("results", cmd_results, "import results of scripts run by hand: results import <result.json or the evidence folder>")
     p.add_argument("what", choices=["import"])
     p.add_argument("path", help="a result.json written by replay.mjs, or a folder holding several")
+    p = add("planned", cmd_planned, "run approved operation plans in one shared browser")
+    p.add_argument("--catalog", action="store_true", help="list supported operations and their argument types")
+    p.add_argument("--cases", help="only these confirmed case IDs, comma-separated")
+    p.add_argument("--replay", action="store_true", help="run plans that passed live, keeping the live verdict and evidence")
+    p.add_argument("--env", help="configured workspace environment for a replay")
     p = add("pgadmin", cmd_pgadmin, "database evidence: pgadmin shot --sql \"SELECT ...\" [CASE --n N] | pgadmin check")
     p.add_argument("action", choices=["shot", "check"])
     p.add_argument("case", nargs="?", help="shot: the case whose recorded step gets the picture (without it the picture is only saved to --out)")
@@ -1385,4 +1413,4 @@ def main(argv=None):
             print("REFUSED: " + message, file=sys.stderr)
         return 2
     print(json.dumps(data, ensure_ascii=False, indent=2) if args.json else text)
-    return 1 if args.func in (cmd_regress, cmd_live) and isinstance(data, dict) and data.get("failed") else 0
+    return 1 if args.func in (cmd_regress, cmd_live, cmd_planned) and isinstance(data, dict) and data.get("failed") else 0
