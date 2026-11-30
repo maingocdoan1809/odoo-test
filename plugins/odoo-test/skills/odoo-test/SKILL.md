@@ -35,7 +35,7 @@ Use `python "<folder containing this SKILL.md>/oqa.py" <command>`, abbreviated a
 
 Mỗi khi cần người dùng làm gì trên dashboard (duyệt, resume, trả lời, xóa dữ liệu rồi cho chạy tiếp): chạy `oqa wait` ở nền ngay, nói rõ họ cần làm gì và đưa link dashboard. Không bảo họ "nhắn em khi xong": `oqa wait` tự báo khi họ bấm. Hook mở lại tab dashboard nếu không tab nào đang mở.
 
-Case đã được duyệt với một `operation` trên mỗi bước có thể chạy bằng `oqa planned --cases ID1,ID2` trước khi giao các case còn lại. Lệnh dùng một Chromium headless, ghi ảnh khoanh và kết quả vào cùng phiên. Case cần bằng chứng PgAdmin hoặc chưa có thao tác phù hợp đi qua worker. Dùng `oqa planned --replay --cases ID1,ID2` để chạy lại với dữ liệu mới. Xem [cấu trúc operation](references/contract.md#approved-operation-plans).
+Khi gọi `oqa dispatch --plan`, case đã duyệt với một `operation` trên mỗi bước chạy bằng một Chromium headless trước khi giao việc còn lại cho worker. Runner ghi ảnh khoanh và kết quả vào cùng phiên. Case cần bằng chứng PgAdmin hoặc chưa có thao tác phù hợp đi qua worker. Dùng `oqa planned --replay --cases ID1,ID2` để chạy lại với dữ liệu mới. Xem [cấu trúc operation](references/contract.md#approved-operation-plans).
 
 ## Kết luận
 

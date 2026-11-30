@@ -133,7 +133,7 @@ oqa knowledge learn --screen oqa.harness.request --kind rule --action "lưu" \
 
 A supported case may add an `operation` to every numbered step. Each operation has an `id`, a supported `name` from `oqa planned --catalog`, and named `args`. An argument such as `{"$step":"old_quote"}` can refer to an earlier operation result of the required type. The strategy shows each operation and its arguments for approval.
 
-Run approved cases with `oqa planned --cases ID1,ID2`. The runner uses one headless browser and a separate context per case. It writes the case and step events and annotated evidence used by the dashboard and `oqa report`. Cases without a complete supported plan, or with a database evidence step, use the regular worker workflow. Use `oqa planned --replay --cases ID1,ID2` for a fresh replay of previously passed plans. Replay keeps live results and evidence intact. Specify an existing workspace environment with `--env NAME` when needed.
+The normal `oqa dispatch --plan` command runs eligible operation plans before handing remaining cases to workers. Use `oqa planned --cases ID1,ID2` to run only approved operation plans. The runner uses one headless browser and a separate context per case. It writes case and step events and annotated evidence for the dashboard and `oqa report`. Cases without a complete supported plan, cases with database evidence, and reopened failed plans use the regular worker workflow. Use `oqa planned --replay --cases ID1,ID2` for a fresh replay of previously passed plans. Replay keeps live results and evidence intact. Specify an existing workspace environment with `--env NAME` when needed.
 
 ## refs.json (files the user points at)
 

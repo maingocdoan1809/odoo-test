@@ -472,15 +472,37 @@ def cmd_dispatch(args):
         text = dispatch.settle(session, args.settle, reopen=args.reopen)
         return {"case": args.settle, "settled": text}, text
     if args.plan:
-        result = dispatch.plan(session, args.limit, skip_knowledge=args.skip_knowledge)
+        from . import planned_run
+
+        cases = [c.strip() for c in args.cases.split(",") if c.strip()] if args.cases else None
+        result = dispatch.plan(session, args.limit, skip_knowledge=args.skip_knowledge, cases=cases)
+        prefix = ""
+        if result.get("planned_cases"):
+            native = planned_run.run(session, result["planned_cases"])
+            runs = native["runs"]
+            prefix = "\n".join(f"Shared browser · {run['case']}: {run['status']} ({run['steps_checked']} steps)"
+                               + (f" — {run['reason']}" if run["reason"] else "") for run in runs)
+            if prefix:
+                prefix += "\n\n"
+            state = session.state()
+            if runs:
+                for key in ("pending", "planned_cases", "free"):
+                    result[key] = [case for case in result[key] if case not in state["results"]]
+            if not runs or state["phase"] != "EXECUTE" or (args.limit and len(runs) >= args.limit):
+                return {**result, "planned_runs": runs}, prefix.strip() or "The planned cases could not claim a browser slot."
+            remaining = args.limit - len(runs) if args.limit else None
+            result = dispatch.plan(session, remaining, skip_knowledge=args.skip_knowledge, cases=cases)
+            result["planned_runs"] = runs
+            if result.get("planned_cases"):
+                return result, prefix + "Run `oqa dispatch --plan` again for the newly ready cases: " + ", ".join(result["planned_cases"])
         if result.get("knowledge_brief"):
-            return result, ("===== knowledge pick · cases " + ", ".join(result["knowledge_cases"]) + " =====\n" + result["knowledge_brief"] +
+            return result, (prefix + "===== knowledge pick · cases " + ", ".join(result["knowledge_cases"]) + " =====\n" + result["knowledge_brief"] +
                             "\n\nGive this brief to ONE cheap agent of your own host (Claude Code: model haiku; Copilot CLI: its cheapest model). When it has run `oqa knowledge pick`, run `oqa dispatch --plan` again: "
                             "the facts it chose go into each worker's brief. (--skip-knowledge hands out the workers without this step.)")
         if not result["workers"]:
-            return result, "No case is free now. Held: " + (", ".join(result["held"]) or "none") + ". Waiting for a result: " + (", ".join(result["pending"]) or "none") + "."
+            return result, prefix + "No case is free now. Held: " + (", ".join(result["held"]) or "none") + ". Waiting for a result: " + (", ".join(result["pending"]) or "none") + "."
         text = "\n\n".join(f"===== worker {w['agent']} · case {w['case']} =====\n{w['brief']}" for w in result["workers"])
-        return result, text + f"\n\nStart one of your own agents per brief above (up to {len(result['workers'])} at once). When an agent finishes, run: oqa dispatch --settle <case>."
+        return result, prefix + text + f"\n\nStart one of your own agents per brief above (up to {len(result['workers'])} at once). When an agent finishes, run: oqa dispatch --settle <case>."
     raise GateError("oqa starts no agent of its own: use --plan (the free cases, one brief each), --settle CASE or --repair CASE, and give each brief to one sub-agent of your own host.")
 
 
@@ -1224,6 +1246,7 @@ def build_parser():
     p = add("dispatch", cmd_dispatch, "hand the approved queue to the host's own sub-agents: --plan (one brief per free case), --settle CASE, --repair CASE; oqa starts no agent itself")
     p.add_argument("--plan", action="store_true", help="claim the free cases and print one brief per case for the host's own agents (Claude Code Agent tool, Copilot CLI agents, ...)")
     p.add_argument("--limit", type=int, help="--plan: at most this many cases")
+    p.add_argument("--cases", help="--plan: only these case ids, comma-separated (the main session chooses what runs now)")
     p.add_argument("--skip-knowledge", action="store_true", help="--plan: do not ask a cheap agent to choose the known facts each case needs")
     p.add_argument("--settle", metavar="CASE", help="a host agent finished CASE: replay its script and check the conclusion against the facts")
     p.add_argument("--repair", metavar="CASE", help="CASE passed live but its saved script does not replay: print a brief for one agent that fixes only the script (no live rerun)")

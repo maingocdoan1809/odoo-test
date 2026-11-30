@@ -30,6 +30,18 @@ def _ready_plan(item):
     return not re.search(r"\bpgadmin\b|database|cơ sở dữ liệu|\bcsdl\b", evidence_text, re.I)
 
 
+def dispatchable(session, cases):
+    """Ready plans for the shared browser. A reopened failed plan goes to a worker."""
+    document = read_json(session.dir / "analysis.json", {}) or {}
+    items = {item["id"]: item for item in document.get("cases", [])}
+    candidates = [case for case in cases if case in items and _ready_plan(items[case])]
+    if not candidates:
+        return []
+    finished = {event["case"]: event for event in events.read(session.dir)
+                if event["kind"] == "attempt_finished" and event["case"] in candidates}
+    return [case for case in candidates if case not in finished or finished[case].get("status") == "STOPPED"]
+
+
 def _login(page, config, profile):
     def session_info():
         response = page.request.post(urljoin(config["url"], "/web/session/get_session_info"),
