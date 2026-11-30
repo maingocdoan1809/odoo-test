@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import filled
-from oqa import analysis, case_plan, claims, cli, dispatch, events, operation_plans, planned_run
+from oqa import analysis, case_plan, claims, cli, events, flow, operation_plans, planned_run
 from oqa.state import GateError
 from oqa.store import SchemaError, write_json
 
@@ -138,20 +138,21 @@ def test_replay_requires_a_successful_planned_attempt(session, ws, monkeypatch):
     assert result["not_supported"] == [first["id"]] and result["browser_launches"] == 0
 
 
-def test_dispatch_hands_a_submitted_catalog_plan_to_an_executor(session, ws, monkeypatch):
+def test_next_hands_a_submitted_catalog_plan_to_an_executor(session, ws, monkeypatch):
     _, first = confirmed_plan(session, ws)
     planned = first["id"]
-    decision = dispatch.plan(session, skip_knowledge=True)
-    assert decision["planner"]["cases"] == [planned] and decision["workers"] == [] and claims.table(session) == {}
-    operation_plans.submit(session, planned, decision["planner"]["token"],
-                           {"operations": [step["operation"] for step in first["steps"]]})
+    decision = flow.step(session)
+    assert decision["directives"][0]["agents"][0]["role"] == "planner" and claims.table(session) == {}
+    lease = operation_plans.lease_of(session)
+    assert planned in lease["cases"]
+    operation_plans.submit(session, planned, lease["token"], {"operations": [step["operation"] for step in first["steps"]]})
 
-    monkeypatch.setattr(planned_run, "run", lambda *args: pytest.fail("dispatch ran the browser inline"))
-    args = cli.build_parser().parse_args(["dispatch", "--plan", "--skip-knowledge", "--ws", session.ws, "--session", session.id])
-    result, output = cli.cmd_dispatch(args)
-    assert result["planner"] is None
-    assert [worker["case"] for worker in result["workers"]] == [planned]
-    assert f"oqa planned --cases {planned} --agent " in output
+    monkeypatch.setattr(planned_run, "run", lambda *args, **kw: pytest.fail("oqa next ran the browser inline"))
+    args = cli.build_parser().parse_args(["next", "--ws", session.ws, "--session", session.id])
+    result, output = cli.cmd_next(args)
+    spawned = [d["agents"][0] for d in result["directives"] if d["action"] == "spawn_agent" and d["agents"][0]["role"] == "executor"]
+    assert [agent["case"] for agent in spawned] == [planned]
+    assert f"oqa" in spawned[0]["prompt"] and f"planned --cases {planned} --agent {spawned[0]['agent_id']}" in spawned[0]["prompt"]
 
 
 def test_an_unsuccessful_native_attempt_is_not_repeated_by_automatic_dispatch(session, ws):
@@ -160,11 +161,12 @@ def test_an_unsuccessful_native_attempt_is_not_repeated_by_automatic_dispatch(se
     attempt = session.begin_attempt(case)
     events.append(session.dir, "attempt_finished", case=case, attempt=attempt, status="BLOCKED",
                   reason="Screen not supported", runner="planned")
-    planner = dispatch.plan(session, skip_knowledge=True)["planner"]
-    operation_plans.submit(session, case, planner["token"], {"operations": [step["operation"] for step in first["steps"]]})
-    decision = dispatch.plan(session, skip_knowledge=True)
-    assert [worker["case"] for worker in decision["workers"]] == [case]
-    assert f"oqa live start {case}" in decision["workers"][0]["brief"]
+    flow.step(session)
+    lease = operation_plans.lease_of(session)
+    operation_plans.submit(session, case, lease["token"], {"operations": [step["operation"] for step in first["steps"]]})
+    decision = flow.step(session)
+    spawned = [d["agents"][0] for d in decision["directives"] if d["action"] == "spawn_agent" and d["agents"][0]["role"] == "executor" and d["agents"][0]["case"] == case]
+    assert spawned and f"live start {case}" in spawned[0]["prompt"] and "planned --cases" not in spawned[0]["prompt"]
 
 
 def test_import_plan_needs_a_registered_name_and_the_preview_from_this_run():

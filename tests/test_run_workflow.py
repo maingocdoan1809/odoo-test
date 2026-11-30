@@ -5,7 +5,7 @@ from threading import Thread
 from openpyxl import load_workbook
 import pytest
 
-from oqa import browser, claims, cli, dashboard_server, dispatch, intake, report, worker_mcp
+from oqa import browser, claims, cli, dashboard_server, intake, prompts, report, settle, worker_mcp
 from oqa.case_context import build
 from oqa.state import GateError, Session
 from oqa.store import read_json, write_json
@@ -128,16 +128,26 @@ def test_oqa_tool_runs_a_case_tool_only_for_the_agent_that_holds_the_case(ws, wo
     session.confirm("test", "approved")
     write_json(session.dir / "strategy.json", {"order": ["ORD-001"], "excluded": []})
     claims.claim(session, "assigned", "ORD-001")
+    from oqa import agents
+
+    for name in ("assigned", "different"):
+        agents.register(session, "executor", name)
     context = ["--ws", session.ws, "--session", session.id]
     parser = cli.build_parser()
     listed, _ = cli.cmd_tool(parser.parse_args(["tool", "--list", *context]))
     assert {"save_download", "upload_csv", "open_import", "capture_id", "goto_fixture"} <= {t["name"] for t in listed["tools"]}
+    with pytest.raises(GateError, match="not a live executor"):
+        cli.cmd_tool(parser.parse_args(["tool", "ORD-001", "capture_id", "--agent", "nobody", *context]))
+    with pytest.raises(GateError, match="--agent"):
+        cli.cmd_tool(parser.parse_args(["tool", "ORD-001", "capture_id", *context]))
     with pytest.raises(GateError, match="does not hold"):
-        cli.cmd_tool(parser.parse_args(["tool", "ORD-001", "context", "--agent", "different", *context]))
+        cli.cmd_tool(parser.parse_args(["tool", "ORD-001", "capture_id", "--agent", "different", *context]))
     with pytest.raises(GateError, match="JSON object"):
-        cli.cmd_tool(parser.parse_args(["tool", "ORD-001", "context", "--agent", "assigned", "--args", "[1]", *context]))
-    answer, text = cli.cmd_tool(parser.parse_args(["tool", "ORD-001", "context", "--agent", "assigned", *context]))
-    assert '"id": "ORD-001"' in text and '"id": "ORD-002"' not in text and answer["tool"] == "context"
+        cli.cmd_tool(parser.parse_args(["tool", "ORD-001", "capture_id", "--agent", "assigned", "--args", "[1]", *context]))
+    with pytest.raises(GateError, match="planner's"):
+        cli.cmd_tool(parser.parse_args(["tool", "ORD-001", "context", "--agent", "assigned", *context]))
+    text = worker_mcp.call(session, "ORD-001", "assigned", "context", {})                  # the tool itself still works for the planner's use
+    assert '"id": "ORD-001"' in text and '"id": "ORD-002"' not in text
 
 
 def test_goto_fixture_resolves_the_url_in_the_browser(monkeypatch):
@@ -162,32 +172,32 @@ def test_no_model_or_cli_is_started_by_oqa():
     """The host's own sub-agents do every job that needs a model: no module of oqa starts one."""
     import re as _re
 
-    root = Path(dispatch.__file__).parent
+    root = Path(settle.__file__).parent
     offenders = [f.name for f in root.glob("*.py") if _re.search(r"--print|which\(.claude.\)", f.read_text(encoding="utf-8")) and f.name != "cli.py"]
     assert not offenders, offenders
-    assert not hasattr(dispatch, "run") and not hasattr(dispatch, "_worker")
 
 
-def test_the_host_brief_can_be_built_and_keeps_its_literal_braces(session, tmp_path):
-    """The brief is an f-string: a literal brace pair left single makes every handed-out brief crash."""
+def test_the_executor_prompt_can_be_built_and_keeps_its_literal_braces(session, tmp_path):
+    """Prompts are filled by {{name}} only: a literal brace pair in the text or in the packet must survive."""
     from test_flow import executing
 
     executing(session, tmp_path)
-    brief = dispatch._host_brief(session, "ORD-001", "host-1-ab12")
-    assert "case worker host-1-ab12 for case ORD-001" in brief and "{ name: 'New' }" in brief and "oqa tool ORD-001 NAME" in brief
+    brief = prompts.render("executor", marker="[oqa:d-0001/exec-1]", agent="exec-1", session=session.id, workspace=session.ws, oqa_preamble="x", case="ORD-001",
+                           packet='{"a": {"b": 1}}')
+    assert "case executor exec-1" in brief and "oqa tool ORD-001 NAME" in brief and '{"a": {"b": 1}}' in brief and "{{" not in brief
 
 
 def test_the_fact_checks_reopen_a_conclusion_that_rests_on_leftover_data(session, tmp_path):
-    from oqa import dispatch, events
+    from oqa import events
     from test_flow import executing
 
     executing(session, tmp_path)
     fail = {"status": "FAIL", "category": "application", "reason": "Site A was deleted without an error"}
-    assert dispatch.audit_facts(session, "ORD-001", fail) is None                                       # nothing suspicious: the conclusion stands
+    assert settle.audit_facts(session, "ORD-001", fail) is None                                       # nothing suspicious: the conclusion stands
     events.append(session.dir, "fixture_prepared", case="ORD-001", attempt=1, key="ZZ_AUTOTEST_ORD_ITEM", code="x", model="m", record_id=None)
-    assert "ZZ_AUTOTEST_ORD_ITEM" in dispatch.audit_facts(session, "ORD-001", fail)                      # a fixed key: it may have found an earlier run's record
+    assert "ZZ_AUTOTEST_ORD_ITEM" in settle.audit_facts(session, "ORD-001", fail)                      # a fixed key: it may have found an earlier run's record
     blocked = {"status": "BLOCKED", "category": "precondition", "reason": "A stale pre-existing record shows a second row"}
-    assert "left in the environment" in dispatch.audit_facts(session, "ORD-002", blocked)
+    assert "left in the environment" in settle.audit_facts(session, "ORD-002", blocked)
 
 
 def test_a_csv_round_edits_single_cells_of_the_approved_file_and_keeps_the_placeholders(tmp_path):
@@ -230,10 +240,10 @@ def test_a_download_name_cannot_leave_the_case_folder(session):
 
 
 def test_a_pass_whose_script_does_not_replay_is_reported_with_what_failed(session, monkeypatch):
-    from oqa import dispatch, live
+    from oqa import live
 
     monkeypatch.setattr(live, "replay", lambda *a, **k: (_ for _ in ()).throw(GateError("Step 3 in T-1.spec.js: locator.click: Timeout 30000ms exceeded.")))
-    assert "Step 3" in dispatch.replay_check(session, "ORD-001")
+    assert "Step 3" in settle.replay_check(session, "ORD-001")
     monkeypatch.setattr(live, "replay", lambda *a, **k: {"replay": "PASS"})
-    assert dispatch.replay_check(session, "ORD-001") is None
-    assert "record id in a URL" in dispatch.REPLAY_HINT
+    assert settle.replay_check(session, "ORD-001") is None
+    assert "record id in a URL" in settle.REPLAY_HINT

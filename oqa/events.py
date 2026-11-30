@@ -51,6 +51,9 @@ KINDS = {
     "case_planned": ("case", "title", "steps", "order"),
     "operation_plan_ready": ("case", "plan", "analysis_sha"),
     "executor_exited": ("case",),
+    "agent_issued": ("agent", "role", "directive"),
+    "agent_idle": ("agent",),
+    "agent_lost": ("agent", "reason"),
     "case_started": ("case", "attempt"),
     "fixture_prepared": ("case", "attempt", "key", "code"),
     "action_recorded": ("case", "attempt", "code"),
@@ -80,7 +83,7 @@ KINDS = {
     "session_finished": ("counts",),
 }
 USER_KINDS = ("confirmed", "conflict_decided", "answered", "ref_added", "hint", "stopped", "resumed", "cases_selected", "cases_added", "dispatch_requested", "regenerate_requested", "knowledge_saved", "knowledge_skipped")        # what only the user does: the assistant waits for these
-COORDINATOR_KINDS = (*USER_KINDS, "operation_plan_ready")
+COORDINATOR_KINDS = (*USER_KINDS, "operation_plan_ready", "agent_idle")
 STEP_STATUSES = ("PASS", "FAIL", "SKIPPED")
 CATEGORIES = ("application", "automation", "precondition")    # what a non-PASS conclusion means: the application is wrong, our automation is, or the test lacks what it needs
 CASE_STATUSES = ("PASS", "FAIL", "PENDING", "BLOCKED", "NOT EXECUTED")

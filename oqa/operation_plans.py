@@ -29,20 +29,32 @@ def pending(session, order, ready):
     return [case for case in order if case not in done and case not in ready and not held.get(case, {}).get("fresh")]
 
 
-def assign(session):
-    """Return a token only to the caller responsible for starting the planner."""
+def assign(session, limit=None, priority=None):
+    """Return a token only to the caller responsible for starting (or messaging) the planner. The planner gets the next 'limit' cases that have no plan, the
+    ones the executors will need first when 'priority' (a list of case ids) is given."""
     with locked(_file(session)):
         lease = read_json(_file(session), {})
         if _active(lease):
             return None, []
         strategy, items = approved(session)
         cases = pending(session, strategy["order"], current(session, items))
+        if priority:
+            rank = {case: n for n, case in enumerate(priority)}
+            cases = sorted(cases, key=lambda case: rank.get(case, len(rank)))
+        if limit:
+            cases = cases[:limit]
         if not cases:
             return None, []
         session.require("EXECUTE")
         token = uuid4().hex
-        write_json(_file(session), {"token": token, "expires": time.time() + LEASE_SECONDS})
+        write_json(_file(session), {"token": token, "expires": time.time() + LEASE_SECONDS, "cases": cases})
         return token, cases
+
+
+def lease_of(session):
+    """The planner lease now in force ({token, expires, cases}), or None."""
+    lease = read_json(_file(session), {})
+    return lease if _active(lease) else None
 
 
 def _file(session):
@@ -81,9 +93,26 @@ def with_operations(item, operations):
                                for step, operation in zip(item["steps"], operations)]}
 
 
+EXTRAS = ("group_hint", "needs_user")
+
+
+def _check_extras(plan):
+    """What the planner adds beside the steps: how the case groups with others (screens, module, profile, difficulty) and what only a person can decide."""
+    hint = plan.get("group_hint")
+    if hint is not None:
+        if (not isinstance(hint, dict) or not isinstance(hint.get("screens"), list) or not all(isinstance(s, str) for s in hint["screens"])
+                or not isinstance(hint.get("difficulty", 1), int) or not 1 <= hint.get("difficulty", 1) <= 5):
+            raise GateError('group_hint must be {"screens": [names], "module": text, "profile": text, "difficulty": 1-5, "shares_with": [case ids]}.')
+    asks = plan.get("needs_user")
+    if asks is not None and (not isinstance(asks, list) or not all(isinstance(a, str) and a.strip() for a in asks)):
+        raise GateError("needs_user is a list of questions.")
+
+
 def _validate(item, plan):
     if not isinstance(plan, dict):
         raise GateError("Submit a JSON object for the operation plan.")
+    _check_extras(plan)
+    plan = {key: value for key, value in plan.items() if key not in EXTRAS}
     if set(plan) == {"operations"}:
         operations = plan["operations"]
         if not isinstance(operations, list) or len(operations) != len(item["steps"]):
@@ -117,8 +146,9 @@ def submit(session, case, token, plan, picks=None):
         if case in ready and ready[case] == plan:
             return
         remaining = pending(session, strategy["order"], ready)
-        if not remaining or case != remaining[0]:
-            raise GateError("Next case to plan: " + (remaining[0] if remaining else "none"))
+        window = lease.get("cases") or remaining[:1]
+        if case not in remaining or case not in window:
+            raise GateError("Plan one of: " + (", ".join(c for c in window if c in remaining) or "none (you are finished)"))
         item = items[case]
         _validate(item, plan)
         if picks is not None:

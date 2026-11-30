@@ -2,8 +2,8 @@
 
     <out>/.claude-plugin/marketplace.json          so `/plugin marketplace add <out>` finds it
     <out>/odoo-test/.claude-plugin/plugin.json
-    <out>/odoo-test/agents/worker.md               the Claude Code worker with Haiku pinned
-    <out>/odoo-test/hooks/{hooks.json, guard.py, stop.py, prompt.py}   active from the first message, because a plugin's hooks do not wait for the skill
+    <out>/odoo-test/agents/{worker.md, planner.md}     the Claude Code executor (Haiku pinned) and planner (Sonnet pinned)
+    <out>/odoo-test/hooks/{hooks.json, guard.py, stop.py, prompt.py, subagent_stop.py}   active from the first message, because a plugin's hooks do not wait for the skill
     <out>/odoo-test/skills/odoo-test/...                                the skill itself (SKILL.md without its own hooks: the plugin's replace them)
 
 Installing the plugin is the whole setup for hooks: nothing is written into settings.json."""
@@ -63,9 +63,10 @@ def copy_skill(target, *, include_hooks=True):
 
 def hooks_json():
     run = lambda script: 'sh -c \'for P in python3 python py; do "$P" -c "" >/dev/null 2>&1 && exec "$P" "${CLAUDE_PLUGIN_ROOT}/hooks/%s"; done; echo "odoo-test hook: no working python" >&2; exit 1\'' % script
-    return {"hooks": {"PreToolUse": [{"matcher": "Bash|PowerShell|Write|Edit|MultiEdit|Read|Grep", "hooks": [{"type": "command", "command": run("guard.py")}]}],
+    return {"hooks": {"PreToolUse": [{"matcher": "Bash|PowerShell|Write|Edit|MultiEdit|Read|Grep|Agent|SendMessage", "hooks": [{"type": "command", "command": run("guard.py")}]}],
                       "UserPromptSubmit": [{"hooks": [{"type": "command", "command": run("prompt.py")}]}],
-                      "Stop": [{"hooks": [{"type": "command", "command": run("stop.py")}]}]}}
+                      "Stop": [{"hooks": [{"type": "command", "command": run("stop.py")}]}],
+                      "SubagentStop": [{"hooks": [{"type": "command", "command": run("subagent_stop.py")}]}]}}
 
 
 def skill_text():
@@ -103,8 +104,9 @@ def _write_plugin(plugin):
     agents = plugin / "agents"
     agents.mkdir()
     shutil.copy2(ROOT / "references" / "claude-worker.md", agents / "worker.md")
+    shutil.copy2(ROOT / "references" / "claude-planner.md", agents / "planner.md")
     (plugin / "hooks").mkdir(parents=True)
-    for script in ("guard.py", "stop.py", "prompt.py"):
+    for script in ("guard.py", "stop.py", "prompt.py", "subagent_stop.py"):
         shutil.copy2(ROOT / "hooks" / script, plugin / "hooks" / script)
     (plugin / "hooks" / "hooks.json").write_text(json.dumps(hooks_json(), indent=2) + "\n", encoding="utf-8")
     (plugin / ".claude-plugin").mkdir()

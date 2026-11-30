@@ -1,5 +1,6 @@
-"""Stop hook: do not let the assistant stop while the session is executing cases and nobody is waiting for the user. It pushes back at most twice
-for the same progress; the third time it lets go (a stuck assistant must end, not loop), and says so in the session log."""
+"""Stop hook: do not let the assistant stop while oqa next has something for it to do (an agent to start or message, an agent that reported, the report to write) or while
+the user owes an action and nothing listens for it. It pushes back a few times for the same progress, then lets go (a stuck assistant must end, not loop; Claude Code caps
+consecutive stop hooks too), and says so in the session log. Idempotent: the same event reaches it through the skill and through the plugin's hooks."""
 import json
 import os
 import sys
@@ -10,10 +11,10 @@ for _root in (Path(__file__).resolve().parents[1], Path(__file__).resolve().pare
     sys.path.insert(0, str(_root))      # the skill folder, or the plugin that holds it
 
 from oqa import autostart, paths  # noqa: E402
-from oqa.state import WORKER_MODEL, Session  # noqa: E402
+from oqa.state import Session  # noqa: E402
 from oqa.store import read_json, write_json  # noqa: E402
 
-MAX_PUSHBACKS = 2
+MAX_PUSHBACKS = 5
 DUPLICATE_WINDOW = 0.3      # seconds: only when the event cannot be identified (no transcript): the skill's Stop hook and the plugin's one answer the same event within milliseconds
 
 
@@ -36,23 +37,25 @@ def verdict(event=None):
     if state["waiting"] or state["phase"] == "CONFIRM":
         if autostart.wait_running(session):
             return None
-        return _push(session, "wait", len(state["results"]), fingerprint(event or {}),
+        return _push(session, "wait", _progress(session), fingerprint(event or {}),
                      "The user owes you an action (an answer or the Confirm button) and nothing is listening for it. Run `oqa wait` in the background, then stop.")
-    if state["phase"] != "EXECUTE":
+    if state["phase"] not in ("EXECUTE", "REPORT"):
         return None
-    order = (read_json(session.dir / "strategy.json") or {}).get("order", [])
-    left = [c for c in order if c not in state["results"]]
-    if not left:
-        return None
-    from oqa import claims
-    held = claims.table(session)
-    idle = [c for c in left if not (held.get(c) or {}).get("fresh")]
-    if not idle:
-        return None                                            # every case left is with a sub-agent: stopping to wait for them is right
-    return _push(session, "run", len(state["results"]), fingerprint(event or {}),
-                 f"Session {session_id} is executing and {len(idle)} case(s) have no result and no worker: {', '.join(idle[:6])}. "
-                 "Run `oqa dispatch --plan` for the planner and the next executor. Listen with `oqa wait --until dispatch` for submitted plans. Settle each exited executor with `oqa dispatch --settle CASE --agent ID`. "
-                 f"{WORKER_MODEL} If only the user can unblock it, `oqa ask` them.")
+    from oqa import flow
+
+    reasons = flow.actionable(session)
+    if not reasons:
+        return None                                            # everything is with an agent or the user: stopping to wait for them is right
+    return _push(session, "run", _progress(session), fingerprint(event or {}),
+                 "oqa next has work for you: " + "; ".join(reasons[:4]) + ". Run `oqa next` (with --done AGENT --report-file FILE when an agent reported) and carry out its directives exactly. "
+                 "If only the user can unblock it, `oqa ask` them.")
+
+
+def _progress(session):
+    """Changes whenever the session moves: a case result, a directive issued, a new event."""
+    from oqa import directives, events
+
+    return f"{len(session.state()['results'])}/{directives.load(session)['seq']}/{len(events.read(session.dir))}"
 
 
 def _push(session, kind, progress, event_id, text):

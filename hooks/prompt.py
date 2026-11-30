@@ -14,7 +14,7 @@ for _root in (Path(__file__).resolve().parents[1], Path(__file__).resolve().pare
     sys.path.insert(0, str(_root))      # the skill folder, or the plugin that holds it
 
 from oqa import autostart, paths  # noqa: E402
-from oqa.state import WORKER_MODEL, Session  # noqa: E402
+from oqa.state import Session  # noqa: E402
 
 TOPIC = re.compile(r"odoo[-\s]?test|test\s*case|testcase|ca\s*kiểm\s*thử|chạy\s*test|test\s+odoo|kiểm\s*thử.*odoo|\.xlsx", re.I)
 
@@ -34,10 +34,8 @@ def note(prompt):
                 lines.append("The dashboard was not running: it has just been started for the user.")
             elif opened == "opened":
                 lines.append("The dashboard was running but no tab was open: a tab has just been opened for the user.")
-            if state["phase"] == "EXECUTE" and not state.get("waiting"):
-                lines.append("Run `oqa dispatch --plan` and start its single planner and any separate executor it issues. Dispatch again after each plan submission or executor completion. Run `oqa dispatch --settle CASE --agent ID` when an executor exits, and listen between handoffs with `oqa wait --until dispatch`. " + WORKER_MODEL)
-            if state["phase"] == "REPORT" and not state.get("waiting"):
-                lines.append("All cases have a result: run `oqa report`. If it says the knowledge summary is owed, run `oqa knowledge digest`, give the brief to ONE sub-agent, then `oqa wait` for the user to save or skip it on the dashboard. " + WORKER_MODEL)
+            if state["phase"] in ("EXECUTE", "REPORT") and not state.get("waiting"):
+                lines.append("Run `oqa next` now, and again after every agent reports (`oqa next --done AGENT --report-file FILE`). Carry out each directive exactly as written: oqa decides which agent, which model and which prompt.")
             news = session.news()
             if news:
                 lines.append("The session has news since you were last told (run `oqa wait` to read and clear it): " + "; ".join(e["kind"] for e in news) + ".")

@@ -1,7 +1,7 @@
 """How many case workers may hold a case at once: five by default, set with OQA_MAX_WORKERS, never beyond the ceiling."""
 import pytest
 
-from oqa import claims, dispatch, dispatch_requests, view
+from oqa import claims, dispatch_requests, flow, operation_plans, view
 from oqa.state import GateError
 from test_evidence_replay import approved
 
@@ -15,20 +15,34 @@ def test_the_cap_follows_the_environment(monkeypatch, value, expected):
     assert claims.max_workers() == expected
 
 
-def test_plan_hands_out_no_more_cases_than_the_cap(session, ws, monkeypatch):
+def _plan_everything(session):
+    flow.step(session)
+    lease = operation_plans.lease_of(session)
+    _, items = operation_plans.approved(session)
+    for case in lease["cases"]:
+        operation_plans.submit(session, case, lease["token"], {"browser_steps": [s["action"] for s in items[case]["steps"]], "reason": "Browser evidence"})
+
+
+def _executors(answer):
+    return [d for d in answer["directives"] if d["action"] == "spawn_agent" and d["agents"][0]["role"] == "executor"]
+
+
+def test_next_hands_out_no_more_cases_than_the_cap(session, ws, monkeypatch):
     approved(session, ws)
     free = claims.free_cases(session)
     assert len(free) >= 2
     monkeypatch.setenv("OQA_MAX_WORKERS", "1")
-    assert len(dispatch.plan(session)["workers"]) == 1
+    _plan_everything(session)
+    assert len(_executors(flow.step(session))) == 1
 
 
 def test_a_larger_cap_lets_more_workers_hold_cases(session, ws, monkeypatch):
     approved(session, ws)
     free = claims.free_cases(session)
     monkeypatch.setenv("OQA_MAX_WORKERS", str(len(free) + 3))
-    held = dispatch.plan(session)["workers"]
-    assert len(held) == len(free)
+    _plan_everything(session)
+    answer = flow.step(session)
+    assert len(_executors(answer)) == len(free)
     assert dispatch_requests.slots(session) == (len(free), len(free) + 3)
 
 
@@ -47,14 +61,6 @@ def test_the_dashboard_shows_the_cap_in_use(session, ws, monkeypatch):
     approved(session, ws)
     monkeypatch.setenv("OQA_MAX_WORKERS", "7")
     assert view.worker_load([])["limit"] == 7
-
-
-def test_plan_can_be_limited_to_the_cases_the_main_session_names(session, ws):
-    approved(session, ws)
-    free = claims.free_cases(session)
-    wanted = free[-1]
-    workers = dispatch.plan(session, cases=[wanted])["workers"]
-    assert [w["case"] for w in workers] == [wanted]
 
 
 def test_the_assistant_can_withdraw_its_own_question_and_the_workers_go_on(session, ws):

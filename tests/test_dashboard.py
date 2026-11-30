@@ -337,7 +337,7 @@ def test_the_dashboard_buttons_only_leave_a_request_for_the_coordinators_sub_age
     kinds = [e["kind"] for e in session.news()]
     assert "dispatch_requested" in kinds and "regenerate_requested" in kinds
     sentences = " ".join(cli._describe(e) for e in session.news())
-    assert "oqa dispatch --plan" in sentences and "oqa live regenerate ORD-001 --brief" in sentences and "sub-agent" in sentences
+    assert "oqa next" in sentences and "generic script" in sentences and "ORD-001" in sentences
 
 
 def test_the_dashboard_shows_edits_moves_and_deletes_knowledge_and_saves_the_summary(session, up, tmp_path, ws):

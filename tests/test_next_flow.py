@@ -1,0 +1,312 @@
+"""oqa next: the whole Execute process as a script. A fake planner submits plans and fake executors close cases; the tests check what the coordinator is told at each step."""
+import json
+import random
+
+import pytest
+
+from oqa import agents, claims, directives, events, flow, operation_plans, prompts, scheduler
+from oqa.state import GateError
+from test_evidence_replay import approved
+
+
+def directive_of(answer, action=None):
+    found = [d for d in answer["directives"] if action is None or d["action"] == action]
+    assert found, [d["action"] for d in answer["directives"]]
+    return found[0]
+
+
+def submit_plan(session, case, hint=None):
+    lease = operation_plans.lease_of(session)
+    _, items = operation_plans.approved(session)
+    plan = {"browser_steps": [step["action"] for step in items[case]["steps"]], "reason": "Browser evidence"}
+    if hint:
+        plan["group_hint"] = hint
+    operation_plans.submit(session, case, lease["token"], plan)
+
+
+def close(session, case, status="PASS"):
+    session.begin_attempt(case)
+    session.finish_case(case, status, "" if status == "PASS" else "x", "" if status == "PASS" else "precondition")
+
+
+def test_every_phase_answers_in_the_same_shape(session, ws, tmp_path):
+    answer = flow.step(session)
+    assert answer["phase"] == "ANALYZE" and answer["v"] == 1 and answer["contract"]
+    first = directive_of(answer, "self")
+    assert "analyze --template" in first["prompt"] and "planner" in first["prompt"] and first["coordinator_must"] and first["coordinator_must_not"]
+    for key in ("directive_id", "action", "step", "why"):
+        assert key in first
+    approved(session, ws)
+    answer = flow.step(session)
+    assert answer["phase"] == "EXECUTE"
+    assert directive_of(answer, "spawn_agent")["agents"][0]["role"] == "planner"
+
+
+def test_connect_confirm_and_waiting_for_the_user(session, ws, tmp_path):
+    from conftest import filled
+    from oqa import analysis
+    from oqa.store import write_json
+
+    session.analysis_submitted(document=filled(session.cases(), ws))
+    run = directive_of(flow.step(session), "run")
+    assert run["run"].endswith(f"connect --ws {session.ws} --session {session.id}")
+    session.connected({})
+    assert directive_of(flow.step(session), "run")["run"].split()[-5] == "strategy"
+    strategy, _ = analysis.strategy(filled(session.cases(), ws), session.cases(), ws)
+    write_json(session.dir / "strategy.json", strategy)
+    session.strategy_ready(strategy["sha"])
+    ask = directive_of(flow.step(session), "ask_user")
+    assert "Dashboard" in ask["say"] and ask["then"]["wait"].endswith(f"--session {session.id}")
+    session.stop("test")
+    assert "stopped" in directive_of(flow.step(session), "ask_user")["why"].lower()
+
+
+def test_the_planner_is_a_sonnet_agent_with_a_finished_prompt(session, ws):
+    approved(session, ws)
+    answer = flow.step(session)
+    entry = directive_of(answer, "spawn_agent")["agents"][0]
+    assert entry["role"] == "planner" and entry["host"]["claude_code"] == {"subagent_type": "odoo-test:planner", "model": "sonnet", "run_in_background": True}
+    assert entry["prompt"].startswith(f"[oqa:{answer['directives'][0]['directive_id']}/{entry['agent_id']}]")
+    assert "{{" not in entry["prompt"] and operation_plans.lease_of(session)["token"] in entry["prompt"]
+    assert entry["prompt_sha"] == directives.sha(entry["prompt"])
+    assert all(stage == "planning" for stage in answer["pipeline"].values()) and answer["orphans"] == []
+    again = flow.step(session)                                              # nothing changed: no second planner, no duplicate
+    assert [d["action"] for d in again["directives"]] == ["wait"]
+
+
+def test_a_submitted_plan_goes_to_an_executor_at_once(session, ws):
+    approved(session, ws)
+    flow.step(session)
+    case = operation_plans.lease_of(session)["cases"][0]
+    submit_plan(session, case)
+    answer = flow.step(session)
+    spawn = directive_of(answer, "spawn_agent")["agents"][0]
+    assert spawn["role"] == "executor" and spawn["case"] == case and spawn["host"]["claude_code"]["model"] == "haiku"
+    assert spawn["host"]["claude_code"]["subagent_type"] == "odoo-test:worker"
+    assert f"oqa live start {case} --agent {spawn['agent_id']}" in spawn["prompt"] or f"live start {case} --agent {spawn['agent_id']}" in spawn["prompt"]
+    assert claims.table(session)[case]["agent"] == spawn["agent_id"] and agents.get(session, spawn["agent_id"])["cur"] == case
+    assert answer["pipeline"][case] == "executing" and answer["orphans"] == []
+
+
+def test_the_executor_that_finished_gets_the_next_case_by_message_not_by_a_new_agent(session, ws, monkeypatch):
+    monkeypatch.setenv("OQA_MAX_WORKERS", "1")
+    approved(session, ws)
+    flow.step(session)
+    cases = operation_plans.lease_of(session)["cases"]
+    submit_plan(session, cases[0])
+    submit_plan(session, cases[1])
+    first = directive_of(flow.step(session), "spawn_agent")["agents"][0]
+    agent = first["agent_id"]
+    close(session, first["case"])
+    agents.touch(session, agent)
+    answer = flow.step(session, done=agent)
+    message = [d for d in answer["directives"] if d["action"] == "message_agent"]
+    spawned = [d for d in answer["directives"] if d["action"] == "spawn_agent" and d["agents"][0]["role"] == "executor"]
+    assert message and message[0]["agents"][0]["to"] == agent and message[0]["agents"][0]["tool"] == "SendMessage"
+    assert "Your next case is" in message[0]["agents"][0]["message"] and not [s for s in spawned if s["agents"][0]["case"] == message[0]["agents"][0]["case"]]
+    assert agents.get(session, agent)["done"] == [first["case"]] and agents.get(session, agent)["cur"] == message[0]["agents"][0]["case"]
+
+
+def test_the_cap_limits_the_executors(session, ws, monkeypatch):
+    monkeypatch.setenv("OQA_MAX_WORKERS", "1")
+    approved(session, ws)
+    flow.step(session)
+    cases = operation_plans.lease_of(session)["cases"]
+    for case in cases:
+        submit_plan(session, case)
+    answer = flow.step(session)
+    assert len([d for d in answer["directives"] if d["action"] == "spawn_agent"]) == 1
+    waiting = [c for c, why in answer["waiting_on"].items() if "slots" in why or "PASS first" in why]
+    assert waiting and answer["orphans"] == []
+
+
+def test_an_agent_that_stopped_without_closing_its_case_is_told_once_then_replaced(session, ws):
+    approved(session, ws)
+    flow.step(session)
+    case = operation_plans.lease_of(session)["cases"][0]
+    submit_plan(session, case)
+    agent = directive_of(flow.step(session), "spawn_agent")["agents"][0]["agent_id"]
+    agents.touch(session, agent)
+    again = flow.step(session, done=agent)
+    assert directive_of(again, "message_agent")["agents"][0]["to"] == agent
+    agents.touch(session, agent)
+    second = flow.step(session, done=agent)
+    assert not agents.get(session, agent)["alive"] and claims.table(session)[case]["agent"] != agent
+    replacement = [d for d in second["directives"] if d["action"] == "spawn_agent" and d["agents"][0].get("case") == case]
+    assert replacement and replacement[0]["agents"][0]["agent_id"] != agent
+
+
+def test_an_agent_that_never_started_is_replaced(session, ws, monkeypatch):
+    approved(session, ws)
+    flow.step(session)
+    case = operation_plans.lease_of(session)["cases"][0]
+    submit_plan(session, case)
+    agent = directive_of(flow.step(session), "spawn_agent")["agents"][0]["agent_id"]
+    assert flow.actionable(session) == [] or all("not carried out" not in r for r in flow.actionable(session))
+    agents.update(session, agent, awaiting={"directive": "d-0002", "at": flow.time.time() - flow.STALE_S - 5})
+    answer = flow.step(session)
+    assert not agents.get(session, agent)["alive"] and [e for e in events.read(session.dir) if e["kind"] == "agent_lost"]
+    assert any(d["action"] == "spawn_agent" and d["agents"][0].get("case") == case and d["agents"][0]["agent_id"] != agent for d in answer["directives"])
+
+
+def test_needs_user_from_the_planner_is_asked_once_for_all_cases(session, ws):
+    approved(session, ws)
+    flow.step(session)
+    cases = operation_plans.lease_of(session)["cases"]
+    lease = operation_plans.lease_of(session)
+    _, items = operation_plans.approved(session)
+    for case in cases[:2]:
+        plan = {"browser_steps": [s["action"] for s in items[case]["steps"]], "reason": "r", "needs_user": [f"which file for {case}?"]}
+        operation_plans.submit(session, case, lease["token"], plan)
+    answer = flow.step(session)
+    ask = directive_of(answer, "ask_user")
+    assert all(f"which file for {c}" in ask["say"] for c in cases[:2]) and session.state()["waiting"]
+    assert flow.step(session)["directives"][0]["action"] == "ask_user"          # still waiting: the same question, not a new one
+
+
+def test_a_bad_group_hint_is_refused(session, ws):
+    approved(session, ws)
+    flow.step(session)
+    case = operation_plans.lease_of(session)["cases"][0]
+    with pytest.raises(GateError, match="group_hint"):
+        submit_plan(session, case, {"screens": "Báo giá", "difficulty": 9})
+    submit_plan(session, case, {"screens": ["Báo giá"], "module": "sale", "profile": "Admin", "difficulty": 2})
+
+
+def test_report_phase_writes_the_report_then_the_digest_then_closes(session, ws, monkeypatch):
+    approved(session, ws)
+    flow.step(session)
+    for case in session.state()["results"] or []:
+        pass
+    order = json.loads((session.dir / "strategy.json").read_text(encoding="utf-8"))["order"]
+    for case in order:
+        close(session, case, "PASS")
+    assert session.state()["phase"] == "REPORT"
+    run = directive_of(flow.step(session), "run")
+    assert run["run"].split()[-5] == "report"
+    monkeypatch.setattr(flow.knowledge_flow, "pending", lambda s: "The user has not saved or skipped the knowledge summary on the dashboard: run oqa wait.")
+    assert directive_of(flow.step(session), "ask_user")
+    monkeypatch.setattr(flow.knowledge_flow, "pending", lambda s: "The knowledge summary was not made: x")
+    monkeypatch.setattr(flow.knowledge_flow, "digest", lambda s: "LESSONS")
+    digest = directive_of(flow.step(session), "spawn_agent")["agents"][0]
+    assert digest["role"] == "digest" and digest["host"]["claude_code"]["model"] == "sonnet" and "LESSONS" in digest["prompt"]
+
+
+# --- the invariant: no case is ever left on its own ---------------------------------------------
+@pytest.mark.parametrize("seed", range(12))
+def test_no_case_is_ever_an_orphan(session, ws, monkeypatch, seed):
+    rng = random.Random(seed)
+    monkeypatch.setenv("OQA_MAX_WORKERS", str(rng.choice([1, 2, 3])))
+    monkeypatch.setenv("OQA_AGENT_CASES", str(rng.choice([1, 2, 6])))
+    approved(session, ws)
+    for _ in range(60):
+        answer = flow.step(session)
+        assert answer.get("orphans", []) == [], answer
+        state = session.state()
+        if state["phase"] != "EXECUTE":
+            break
+        lease = operation_plans.lease_of(session)
+        busy = [(name, rec) for name, rec in agents.load(session).items() if not name.startswith("_") and rec["role"] == "executor" and rec["alive"] and rec["cur"]]
+        assert len(busy) <= claims.max_workers()
+        moves = []
+        if lease:
+            _, items = operation_plans.approved(session)
+            ready = operation_plans.current(session, items)
+            todo = [c for c in lease["cases"] if c not in ready and c not in state["results"]]
+            if todo:
+                moves.append(("plan", todo[0]))
+        for name, rec in busy:
+            moves.append(("close", name, rec["cur"]))
+        if not moves:
+            continue
+        move = rng.choice(moves)
+        if move[0] == "plan":
+            submit_plan(session, move[1])
+        else:
+            _, name, case = move
+            agents.touch(session, name)
+            close(session, case, rng.choice(["PASS", "PASS", "PASS", "BLOCKED"]))
+            flow.step(session, done=name)
+    assert session.state()["phase"] in ("EXECUTE", "REPORT")
+
+
+# --- the pure scheduler ----------------------------------------------------------------------
+def prof(case, screens=(), module="", d=2, parents=()):
+    return {"id": case, "screens": set(screens), "module": module, "profile": "", "difficulty": d, "parents": set(parents)}
+
+
+def test_a_related_case_goes_to_the_worker_that_knows_the_screen():
+    workers = [("exec-1", [prof("A", ["báo giá"], "sale")]), ("exec-2", [prof("B", ["hóa đơn"], "account")])]
+    out = scheduler.choose([("C", prof("C", ["báo giá"], "sale"))], workers, busy=0, cap=5, limit=6)
+    assert out[0][:2] == ("C", "exec-1")
+
+
+def test_a_child_goes_to_the_worker_of_its_parent():
+    workers = [("exec-1", [prof("A", ["x"], "m", 2)]), ("exec-2", [prof("P", ["y"], "n", 2)])]
+    assert scheduler.choose([("C", prof("C", [], "", 2, parents=["P"]))], workers, 0, 5, 6)[0][1] == "exec-2"
+
+
+def test_a_full_or_avoided_worker_is_skipped_and_the_cap_holds():
+    workers = [("exec-1", [prof("A")] * 3), ("exec-2", [prof("B")])]
+    assert scheduler.choose([("C", prof("C"))], workers, 0, 5, limit=3)[0][1] == "exec-2"
+    assert scheduler.choose([("C", prof("C"))], workers, 0, 5, limit=3, avoid={"C": {"exec-2"}})[0][1] is None
+    assert len(scheduler.choose([(c, prof(c)) for c in "CDE"], [], busy=3, cap=4, limit=6)) == 1
+    assert scheduler.choose([("C", prof("C"))], [], busy=4, cap=4, limit=6) == []
+
+
+def test_retire_when_full_or_nothing_is_left():
+    workers = [("a", [prof("1")] * 6), ("b", [prof("2")])]
+    assert scheduler.retire(workers, 6, True) == ["a"]
+    assert scheduler.retire(workers, 6, False) == ["a", "b"]
+
+
+def test_the_limit_of_cases_per_agent_is_configurable(monkeypatch):
+    assert scheduler.life() == scheduler.DEFAULT_LIFE
+    monkeypatch.setenv("OQA_AGENT_CASES", "3")
+    assert scheduler.life() == 3
+    monkeypatch.setenv("OQA_AGENT_CASES", "999")
+    assert scheduler.life() == 50
+
+
+# --- the registry and the roles ------------------------------------------------------------------
+def test_a_worker_command_needs_an_agent_the_session_issued(session, ws):
+    approved(session, ws)
+    with pytest.raises(GateError, match="--agent"):
+        agents.require(session, None, "executor", "ORD-001")
+    with pytest.raises(GateError, match="not a live executor"):
+        agents.require(session, "exec-9", "executor", "ORD-001")
+    name = agents.next_id(session, "planner")
+    agents.register(session, "planner", name)
+    with pytest.raises(GateError, match="not a live executor"):
+        agents.require(session, name, "executor", "ORD-001")
+
+
+def test_the_coordinator_cannot_run_the_executors_commands(session, ws, capsys):
+    from oqa import cli
+
+    approved(session, ws)
+    for argv in (["live", "start", "ORD-001"], ["fixture", "key", "--case", "ORD-001", "--label", "x"], ["tool", "ORD-001", "capture_id"]):
+        assert cli.main([*argv, "--ws", session.ws, "--session", session.id]) == 2
+        assert "--agent" in capsys.readouterr().err
+    name = agents.next_id(session, "executor")
+    agents.register(session, "executor", name)
+    assert cli.main(["note", "my lesson", "--agent", name, "--ws", session.ws, "--session", session.id]) == 2
+    assert "coordinator's" in capsys.readouterr().err
+    assert cli.main(["tool", "ORD-001", "search", "--agent", name, "--ws", session.ws, "--session", session.id]) == 2
+
+
+# --- prompts --------------------------------------------------------------------------------------
+def test_every_agent_prompt_has_its_sections_and_no_loose_placeholder():
+    agent_prompts = [n for n in prompts.names() if not n.startswith("self_")]
+    assert {"planner", "executor", "executor_catalog", "executor_next", "repair", "digest", "regenerate"} <= set(agent_prompts)
+    for name in agent_prompts:
+        text = prompts.template(name)
+        assert text.lstrip().startswith("{{marker}}"), name
+        for section in prompts.SECTIONS:
+            assert any(line.strip().startswith(section) for line in text.splitlines()), (name, section)
+    assert "DO NOT" in prompts.template("self_analyze")
+
+
+def test_a_prompt_with_a_missing_value_is_refused():
+    with pytest.raises(ValueError, match="needs"):
+        prompts.render("planner", marker="x")

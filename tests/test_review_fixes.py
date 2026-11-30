@@ -42,7 +42,7 @@ def test_confirming_for_the_user_is_blocked_however_oqa_is_written(tool, command
     assert guard.verdict({"tool_name": tool, "tool_input": {"command": command}})
 
 
-@pytest.mark.parametrize("command", ["python oqa.py live start TC01", "python oqa.py wait", "python oqa.py --json status"])
+@pytest.mark.parametrize("command", ["python oqa.py live replay TC01", "python oqa.py wait", "python oqa.py --json status"])
 def test_ordinary_commands_pass_the_guard(command):
     assert guard.verdict({"tool_name": "Bash", "tool_input": {"command": command}}) is None
 

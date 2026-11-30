@@ -59,7 +59,7 @@ def brief(session, cases):
     found = candidates(session)
     if not found:
         return None
-    from .dispatch import _oqa_preamble
+    from .hostcmd import preamble as _oqa_preamble
 
     target = session.dir / "knowledge_pick_request.json"
     return (f"You choose which known facts each Odoo testcase needs (oqa session {session.id}, workspace {session.ws}). Pick BY MEANING, not by shared words: a fact is needed when the case "
@@ -177,7 +177,7 @@ def digest(session):
         _write_draft(session, "empty", [])
         events.append(session.dir, "knowledge_drafted", count=0)
         return None
-    from .dispatch import _oqa_preamble
+    from .hostcmd import preamble as _oqa_preamble
 
     _write_draft(session, "drafting", [])
     target = session.dir / "knowledge_draft_request.json"
