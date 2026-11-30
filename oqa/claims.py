@@ -3,6 +3,7 @@
 A claim is a lease: the agent keeps a case while it keeps working on it (any event on the case renews it). A case whose claim has gone quiet for LEASE_S is free again, so an
 agent that died or stalled never holds a case hostage. A floating agent simply claims whatever is free (`oqa claim`) until nothing is left."""
 import json
+import os
 import time
 
 from . import events, textfix
@@ -10,8 +11,38 @@ from .state import GateError
 from .store import locked, read_json, write_json
 
 LEASE_S = 600
-MAX_WORKERS = 5
+MAX_WORKERS = 5                    # default number of case workers at once
+WORKERS_CEILING = 32               # whatever $OQA_MAX_WORKERS says, never more: each worker is a browser on the same computer
 HEAVY_WORDS = ("batch", "cron", "mail", "import", "export", "archive", "user", "contract", "company", "upload")
+
+
+def settings_file():
+    from .paths import home
+
+    return home() / "settings.json"
+
+
+def max_workers():
+    """How many case workers may hold a case at once: $OQA_MAX_WORKERS, else the `max_workers` of <home>/settings.json (`oqa workers N`), else MAX_WORKERS; 1 to
+    WORKERS_CEILING. The file is read by every process (the dashboard too), so they all show and enforce the same number. A value that is not a number is ignored."""
+    raw = os.environ.get("OQA_MAX_WORKERS", "").strip()
+    if not raw:
+        raw = str((read_json(settings_file(), {}) or {}).get("max_workers", "")).strip()
+    try:
+        wanted = int(raw)
+    except ValueError:
+        return MAX_WORKERS
+    return min(WORKERS_CEILING, max(1, wanted))
+
+
+def set_max_workers(number):
+    """Keep the worker cap for every process of this computer (`oqa workers N`)."""
+    number = min(WORKERS_CEILING, max(1, int(number)))
+    with locked(settings_file()):
+        data = read_json(settings_file(), {}) or {}
+        data["max_workers"] = number
+        write_json(settings_file(), data)
+    return number
 
 
 def _file(session):
@@ -99,8 +130,8 @@ def claim(session, agent, want=None):
         mine = [c for c, e in active.items() if e["agent"] == agent]
         if mine:
             return mine[0], f"{agent} already holds case {mine[0]}: finish it (oqa finish / oqa run) or release it (oqa release {mine[0]}) before claiming another."
-        if len(active) >= MAX_WORKERS:
-            return None, f"All {MAX_WORKERS} case worker slots are occupied."
+        if len(active) >= max_workers():
+            return None, f"All {max_workers()} case worker slots are occupied."
         free = free_cases(session)
         if want:                                                  # an agent asks for the case it was given: it gets it only when nobody else works on it
             if want not in free:
@@ -146,8 +177,8 @@ def assign(session, case, agent):
         data = read_json(_file(session), {}) or {}
         state, log = session.state(), events.read(session.dir)
         active = {c: e for c, e in data.items() if c not in state["results"] and _fresh(e, log, c) and c != case}
-        if len(active) >= MAX_WORKERS:
-            raise GateError(f"All {MAX_WORKERS} case worker slots are occupied.")
+        if len(active) >= max_workers():
+            raise GateError(f"All {max_workers()} case worker slots are occupied.")
         data[case] = {"agent": agent, "at": _now()}
         write_json(_file(session), data)
 

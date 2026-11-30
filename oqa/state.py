@@ -262,6 +262,19 @@ class Session:
             state["waiting"] = {"question": question, "case": case, "asked_at": time.strftime("%Y-%m-%d %H:%M:%S")}
             events.append(self.dir, "ask", question=question, **({"case": case} if case else {}))
 
+    def withdraw(self):
+        """The assistant takes back a question it asked with `ask` during EXECUTE or REPORT, because the matter was technical and it can settle it itself. Nobody answered,
+        so nothing is granted: an answer would give the case a fresh budget, this does not. The dashboard review and the questions of the analysis cannot be withdrawn."""
+        with self.update() as state:
+            waiting = state["waiting"]
+            if not waiting:
+                raise GateError("Nobody is waiting for an answer.")
+            if waiting.get("review") or state["phase"] not in ("EXECUTE", "REPORT"):
+                raise GateError("Only a question asked with `oqa ask` while cases run can be withdrawn; the user answers the others.")
+            state["waiting"] = None
+            events.append(self.dir, "ask_withdrawn", question=waiting["question"], **({"case": waiting["case"]} if waiting.get("case") else {}))
+        return waiting
+
     def review_case(self, case, text="", skip=False):
         with self.update() as state:
             pending = state.get("reviews", {})

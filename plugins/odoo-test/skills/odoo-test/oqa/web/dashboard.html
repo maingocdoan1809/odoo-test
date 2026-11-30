@@ -863,10 +863,24 @@ function historyBox(k) {
 }
 const reportUrl = name => `/api/report?ws=${encodeURIComponent(S.sel.ws)}&id=${encodeURIComponent(S.sel.id)}&name=${encodeURIComponent(name)}&t=${TOKEN}`;
 
+function blockerBox(k) {
+  const b = k.blocker;
+  if (!b) return "";
+  const d = b.diagnosis || {};
+  const lines = [
+    b.attempt || b.status ? `Lần ${b.attempt || ""} · ${b.status || ""}${b.failed_step ? ` · bước ${b.failed_step}` : ""}` : "",
+    b.reason ? `Lý do: ${b.reason}` : "",
+    d.category ? `${CATEGORY[d.category] || d.category}: ${d.detail || ""}` : "",
+    d.tried ? `Đã thử: ${d.tried}` : "",
+    d.need ? `Cần: ${d.need}` : ""].filter(Boolean);
+  return lines.length ? `<div class="blocker" style="border-left:3px solid #e0a030;padding:6px 10px;margin:8px 0"><b>AI đang vướng ở đây:</b>${lines.map(l => `<div>${esc(l)}</div>`).join("")}</div>` : "";
+}
+
 function hintBox(k) {
   if (!k.can_hint) return "";
   const said = k.hints.map(h => `<div class="said">Bạn · ${esc(clock(h.at))}: ${esc(h.text)}</div>`).join("");
   return `<section class="ask hint-box${k.exhausted ? " attn-panel" : ""}"><h3>${k.exhausted ? "Đã hết số lần sửa: AI cần gợi ý của bạn" : "Gợi ý cho AI"}</h3>
+    ${blockerBox(k)}
     <div class="muted">AI sẽ đọc gợi ý này, rồi chạy lại case này với số lần sửa mới.</div>${said}
     <textarea id="hint" data-draft="hint-${esc(k.id)}" aria-label="Gợi ý cho AI về case ${esc(k.id)}" placeholder="Ví dụ: nút Lưu nằm trong menu Hành động; dùng khách hàng Azure Interior…"></textarea>
     <div class="ask-actions"><button class="btn primary" id="sendHint" ${S.busy ? "disabled" : ""}>Gửi và chạy lại</button></div><div class="err">${esc(S.hintError)}</div></section>`;

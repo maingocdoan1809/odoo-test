@@ -39,6 +39,7 @@ KINDS = {
     "session_started": ("workspace", "file"),
     "phase": ("phase", "text"),
     "ask": ("question",),
+    "ask_withdrawn": ("question",),
     "answered": ("answer",),
     "ref_added": ("path", "by"),
     "confirmed": ("by", "strategy_sha"),

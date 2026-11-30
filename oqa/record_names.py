@@ -61,7 +61,9 @@ def foreign(session, case, text, prefix):
     """Test-record names in `text` (an action about to be run) that are not this run's own: a name typed literally ("ZZ_AUTOTEST_site", "AUTO_TEST_site") is the same on every run,
     so it meets whatever an earlier run left (a unique constraint, a record that cannot be deleted) and the case judges the leftover instead of the application."""
     pattern = re.compile("|".join([r"[A-Za-z0-9_]*AUTO_?TEST[A-Za-z0-9_-]*"] + [re.escape(p) + r"[A-Za-z0-9_-]*" for p in prefixes(prefix)]), re.I)
-    return sorted({token for token in pattern.findall(text or "") if not owns(session, token, prefix, case)})
+    # a file content inside a script is JSON text: the backslash-n that starts a row is a line break, not the letter n of the name after it
+    text = re.sub(r"\\[nrt]", " ", text or "")
+    return sorted({token for token in pattern.findall(text) if not owns(session, token, prefix, case)})
 
 
 def replay_sources(session, case, prefix, *, name=None):

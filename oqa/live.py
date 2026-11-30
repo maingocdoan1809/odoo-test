@@ -498,8 +498,10 @@ VAR_REF = re.compile(r"\$OQA_ID\((\w+)\)")
 VAR_STORE = "oqa:var:"            # a run variable lives in the page's sessionStorage: it survives navigation within the tab and is created again by every replay
 
 CAPTURE_ID_CODE = (
-    "await page.evaluate(name => { "
-    r"const m = location.href.match(/\/(\d+)(?:[?#]|$)/) || location.href.match(/[#&?]id=(\d+)/); "
+    "await page.evaluate(async name => { "
+    r"const find = () => location.href.match(/\/(\d+)(?:[?#]|$)/) || location.href.match(/[#&?]id=(\d+)/); "
+    "const end = Date.now() + 15000; let m = find(); "                         # a save finishes after the click returns: the address gets the id a moment later
+    "while (!m && Date.now() < end) { await new Promise(done => setTimeout(done, 100)); m = find(); } "
     "if (!m) throw new Error('No record id in the address: open or save the record first'); "
     "sessionStorage.setItem('" + VAR_STORE + "' + name, m[1]); }, %s);")
 
@@ -516,6 +518,24 @@ def expand_vars(code):
     return VAR_REF.sub(lambda m: "(await page.evaluate(k => sessionStorage.getItem('" + VAR_STORE + "' + k), " + json.dumps(m.group(1)) + "))", code or "")
 
 
+def _search_misuse(session, case, attempt, code):
+    """True when the fragment types in the Odoo search box and then presses Enter or goes straight to a result row or cell, counting the last action recorded before it."""
+    previous = ""
+    for event in reversed(events.read(session.dir)):
+        if event.get("kind") == "action_recorded" and event.get("case") == case and event.get("attempt") == attempt:
+            lines = (event.get("code") or "").strip().splitlines()
+            previous = lines[-1].strip() if lines else ""
+            break
+    for line in (raw.strip() for raw in (code or "").splitlines() if raw.strip()):
+        typed = SEARCH_INPUT.match(previous) and ").fill(" in previous
+        if SEARCH_INPUT.match(line) and SEARCH_ENTER.search(line):
+            return True
+        if typed and (SEARCH_ENTER.search(line) or SEARCH_RESULT.match(line)):
+            return True
+        previous = line
+    return False
+
+
 def act(session, case, command, arguments, code=None, record=False):
     session.require("EXECUTE")
     _strategy_case(session, case)
@@ -528,6 +548,9 @@ def act(session, case, command, arguments, code=None, record=False):
         raise GateError("Do not put a record id in a recorded URL: the id belongs to the record this run created, and every replay creates a different one. Store the id in a run variable "
                         "right after the record is saved (capture_id) and refer to it as $OQA_ID(name), for example new RegExp('action-90/' + $OQA_ID(rec)); or wait for something visible "
                         "(the record's key in the title, a field value, the statusbar).")
+    if record and command == "run-code" and _search_misuse(session, case, attempt, code):
+        raise GateError("Do not record a search typed with fill + Enter (or a result clicked right after the fill): the saved script is refused for it and the step cannot be recorded. "
+                        f"Run the search with `oqa tool {case} search`: it fills the search box and clicks the Odoo suggestion, and it is recorded the way a replay needs.")
     fixed = record_names.foreign(session, case, code or " ".join(str(a) for a in arguments), workspace.load(session.ws)["test_prefix"])
     if fixed:
         raise GateError(f"This action types a fixed record name ({', '.join(fixed[:3])}). A name that is the same on every run meets what an earlier run left (a unique constraint, a record that cannot "
