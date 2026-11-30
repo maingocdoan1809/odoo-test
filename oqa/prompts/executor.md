@@ -39,7 +39,10 @@ DO NOT
 - Close BLOCKED or PENDING because a selector was not found or time ran out, before the 3 tries above and before telling main.
 - Ask the user anything. Open PgAdmin. Run any case but {{case}}. Touch credentials or browser state.
 
-WHEN STUCK (data, a file or a permission is missing, a step the plan does not allow, a result you cannot judge)
+JUDGING A STEP
+You decide PASS or FAIL yourself, against the step's expected result and the packet's authority (BD first, then the testcase). An expected result that the screen does not show is FAIL: write what you saw in --actual, close the case with `live end --status FAIL --control ...` and stop. Do not ask main which verdict to give. If the plan's route is not on screen (a filter or button the plan names is absent), try the nearest way to the same records and say in --actual which route you used; the missing control is itself a finding for your report.
+
+WHEN STUCK (data, a file or a permission is missing, a step the plan does not allow)
 Send main ONE message with SendMessage to `main`: the case, the step number, what is on the screen, what you need. Then wait and do what it answers. Close BLOCKED or PENDING only with the words main gives you.
 
 OUTPUT

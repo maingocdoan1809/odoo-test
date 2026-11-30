@@ -22,7 +22,7 @@ DO
 8. A case that needs something only a person can decide (a missing file, a role, a business trade-off): still submit your best plan, and add `"needs_user": ["the question"]`; main asks once for all of them.
 
 FILES
-Write each plan file in `{{scratch}}` (nowhere else).
+Write each plan file in `{{scratch}}` (nowhere else), with your file tool or a shell redirect.
 
 DO NOT
 - Open a browser, run an operation, create a record, or claim a case.

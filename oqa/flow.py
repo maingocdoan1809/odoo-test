@@ -256,6 +256,11 @@ def _planner(session, fs, order, items, plans):
     lease = operation_plans.lease_of(session)
     if lease or not operation_plans.pending(session, order, plans):
         return []
+    if fs.get("empty_windows", 0) >= MAX_EMPTY_WINDOWS:
+        if not fs.get("planner_reported"):
+            fs["planner_reported"] = True
+            return [_ask(session, "4.1", "The planner returned three times without a plan.", "The planner agent keeps coming back without submitting a plan (see its report in oqa notes). Fix what stops it, then tell me to go on.")]
+        return []
     held = claims.table(session)
     waiting = len([c for c in plans if c not in results and not held.get(c, {}).get("fresh")])
     window = max(1, claims.max_workers() + scheduler.LOOKAHEAD - waiting)     # keep (slots + 1) plans ready ahead of the executors, no more: later cases are planned while these run
@@ -321,6 +326,7 @@ def _executors(session, fs, order, items, plans, hold=frozenset()):
     return out
 
 
+MAX_EMPTY_WINDOWS = 3          # windows in a row in which the planner submitted nothing: stop sending it more
 MAX_LOST_PER_CASE = 3        # agents that failed on one case: after this many it is not given to another (a loop would spend tokens for nothing); the user decides
 
 
@@ -411,6 +417,10 @@ def _done(session, fs, agent, report_file, stamp=None, settled=None):
     if record["role"] == "planner":
         lease = operation_plans.lease_of(session)
         if lease:
+            _, items = operation_plans.approved(session)
+            planned = operation_plans.current(session, items)
+            empty = not any(c in planned for c in lease.get("cases") or [])
+            fs["empty_windows"] = fs.get("empty_windows", 0) + 1 if empty else 0       # a planner that comes back three times without one plan is not working
             operation_plans.release(session, lease["token"])
         agents.update(session, agent, cur=None, awaiting=None)
         return []
