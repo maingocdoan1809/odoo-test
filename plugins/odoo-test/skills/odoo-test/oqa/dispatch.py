@@ -106,17 +106,24 @@ Rules that never bend:
 """
 
 
-def plan(session, limit=None, skip_knowledge=False):
-    """Give the host's agents their work: claim up to `limit` free cases (at most MAX_WORKERS in all), one worker id each, and return the brief the host hands to each agent.
+def plan(session, limit=None, skip_knowledge=False, cases=None):
+    """Give the host's agents their work: claim up to `limit` free cases (at most claims.MAX_WORKERS in all), one worker id each, and return the brief the host hands to each agent.
     The host starts one of its own agents per brief; when an agent is done, `settle` checks the case."""
     import uuid
+    from . import planned_run
 
     session.require("EXECUTE")
     session.reconcile_queue()
     order = (read_json(session.dir / "strategy.json", {}) or {})["order"]
     workers = []
     free = claims.free_cases(session)
-    chosen = free[:limit or claims.MAX_WORKERS]
+    eligible = [case for case in free if cases is None or case in cases]
+    ready = set(eligible)
+    automated = planned_run.dispatchable(session, [case for case in order if case in ready])
+    if automated:
+        return {"workers": [], "planned_cases": automated[:limit or None], "free": free, "held": sorted(claims.table(session)),
+                "pending": [case for case in order if case not in session.state()["results"]]}
+    chosen = eligible[:limit or claims.MAX_WORKERS]
     if not skip_knowledge and knowledge_flow.needs_picks(session, chosen):      # facts worth choosing from exist and these cases have not had them chosen: one cheap agent does it first
         return {"workers": [], "free": free, "held": sorted(claims.table(session)), "pending": [c for c in order if c not in session.state()["results"]],
                 "knowledge_brief": knowledge_flow.brief(session, chosen), "knowledge_cases": chosen}
