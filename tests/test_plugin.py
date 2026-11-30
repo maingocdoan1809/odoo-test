@@ -19,6 +19,8 @@ def test_the_built_plugin_has_manifests_hooks_and_the_skill(tmp_path):
     hooks = json.loads((built / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
     assert set(hooks) == {"PreToolUse", "UserPromptSubmit", "Stop"}
     assert all((built / "hooks" / s).exists() for s in ("guard.py", "stop.py", "prompt.py")) and (built / "skills" / "odoo-test" / "oqa.py").exists()
+    worker = (built / "agents" / "worker.md").read_text(encoding="utf-8").split("---", 2)[1]
+    assert dict(line.split(": ", 1) for line in worker.strip().splitlines())["model"] == "haiku"
     skill = built / "skills" / "odoo-test"
     assert {path.name for path in skill.iterdir()} == {"SKILL.md", "oqa.py", "oqa", "references"}
     assert (skill / "oqa" / "web" / "dashboard.html").is_file()

@@ -18,12 +18,19 @@ PHASES = ("ANALYZE", "CONNECT", "CONFIRM", "EXECUTE", "REPORT", "DONE")
 MAX_REPAIRS = 3          # after the first run of a case, at most this many repair-and-rerun rounds
 MIN_NOTE = 12            # characters a repair note's cause / evidence / change must have to say anything
 SAME_CAUSE = 0.85        # a cause this close to an earlier one for the same case is the same cause
+WORKER_MODEL = (
+    'Set the model explicitly on every Odoo worker spawn. Claude Code: model="haiku" '
+    '(plugin subagent_type="odoo-test:worker"). Codex: the lowest listed Luna model ID, with a fresh context '
+    'if required for the override. Copilot CLI: the available Haiku model ID. '
+    'If the host cannot use that model or reports substituting another family, stop that dispatch and tell the user.'
+)
+
 NEXT = {
     "ANALYZE": "oqa analyze --template > analysis.json, fill it in, then oqa analyze --submit analysis.json",
     "CONNECT": "oqa connect",
     "CONFIRM": "oqa strategy, then ask the user to approve it (the user runs oqa confirm, or presses Confirm in the dashboard)",
-    "EXECUTE": "oqa dispatch --plan, then start ONE sub-agent per brief with the host's own agent tool (Claude Code Agent tool, Copilot CLI agent), all in one message; the agent runs oqa live start / step / end for its case only. Never run a case yourself and never use oqa dispatch without --plan. When an agent finishes: oqa dispatch --settle <case>",
-    "REPORT": "first oqa note --case CASE for every lesson in the sub-agents' final reports that a future run needs (a refused action and its workaround, a surprising control) if they did not note it themselves; then oqa report; if it says the knowledge summary is owed: oqa knowledge digest, give its brief to ONE cheap agent (haiku), the agent runs oqa knowledge draft, the user edits and saves it on the dashboard (oqa wait), then oqa report again",
+    "EXECUTE": "oqa dispatch --plan, then start ONE sub-agent per brief with the host tool. The worker runs only its own case (oqa live start / step / end). " + WORKER_MODEL + " When an agent finishes: oqa dispatch --settle <case>",
+    "REPORT": "first oqa note --case CASE for every lesson in the sub-agents' final reports that a future run needs (a refused action and its workaround, a surprising control) if they did not note it themselves; then oqa report; if it says the knowledge summary is owed: oqa knowledge digest, give its brief to ONE sub-agent. " + WORKER_MODEL + " The agent runs oqa knowledge draft, the user edits and saves it on the dashboard (oqa wait), then oqa report again",
     "DONE": "nothing: the session is finished",
 }
 

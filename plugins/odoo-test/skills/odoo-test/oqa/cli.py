@@ -17,7 +17,7 @@ from urllib.parse import quote
 
 from . import VERSION, autostart, build_id, analysis, claims, connect, memory, dashboard_server, doctor, events, globalhooks, init_server, intake, knowledge, mcp_server, paths, probe, refs, report, sitemap, workspace
 from .secrets import SecretStoreUnavailable, default_store
-from .state import MAX_REPAIRS, GateError, Session
+from .state import MAX_REPAIRS, WORKER_MODEL, GateError, Session
 from .store import SchemaError, read_json, write_json
 from . import live
 from .sitemap_i18n import text as sitemap_text
@@ -359,7 +359,7 @@ def cmd_assign(args):
     if prep:
         lines.append("Data to prepare first (give it to ONE preparation agent, who makes the files and records and reports the names; the others take the cases that need none first):")
         lines += [f"  case {x}: " + "; ".join(n[:110] for n in needs[x]) for x in prep]
-    lines.append("Give each agent only its own ids and the rules in references/agents.md.")
+    lines.append("Give each agent only its own ids and the rules in references/agents.md. " + WORKER_MODEL)
     return {"agents": bins, "prepare": {x: needs[x] for x in prep}}, "\n".join(lines)
 
 
@@ -467,7 +467,7 @@ def cmd_dispatch(args):
         if not problem:
             return {"case": args.repair, "repair": None}, f"{args.repair}: its saved script replays: nothing to repair."
         brief = dispatch.repair_brief(session, args.repair, problem)
-        return {"case": args.repair, "problem": problem, "brief": brief}, f"===== script repair · case {args.repair} =====\n{brief}\nGive this brief to one of your own agents; when it is done run: oqa dispatch --settle {args.repair}"
+        return {"case": args.repair, "problem": problem, "brief": brief}, f"===== script repair · case {args.repair} =====\n{brief}\nGive this brief to one sub-agent. {WORKER_MODEL} When it is done run: oqa dispatch --settle {args.repair}"
     if args.settle:
         text = dispatch.settle(session, args.settle, reopen=args.reopen)
         return {"case": args.settle, "settled": text}, text
@@ -497,12 +497,12 @@ def cmd_dispatch(args):
                 return result, prefix + "Run `oqa dispatch --plan` again for the newly ready cases: " + ", ".join(result["planned_cases"])
         if result.get("knowledge_brief"):
             return result, (prefix + "===== knowledge pick · cases " + ", ".join(result["knowledge_cases"]) + " =====\n" + result["knowledge_brief"] +
-                            "\n\nGive this brief to ONE cheap agent of your own host (Claude Code: model haiku; Copilot CLI: its cheapest model). When it has run `oqa knowledge pick`, run `oqa dispatch --plan` again: "
+                            f"\n\nGive this brief to ONE sub-agent. {WORKER_MODEL} When it has run `oqa knowledge pick`, run `oqa dispatch --plan` again: "
                             "the facts it chose go into each worker's brief. (--skip-knowledge hands out the workers without this step.)")
         if not result["workers"]:
             return result, prefix + "No case is free now. Held: " + (", ".join(result["held"]) or "none") + ". Waiting for a result: " + (", ".join(result["pending"]) or "none") + "."
         text = "\n\n".join(f"===== worker {w['agent']} · case {w['case']} =====\n{w['brief']}" for w in result["workers"])
-        return result, prefix + text + f"\n\nStart one of your own agents per brief above (up to {len(result['workers'])} at once). When an agent finishes, run: oqa dispatch --settle <case>."
+        return result, prefix + text + f"\n\nStart one of your own agents per brief above (up to {len(result['workers'])} at once). {WORKER_MODEL} When an agent finishes, run: oqa dispatch --settle <case>."
     raise GateError("oqa starts no agent of its own: use --plan (the free cases, one brief each), --settle CASE or --repair CASE, and give each brief to one sub-agent of your own host.")
 
 
@@ -705,7 +705,7 @@ def cmd_live(args):
             except GateError as error:
                 rows.append({"case": case, "problem": str(error)})
         parts = [f"===== script rewrite · case {r['case']} =====\n{r['brief']}" if "brief" in r else f"{r['case']}: {r['problem']}" for r in rows]
-        return {"rewrites": rows}, "\n\n".join(parts) + "\n\nGive each brief to one sub-agent of your own host; each ends with PASS or FAIL by itself."
+        return {"rewrites": rows}, "\n\n".join(parts) + f"\n\nGive each brief to one sub-agent. {WORKER_MODEL} Each ends with PASS or FAIL by itself."
     if args.action == "replay":
         from . import replay_browser
 
@@ -1134,10 +1134,10 @@ def cmd_knowledge(args):
             order = (read_json(session.dir / "strategy.json", {}) or {}).get("order", [])
             cases = [c.strip() for c in (args.cases or "").split(",") if c.strip()] or order
             text = knowledge_flow.brief(session, cases)
-            return {"brief": text}, text or "The workspace knows nothing worth choosing from yet."
+            return {"brief": text}, f"{text}\n\n{WORKER_MODEL}" if text else "The workspace knows nothing worth choosing from yet."
         if args.what == "digest":
             text = knowledge_flow.digest(session)
-            return {"brief": text}, text or "This run left nothing to learn from: the knowledge summary is settled (empty)."
+            return {"brief": text}, f"{text}\n\n{WORKER_MODEL}" if text else "This run left nothing to learn from: the knowledge summary is settled (empty)."
         if args.what == "status":
             owed = knowledge_flow.pending(session)
             return {"pending": owed, "draft": knowledge_flow.review(session)}, owed or "Nothing is owed for the knowledge summary."

@@ -10,7 +10,7 @@ for _root in (Path(__file__).resolve().parents[1], Path(__file__).resolve().pare
     sys.path.insert(0, str(_root))      # the skill folder, or the plugin that holds it
 
 from oqa import autostart, paths  # noqa: E402
-from oqa.state import Session  # noqa: E402
+from oqa.state import WORKER_MODEL, Session  # noqa: E402
 from oqa.store import read_json, write_json  # noqa: E402
 
 MAX_PUSHBACKS = 2
@@ -52,7 +52,7 @@ def verdict(event=None):
     return _push(session, "run", len(state["results"]), fingerprint(event or {}),
                  f"Session {session_id} is executing and {len(idle)} case(s) have no result and no worker: {', '.join(idle[:6])}. "
                  "Run `oqa dispatch --plan` and start one sub-agent per brief (never run a case yourself); when an agent finishes, `oqa dispatch --settle <case>`. "
-                 "If only the user can unblock it, `oqa ask` them.")
+                 f"{WORKER_MODEL} If only the user can unblock it, `oqa ask` them.")
 
 
 def _push(session, kind, progress, event_id, text):

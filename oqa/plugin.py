@@ -2,6 +2,7 @@
 
     <out>/.claude-plugin/marketplace.json          so `/plugin marketplace add <out>` finds it
     <out>/odoo-test/.claude-plugin/plugin.json
+    <out>/odoo-test/agents/worker.md               the Claude Code worker with Haiku pinned
     <out>/odoo-test/hooks/{hooks.json, guard.py, stop.py, prompt.py}   active from the first message, because a plugin's hooks do not wait for the skill
     <out>/odoo-test/skills/odoo-test/...                                the skill itself (SKILL.md without its own hooks: the plugin's replace them)
 
@@ -99,6 +100,9 @@ def _write_plugin(plugin):
     skill = plugin / "skills" / NAME
     copy_skill(skill, include_hooks=False)
     (skill / "SKILL.md").write_text(skill_text(), encoding="utf-8")
+    agents = plugin / "agents"
+    agents.mkdir()
+    shutil.copy2(ROOT / "references" / "claude-worker.md", agents / "worker.md")
     (plugin / "hooks").mkdir(parents=True)
     for script in ("guard.py", "stop.py", "prompt.py"):
         shutil.copy2(ROOT / "hooks" / script, plugin / "hooks" / script)
