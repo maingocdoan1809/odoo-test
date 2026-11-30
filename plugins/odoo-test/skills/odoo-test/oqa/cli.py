@@ -469,45 +469,32 @@ def cmd_dispatch(args):
         brief = dispatch.repair_brief(session, args.repair, problem)
         return {"case": args.repair, "problem": problem, "brief": brief}, f"===== script repair · case {args.repair} =====\n{brief}\nGive this brief to one sub-agent. {WORKER_MODEL} When it is done run: oqa dispatch --settle {args.repair}"
     if args.settle:
-        text = dispatch.settle(session, args.settle, reopen=args.reopen)
+        text = dispatch.settle(session, args.settle, reopen=args.reopen, agent=getattr(args, "agent", None))
         return {"case": args.settle, "settled": text}, text
-    if args.plan:
-        from . import planned_run
+    if getattr(args, "release_planner", None):
+        from . import operation_plans
 
+        operation_plans.release(session, args.release_planner)
+        return {}, "Planner released. Run oqa dispatch --plan for the rest of the queue."
+    if args.plan:
         cases = [c.strip() for c in args.cases.split(",") if c.strip()] if args.cases else None
         result = dispatch.plan(session, args.limit, skip_knowledge=args.skip_knowledge, cases=cases)
-        prefix = ""
-        if result.get("planned_cases"):
-            native = planned_run.run(session, result["planned_cases"])
-            runs = native["runs"]
-            prefix = "\n".join(f"Shared browser · {run['case']}: {run['status']} ({run['steps_checked']} steps)"
-                               + (f" — {run['reason']}" if run["reason"] else "") for run in runs)
-            if prefix:
-                prefix += "\n\n"
-            state = session.state()
-            if runs:
-                for key in ("pending", "planned_cases", "free"):
-                    result[key] = [case for case in result[key] if case not in state["results"]]
-            if not runs or state["phase"] != "EXECUTE" or (args.limit and len(runs) >= args.limit):
-                return {**result, "planned_runs": runs}, prefix.strip() or "The planned cases could not claim a browser slot."
-            remaining = args.limit - len(runs) if args.limit else None
-            result = dispatch.plan(session, remaining, skip_knowledge=args.skip_knowledge, cases=cases)
-            result["planned_runs"] = runs
-            if result.get("planned_cases"):
-                return result, prefix + "Run `oqa dispatch --plan` again for the newly ready cases: " + ", ".join(result["planned_cases"])
-        if result.get("knowledge_brief"):
-            return result, (prefix + "===== knowledge pick · cases " + ", ".join(result["knowledge_cases"]) + " =====\n" + result["knowledge_brief"] +
-                            f"\n\nGive this brief to ONE sub-agent. {WORKER_MODEL} When it has run `oqa knowledge pick`, run `oqa dispatch --plan` again: "
-                            "the facts it chose go into each worker's brief. (--skip-knowledge hands out the workers without this step.)")
-        if not result["workers"]:
-            return result, prefix + "No case is free now. Held: " + (", ".join(result["held"]) or "none") + ". Waiting for a result: " + (", ".join(result["pending"]) or "none") + "."
-        text = "\n\n".join(f"===== worker {w['agent']} · case {w['case']} =====\n{w['brief']}" for w in result["workers"])
-        return result, prefix + text + f"\n\nStart one of your own agents per brief above (up to {len(result['workers'])} at once). {WORKER_MODEL} When an agent finishes, run: oqa dispatch --settle <case>."
-    raise GateError("oqa starts no agent of its own: use --plan (the free cases, one brief each), --settle CASE or --repair CASE, and give each brief to one sub-agent of your own host.")
+        lines = []
+        if result["planner"]:
+            lines.append("===== Start ONE operation planner =====\\n" + result["planner"]["brief"])
+        lines.extend(f"===== executor {worker['agent']} · case {worker['case']} =====\\n{worker['brief']}"
+                     for worker in result["workers"])
+        if not lines:
+            lines.append("No new agent to start. Cases awaiting plans: " + (", ".join(result["awaiting_plan"]) or "none")
+                         + ". Cases awaiting results: " + (", ".join(result["pending"]) or "none") + ".")
+        lines.append("Launch the issued agents with the host. Run oqa dispatch --plan immediately on each plan handoff or worker completion. "
+                     "When nothing can be assigned yet, listen with oqa wait --until dispatch --timeout 30. " + WORKER_MODEL)
+        return result, "\\n\\n".join(lines)
+    raise GateError("Use --plan, --settle CASE, --repair CASE or --release-planner TOKEN.")
 
 
 def cmd_planned(args):
-    from . import case_plan, planned_run
+    from . import case_plan, operation_plans, planned_run
 
     if args.catalog:
         items = [{"name": name, "args": params, "output": output}
@@ -516,9 +503,23 @@ def cmd_planned(args):
             f"{item['name']} {json.dumps(item['args'], ensure_ascii=False)} → {item['output']}" for item in items)
     session = Session.open(args.ws, args.session)
     cases = [case.strip() for case in args.cases.split(",") if case.strip()] if args.cases else None
+    if args.submit:
+        if not args.planner or not cases or len(cases) != 1 or args.agent or args.replay or args.env:
+            raise GateError("Use --submit FILE --cases CASE --planner TOKEN for exactly one case.")
+        try:
+            plan = json.loads(Path(args.submit).expanduser().read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as error:
+            raise GateError(f"Could not read the plan file: {error}") from error
+        if not isinstance(plan, dict):
+            raise GateError("Submit a JSON object for the operation plan.")
+        picks = plan.pop("knowledge_ids", None)
+        operation_plans.submit(session, cases[0], args.planner, plan, picks)
+        return {"case": cases[0]}, f"{cases[0]} entered the execution queue. Notify the coordinator now."
+    if args.planner or (args.agent and args.replay):
+        raise GateError("--planner is for a submission. --agent is for live execution.")
     if args.env and not args.replay:
         raise GateError("--env requires --replay; live cases use the workspace database.")
-    result = planned_run.replay(session, cases, args.env) if args.replay else planned_run.run(session, cases)
+    result = planned_run.replay(session, cases, args.env) if args.replay else planned_run.run(session, cases, agent=args.agent)
     lines = [f"{row['case']}: {row['status']} ({row['steps_checked']} steps, {row['elapsed_s']}s)"
              + (f" — {row['reason']}" if row["reason"] else "") for row in result["runs"]]
     if result["not_supported"]:
@@ -1046,8 +1047,10 @@ def _describe(event):
         return f"The user saved the knowledge summary ({event.get('saved')} fact(s) kept). Run oqa report again to close the session."
     if kind == "knowledge_skipped":
         return "The user skipped the knowledge summary. Run oqa report again to close the session."
+    if kind == "operation_plan_ready":
+        return f"The planner submitted {case}. Run oqa dispatch --plan now and launch ready executors in order."
     if kind == "dispatch_requested":
-        return f"The user asks the coordinator to take {case} ({event.get('request')}): run oqa dispatch --plan, give each brief to one sub-agent of your host, then oqa dispatch --settle <case> as each finishes."
+        return f"The user asks the coordinator to take {case} ({event.get('request')}): run oqa dispatch --plan, then follow the planner and executor handoffs in strategy order."
     if kind == "regenerate_requested":
         return (f"The user asks for a generic script for {'every case that has a saved script' if case == 'all' else case}: run oqa live regenerate {case} --brief, give each brief to one sub-agent of your host "
                 "(it submits its own script with --candidate and ends with PASS or FAIL).")
@@ -1057,9 +1060,11 @@ def _describe(event):
 
 
 def cmd_wait(args):
-    """Block until the user does something on the dashboard (confirm, answer, hint, stop, resume), then say what. Run it in the background after handing over to the
-    user; the assistant is told when it ends."""
+    """Listen for user actions and planner handoffs in the background."""
+    from . import operation_plans
+
     session = Session.open(args.ws, args.session)
+    dispatch_wait = getattr(args, "until", None) == "dispatch"
     deadline = time.monotonic() + args.timeout
     last_beat = 0.0
     try:
@@ -1074,7 +1079,11 @@ def cmd_wait(args):
             news = session.consume_news() if available else []
             if news:
                 return {"events": news}, "\n".join(_describe(e) for e in news)
+            if dispatch_wait and operation_plans.expired(session):
+                return {"events": []}, "The planner lease expired. Run oqa dispatch --plan to resume unfinished planning."
             if time.monotonic() > deadline:
+                if dispatch_wait:
+                    return {"events": []}, "Refresh the queue with oqa dispatch --plan."
                 raise GateError(f"The user did nothing in {args.timeout} seconds. Run `oqa wait` again if you are still waiting for them.")
             time.sleep(0.5)
     finally:
@@ -1244,11 +1253,13 @@ def build_parser():
     p = add("run-more", cmd_run_more, "the USER adds cases that were left out to the same session (needs a real terminal)")
     p.add_argument("--cases", help="the cases to add, comma-separated")
     p = add("dispatch", cmd_dispatch, "hand the approved queue to the host's own sub-agents: --plan (one brief per free case), --settle CASE, --repair CASE; oqa starts no agent itself")
-    p.add_argument("--plan", action="store_true", help="claim the free cases and print one brief per case for the host's own agents (Claude Code Agent tool, Copilot CLI agents, ...)")
-    p.add_argument("--limit", type=int, help="--plan: at most this many cases")
-    p.add_argument("--cases", help="--plan: only these case ids, comma-separated (the main session chooses what runs now)")
-    p.add_argument("--skip-knowledge", action="store_true", help="--plan: do not ask a cheap agent to choose the known facts each case needs")
+    p.add_argument("--plan", action="store_true", help="issue one planner and hand submitted cases to executors in strategy order")
+    p.add_argument("--release-planner", metavar="TOKEN", help="finish or give back the current planner lease")
+    p.add_argument("--limit", type=int, help="--plan: upper bound for case assignments (the ordered queue runs one at a time)")
+    p.add_argument("--cases", help="--plan: allow the next case only if it is listed (comma-separated IDs)")
+    p.add_argument("--skip-knowledge", action="store_true", help="--plan: skip knowledge selection in the planner brief")
     p.add_argument("--settle", metavar="CASE", help="a host agent finished CASE: replay its script and check the conclusion against the facts")
+    p.add_argument("--agent", help="--settle: the exited executor whose claim can be released if it left no result")
     p.add_argument("--repair", metavar="CASE", help="CASE passed live but its saved script does not replay: print a brief for one agent that fixes only the script (no live rerun)")
     p.add_argument("--reopen", action="store_true", help="--settle: when the script of a PASS does not replay, reopen the whole case instead of repairing only the script")
     p = add("tool", cmd_tool, "a case tool that has no 'oqa live' command (save_download, upload_csv, open_import, capture_id, goto_fixture, reference, sitemap_*, ...); --list shows them")
@@ -1281,6 +1292,9 @@ def build_parser():
     p.add_argument("path", help="a result.json written by replay.mjs, or a folder holding several")
     p = add("planned", cmd_planned, "run approved operation plans in one shared browser")
     p.add_argument("--catalog", action="store_true", help="list supported operations and their argument types")
+    p.add_argument("--submit", metavar="FILE", help="submit one case's operation plan")
+    p.add_argument("--planner", metavar="TOKEN", help="planner lease token for --submit")
+    p.add_argument("--agent", help="executor holding the case claim")
     p.add_argument("--cases", help="only these confirmed case IDs, comma-separated")
     p.add_argument("--replay", action="store_true", help="run plans that passed live, keeping the live verdict and evidence")
     p.add_argument("--env", help="configured workspace environment for a replay")
@@ -1387,7 +1401,7 @@ def build_parser():
     p.add_argument("--case")
     p = add("wait", cmd_wait, "block until the user acts on the dashboard (confirm, answer, hint, stop, resume), then say what")
     p.add_argument("--timeout", type=int, default=3600)
-    p.add_argument("--until", choices=["reviews"], help="wait until all per-case reviews are answered or skipped")
+    p.add_argument("--until", choices=["reviews", "dispatch"], help="wait for completed reviews or the next dispatch handoff")
     add("stop", cmd_stop, "the USER stops the test (the step in progress finishes)")
     add("resume", cmd_resume, "the USER lets a stopped test go on (needs a real terminal)")
     p = add("answer", cmd_answer, "record the user's reply (a file path written in it becomes a reference)")

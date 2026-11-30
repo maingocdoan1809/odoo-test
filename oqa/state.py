@@ -29,7 +29,7 @@ NEXT = {
     "ANALYZE": "oqa analyze --template > analysis.json, fill it in, then oqa analyze --submit analysis.json",
     "CONNECT": "oqa connect",
     "CONFIRM": "oqa strategy, then ask the user to approve it (the user runs oqa confirm, or presses Confirm in the dashboard)",
-    "EXECUTE": "oqa dispatch --plan, then start ONE sub-agent per brief with the host tool. The worker runs only its own case (oqa live start / step / end). " + WORKER_MODEL + " When an agent finishes: oqa dispatch --settle <case>",
+    "EXECUTE": "Run oqa dispatch --plan. Start its single planner when issued and a separate executor for each ready case in the order printed. Dispatch again on each plan submission and worker completion; keep going until REPORT. " + WORKER_MODEL,
     "REPORT": "first oqa note --case CASE for every lesson in the sub-agents' final reports that a future run needs (a refused action and its workaround, a surprising control) if they did not note it themselves; then oqa report; if it says the knowledge summary is owed: oqa knowledge digest, give its brief to ONE sub-agent. " + WORKER_MODEL + " The agent runs oqa knowledge draft, the user edits and saves it on the dashboard (oqa wait), then oqa report again",
     "DONE": "nothing: the session is finished",
 }
@@ -440,8 +440,9 @@ class Session:
                 raise GateError("Already stopped.")
             state["stopped"] = {"by": by, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
             events.append(self.dir, "stopped", by=by)
-        from . import halt
+        from . import halt, operation_plans
 
+        operation_plans.cancel(self)
         return halt.stop_work(self)                      # outside the lock: the flag is already on, so nothing new starts while the old work is ended
 
     def resume(self, by):
@@ -489,9 +490,9 @@ class Session:
                 self._enter(state, "EXECUTE", f"{case} goes back in the queue after the user's hint")
 
     def news(self):
-        """What the user did since the assistant was last told: confirmed, answered, hint, stopped, resumed (oldest first)."""
+        """Unread user actions and planner handoffs for the coordinator, oldest first."""
         seen = self.state().get("seen", 0)
-        return [e for i, e in enumerate(events.read(self.dir)) if i >= seen and e["kind"] in events.USER_KINDS]
+        return [e for i, e in enumerate(events.read(self.dir)) if i >= seen and e["kind"] in events.COORDINATOR_KINDS]
 
     def mark_seen(self):
         with self.update() as state:
@@ -501,7 +502,7 @@ class Session:
         with self.update() as state:
             log = events.read(self.dir)
             pending = log[state.get("seen", 0):]
-            news = [event for event in pending if event["kind"] in events.USER_KINDS]
+            news = [event for event in pending if event["kind"] in events.COORDINATOR_KINDS]
             if news:
                 state["seen"] = len(log)
             return news

@@ -1,0 +1,129 @@
+"""A single planner publishes each case's implementation into the approved execution queue."""
+import time
+from uuid import uuid4
+
+from . import analysis, case_plan, claims, events, knowledge_flow
+from .state import GateError
+from .store import locked, read_json, write_json
+
+LEASE_SECONDS = 300
+
+
+def approved(session):
+    strategy = read_json(session.dir / "strategy.json") or {}
+    document = read_json(session.dir / "analysis.json")
+    if not document or strategy.get("sha") != session.state().get("strategy_sha") or not analysis.verify_strategy(strategy, document):
+        raise GateError("The approved strategy is missing or the case plan has changed.")
+    return strategy, {case["id"]: case for case in document["cases"]}
+
+
+def current(session, items):
+    return {event["case"]: event["plan"] for event in events.read(session.dir)
+            if event["kind"] == "operation_plan_ready" and event["case"] in items
+            and event["analysis_sha"] == analysis.digest(items[event["case"]])}
+
+
+def pending(session, order, ready):
+    done = session.state()["results"]
+    held = claims.table(session)
+    return [case for case in order if case not in done and case not in ready and not held.get(case, {}).get("fresh")]
+
+
+def assign(session):
+    """Return a token only to the caller responsible for starting the planner."""
+    with locked(_file(session)):
+        lease = read_json(_file(session), {})
+        if _active(lease):
+            return None, []
+        strategy, items = approved(session)
+        cases = pending(session, strategy["order"], current(session, items))
+        if not cases:
+            return None, []
+        session.require("EXECUTE")
+        token = uuid4().hex
+        write_json(_file(session), {"token": token, "expires": time.time() + LEASE_SECONDS})
+        return token, cases
+
+
+def _file(session):
+    return session.dir / "operation_planner.json"
+
+
+def _active(lease):
+    return bool(lease and lease["expires"] > time.time())
+
+
+def expired(session):
+    lease = read_json(_file(session), {})
+    if not lease or _active(lease):
+        return False
+    state = session.state()
+    if state["phase"] != "EXECUTE" or state.get("stopped") or state.get("waiting"):
+        return False
+    strategy, items = approved(session)
+    return bool(pending(session, strategy["order"], current(session, items)))
+
+
+def release(session, token):
+    with locked(_file(session)):
+        if read_json(_file(session), {}).get("token") == token:
+            write_json(_file(session), {})
+
+
+def cancel(session):
+    with locked(_file(session)):
+        if read_json(_file(session), {}):
+            write_json(_file(session), {})
+
+
+def with_operations(item, operations):
+    return {**item, "steps": [{**step, "operation": operation}
+                               for step, operation in zip(item["steps"], operations)]}
+
+
+def _validate(item, plan):
+    if not isinstance(plan, dict):
+        raise GateError("Submit a JSON object for the operation plan.")
+    if set(plan) == {"operations"}:
+        operations = plan["operations"]
+        if not isinstance(operations, list) or len(operations) != len(item["steps"]):
+            raise GateError("Supply exactly one catalog operation per approved step, in step order.")
+        authored = [step.get("operation") for step in item["steps"]]
+        if any(authored) and operations != authored:
+            raise GateError("Reuse the explicitly approved catalog operations or supply a browser plan.")
+        try:
+            case_plan.validate(with_operations(item, operations)["steps"])
+        except ValueError as error:
+            raise GateError(str(error)) from error
+    elif set(plan) == {"browser_steps", "reason"}:
+        steps, reason = plan["browser_steps"], plan["reason"]
+        if (not isinstance(steps, list) or len(steps) != len(item["steps"])
+                or not all(isinstance(step, str) and step.strip() for step in steps)
+                or not isinstance(reason, str) or not reason.strip()):
+            raise GateError("A browser plan needs a reason and one concrete instruction per approved step, in step order.")
+    else:
+        raise GateError('Submit {"operations": [...]} or {"browser_steps": [...], "reason": "..."}.')
+
+
+def submit(session, case, token, plan, picks=None):
+    """Publish one case as an event so dispatch and the coordinator see the same plan."""
+    with locked(_file(session)):
+        session.require("EXECUTE")
+        lease = read_json(_file(session), {})
+        if not _active(lease) or lease["token"] != token:
+            raise GateError("This planner no longer owns the queue. The coordinator must obtain a fresh brief.")
+        strategy, items = approved(session)
+        ready = current(session, items)
+        if case in ready and ready[case] == plan:
+            return
+        remaining = pending(session, strategy["order"], ready)
+        if not remaining or case != remaining[0]:
+            raise GateError("Next case to plan: " + (remaining[0] if remaining else "none"))
+        item = items[case]
+        _validate(item, plan)
+        if picks is not None:
+            if not isinstance(picks, list) or not all(isinstance(pick, str) for pick in picks):
+                raise GateError("Knowledge picks must be a list of fact IDs.")
+            knowledge_flow.pick(session, {case: picks})
+        events.append(session.dir, "operation_plan_ready", case=case, plan=plan, analysis_sha=analysis.digest(item))
+        write_json(_file(session), {**lease, "expires": time.time() + LEASE_SECONDS})

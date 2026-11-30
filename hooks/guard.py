@@ -11,7 +11,7 @@ for _root in (Path(__file__).resolve().parents[1], Path(__file__).resolve().pare
 
 from oqa import paths  # noqa: E402
 
-OWNED = re.compile(r"/sessions/[^/]+/(state\.json|events\.jsonl|cases\.json|refs\.json|analysis\.json|strategy\.json|strategy\.md|evidence/|report/|logs/)|/workspace\.json$|/knowledge/index\.md$|\.odoo-test\.json$")
+OWNED = re.compile(r"/sessions/[^/]+/(state\.json|events\.jsonl|cases\.json|refs\.json|analysis\.json|strategy\.json|strategy\.md|operation_planner\.json|operation_planner\.json|evidence/|report/|logs/)|/workspace\.json$|/knowledge/index\.md$|\.odoo-test\.json$")
 SECRET = re.compile(r"/sessions/[^/]+/auth(?:_env)?/|storageState|/credentials", re.I)
 # oqa, a path to oqa.py (quoted or not) or -m oqa, then any of the global options (--json, --ws X, --session X) before the command
 CONFIRM = re.compile(r"(^|[\s;&|\"'(])(?:[^\s\"']*oqa(?:\.py)?[\"']?|-m\s+oqa)\s+(?:--json\s+|--(?:ws|session)(?:=|\s+)\S+\s+)*"

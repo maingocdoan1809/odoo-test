@@ -116,15 +116,18 @@ def claim(session, agent, want=None):
         return case, f"{agent} now owns case {case}. Read the shared notes first: oqa notes"
 
 
-def release(session, case, missing_ok=False):
+def release(session, case, missing_ok=False, *, agent=None):
     with locked(_file(session)):
         data = read_json(_file(session), {}) or {}
         if case not in data:
             if missing_ok:
                 return
             raise GateError(f"Case {case} is not claimed.")
+        if agent and data[case]["agent"] != agent:
+            return False
         del data[case]
         write_json(_file(session), data)
+        return True
 
 
 def release_all(session):

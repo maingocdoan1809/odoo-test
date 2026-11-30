@@ -51,7 +51,7 @@ def verdict(event=None):
         return None                                            # every case left is with a sub-agent: stopping to wait for them is right
     return _push(session, "run", len(state["results"]), fingerprint(event or {}),
                  f"Session {session_id} is executing and {len(idle)} case(s) have no result and no worker: {', '.join(idle[:6])}. "
-                 "Run `oqa dispatch --plan` and start one sub-agent per brief (never run a case yourself); when an agent finishes, `oqa dispatch --settle <case>`. "
+                 "Run `oqa dispatch --plan` for the planner and the next executor. Listen with `oqa wait --until dispatch` for submitted plans. Settle each exited executor with `oqa dispatch --settle CASE --agent ID`. "
                  f"{WORKER_MODEL} If only the user can unblock it, `oqa ask` them.")
 
 
