@@ -100,7 +100,11 @@ def touch(session, agent):
         record["seen"] = time.time()
         record["awaiting"] = None
         write_json(_file(session), data)
-        return record
+    if record.get("cur") and record["role"] == "executor":
+        from . import claims
+
+        claims.renew(session, record["cur"], agent)             # any command of the agent shows it is working: its case is not free for someone else
+    return record
 
 
 def idle(session, role="executor"):
@@ -119,5 +123,14 @@ def require(session, agent, role, case=None):
         from . import claims
 
         claims.require_owner(session, case, agent)
+    touch(session, agent)
+    return record
+
+
+def require_repair(session, agent, case):
+    """The agent that ran the case may fix its saved script after the verdict (live script, live replay): it is the one repairing it now."""
+    record = get(session, agent) if agent else None
+    if record is None or record["role"] != "executor" or not record["alive"] or record.get("cur") != case:
+        raise GateError(f"{agent or 'no agent'} is not repairing {case}: only the executor that ran it, when oqa next sent it the repair, may fix its script.")
     touch(session, agent)
     return record

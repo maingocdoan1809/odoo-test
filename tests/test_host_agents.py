@@ -72,22 +72,24 @@ def test_a_script_that_does_not_replay_is_repaired_by_the_same_agent_without_run
     state = session.state()
     assert state["phase"] == "REPORT" and state["results"]["ORD-001"]["status"] == "PASS"            # the live result stays
     brief = prompts.render("repair", marker="[oqa:d-0001/exec-1]", agent="exec-1", session=session.id, workspace=session.ws, oqa_preamble="x", case="ORD-001",
-                           problem="Step 1 timed out", script=live.script_file(session, "ORD-001"))
+                           problem="Step 1 timed out", script=live.script_file(session, "ORD-001"), scratch="/tmp/oqa-x")
     assert "The live run of ORD-001 PASSED" in brief and "oqa live script ORD-001 --script" in brief and "oqa live replay ORD-001" in brief and "Step 1 timed out" in brief
 
 
-def test_a_script_that_still_does_not_replay_after_a_repair_reopens_the_case_for_a_new_worker(session, ws, monkeypatch):
+def test_a_script_that_still_does_not_replay_after_repairs_keeps_the_verdict_and_does_not_rerun_the_case(session, ws, monkeypatch):
     _passed_with_a_script(session, ws)
     monkeypatch.setattr(settle, "replay_check", lambda *a: "Step 3 timed out")
-    result = settle.outcome(session, "ORD-001", "exec-1", 1, 0)
-    assert result["kind"] == "reopened" and "new worker" in result["text"]
+    monkeypatch.setattr(live, "recover", lambda *a: pytest.fail("a script problem must not rerun the whole case"))
+    assert settle.outcome(session, "ORD-001", "exec-1", 1, 0)["kind"] == "repair"                 # a second attempt at the script
+    result = settle.outcome(session, "ORD-001", "exec-1", settle.MAX_SCRIPT_REPAIRS, 0)
+    assert result["kind"] == "kept" and "Replay shows FAIL" in result["text"]
     state = session.state()
-    assert state["phase"] == "EXECUTE" and "ORD-001" not in state["results"]
+    assert state["phase"] == "REPORT" and state["results"]["ORD-001"]["status"] == "PASS"
     assert "record id in a URL" in settle.REPLAY_HINT
 
 
-def test_after_a_reopen_the_verdict_stands_when_the_script_cannot_be_fixed(session, ws, monkeypatch):
+def test_the_verdict_stands_when_the_script_cannot_be_fixed(session, ws, monkeypatch):
     _passed_with_a_script(session, ws)
     monkeypatch.setattr(settle, "replay_check", lambda *a: "Step 3 timed out")
-    assert settle.outcome(session, "ORD-001", "exec-1", 1, 1)["kind"] == "kept"
+    assert settle.outcome(session, "ORD-001", "exec-1", settle.MAX_SCRIPT_REPAIRS, 1)["kind"] == "kept"
     assert session.state()["results"]["ORD-001"]["status"] == "PASS"

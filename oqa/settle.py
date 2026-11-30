@@ -8,6 +8,9 @@ REPLAY_HINT = ("The live run passed but its saved script does not replay: {probl
                "(act run-code with record=true), never an unrecorded click, and no record id in a URL. Redo the case and record the complete path.")
 
 
+MAX_SCRIPT_REPAIRS = 2          # the executor that ran the case fixes its script this many times (3 replays each); then the verdict stands and Replay shows FAIL
+
+
 def _flat(text, limit):
     return " ".join(str(text).split())[:limit]
 
@@ -84,13 +87,10 @@ def outcome(session, case, agent, repairs, reopens):
         problem = replay_check(session, case)
         if not problem:
             return {"kind": "ok", "text": f"{case} PASS and its saved script replays."}
-        if repairs < 1:
+        if repairs < MAX_SCRIPT_REPAIRS:
             return {"kind": "repair", "problem": _flat(problem, 600), "text": f"{case} passed live but its saved script does not replay: {_flat(problem, 300)}"}
-        if reopens < 1:
-            error = reopen(session, case, REPLAY_HINT.format(problem=_flat(problem, 400)))
-            if not error:
-                return {"kind": "reopened", "text": f"{case}: the script still does not replay after a repair; the case is run again by a new worker."}
-        return {"kind": "kept", "text": f"{case} PASS kept; its script does not replay ({_flat(problem, 200)}). The live result and pictures stand; Replay shows FAIL."}
+        return {"kind": "kept", "text": f"{case} PASS kept; its script does not replay after {repairs} repair(s) ({_flat(problem, 200)}). The live result and pictures stand and Replay shows FAIL: "
+                                         "running the whole case again would cost far more than the script is worth, so the user decides (dashboard: regenerate the script, or run the case again)."}
     if verdict.get("category") == "automation":
         attempt = next((event for event in reversed(events.read(session.dir)) if event["kind"] == "attempt_finished" and event["case"] == case), {})
         if attempt.get("runner") == "planned" and reopens < 1:

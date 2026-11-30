@@ -75,8 +75,8 @@ def _fresh(entry, log, case):
 
 def _unclaimed_activity(log, case):
     last = next((event["kind"] for event in reversed(log) if event.get("case") == case
-                 and event["kind"] in ("case_started", "step", "attempt_finished", "explore", "handover")), None)
-    return last not in (None, "attempt_finished", "handover") and _now() - _last_activity(log, case) < LEASE_S
+                 and event["kind"] in ("case_started", "step", "attempt_finished", "explore", "handover", "executor_exited")), None)
+    return last not in (None, "attempt_finished", "handover", "executor_exited") and _now() - _last_activity(log, case) < LEASE_S
 
 
 def table(session):
@@ -145,6 +145,15 @@ def claim(session, agent, want=None):
         data[case] = {"agent": agent, "at": _now()}
         write_json(_file(session), data)
         return case, f"{agent} now owns case {case}. Read the shared notes first: oqa notes"
+
+
+def renew(session, case, agent):
+    """The agent holding the case is alive (it ran a command): its lease starts again."""
+    with locked(_file(session)):
+        data = read_json(_file(session), {}) or {}
+        if case in data and data[case]["agent"] == agent:
+            data[case]["at"] = _now()
+            write_json(_file(session), data)
 
 
 def release(session, case, missing_ok=False, *, agent=None):

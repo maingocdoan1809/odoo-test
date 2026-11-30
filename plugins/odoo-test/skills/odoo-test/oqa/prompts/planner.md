@@ -13,12 +13,16 @@ Your cases, in the order the executors will need them: {{cases}}. Planner lease 
 DO
 1. For each case in order: `oqa case context CASE --agent {{agent}}` (the case, its analysis, the user's feedback, sitemap and knowledge). A missing route or rule: `oqa case context CASE --only sitemap|knowledge --screen MODEL --issue TEXT`. Data files: `oqa ref list`. Operation catalog: `oqa planned --catalog`.
 2. Keep the approved steps, roles, expected results and evidence in their order. Reuse approved catalog operations when they cover EVERY step: {"operations": [{"id": "step_id", "name": "catalog.operation", "args": {}}, ...]}. Otherwise: {"browser_steps": ["one concrete browser action plus the evidence to capture and the control to frame, for each approved step"], "reason": "what the catalog cannot cover"}. PgAdmin evidence always goes in browser_steps.
-3. Add to the same JSON: `"group_hint": {"screens": ["Báo giá"], "module": "sale", "profile": "Admin", "difficulty": 1-5, "shares_with": ["case ids that use the same screens or records"]}`. oqa uses it to give related cases to the same executor.
+3. Add `"start": "/odoo/action-NN"` (the action URL of the first screen, from the sitemap route; no record id): the executor's first recorded action is a goto of it.
+3b. Add to the same JSON: `"group_hint": {"screens": ["Báo giá"], "module": "sale", "profile": "Admin", "difficulty": 1-5, "shares_with": ["case ids that use the same screens or records"]}`. oqa uses it to give related cases to the same executor.
 4. Name data the case must prepare through `oqa fixture key` labels (never a fixed record name or code). Name every file the case imports or uploads by its path from `oqa ref list`.
 5. Optional: `"knowledge_ids": [up to six fact IDs from oqa knowledge search --screen MODEL --json]` the executor should read.
 6. Submit EACH case the moment it is ready, then go on to the next: `oqa planned --submit FILE --cases CASE --planner {{token}} --agent {{agent}}`. A refused plan comes back with the reason: fix it and submit again.
 7. After each successful submission send main a one-line SendMessage to `main` ("plan ready CASE") so the executor starts at once. Do not wait for the executor and do not collect several plans before submitting.
 8. A case that needs something only a person can decide (a missing file, a role, a business trade-off): still submit your best plan, and add `"needs_user": ["the question"]`; main asks once for all of them.
+
+FILES
+Write each plan file in `{{scratch}}` (nowhere else).
 
 DO NOT
 - Open a browser, run an operation, create a record, or claim a case.

@@ -13,6 +13,7 @@ Invariant (tests/test_next_flow.py): every case without a result has an owner (t
 prerequisite, a free slot, the planner's next window, the user). view()['orphans'] must be empty."""
 import json
 import sys
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -75,7 +76,10 @@ def _issue(session, kind, role, agent, case, prompt_name, step, why, description
     """One directive that starts (spawn_agent) or messages (message_agent) an agent, with its finished prompt."""
     did = directives.next_id(session)
     marker = f"[oqa:{did}/{agent}]"
-    text = prompts.render(prompt_name, marker=marker, agent=agent, session=session.id, workspace=session.ws, oqa_preamble=preamble(session), case=case or "", **vars_)
+    scratch = Path(tempfile.gettempdir()) / "oqa" / session.id / agent
+    scratch.mkdir(parents=True, exist_ok=True)
+    text = prompts.render(prompt_name, marker=marker, agent=agent, session=session.id, workspace=session.ws, oqa_preamble=preamble(session), case=case or "", scratch=scratch, **vars_)
+    text = prompts.expand(text, hostcmd.oqa(), session.ws, session.id, agent)
     if kind == "spawn_agent":
         entry = directives.agent_entry(role, agent, case, text, agents.host_params(role), description)
     else:
@@ -84,6 +88,15 @@ def _issue(session, kind, role, agent, case, prompt_name, step, why, description
     assert made["directive_id"] == did
     events.append(session.dir, "agent_issued", agent=agent, role=role, directive=did)
     return made
+
+
+def busy_count(session, held=None):
+    """Executors at work: the agents holding a case, and the agents that are still finishing one (a case has its result before its agent has reported: until then the
+    agent is not free and its slot is not either, or its next case would go to a new agent instead of to it)."""
+    held = claims.table(session) if held is None else held
+    names = {entry["agent"] for entry in held.values() if entry["fresh"]}
+    names |= {name for name, rec in agents.load(session).items() if not name.startswith("_") and rec["role"] == "executor" and rec["alive"] and rec.get("cur")}
+    return len(names)
 
 
 def _plain(session, action, step, why, **fields):
@@ -229,7 +242,9 @@ def _planner(session, fs, order, items, plans):
     lease = operation_plans.lease_of(session)
     if lease or not operation_plans.pending(session, order, plans):
         return []
-    window = max(2, claims.max_workers() * scheduler.LOOKAHEAD)
+    held = claims.table(session)
+    waiting = len([c for c in plans if c not in results and not held.get(c, {}).get("fresh")])
+    window = max(1, claims.max_workers() + scheduler.LOOKAHEAD - waiting)     # keep (slots + 1) plans ready ahead of the executors, no more: later cases are planned while these run
     token, cases = operation_plans.assign(session, limit=window, priority=_priority(session, order))
     if not token:
         return []
@@ -254,7 +269,7 @@ def _executors(session, fs, order, items, plans):
     state = session.state()
     cap = claims.max_workers()
     held = claims.table(session)
-    busy = sum(1 for entry in held.values() if entry["fresh"])
+    busy = busy_count(session, held)
     registry = agents.load(session)
     idle = agents.idle(session, "executor")
     life = scheduler.life()
@@ -428,7 +443,7 @@ def view(session):
     held = claims.table(session)
     lease = operation_plans.lease_of(session)
     cap = claims.max_workers()
-    busy = sum(1 for entry in held.values() if entry["fresh"])
+    busy = busy_count(session, held)
     pipeline, waiting, orphans = {}, {}, []
     for case in strategy["order"]:
         result = state["results"].get(case)
@@ -475,7 +490,7 @@ def actionable(session):
             return reasons
         plans = operation_plans.current(session, items)
         held = claims.table(session)
-        busy = sum(1 for entry in held.values() if entry["fresh"])
+        busy = busy_count(session, held)
         ready = [c for c in claims.free_cases(session) if c in plans]
         if ready and busy < claims.max_workers():
             reasons.append(f"{len(ready)} case(s) have a plan and a free slot: {', '.join(ready[:5])}")
