@@ -47,7 +47,7 @@ def verdict(event=None):
     if not reasons:
         return None                                            # everything is with an agent or the user: stopping to wait for them is right
     return _push(session, "run", _progress(session), fingerprint(event or {}),
-                 "oqa next has work for you: " + "; ".join(reasons[:4]) + ". Run `oqa next` (with --done AGENT --report-file FILE when an agent reported) and carry out its directives exactly. "
+                 "oqa next has work for you: " + "; ".join(reasons[:4]) + ". Run `oqa next` (with --done AGENT --directive ID --report-file FILE when an agent reported) and carry out its directives exactly. "
                  "If only the user can unblock it, `oqa ask` them.")
 
 

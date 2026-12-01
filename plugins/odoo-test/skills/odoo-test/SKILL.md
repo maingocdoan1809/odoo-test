@@ -11,7 +11,7 @@ Dùng `python "<thư mục chứa SKILL.md>/oqa.py" <lệnh>`, viết tắt `oqa
 ## Quy trình
 
 1. Người dùng đưa workbook testcase: `oqa run start --file <workbook> [--cases <chọn>]` chạy nền. Lệnh mở workspace picker và trả về khi người dùng lưu (`--channel addin` khi gọi từ Excel; thiếu phụ thuộc: `oqa doctor`).
-2. Từ đây chỉ lặp một việc: **`oqa next`**. Nó trả JSON `directives[]` cho việc phải làm bây giờ (phân tích, kết nối, tạo agent kèm model và prompt hoàn chỉnh, gửi việc tiếp cho agent đã có, chạy một lệnh, hỏi người dùng, chờ). Làm đúng nguyên văn từng directive rồi gọi lại `oqa next`. Khi một agent báo xong: `oqa next --done AGENT --report-file FILE` (file chứa báo cáo cuối của agent).
+2. Từ đây chỉ lặp một việc: **`oqa next`**. Nó trả JSON `directives[]` cho việc phải làm bây giờ (phân tích, kết nối, tạo agent kèm model và prompt hoàn chỉnh, gửi việc tiếp cho agent đã có, chạy một lệnh, hỏi người dùng, chờ). Làm đúng nguyên văn từng directive rồi gọi lại `oqa next`. Khi một agent báo xong: `oqa next --done AGENT --directive ID --report-file FILE` (file chứa báo cáo cuối của agent).
 3. Dừng lượt chỉ khi directive là `wait`, `ask_user` hoặc `done`. Hook Stop giữ phiên lại nếu `oqa next` còn việc cho bạn.
 
 Mọi quyết định điều phối đã nằm trong script: bước nào, agent nào, model nào, prompt nào, case nào giao cho agent nào, khi nào dùng lại agent cũ, khi nào chạy lại, khi nào phải hỏi người dùng. Bạn không chọn, không rút gọn prompt, không đổi model, không tự làm việc của agent (hook chặn và `oqa` từ chối).

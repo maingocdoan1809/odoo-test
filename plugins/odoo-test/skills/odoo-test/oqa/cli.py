@@ -525,7 +525,10 @@ def cmd_next(args):
     from . import flow
 
     session = Session.open(args.ws, args.session)
-    data = flow.step(session, done=args.done, report_file=args.report_file)
+    directive = getattr(args, "directive", None)
+    if directive and not args.done:
+        raise GateError("--directive requires --done AGENT.")
+    data = flow.step(session, done=args.done, report_file=args.report_file, directive=directive)
     return data, json.dumps(data, ensure_ascii=False, indent=2)
 
 
@@ -980,6 +983,8 @@ def _describe(event):
         return "The user skipped the knowledge summary. Run oqa report again to close the session."
     if kind == "operation_plan_ready":
         return f"Plan ready for {case}. Run oqa next: it hands the case to an executor at once."
+    if kind == "agent_idle":
+        return f"{event['agent']} finished its turn. Run oqa next to process the result."
     if kind == "dispatch_requested":
         return f"The user asks the coordinator to take {case} ({event.get('request')}): run oqa next."
     if kind == "regenerate_requested":
@@ -1201,6 +1206,7 @@ def build_parser():
     p.add_argument("--video", choices=list(live.VIDEO_MODES), help="video with a note of each step: off | on (keep every video) | fail (keep only the video of a failed script). Default: fail, but off with --fast")
     p = add("next", cmd_next, "what to do now, as directives: agents to start or message (model and prompt included), commands to run, who to wait for. Run it again after each one")
     p.add_argument("--done", metavar="AGENT", help="an agent has reported: settle its case and hand out what comes next")
+    p.add_argument("--directive", metavar="ID", help="with --done: the directive ID of the turn that reported")
     p.add_argument("--report-file", metavar="FILE", help="with --done: a file holding the agent's final report (kept for the knowledge summary)")
     p = add("preflight", cmd_preflight, "before dispatching: which cases still need a file or a second profile (read-only; ask the user once for all of them)")
     p = add("workers", cmd_workers, "show or set how many case workers may run at once (kept for every process, the dashboard too)")

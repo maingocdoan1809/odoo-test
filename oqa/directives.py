@@ -19,9 +19,9 @@ ACTIONS = ("spawn_agent", "message_agent", "self", "run", "ask_user", "wait", "d
 
 MUST = {
     "spawn_agent": ["Call the Agent tool once for each entry of agents, with that entry's prompt word for word, model and subagent_type, in the background.",
-                    "When the agent reports, run oqa next --done <agent_id> --report-file <file with its final report>."],
+                    "When the agent reports, run oqa next --done <agent_id> --directive <directive_id> --report-file <file with its final report>."],
     "message_agent": ["Send the message with SendMessage to the agent_id, word for word. Do NOT spawn a new agent for this work.",
-                      "When the agent reports, run oqa next --done <agent_id> --report-file <file with its final report>."],
+                      "When the agent reports, run oqa next --done <agent_id> --directive <directive_id> --report-file <file with its final report>."],
     "self": ["Do what the prompt says yourself, then run oqa next."],
     "run": ["Run exactly the command given, then run oqa next."],
     "ask_user": ["Tell the user what they owe and give the dashboard link in the conversation, start the wait command in the background, then stop."],

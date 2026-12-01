@@ -58,7 +58,7 @@ def register(session, role, agent, directive=None, cur=None):
         seq = data.setdefault("_seq", {})
         tail = agent.rsplit("-", 1)[-1]
         seq[role] = max(seq.get(role, 0), int(tail) if tail.isdigit() else 0)
-        data[agent] = {"role": role, "model": ROLES[role]["model"], "alive": True, "cur": cur, "done": [], "seen": None,
+        data[agent] = {"role": role, "model": ROLES[role]["model"], "alive": True, "cur": cur, "done": [], "seen": None, "directive": directive,
                        "spawned": time.time(), "awaiting": {"directive": directive, "at": time.time()} if directive else None}
         write_json(_file(session), data)
         return data[agent]
@@ -76,7 +76,7 @@ def update(session, agent, **fields):
 
 def give(session, agent, directive, cur):
     """A directive hands the agent its next piece of work (a message to an agent that already exists)."""
-    return update(session, agent, cur=cur, awaiting={"directive": directive, "at": time.time()})
+    return update(session, agent, cur=cur, directive=directive, awaiting={"directive": directive, "at": time.time()})
 
 
 def finish_case(session, agent, case):
