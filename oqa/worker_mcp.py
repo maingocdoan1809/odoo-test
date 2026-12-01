@@ -53,6 +53,8 @@ TOOLS = [
            strings("action_url", "key"), ("action_url", "key")),
     schema("search", "Apply an observed Odoo search suggestion and record the action. Pass the value and the exact suggestion label from the snapshot.",
            strings("value", "suggestion"), ("value", "suggestion")),
+    schema("tooltip", "Hover the unique observed help trigger, then wait for the exact expected text in the visible tooltip. Records both actions.",
+           strings("trigger", "expected"), ("trigger", "expected")),
     schema("open_import", "Open the native Odoo list import wizard on the given action URL and record the navigation.",
            strings("action_url"), ("action_url",)),
     schema("reference", "Read a reference registered for this case by name.", strings("name"), ("name",)),
@@ -136,6 +138,14 @@ def _reference(session, case, name):
     return path
 
 
+def tooltip_actions(trigger, expected):
+    if not all(isinstance(value, str) and value.strip() for value in (trigger, expected)):
+        raise GateError("tooltip needs the observed trigger selector and the exact expected text.")
+    return (f"await page.locator({json.dumps(trigger)}).hover();\n"
+            f"await page.getByText({json.dumps(expected)}, {{exact: true}})"
+            ".and(page.locator('[role=tooltip], [role=tooltip] *, .o-tooltip, .o-tooltip *')).waitFor({state: 'visible'});")
+
+
 def _call(session, case, agent, name, args):
     if name == "context":
         packet = case_context.build(session, case, args.get("screen", ""), args.get("issue", ""),
@@ -197,6 +207,8 @@ def _call(session, case, agent, name, args):
         return json.dumps({"code": code, "output": observed}, ensure_ascii=False)
     if name == "reference":
         return refs.describe(_reference(session, case, args["name"]), 6000, None, session.dir / "refs")
+    if name == "tooltip":
+        return live.act(session, case, "run-code", [], tooltip_actions(args.get("trigger"), args.get("expected")), record=True)[1]
     if name == "search":
         code = "\n".join([
             f"await page.getByRole('searchbox').fill({json.dumps(args['value'])});",

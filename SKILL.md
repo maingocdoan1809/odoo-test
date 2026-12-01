@@ -53,6 +53,7 @@ Giữ mỗi lần đối chiếu database thành một bước. Khai báo các d
 - `oqa workers N`: số executor chạy cùng lúc (mặc định 5, 1–32; mỗi executor là một trình duyệt, máy yếu thì giảm).
 - `OQA_AGENT_CASES`: số case tối đa một executor nhận liên tiếp (mặc định 6).
 - `oqa status`: phase và tiến độ.
+- `oqa coverage`: số bước có phương án thao tác và đối chiếu, số bước thực chạy có ảnh, dòng thiếu và lý do. Có thể xem khi phiên đang dừng. Báo cáo Excel có cùng bảng theo bước.
 
 ## Tham chiếu (agent đọc theo prompt, không cần nhớ)
 

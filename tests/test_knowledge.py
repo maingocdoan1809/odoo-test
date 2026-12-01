@@ -1,4 +1,5 @@
 """Knowledge: the workspace's own and the shared one (ids, edit, move, delete), the facts a cheap agent picks for each case, and the summary of a finished run that the user edits and saves."""
+from conftest import submit_reviewed
 import json
 
 import pytest
@@ -85,7 +86,7 @@ def test_planner_can_publish_knowledge_with_the_first_operation_plan(session, ws
     case = lease["cases"][0]
     _, items = operation_plans.approved(session)
     plan = {"browser_steps": [step["action"] for step in items[case]["steps"]], "reason": "Browser evidence"}
-    operation_plans.submit(session, case, lease["token"], plan, [fact["id"]])
+    submit_reviewed(session, case, lease["token"], plan, [fact["id"]])
     second = flow.step(session)
     executor = [d["agents"][0] for d in second["directives"] if d["action"] == "spawn_agent"][0]
     assert executor["case"] == case and executor["role"] == "executor"

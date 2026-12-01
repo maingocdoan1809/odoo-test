@@ -29,3 +29,7 @@ Khi replay đạt, bản tổng kết knowledge có thể đề xuất các XML 
 Khi nộp bước, dùng `--target LOCATOR --shows TEXT` với vùng kết quả và nội dung quan sát được. Oqa kiểm tra các số và giá trị trích dẫn trong kỳ vọng trên vùng đó. Với điều kiện cần đếm, so sánh hoặc xác nhận phần tử vắng mặt, truyền `--assert-code FILE` gồm các dòng `await page.waitForFunction(...)` chỉ đọc. Kiểm tra này chạy ở cả Live và replay. Bước PgAdmin dùng kết quả truy vấn khi chạy Live. Khi replay, bước đó kiểm tra phần kết quả hiển thị trên Odoo.
 
 `oqa live replay all` trả mã thoát 1 nếu có case replay lỗi hoặc bị hủy.
+
+## Độ phủ workbook
+
+`oqa coverage --ws WORKSPACE --session SESSION` đọc từng bước của phiên. Mỗi bước đã duyệt liên kết tới các số bước và dòng kỳ vọng gốc. Planner mô tả cách thao tác và kiểm tra hoặc ghi rõ khoảng trống. Số bước có phương án bao gồm các bước có kế hoạch đầy đủ và các bước đã có script được replay thành công. Số bước thực chạy đếm các bước PASS hoặc FAIL của lượt gần nhất có quan sát và ảnh còn trên đĩa, kể cả bằng chứng được mang tiếp khi chạy nối. Hai số dùng cùng mẫu số là số bước của kế hoạch đã duyệt, hoặc số bước gốc với case chưa phân tích. Một dòng không có bước vẫn xuất hiện với lý do. Bảng cuối sheet tổng hợp chỉ ra dòng workbook, bước và lý do, rồi xếp các thao tác còn thiếu theo số lần xuất hiện.

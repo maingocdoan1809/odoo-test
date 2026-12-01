@@ -16,10 +16,12 @@ SYN = {
     "cls": ["分類", "カテゴリ", "Category", "Module", "Feature", "Chức năng", "Phân loại"],
     "typ": ["タイプ", "種別", "Type", "Test Type", "Loại"],
     "view": ["テスト観点", "テスト項目", "テスト名", "試験項目", "Test Case Name", "Test Case", "Title", "Summary", "Objective", "目的",
-             "Góc độ kiểm thử", "Quan điểm kiểm thử", "Tên testcase", "Mục đích"],
+             "Góc độ kiểm thử", "Quan điểm kiểm thử", "Tên testcase", "Tiêu đề testcase", "Mục đích"],
     "role": ["対象ロール/環境", "ロール", "対象ロール", "実施ロール", "Role", "Roles", "Environment", "Role / Environment", "Role / Môi trường áp dụng", "Vai trò", "Môi trường"],
     "pre": ["事前準備", "前提条件", "事前条件", "Precondition", "Preconditions", "Pre-condition", "Chuẩn bị trước", "Điều kiện tiên quyết", "Tiền điều kiện"],
-    "act": ["アクション", "手順", "操作", "操作手順", "Steps", "Action", "Actions", "Test Steps", "Procedure", "Hành động", "Thao tác", "Các bước"],
+    "act": ["アクション", "手順", "操作", "操作手順", "Steps", "Action", "Actions", "Test Steps", "Procedure", "Hành động", "Thao tác", "Các bước", "Các bước thực hiện"],
+    "test_data": ["Test Data", "Dữ liệu test", "Dữ liệu kiểm thử"],
+    "screen": ["Màn hình / Chức năng", "Screen"],
     "exp": ["期待結果", "期待値", "確認内容", "Expected Result", "Expected Results", "Expected", "Kết quả mong đợi"],
     "note": ["備考", "Notes", "Note", "Remark", "Remarks", "Ghi chú"],
     "res": ["結果", "判定", "テスト結果", "試験結果", "実施結果", "Result", "Test Result", "Status", "Test Status", "Pass/Fail", "OK/NG", "Kết quả", "Kết quả test", "Trạng thái"],
@@ -104,7 +106,10 @@ def read_workbook(path, sheet_name=None, *, content=None):
         for header in range(1, 16):
             cols = {}
             for col in range(1, sheet.max_column + 1):
-                key = _match(sheet.cell(header, col).value)
+                heading = sheet.cell(header, col).value
+                key = _match(heading)
+                if key == "no" and "no" in cols and _norm(heading) in {"tcid", "testcaseid", "caseid", "mãtc", "mãtestcase"}:
+                    cols.setdefault("case_code", col)
                 if key and key not in cols:
                     cols[key] = col
             if "no" in cols and ("exp" in cols or "act" in cols):
@@ -241,7 +246,7 @@ def build(path, reference_dirs=(), selection=None, sheet_name=None, *, _content=
         if row["no"] in seen:
             continue
         seen.add(row["no"])
-        text = "\n".join(row.get(k, "") for k in ("pre", "act", "exp", "note"))
+        text = "\n".join(row.get(k, "") for k in ("pre", "act", "exp", "note", "test_data"))
         lines = [NUMBERING.sub("", line).strip() for line in row.get("act", "").split("\n") if line.strip()]
         file_refs = find_files(text, folders)
         vague = find_vague({"expected": row.get("exp", ""), "steps": row.get("act", ""), "pre": row.get("pre", ""), "note": row.get("note", "")})
@@ -252,7 +257,8 @@ def build(path, reference_dirs=(), selection=None, sheet_name=None, *, _content=
             vague.append({"phrase": attachment.group(0), "kind": "reference", "where": "text"})
         cases.append({
             "id": row["no"], "title": row.get("view", ""), "category": row.get("cls", ""), "type": row.get("typ", ""), "role": row.get("role", ""),
-            "pre": row.get("pre", ""), "steps": lines, "expected": row.get("exp", ""), "note": row.get("note", ""), "sheet": sheet, "row": row["_row"],
+            **({"case_code": row["case_code"]} if row.get("case_code") else {}),
+            "pre": row.get("pre", ""), "test_data": row.get("test_data", ""), "screen": row.get("screen", ""), "steps": lines, "expected": row.get("exp", ""), "note": row.get("note", ""), "sheet": sheet, "row": row["_row"],
             "refs": file_refs, "vague": vague,
             "case_refs": [other for other in named if other != row["no"] and re.search(r"(?<![\w-])" + re.escape(other) + r"(?![\w-])", text)],
         })

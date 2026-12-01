@@ -17,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import textfix, view
+from . import step_review, textfix, view
 from .state import GateError, Session
 
 LABELS = {
@@ -229,7 +229,7 @@ def write_case(sheet, session: Session, record, t):
     sheet.sheet_view.zoomScale = 90
 
 
-def write_summary(sheet, session: Session, ws, records, t, sheet_names):
+def write_summary(sheet, session: Session, ws, records, t, sheet_names, coverage=None):
     from openpyxl.styles import Alignment, Font, PatternFill
     state = session.state()
     log = view.events.read(session.dir)
@@ -276,6 +276,23 @@ def write_summary(sheet, session: Session, ws, records, t, sheet_names):
         link.hyperlink = f"#'{sheet_names[record['id']]}'!A1"
         link.font = Font(color="0563C1", underline="single")
         sheet.row_dimensions[row].height = max(height_for(values[4], 46), height_for(values[11], 56), height_for(values[5], 46))
+    if coverage is not None:
+        row = top + len(records) + 3
+        vi = ws.get("language") == "vi"
+        title = "Độ phủ theo bước" if vi else "Step coverage"
+        sheet.cell(row, 1, title).font = Font(bold=True)
+        sheet.cell(row, 3, coverage_summary(coverage, vi))
+        headers = (["Case", "Sheet", "Dòng", "Bước", "Thao tác", "Có cách chạy và kiểm tra", "Đã chạy có ảnh", "Lý do", "Bước gốc", "Dòng kỳ vọng"]
+                   if vi else ["Case", "Sheet", "Row", "Step", "Action", "Method and checks", "Ran with evidence", "Reason", "Source steps", "Expected lines"])
+        lines = [headers]
+        for r in coverage["rows"]:
+            lines.append([r[k] for k in ("case", "sheet", "row", "step", "action", "method", "observed", "reason")]
+                         + [", ".join(map(str, r[k])) for k in ("source_steps", "source_checks")])
+        for operation, count in coverage["priorities"].items():
+            lines.append(["Ưu tiên" if vi else "Priority", operation, count])
+        for offset, values in enumerate(lines, 1):
+            for col, value in enumerate(values, 1):
+                sheet.cell(row + offset, col, value)
     sheet.freeze_panes = sheet.cell(top + 1, 4)
     sheet.sheet_view.zoomScale = 90
 
@@ -290,6 +307,12 @@ def scrub(value):
     if isinstance(value, dict):
         return {key: scrub(item) for key, item in value.items()}
     return value
+
+
+def coverage_summary(data, vi):
+    if vi:
+        return f"{data['methods']}/{data['steps']} bước có cách chạy và kiểm tra · {data['observed']}/{data['steps']} bước thực chạy có ảnh"
+    return f"{data['methods']}/{data['steps']} steps with a method and checks · {data['observed']}/{data['steps']} steps run with evidence"
 
 
 def build(session: Session, ws):
@@ -316,7 +339,8 @@ def build(session: Session, ws):
     names = {r["id"]: safe_sheet_name(r["id"], used) for r in records}
     for record in records:
         write_case(book.create_sheet(names[record["id"]]), session, record, t)
-    write_summary(summary, session, ws, records, t, names)
+    coverage = step_review.coverage(session, records)
+    write_summary(summary, session, ws, records, t, names, coverage)
     try:
         book.save(main)
     except PermissionError:                                         # the person has the workbook open in Excel: write beside it instead of failing
@@ -326,7 +350,7 @@ def build(session: Session, ws):
     totals = view.counts(records)
     back = None
     try:
-        back = write_back(session, ws, records, t)
+        back = write_back(session, ws, records, t, coverage)
         main = Path(back["path"])
         for old in folder.glob("Result_*"):                          # the dashboard serves what is in this folder: a copy of the testcase file as written
             old.unlink(missing_ok=True)
@@ -334,9 +358,10 @@ def build(session: Session, ws):
     except Exception as error:                                       # the evidence workbook above is still there
         back = {"path": "", "in_place": False, "backup": "", "note": f"could not write into the testcase file: {error}"}
     lines = [f"# {Path(session.state()['file']).name}", "", "Live: " + ", ".join(f"{k} {v}" for k, v in sorted(totals.items())), "Replay: " + (", ".join(f"{k} {v}" for k, v in sorted(view.replay_counts(records).items())) or "NOT RUN"), ""]
+    lines.append(coverage_summary(coverage, ws.get("language") == "vi"))
     lines += [f"- {r['id']} [Live {r['status']} / Replay {replay_label(r)}] {r['title']}" + (f": {r['reason']}" if r["reason"] else "") for r in records]
     (folder / "SUMMARY.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return {"folder": str(folder), "main": str(main), "evidence_only": str(evidence), "download": ("Result_" + Path(back["path"]).name) if back.get("path") else Path(evidence).name, "testcase_file": back, "files": [str(main), str(evidence), str(folder / "SUMMARY.md")], "counts": totals}
+    return {"folder": str(folder), "main": str(main), "evidence_only": str(evidence), "download": ("Result_" + Path(back["path"]).name) if back.get("path") else Path(evidence).name, "testcase_file": back, "files": [str(main), str(evidence), str(folder / "SUMMARY.md")], "counts": totals, "coverage": coverage}
 
 
 HEADS = {"en": {"res": "Result (oqa)", "date": "Tested on (oqa)", "evid": "Evidence (oqa)", "why": "Remark (oqa)"},
@@ -359,7 +384,7 @@ def _would_lose_content(path):
     return False
 
 
-def write_back(session: Session, ws, records, t):
+def write_back(session: Session, ws, records, t, coverage=None):
     """The testcase workbook the user gave is the output: each case's result goes into its own row (the Result column when the file has one, else new columns after the
     table), and the evidence goes into new sheets of the same file. The original is copied to the session first. Returns {path, in_place, backup, note}."""
     from copy import copy
@@ -417,7 +442,7 @@ def write_back(session: Session, ws, records, t):
             link.font = Font(color="0563C1", underline="single")
             table.cell(row, cols["why"], record["reason"] or "")
     summary = book.create_sheet(safe_sheet_name(t["summary"], used))
-    write_summary(summary, session, ws, records, t, names)
+    write_summary(summary, session, ws, records, t, names, coverage)
     note = ""
     target = source
     if state.get("channel") == "path":
