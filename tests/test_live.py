@@ -17,7 +17,9 @@ args = [a for a in sys.argv[1:] if not a.startswith("-s=")]
 raw = "--raw" in args
 args = [a for a in args if a != "--raw"]
 cmd = args[0]
-if cmd == "run-code" and "includes(" in args[1]:
+if cmd == "run-code" and "/web/session/get_session_info" in args[1]:
+    print("true")
+elif cmd == "run-code" and "includes(" in args[1]:
     print("### Error\\nExpected text not found" if "NOT-ON-PAGE" in args[1] else "### Result")
 elif cmd == "run-code" and "boundingBox" not in args[1]:
     print("### Result")
@@ -59,11 +61,62 @@ def test_live_finds_a_control_without_recording_an_action(live, monkeypatch):
     claims.claim(session, "exec-1", "T-1")
     livemod.start(session, "T-1")
     calls = []
-    monkeypatch.setattr(livemod, "_run", lambda *args: calls.append(args) or "button Save [ref=e5]")
+    monkeypatch.setattr(livemod, "_run", lambda *args: calls.append(args) or '{"matches": 0, "controls": []}')
     assert cli.main(["live", "act", "T-1", "--agent", "exec-1", "--ws", session.ws, "--session", session.id,
                      "--browser-command", "find", "--browser-arg", "Save"]) == 0
-    assert calls == [(livemod.browser_case(session, "T-1"), "find", "Save")]
+    (call,) = calls
+    assert call[:3] == (livemod.browser_case(session, "T-1"), "--raw", "run-code")
+    assert 'getByText("Save", {exact: true})' in call[3]
     assert not any(event["kind"] == "action_recorded" for event in events.read(session.dir))
+
+
+def test_open_screen_records_the_xmlid_only_after_success(live, monkeypatch):
+    from oqa import operation_plans
+
+    session, ws, store = live
+    approve(session, ws, store)
+    monkeypatch.setattr(livemod, "open_browser", lambda *args, **kwargs: "Admin")
+    livemod.start(session, "T-1")
+    operation_plans._check_extras({"start": "contacts.action_contacts"})
+    operation_plans._check_extras({"start": "/odoo/action-10"})
+    with pytest.raises(GateError, match="XML ID"):
+        operation_plans._check_extras({"start": "window:10"})
+    calls = []
+    monkeypatch.setattr(livemod, "_run", lambda *args: calls.append(args) or "")
+    livemod.act(session, "T-1", "open-screen", ["contacts.action_contacts", ".o_control_panel"])
+    assert "'/web/action/load'" in calls[-1][-1]
+    with pytest.raises(GateError, match="XML ID"):
+        livemod.act(session, "T-1", "open-screen", ["window:10"])
+
+    def missing(*args):
+        raise GateError("OQA_PRECONDITION: Missing action")
+
+    monkeypatch.setattr(livemod, "_run", missing)
+    with pytest.raises(GateError, match="Missing action"):
+        livemod.act(session, "T-1", "open-screen", ["other.action"])
+    recorded = [e["code"] for e in events.read(session.dir) if e["kind"] == "action_recorded"]
+    assert recorded == ['await page.goto($OQA_ACTION("contacts.action_contacts"));\n'
+                        'await page.locator(".o_control_panel").waitFor({state: "visible"});']
+
+
+def test_expired_public_landing_refreshes_then_checks_the_profile_again(live, monkeypatch):
+    session, ws, store = live
+    approve(session, ws, store)
+    results = iter(["false", "true"])
+    checks = []
+
+    def run(case, *args):
+        if args[0] == "goto":
+            return "### Page\n- Page URL: http://example.test/"
+        if args[:2] == ("--raw", "run-code"):
+            checks.append(args[2])
+            return next(results)
+        return ""
+
+    monkeypatch.setattr(livemod, "_run", run)
+    monkeypatch.setattr("oqa.secrets.default_store", lambda: store)
+    assert livemod.open_browser(session, "T-1") == "Admin"
+    assert len(checks) == 2 and all("/web/session/get_session_info" in check for check in checks)
 
 
 def test_live_rejects_replay_text_not_present_in_the_page(live, pw):

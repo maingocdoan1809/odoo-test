@@ -2,7 +2,7 @@
 import time
 from uuid import uuid4
 
-from . import analysis, case_plan, claims, events, knowledge_flow, pgadmin
+from . import analysis, case_plan, claims, events, knowledge_flow, pgadmin, replay_targets
 from .state import GateError
 from .store import locked, read_json, write_json
 
@@ -104,8 +104,8 @@ def _check_extras(plan):
                 or not isinstance(hint.get("difficulty", 1), int) or not 1 <= hint.get("difficulty", 1) <= 5):
             raise GateError('group_hint must be {"screens": [names], "module": text, "profile": text, "difficulty": 1-5, "shares_with": [case ids]}.')
     start = plan.get("start")
-    if start is not None and (not isinstance(start, str) or not start.startswith("/")):
-        raise GateError('start is the path of the first screen\'s action URL, for example "/odoo/action-90" (no record id).')
+    if start is not None and not (replay_targets.is_action_xmlid(start) or isinstance(start, str) and start.startswith("/")):
+        raise GateError("start needs a window action XML ID from the sitemap or a first-screen path.")
     asks = plan.get("needs_user")
     if asks is not None and (not isinstance(asks, list) or not all(isinstance(a, str) and a.strip() for a in asks)):
         raise GateError("needs_user is a list of questions.")

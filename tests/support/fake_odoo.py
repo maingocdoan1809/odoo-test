@@ -80,6 +80,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, LOGIN.replace("%ERROR%", '<div class="alert alert-danger">Wrong login/password</div>'))
         if self.path == "/web/webclient/version_info":
             return self._send(200, json.dumps({"result": {"server_version": "17.0"}}), "application/json")
+        if self.path == "/web/session/get_session_info":
+            user = self._user()
+            result = {"uid": 1, "username": user, "db": "test"} if user in USERS else {"uid": False}
+            return self._send(200, json.dumps({"result": result}), "application/json")
         if self.path == "/api/orders":
             self.server.orders.append(json.loads(body))
             return self._send(200, "{}", "application/json")
