@@ -20,8 +20,10 @@ def test_portable_action_resolves_record_on_the_target_server(version, action, r
         pytest.skip("Node is needed for the portable replay expression")
     expression = replay_targets.expand('$OQA_ACTION("base.action_orders", "sale.order", "name", "New order")')
     source = """
+import vm from "node:vm";
 const endpoint = "https://target.invalid";
 const page = {
+  evaluate: (fn, arg) => vm.runInNewContext("(" + fn.toString() + ")(arg)", {URL, arg}),
   url: () => endpoint + CURRENT,
   request: { post: async (path, {data}) => {
     let result;
@@ -36,11 +38,11 @@ const page = {
     return {ok: () => true, url: () => endpoint + path, json: async () => ({result})};
   }}
 };
-try { console.log(await EXPRESSION); } catch (error) {
+try { console.log(await vm.runInNewContext("(async () => " + CODE + ")()", {page})); } catch (error) {
   if (!error.message.startsWith("OQA_PRECONDITION: Expected one sale.order")) throw error;
   console.log("BLOCKED");
 }
-""".replace("ACTION", str(action)).replace("VERSION", str(version)).replace("RECORD", json.dumps(record)).replace("CURRENT", json.dumps(current)).replace("EXPRESSION", expression)
+""".replace("ACTION", str(action)).replace("VERSION", str(version)).replace("RECORD", json.dumps(record)).replace("CURRENT", json.dumps(current)).replace("CODE", json.dumps(expression))
     done = subprocess.run([node, "--input-type=module", "-"], input=source, text=True, capture_output=True, check=True)
     assert done.stdout.strip() == (suffix if suffix == "BLOCKED" else "https://target.invalid" + suffix)
 

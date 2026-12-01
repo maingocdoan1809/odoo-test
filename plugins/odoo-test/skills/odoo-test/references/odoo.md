@@ -19,6 +19,7 @@ Names on screen are labels; locators and checks need technical names. Read them 
 | the way from the menus to a screen | `oqa sitemap path <screen> [--from <screen>]` |
 | the case, its analysis, feedback and what is known about its screens | `oqa case context <CASE>` (technical field and button names can narrow the match) |
 | what is on the page right now (roles, labels, refs) | `oqa live act <CASE> --browser-command snapshot` |
+| where an exact label appears on the current page | `oqa live act <CASE> --browser-command find --browser-arg "New"` returns the visible match count and up to 12 controls with their tag, technical name when available, and enclosing view or dialog |
 | data a case needs | `oqa fixture plan\|ui\|ref\|key` (see fixtures.md): never write to Odoo another way |
 
 Changing data is done through the screen, like a user.

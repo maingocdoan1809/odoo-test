@@ -52,6 +52,10 @@ def action_token(xmlid):
     return f"$OQA_ACTION({json.dumps(xmlid)})"
 
 
+def is_action_xmlid(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z_]\w*\.[\w.\-]+", value))
+
+
 def _compile(match):
     kind, raw = match.groups()
     try:
@@ -75,7 +79,7 @@ def _compile(match):
     valid_record = (len(record) == 3 and _IDENTIFIER.fullmatch(record[0])
                     and _FIELD.fullmatch(record[1]) and record[2].strip())
     if kind == "ACTION":
-        if not _IDENTIFIER.fullmatch(args[0]) or "." not in args[0] or (record and not valid_record):
+        if not is_action_xmlid(args[0]) or (record and not valid_record):
             raise GateError('$OQA_ACTION needs an XML ID and optionally a model, field and value.')
         xmlid = json.dumps(args[0])
         model_or_empty = json.dumps(record[0] if record else "")
@@ -95,7 +99,7 @@ def _compile(match):
                 "const id = null; "
             )
         result += (
-            "const current = page.url(); "
+            "return await page.evaluate(({current, endpoint, version, actionId, id}) => { "
             "const currentPath = /^https?:/.test(current) ? new URL(current).pathname : ''; "
             "const routeRoot = currentPath.match(/^(.*?)(?:\\/action-\\d+)(?:\\/|$)/)?.[1] "
             "|| currentPath.match(/^(.*?\\/(?:odoo|system|web))(?:\\/|$)/)?.[1]; "
@@ -104,9 +108,9 @@ def _compile(match):
             "const major = String(version?.server_version_info?.[0] || version?.server_version || '').match(/\\d+/)?.[0]; "
             "if (!major) throw new Error('OQA_PRECONDITION: Could not determine the Odoo version'); "
             "const path = Number(major) >= 18 "
-            "? modernRoot + '/action-' + action.id + (id ? '/' + id : '') "
-            ": legacyRoot + '#action=' + action.id + (id ? '&id=' + id + '&view_type=form' : ''); "
-            "return new URL(path, endpoint).href;"
+            "? modernRoot + '/action-' + actionId + (id ? '/' + id : '') "
+            ": legacyRoot + '#action=' + actionId + (id ? '&id=' + id + '&view_type=form' : ''); "
+            "return new URL(path, endpoint).href; }, {current: page.url(), endpoint, version, actionId: action.id, id});"
         )
     else:
         if not valid_record:

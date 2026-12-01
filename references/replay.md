@@ -15,6 +15,8 @@ Mỗi case khai báo `replay_records`: danh sách `{record, how, detail}` cho m�
 
 Ghi luồng chạy bằng `oqa live act ... --record`. Các helper như `capture_id` và `upload_csv` tự ghi hành động. Bước đầu bắt đầu bằng `await page.goto(...)`. Nếu nộp `--verified-code FILE`, giữ các hành động đã ghi đúng thứ tự.
 
+Khi sitemap có XML ID của window action, dùng `oqa live act CASE --agent AGENT --browser-command open-screen --browser-arg contacts.action_contacts` để mở màn hình. Nếu biết selector của một control duy nhất cần hiển thị, truyền thêm `--browser-arg '<selector>'`. Lệnh ghi XML ID và điều kiện chờ cho lần replay. Khi testcase yêu cầu kiểm tra đường đi qua menu hoặc quyền thấy menu, mở màn hình xuất phát rồi bấm menu theo testcase.
+
 ```js
 await page.goto($OQA_ACTION("oqa_harness.request_action"));
 await page.goto($OQA_ACTION("oqa_harness.request_action", "oqa.harness.request", "name", "RUN_FIXTURE_KEY"));

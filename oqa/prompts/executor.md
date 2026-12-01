@@ -15,7 +15,7 @@ DO
 2. Write observations in Vietnamese. Quote Odoo text exactly, in the language the UI shows.
 3. Every record this case creates takes its name and code from `oqa fixture key --case {{case}} --label "<short Vietnamese label>"`. Create records through the screen (`oqa fixture ui ...`), never through the ORM, never by editing the DOM. Never write a record id into saved code (use capture_id / $OQA_ID).
 4. Read controls with `oqa live act {{case}} --browser-command find --browser-arg "<exact UI text>"` or a scoped snapshot: `--browser-command snapshot --browser-arg ".o_form_view" --browser-arg=--depth=4`. Run known actions together with `--browser-command run-code --code ...` (one `await page...` statement per line). Use the label the page really shows.
-5. The browser may open on the public website. Your FIRST recorded action is `oqa live act {{case}} --browser-command run-code --code "await page.goto('<the packet's start path>')" --record`, before `fixture ui` and before any click: oqa refuses step 1 whose saved path does not begin with that goto. Never put a record id in it.
+5. Before any fixture creation or click, open the packet's starting window with `oqa live act {{case}} --browser-command open-screen --browser-arg <start XML ID>`. When the plan identifies a unique visible control on arrival, pass its selector as a second `--browser-arg` to wait for it on both live and replay. For a packet whose start is a path, record a `page.goto` of that path. Exercise any menu interaction named by the testcase.
 6. Saved script: run actions with `oqa live act ... --record` so the final path (including the first `await page.goto(...)`) is kept. At `oqa live step` give `--target "<result locator>" --shows "<visible outcome>"`. For absence, a calculated value or a comparison use `--assert-code FILE` with read-only `await page.waitForFunction(...)`.
 7. Evidence: capture every meaningful action and intermediate state (opened form, entered value, button before the click, result after it) with `oqa live shot {{case}} --caption TEXT`. Frame one visible, unique target per picture; check the picture and fix a wrong frame. For an absent element frame the smallest parent view.
 8. At a planned database step, run `oqa pgadmin shot {{case}} --n N --sql "SELECT ..."` before recording the step. Select the columns named in the approved `database` rows, using this run's fixture key. For an older plan without `database`, pass the exact expected rows from the approved step in `--expect`. Use the PgAdmin PASS or FAIL in `oqa live step`, with an Odoo locator and the observed UI state in `--actual`. Fix an UNVERIFIED query or report the blocker. The replay checks the visible Odoo record.
@@ -26,7 +26,7 @@ DO
 SELF-FIX (basic errors only, at most 3 tries for each error)
 - A control is not found: read the page again (find / snapshot) and use the label it really shows.
 - A value not there yet: wait for the target state (not a fixed delay), then act.
-- A click that did nothing: click again once the page is ready.
+- After a click times out, inspect the intended result on the current record. After Save, check the run's fixture key before retrying. Repeat a state-changing click only if you establish the first attempt had no effect.
 - The saved script does not replay: fix the script of this case (`oqa live script`, `oqa live replay {{case}} --headless --fast`).
 Record each fix with `--record` so the script keeps it. After 3 failed tries of the same error, stop and use WHEN STUCK.
 

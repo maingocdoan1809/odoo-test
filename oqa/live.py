@@ -265,13 +265,31 @@ def _env_state(session, ws, profile, headed):
     return str(target)
 
 
+def _signed_in(browser_id, account, db):
+    """Public website landings can look successful even after the backend session expires."""
+    check = """async page => {
+        const response = await page.request.post('/web/session/get_session_info', {
+            data: {jsonrpc: '2.0', method: 'call', params: {}}, timeout: 8000
+        });
+        const {result, error} = await response.json();
+        if (error && error.code !== 100) throw new Error('Could not verify the Odoo session');
+        const [login, db] = EXPECTED;
+        return Boolean(result?.uid && result.username === login && (!db || result.db === db));
+    }"""
+    try:
+        return _run(browser_id, "--raw", "run-code", check.replace("EXPECTED", json.dumps([account["login"], db]))).strip() == "true"
+    except GateError as error:
+        raise replay_targets.Blocked("Could not verify the signed-in Odoo session.") from error
+
+
 def open_browser(session, case, headed=False, refresh=True, profile_override=None, browser_id=None, env=None):
     """The case's own browser, already signed in as its profile. oqa loads the saved sign-in from a private copy that is removed at once: nobody reads it.
     `env` names another environment of the workspace: its address, login and password are used instead of the main ones."""
     ws = workspace.for_env(workspace.load(session.ws), env)
     item = _strategy_case(session, case)
     profile = profile_override or item.get("profile") or ws["profiles"][0]["name"]
-    if not any(account["name"] == profile for account in ws["profiles"]):
+    account = next((a for a in ws["profiles"] if a["name"] == profile), None)
+    if account is None:
         raise GateError(f"Unknown workspace profile {profile}.")
     state = _env_state(session, ws, profile, headed) if ws["env"] != workspace.MAIN_ENV else connect.storage_path(session, profile)
     if not state:
@@ -302,12 +320,12 @@ def open_browser(session, case, headed=False, refresh=True, profile_override=Non
     finally:
         private.unlink(missing_ok=True)
     landed = re.search(r"Page URL: (\S+)", out)
-    if landed and any(route in landed.group(1) for route in ("/login", "/web/database/selector")):
+    needs_login = landed and any(route in landed.group(1) for route in ("/login", "/web/database/selector"))
+    if needs_login or not _signed_in(browser_id, account, ws.get("db")):
         if refresh:
             from . import browser
             from .secrets import default_store
 
-            account = next(account for account in ws["profiles"] if account["name"] == profile)
             try:
                 with browser.launch(headless=not headed) as new_page:
                     context, page = new_page()
@@ -317,7 +335,7 @@ def open_browser(session, case, headed=False, refresh=True, profile_override=Non
                 raise replay_targets.Blocked(f"Could not refresh the sign-in for {profile}: {str(error).splitlines()[0]}") from error
             return open_browser(session, case, headed=headed, refresh=False,
                                 profile_override=profile, browser_id=browser_id, env=env)
-        raise replay_targets.Blocked(f"The saved sign-in did not work (landed on {landed.group(1)}): run `oqa init` to save the password, or sign in again.")
+        raise replay_targets.Blocked(f"Odoo did not confirm the session for profile {profile} on environment {ws['env']}.")
     return profile
 
 
@@ -539,10 +557,37 @@ def _search_misuse(session, case, attempt, code):
     return False
 
 
+def find_control(browser_id, text):
+    """Inspect exact text currently visible in the page and identify the enclosing Odoo controls."""
+    if not isinstance(text, str) or not text.strip():
+        raise GateError("find needs one nonempty UI label.")
+    lookup = """async page => page.getByText(LABEL, {exact: true}).and(page.locator(':visible')).evaluateAll(nodes => ({
+        matches: nodes.length,
+        controls: nodes.slice(0, 12).map(node => {
+            const label = node.closest('label');
+            const control = label?.control || node.closest('button, a, [role=button], .o_field_widget') || node;
+            const scope = control.closest('[role=dialog], .modal, .o_form_view, .o_list_view, .o_kanban_view, .o_control_panel');
+            return {tag: control.localName, text: node.textContent.trim().slice(0, 100),
+                    name: control.getAttribute('name') || control.closest('.o_field_widget')?.getAttribute('name') || '',
+                    scope: scope?.className || scope?.getAttribute('role') || ''};
+        })
+    }))"""
+    return _run(browser_id, "--raw", "run-code", lookup.replace("LABEL", json.dumps(text)))
+
+
 def act(session, case, command, arguments, code=None, record=False):
     session.require("EXECUTE")
     _strategy_case(session, case)
     attempt = _attempt(session, case)
+    if command == "open-screen":
+        if code or len(arguments) not in (1, 2) or not replay_targets.is_action_xmlid(arguments[0]):
+            raise GateError("open-screen needs a window action XML ID and an optional ready control selector.")
+        code = f"await page.goto({replay_targets.action_token(arguments[0])});"
+        if len(arguments) == 2:
+            if not isinstance(arguments[1], str) or not arguments[1].strip():
+                raise GateError("Give the visible control selector the screen should be ready to use.")
+            code += f'\nawait page.locator({json.dumps(arguments[1])}).waitFor({{state: "visible"}});'
+        command, record = "run-code", True
     if record and command != "run-code":
         raise GateError("Record a stable Playwright fragment with command=run-code.")
     if command == "run-code":
@@ -570,7 +615,12 @@ def act(session, case, command, arguments, code=None, record=False):
         if record:
             events.append(session.dir, "action_recorded", case=case, attempt=attempt, code=code)
         return {"case": case, "output": output}, output
-    elif command not in ("snapshot", "find", "click", "fill", "press", "goto", "select", "type",
+    elif command == "find":
+        if len(arguments) != 1:
+            raise GateError("find needs one nonempty UI label.")
+        output = find_control(browser_case(session, case), arguments[0])
+        return {"case": case, "output": output}, output
+    elif command not in ("snapshot", "click", "fill", "press", "goto", "select", "type",
                          "check", "uncheck", "dialog-accept", "dialog-dismiss"):
         raise GateError("Choose a live browser action with --browser-command.")
     output = _run(browser_case(session, case), command, *arguments)
