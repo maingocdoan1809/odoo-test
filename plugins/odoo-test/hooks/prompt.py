@@ -35,7 +35,7 @@ def note(prompt):
             elif opened == "opened":
                 lines.append("The dashboard was running but no tab was open: a tab has just been opened for the user.")
             if state["phase"] in ("EXECUTE", "REPORT") and not state.get("waiting"):
-                lines.append("Run `oqa next` now, and again after every agent reports (`oqa next --done AGENT --report-file FILE`). Carry out each directive exactly as written: oqa decides which agent, which model and which prompt.")
+                lines.append("Run `oqa next` now, and again after every agent reports (`oqa next --done AGENT --directive ID --report-file FILE`). Carry out each directive exactly as written: oqa decides which agent, which model and which prompt.")
             news = session.news()
             if news:
                 lines.append("The session has news since you were last told (run `oqa wait` to read and clear it): " + "; ".join(e["kind"] for e in news) + ".")

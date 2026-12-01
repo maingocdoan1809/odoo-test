@@ -433,6 +433,85 @@ def test_a_planner_that_keeps_coming_back_without_a_plan_is_not_sent_more_window
         messages += sum(1 for d in answer["directives"] if d["action"] == "message_agent" and d["agents"][0]["role"] == "planner")
         asked = asked or any(d["action"] == "ask_user" for d in answer["directives"])
     assert messages <= flow.MAX_EMPTY_WINDOWS and asked
+    assert session.state()["waiting"]
+    session.answer("Planner configuration fixed")
+    assert directive_of(flow.step(session), "message_agent")["agents"][0]["role"] == "planner"
+
+
+def test_executor_limit_waits_for_other_cases_then_user_can_retry(session, ws):
+    approved(session, ws)
+    flow.step(session)
+    lease = operation_plans.lease_of(session)
+    for case in lease["cases"]:
+        submit_plan(session, case)
+    case = lease["cases"][0]
+    flow.step(session, done="plan-1")
+    for _ in range(12):
+        active = [(name, rec["cur"]) for name, rec in agents.load(session).items()
+                  if not name.startswith("_") and rec["role"] == "executor" and rec["alive"] and rec["cur"]]
+        if not active:
+            break
+        for name, current in active:
+            agents.touch(session, name)
+            if current != case:
+                close(session, current)
+            flow.step(session, done=name)
+    assert session.state()["waiting"]["retry_cases"] == [case]
+    assert flow.view(session)["orphans"] == []
+    session.answer("Browser configuration fixed")
+    retry = flow.step(session)
+    assert any(a["case"] == case for d in retry["directives"] for a in d.get("agents", []))
+
+
+def test_last_case_report_waits_for_executor_and_script_repair(session, ws, tmp_path, monkeypatch):
+    approved(session, ws)
+    order = operation_plans.approved(session)[0]["order"]
+    for case in order:
+        close(session, case)
+    agents.register(session, "executor", "exec-1", directive="d-0000", cur=order[-1])
+    script = tmp_path / "saved.py"
+    script.touch()
+    monkeypatch.setattr(flow.live, "script_file", lambda *_: script)
+    monkeypatch.setattr(flow.settle, "replay_check", lambda *_: "script did not replay")
+    assert [d["action"] for d in flow.step(session)["directives"]] == ["wait"]
+    answer = flow.step(session, done="exec-1", directive="d-0000")
+    repair = directive_of(answer, "message_agent")
+    assert len(answer["directives"]) == 1
+    assert [d["action"] for d in flow.step(session)["directives"]] == ["wait"]
+    monkeypatch.setattr(flow.settle, "replay_check", lambda *_: None)
+    report = flow.step(session, done="exec-1", directive=repair["directive_id"])
+    assert directive_of(report, "run")["run"].split()[-5] == "report"
+
+
+def test_digest_that_leaves_no_draft_is_retried_with_a_limit(session, ws):
+    approved(session, ws)
+    for case in operation_plans.approved(session)[0]["order"]:
+        close(session, case)
+    claims.add_note(session, "main", "A workspace observation")
+    directive_of(flow.step(session), "run")
+    answer = flow.step(session)
+    for _ in range(flow.MAX_DIGEST_FAILURES):
+        agent = directive_of(answer, "spawn_agent")["agents"][0]
+        assert agent["role"] == "digest"
+        answer = flow.step(session, done=agent["agent_id"])
+    assert directive_of(answer, "ask_user") and session.state()["waiting"]
+    session.answer("Digest configuration fixed")
+    assert directive_of(flow.step(session), "spawn_agent")["agents"][0]["role"] == "digest"
+
+
+def test_idle_events_are_matched_to_turns_even_with_the_same_timestamp(session, ws):
+    approved(session, ws)
+    first = directive_of(flow.step(session), "spawn_agent")
+    agent = first["agents"][0]["agent_id"]
+    stamp = "2026-12-01 10:00:00"
+    events.append(session.dir, "agent_idle", agent=agent, directive=first["directive_id"], ts=stamp)
+    second = directive_of(flow.step(session), "message_agent")
+    delayed = flow.step(session, done=agent, directive=first["directive_id"])
+    assert [d["action"] for d in delayed["directives"]] == ["wait"]
+    events.append(session.dir, "agent_idle", agent=agent, directive=first["directive_id"], ts=stamp)
+    events.append(session.dir, "agent_idle", agent=agent, directive=second["directive_id"], ts=stamp)
+    third = directive_of(flow.step(session), "message_agent")
+    assert third["directive_id"] != second["directive_id"]
 
 
 def test_an_executor_cannot_recover_diagnose_or_hand_over_a_case(session, ws, capsys):

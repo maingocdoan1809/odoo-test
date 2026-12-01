@@ -35,4 +35,4 @@ An agent that is stuck (a control that is not there, data or a file missing, a r
 
 ## Knowledge summary
 
-Agents do not write notes. The coordinator keeps each agent's final report (`oqa next --done AGENT --report-file FILE` stores it in the shared notes); `oqa report` writes the workbook and keeps the session in REPORT while a summary is owed; `oqa next` then issues ONE digest agent, which drafts it with `oqa knowledge draft --file`, and the user edits, scopes and saves or skips it on the dashboard.
+Agents do not write notes. The coordinator keeps each agent's final report (`oqa next --done AGENT --directive ID --report-file FILE` stores it in the shared notes); `oqa report` writes the workbook and keeps the session in REPORT while a summary is owed; `oqa next` then issues ONE digest agent, which drafts it with `oqa knowledge draft --file`, and the user edits, scopes and saves or skips it on the dashboard.

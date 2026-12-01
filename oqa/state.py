@@ -246,13 +246,15 @@ class Session:
         return strategy_doc
 
     # --- asking the user ----------------------------------------------------------
-    def ask(self, question, case=None):
+    def ask(self, question, case=None, *, retry_cases=()):
         with self.update() as state:
             if state["phase"] == "DONE":
                 raise GateError("The session is finished.")
             if state["waiting"]:
                 raise GateError(f"Already waiting for the user: \"{state['waiting']['question']}\"")
             state["waiting"] = {"question": question, "case": case, "asked_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+            if retry_cases:
+                state["waiting"]["retry_cases"] = list(retry_cases)
             events.append(self.dir, "ask", question=question, **({"case": case} if case else {}))
 
     def withdraw(self):
@@ -295,9 +297,10 @@ class Session:
                 raise GateError("Answer or skip each case in the dashboard.")
             case = waiting.get("case")
             state["waiting"] = None
+            for target in ([case] if case else waiting.get("retry_cases", [])):
+                state["attempts"].pop(target, None)
+                state.setdefault("progress", {}).pop(target, None)
             if case:
-                state["attempts"].pop(case, None)
-                state.setdefault("progress", {}).pop(case, None)
                 if state["results"].get(case, {}).get("status") in ("PENDING", "BLOCKED"):
                     del state["results"][case]
                     self._reconcile_dependencies(state)

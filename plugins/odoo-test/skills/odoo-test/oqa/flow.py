@@ -23,7 +23,7 @@ from .state import GateError
 from .store import read_json, write_json
 
 STALE_S = 180            # an agent that was sent work and ran no oqa command in this time never started it
-CONTRACT = ("Carry out every directive exactly as written, in this reply. Then run oqa next again (with --done AGENT --report-file FILE when an agent reports). "
+CONTRACT = ("Carry out every directive exactly as written, in this reply. Then run oqa next again (with --done AGENT --directive ID --report-file FILE when an agent reports). "
             "You decide nothing else: no model, no agent, no case, no wording. Never do an agent's work yourself.")
 TERMINAL = ("pass", "fail", "blocked")
 
@@ -51,7 +51,7 @@ def _fs_file(session):
 
 def _fs(session):
     data = read_json(_fs_file(session), {}) or {}
-    for key in ("repairs", "reopens", "noverdict", "avoid", "idle_handled", "asked"):
+    for key in ("repairs", "reopens", "noverdict", "avoid", "idle_handled", "settled_turns", "report_wait", "asked"):
         data.setdefault(key, {} if key != "asked" else [])
     data.setdefault("cursor", 0)
     data.setdefault("reported", False)
@@ -121,13 +121,13 @@ def _self(session, step, why, prompt_name, **vars_):
 
 
 # --- the process, phase by phase ----------------------------------------------------------
-def step(session, done=None, report_file=None):
+def step(session, done=None, report_file=None, directive=None):
     """The answer of oqa next: {"v", "session", "phase", "directives": [...], "pipeline", "waiting_on", "orphans", "capacity"}. Idempotent: when nothing changed it
     answers with a wait directive, never with a duplicate of an earlier one."""
     fs = _fs(session)
     out, settled = [], []
     if done:
-        out += _done(session, fs, done, report_file, settled=settled)
+        out += _done(session, fs, done, report_file, directive=directive, settled=settled)
     out += _drain_idle(session, fs, settled)
     state = session.state()
     phase = state["phase"]
@@ -146,9 +146,9 @@ def step(session, done=None, report_file=None):
         state = session.state()
         if state["phase"] == "REPORT" and not out:
             out += _report(session, fs)
-    elif phase == "REPORT":
+    elif phase == "REPORT" and not out:
         out += _report(session, fs)
-    else:
+    elif phase == "DONE":
         out.append(_plain(session, "done", "7", "The session is finished.", say=f"The session is finished. Results: {session.dir}"))
     _save(session, fs)
     if not out:
@@ -174,24 +174,41 @@ def _report(session, fs):
     state = session.state()
     if state["phase"] != "REPORT":
         return [_plain(session, "done", "7", "The session is finished.", say=f"The session is finished. Results: {session.dir}")] if state["phase"] == "DONE" else []
+    out = []
+    now = time.time()
+    working = {name: rec for name, rec in agents.load(session).items()
+               if not name.startswith("_") and rec["role"] == "executor" and rec["alive"] and rec.get("cur")}
+    for name, rec in working.items():
+        turn = [rec.get("directive"), rec.get("seen")]
+        deadline = fs["report_wait"].get(name)
+        if not deadline or deadline["turn"] != turn:
+            fs["report_wait"][name] = {"turn": turn, "until": now + STALE_S}
+        elif now >= deadline["until"]:
+            out += _done(session, fs, name, None)
+    if out or busy_count(session) or session.state()["phase"] != "REPORT":
+        return out
     if not fs["reported"]:
         fs["reported"] = True
         return [_run(session, "5", "Every case has a result: write the report. Note first (oqa note --case CASE) any lesson in the agents' reports that was not noted.", "report")]
     owed = knowledge_flow.pending(session)
     if not owed:
         return [_run(session, "5", "Nothing is owed: close the session.", "report")]
-    if owed.startswith("The knowledge summary was not made"):
-        live_digest = [name for name, rec in agents.load(session).items() if not name.startswith("_") and rec["role"] == "digest" and rec["alive"]]
-        if live_digest:
-            return []
+    if owed.startswith(("The knowledge summary was not made", "The knowledge summary is being drafted")):
+        for name, rec in agents.load(session).items():
+            if name.startswith("_") or rec["role"] != "digest" or not rec["alive"]:
+                continue
+            if now - (rec.get("seen") or rec["spawned"]) < claims.LEASE_S:
+                return []
+            _done(session, fs, name, None)
+        if fs.get("digest_failures", 0) >= MAX_DIGEST_FAILURES:
+            question = "The knowledge summary agent stopped without submitting a draft twice. Fix the issue and answer on the dashboard to retry."
+            return _ask_recovery(session, fs, "6", question, {"digest": True})
         brief = knowledge_flow.digest(session)
         if not brief:
             return [_run(session, "5", "The run left nothing to learn from: close the session.", "report")]
         agent = agents.next_id(session, "digest")
         agents.register(session, "digest", agent, directive=directives.next_id(session), cur="digest")
         return [_issue(session, "spawn_agent", "digest", agent, None, "digest", "6", "The knowledge summary is owed: one agent drafts it.", "Draft the knowledge summary", brief=brief)]
-    if owed.startswith("The knowledge summary is being drafted"):
-        return []
     return [_ask(session, "6", "Only the user saves or skips the knowledge summary.", "Ask the user to edit and save (or skip) the knowledge summary on the dashboard.", ("wait",))]
 
 
@@ -210,7 +227,7 @@ def _execute(session, fs):
     plans = operation_plans.current(session, items)
     out += _executors(session, fs, order, items, plans, hold)
     if not out:
-        out += _ask_needs(session, fs, plans, hold)
+        out += _ask_needs(session, fs, order, plans, hold)
     return out
 
 
@@ -221,27 +238,41 @@ def _hold(session, fs, plans):
     return {case for case, plan in plans.items() if case not in results and case not in fs["asked"] and plan.get("needs_user")}
 
 
-def _ask_needs(session, fs, plans, hold):
+def _stuck(session, fs):
+    results = session.state()["results"]
+    return {case for case, count in fs.get("lost", {}).items() if count >= MAX_LOST_PER_CASE and case not in results}
+
+
+def _ask_recovery(session, fs, step, question, recovery):
+    session.ask(question, retry_cases=recovery.get("cases", []))
+    fs["recovery"] = recovery
+    return [_ask(session, step, "The session needs the user's input.", question)]
+
+
+def _ask_needs(session, fs, order, plans, hold):
     """Ask the user about the held cases, ONCE for all of them, and only when nothing else can run: a pending question stops every worker, so it must not come while
     other cases still have work."""
-    if not hold or busy_count(session) or flow_pending(session, plans, hold):
+    stuck = _stuck(session, fs)
+    unplanned = operation_plans.pending(session, order, plans)
+    planner_stuck = bool(unplanned and fs.get("empty_windows", 0) >= MAX_EMPTY_WINDOWS)
+    if not (hold or stuck or planner_stuck) or busy_count(session) or flow_pending(session, plans, hold | stuck, planner_stuck):
         return []
     lines = [f"[{case}] {q}" for case in sorted(hold) for q in plans[case]["needs_user"]]
-    fs["asked"] += sorted(hold)
-    question = "\n".join(lines)
-    session.ask(question)
-    return [_ask(session, "4.1", "Everything that could run has run; the held cases need the user.", "The user owes an answer on the dashboard:\n" + question)]
+    lines.extend(f"[{case}] Three executors stopped without a result. Fix the issue and answer to retry the case." for case in sorted(stuck))
+    if planner_stuck:
+        lines.append("The planner returned three times without a plan. Fix the issue and answer to retry planning.")
+    return _ask_recovery(session, fs, "4.1", "\n".join(lines),
+                         {"cases": sorted(stuck), "planner": planner_stuck, "held": sorted(hold)})
 
 
-def flow_pending(session, plans, hold):
+def flow_pending(session, plans, hold, planner_stuck=False):
     """True while a case other than the held ones still has something to do: it is waiting for its plan, or has one and could be given to an executor."""
-    state = session.state()
-    strategy, items = operation_plans.approved(session)
-    others = [c for c in strategy["order"] if c not in state["results"] and c not in hold]
+    strategy, _ = operation_plans.approved(session)
+    unplanned = set(operation_plans.pending(session, strategy["order"], plans)) - hold
     lease = operation_plans.lease_of(session)
-    if lease and any(c not in plans for c in lease.get("cases") or []):
+    if lease and unplanned.intersection(lease.get("cases") or []):
         return True                                                    # the planner is still working on a case of its window
-    if any(c not in plans for c in others if not any(d in hold for d in items[c].get("depends_on") or [])):
+    if not planner_stuck and unplanned:
         return True
     return any(c in plans for c in claims.free_cases(session) if c not in hold)
 
@@ -257,9 +288,6 @@ def _planner(session, fs, order, items, plans):
     if lease or not operation_plans.pending(session, order, plans):
         return []
     if fs.get("empty_windows", 0) >= MAX_EMPTY_WINDOWS:
-        if not fs.get("planner_reported"):
-            fs["planner_reported"] = True
-            return [_ask(session, "4.1", "The planner returned three times without a plan.", "The planner agent keeps coming back without submitting a plan (see its report in oqa notes). Fix what stops it, then tell me to go on.")]
         return []
     held = claims.table(session)
     waiting = len([c for c in plans if c not in results and not held.get(c, {}).get("fresh")])
@@ -298,7 +326,7 @@ def _executors(session, fs, order, items, plans, hold=frozenset()):
     for name in scheduler.retire(workers, life, bool(remaining)):
         agents.update(session, name, alive=False)
     workers = [(name, history) for name, history in workers if name not in scheduler.retire(workers, life, bool(remaining))]
-    stuck = {c for c, n in fs.get("lost", {}).items() if n >= MAX_LOST_PER_CASE}
+    stuck = _stuck(session, fs)
     ready = [(c, profiles[c]) for c in claims.free_cases(session) if c in plans and c not in state["results"] and c not in hold and c not in stuck]
     avoid = {case: set(names) for case, names in fs["avoid"].items()}
     out = []
@@ -328,6 +356,7 @@ def _executors(session, fs, order, items, plans, hold=frozenset()):
 
 MAX_EMPTY_WINDOWS = 3          # windows in a row in which the planner submitted nothing: stop sending it more
 MAX_LOST_PER_CASE = 3        # agents that failed on one case: after this many it is not given to another (a loop would spend tokens for nothing); the user decides
+MAX_DIGEST_FAILURES = 2
 
 
 def _lose(session, fs, name, rec, reason):
@@ -336,14 +365,22 @@ def _lose(session, fs, name, rec, reason):
     agents.update(session, name, alive=False, cur=None, awaiting=None)
     events.append(session.dir, "agent_lost", agent=name, reason=reason)
     if rec["role"] == "executor" and rec.get("cur"):
-        claims.release(session, rec["cur"], missing_ok=True)
+        claims.release(session, rec["cur"], missing_ok=True, agent=name)
         fs["avoid"].setdefault(rec["cur"], [])
         if name not in fs["avoid"][rec["cur"]]:
             fs["avoid"][rec["cur"]].append(name)
     if rec["role"] == "planner":
-        lease = operation_plans.lease_of(session)
-        if lease:
-            operation_plans.release(session, lease["token"])
+        _close_planner_window(session, fs)
+
+
+def _close_planner_window(session, fs):
+    lease = operation_plans.lease_of(session, include_expired=True)
+    if lease:
+        _, items = operation_plans.approved(session)
+        planned = operation_plans.current(session, items)
+        empty = not any(case in planned for case in lease.get("cases") or [])
+        fs["empty_windows"] = fs.get("empty_windows", 0) + 1 if empty else 0
+        operation_plans.release(session, lease["token"])
 
 
 def _expire(session, fs):
@@ -361,7 +398,30 @@ def _expire(session, fs):
             if not held or held["agent"] != name or not held["fresh"]:
                 _lose(session, fs, name, rec, "no activity on its case for too long")
         elif rec["role"] == "planner" and rec.get("cur") and not operation_plans.lease_of(session):
-            agents.update(session, name, cur=None)              # its window is over (finished or expired): it can take the next one
+            _lose(session, fs, name, rec, "the planner window expired")
+
+
+def _idle_is_current(session, fs, event):
+    agent = event["agent"]
+    rec = agents.get(session, agent) or {}
+    if not rec.get("alive") or not rec.get("cur"):
+        return False
+    directive = event.get("directive")
+    if directive and rec.get("directive"):
+        return directive == rec["directive"] and directive != fs["settled_turns"].get(agent)
+    return event["ts"] > fs["idle_handled"].get(agent, "")
+
+
+def _apply_recovery(fs):
+    recovery = fs.pop("recovery", {})
+    fs["asked"].extend(recovery.get("held", []))
+    for case in recovery.get("cases", []):
+        fs["lost"].pop(case, None)
+        fs["noverdict"].pop(case, None)
+    if recovery.get("planner"):
+        fs["empty_windows"] = 0
+    if recovery.get("digest"):
+        fs["digest_failures"] = 0
 
 
 def _drain_idle(session, fs, settled):
@@ -370,11 +430,14 @@ def _drain_idle(session, fs, settled):
     log = events.read(session.dir)
     out = []
     for event in log[fs["cursor"]:]:
-        if event["kind"] == "agent_idle" and event["ts"] > fs["idle_handled"].get(event["agent"], ""):
-            if agents.get(session, event["agent"]):
-                out += _done(session, fs, event["agent"], None, stamp=event["ts"], settled=settled)
+        if event["kind"] == "agent_idle" and _idle_is_current(session, fs, event):
+            out += _done(session, fs, event["agent"], None, stamp=event["ts"], directive=event.get("directive"), settled=settled)
         elif event["kind"] == "regenerate_requested":
             out += _regenerate(session, event["case"])
+        elif event["kind"] == "answered":
+            _apply_recovery(fs)
+        elif event["kind"] == "ask_withdrawn":
+            fs.pop("recovery", None)
     fs["cursor"] = len(log)
     return out
 
@@ -400,13 +463,15 @@ def _regenerate(session, case):
     return out
 
 
-def _done(session, fs, agent, report_file, stamp=None, settled=None):
+def _done(session, fs, agent, report_file, stamp=None, directive=None, settled=None):
     """An agent finished its turn. A planner gives its window back. An executor's case is settled by facts (settle.outcome) and the agent gets its next work or is released."""
     record = agents.get(session, agent)
     if record is None:
         raise GateError(f"{agent} is not an agent of this session. Agents issued: {', '.join(n for n in agents.load(session) if not n.startswith('_')) or 'none'}.")
-    fs["idle_handled"][agent] = stamp or time.strftime("%Y-%m-%d %H:%M:%S")
-    case = record.get("cur")
+    turn = record.get("directive")
+    current = (record["alive"] and record.get("cur") and (not directive or not turn or directive == turn)
+               and (not turn or fs["settled_turns"].get(agent) != turn))
+    case = record.get("cur") if current else None
     if report_file:
         try:
             text = Path(report_file).expanduser().read_text(encoding="utf-8-sig").strip()
@@ -414,20 +479,22 @@ def _done(session, fs, agent, report_file, stamp=None, settled=None):
             raise GateError(f"Could not read the report file: {error}") from error
         if text:
             claims.add_note(session, agent, "report: " + text[:3000], case if case and case != "window" else "")
+    if not current:
+        return []
+    fs["idle_handled"][agent] = stamp or time.strftime("%Y-%m-%d %H:%M:%S")
+    if turn:
+        fs["settled_turns"][agent] = turn
     if record["role"] == "planner":
-        lease = operation_plans.lease_of(session)
-        if lease:
-            _, items = operation_plans.approved(session)
-            planned = operation_plans.current(session, items)
-            empty = not any(c in planned for c in lease.get("cases") or [])
-            fs["empty_windows"] = fs.get("empty_windows", 0) + 1 if empty else 0       # a planner that comes back three times without one plan is not working
-            operation_plans.release(session, lease["token"])
+        _close_planner_window(session, fs)
         agents.update(session, agent, cur=None, awaiting=None)
         return []
     if record["role"] == "digest":
         agents.update(session, agent, cur=None, alive=False, awaiting=None)
-        return []
-    if not case:
+        draft = knowledge_flow.current(session)
+        if draft is None or draft["status"] == "drafting":
+            fs["digest_failures"] = fs.get("digest_failures", 0) + 1
+        else:
+            fs["digest_failures"] = 0
         return []
     result = settle.outcome(session, case, agent, fs["repairs"].get(case, 0), fs["reopens"].get(case, 0))
     kind = result["kind"]
@@ -474,6 +541,7 @@ def view(session):
     lease = operation_plans.lease_of(session)
     cap = claims.max_workers()
     busy = busy_count(session, held)
+    stuck = _stuck(session, fs)
     pipeline, waiting, orphans = {}, {}, []
     for case in strategy["order"]:
         result = state["results"].get(case)
@@ -484,7 +552,10 @@ def view(session):
             pipeline[case] = "repair" if fs["repairs"].get(case) and case in state["results"] else "executing"
             continue
         parents = [d for d in items[case].get("depends_on") or [] if state["results"].get(d, {}).get("status") != "PASS"]
-        if case in plans:
+        if case in stuck:
+            pipeline[case] = "asking"
+            waiting[case] = "the user's answer before retrying the case"
+        elif case in plans:
             pipeline[case] = "asking" if plans[case].get("needs_user") and case not in fs["asked"] else "planned"
             waiting[case] = ("the user's answer (asked once everything else has run)" if pipeline[case] == "asking" else
                              f"{parents[0]} must PASS first" if parents else (f"all {cap} executor slots are busy" if busy >= cap else ""))
@@ -492,7 +563,8 @@ def view(session):
             pipeline[case] = "planning"
         else:
             pipeline[case] = "todo"
-            waiting[case] = "the planner's next window"
+            waiting[case] = ("the user's answer before retrying planning" if fs.get("empty_windows", 0) >= MAX_EMPTY_WINDOWS
+                             else "the planner's next window")
         if not waiting.get(case) and pipeline[case] in ("planned", "asking"):
             orphans.append(case)
     return {"pipeline": pipeline, "waiting_on": {c: w for c, w in waiting.items() if w}, "orphans": orphans,
@@ -510,10 +582,13 @@ def actionable(session):
             reasons.append(f"directive {rec['awaiting']['directive']} was not carried out: {name} has not started")
     log = events.read(session.dir)
     fs = _fs(session)
-    if any(e["kind"] in ("agent_idle", "regenerate_requested") and e["ts"] > fs["idle_handled"].get(e.get("agent", ""), "") for e in log[fs["cursor"]:]):
+    if any(e["kind"] == "regenerate_requested" or (e["kind"] == "agent_idle" and _idle_is_current(session, fs, e))
+           for e in log[fs["cursor"]:]):
         reasons.append("an agent has reported or the user asked for something: run oqa next")
     if state["phase"] == "REPORT":
-        reasons.append("every case has a result: run oqa next")
+        if not busy_count(session) or not fs["report_wait"] or any(
+                entry["until"] <= now for entry in fs["report_wait"].values()):
+            reasons.append("every case has a result: run oqa next")
     if state["phase"] == "EXECUTE":
         try:
             strategy, items = operation_plans.approved(session)
@@ -522,9 +597,14 @@ def actionable(session):
         plans = operation_plans.current(session, items)
         held = claims.table(session)
         busy = busy_count(session, held)
-        ready = [c for c in claims.free_cases(session) if c in plans]
+        hold = _hold(session, fs, plans)
+        stuck = _stuck(session, fs)
+        ready = [c for c in claims.free_cases(session) if c in plans and c not in hold and c not in stuck]
         if ready and busy < claims.max_workers():
             reasons.append(f"{len(ready)} case(s) have a plan and a free slot: {', '.join(ready[:5])}")
-        if operation_plans.pending(session, strategy["order"], plans) and not operation_plans.lease_of(session):
+        pending = operation_plans.pending(session, strategy["order"], plans)
+        if pending and not operation_plans.lease_of(session) and fs.get("empty_windows", 0) < MAX_EMPTY_WINDOWS:
             reasons.append("cases have no plan and no planner is working")
+        elif not busy and not ready and (stuck or hold or (pending and not operation_plans.lease_of(session))):
+            reasons.append("cases may need the user's input: run oqa next")
     return reasons

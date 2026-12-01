@@ -13,7 +13,7 @@ for _root in (Path(__file__).resolve().parents[1], Path(__file__).resolve().pare
 from oqa import events, paths  # noqa: E402
 from oqa.state import Session  # noqa: E402
 
-MARKER = re.compile(r"\[oqa:d-\d+/([\w-]+)\]")
+MARKER = re.compile(r"\[oqa:(d-\d+)/([\w-]+)\]")
 
 
 def record(event):
@@ -27,8 +27,9 @@ def record(event):
     session = Session(ws, session_id)
     if session.state()["phase"] == "DONE":
         return None
-    events.append(session.dir, "agent_idle", agent=found[-1])
-    return found[-1]
+    directive, agent = found[-1]
+    events.append(session.dir, "agent_idle", agent=agent, directive=directive)
+    return agent
 
 
 if __name__ == "__main__":

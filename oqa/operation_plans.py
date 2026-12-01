@@ -51,10 +51,10 @@ def assign(session, limit=None, priority=None):
         return token, cases
 
 
-def lease_of(session):
+def lease_of(session, *, include_expired=False):
     """The planner lease now in force ({token, expires, cases}), or None."""
     lease = read_json(_file(session), {})
-    return lease if _active(lease) else None
+    return lease if lease and (include_expired or _active(lease)) else None
 
 
 def _file(session):
