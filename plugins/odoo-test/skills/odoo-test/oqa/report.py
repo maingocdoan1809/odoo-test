@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from . import textfix, view
-from .state import Session
+from .state import GateError, Session
 
 LABELS = {
     "vi": {
@@ -460,8 +460,11 @@ def write_back(session: Session, ws, records, t):
 def finish(session: Session, ws):
     """The report of a finished session: build it, then close the session."""
     from . import knowledge_flow
+    from .flow import busy_count
 
     session.require("REPORT")
+    if busy_count(session):
+        raise GateError("An executor's last case or script repair is still being settled. Run oqa next before closing the report.")
     result = build(session, ws)
     owed = knowledge_flow.pending(session)
     if owed:                                   # the report is written, but the session stays in REPORT until the user saved or skipped the knowledge summary

@@ -11,7 +11,7 @@ from tempfile import mkdtemp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from oqa import analysis, build_id, connect, dashboard_server, intake, live, report, script_bundle, sitemap, workspace
+from oqa import analysis, build_id, connect, dashboard_server, flow, intake, live, report, script_bundle, sitemap, workspace
 import cli_agents
 from oqa.browser import launch
 from oqa.odoo_ui import Odoo
@@ -244,7 +244,8 @@ def run(suite=None):
         outcome = cli_agents.run(session, "haiku", "sonnet", suite.get("timeout", 900))
         print(json.dumps(outcome, ensure_ascii=False, indent=2), flush=True)
         strategy = read_json(session.dir / "strategy.json")
-    result = report.finish(session, ws) if session.state()["phase"] == "REPORT" else report.build(session, ws)
+    can_finish = session.state()["phase"] == "REPORT" and not flow.busy_count(session)
+    result = report.finish(session, ws) if can_finish else report.build(session, ws)
     output = Path(os.environ.get("OQA_SMOKE_OUT") or root).resolve()
     output.mkdir(parents=True, exist_ok=True)
     shutil.copy2(result["main"], output / "matrix-result.xlsx")

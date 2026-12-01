@@ -2,7 +2,7 @@
 import time
 from uuid import uuid4
 
-from . import analysis, case_plan, claims, events, knowledge_flow
+from . import analysis, case_plan, claims, events, knowledge_flow, pgadmin
 from .state import GateError
 from .store import locked, read_json, write_json
 
@@ -117,6 +117,8 @@ def _validate(item, plan):
     _check_extras(plan)
     plan = {key: value for key, value in plan.items() if key not in EXTRAS}
     if set(plan) == {"operations"}:
+        if any(pgadmin.is_database_step(step) for step in item["steps"]):
+            raise GateError("Database verification needs a browser plan with PgAdmin evidence.")
         operations = plan["operations"]
         if not isinstance(operations, list) or len(operations) != len(item["steps"]):
             raise GateError("Supply exactly one catalog operation per approved step, in step order.")

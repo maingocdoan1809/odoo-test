@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from oqa import agents, claims, directives, events, flow, operation_plans, prompts, scheduler
+from oqa import agents, claims, directives, events, flow, operation_plans, prompts, report, scheduler
 from oqa.state import GateError
 from test_evidence_replay import approved
 
@@ -456,7 +456,7 @@ def test_executor_limit_waits_for_other_cases_then_user_can_retry(session, ws):
             if current != case:
                 close(session, current)
             flow.step(session, done=name)
-    assert session.state()["waiting"]["retry_cases"] == [case]
+    assert session.state()["waiting"]["recovery"]["cases"] == [case]
     assert flow.view(session)["orphans"] == []
     session.answer("Browser configuration fixed")
     retry = flow.step(session)
@@ -474,13 +474,15 @@ def test_last_case_report_waits_for_executor_and_script_repair(session, ws, tmp_
     monkeypatch.setattr(flow.live, "script_file", lambda *_: script)
     monkeypatch.setattr(flow.settle, "replay_check", lambda *_: "script did not replay")
     assert [d["action"] for d in flow.step(session)["directives"]] == ["wait"]
+    with pytest.raises(GateError, match="still being settled"):
+        report.finish(session, ws)
     answer = flow.step(session, done="exec-1", directive="d-0000")
     repair = directive_of(answer, "message_agent")
     assert len(answer["directives"]) == 1
     assert [d["action"] for d in flow.step(session)["directives"]] == ["wait"]
     monkeypatch.setattr(flow.settle, "replay_check", lambda *_: None)
-    report = flow.step(session, done="exec-1", directive=repair["directive_id"])
-    assert directive_of(report, "run")["run"].split()[-5] == "report"
+    answer = flow.step(session, done="exec-1", directive=repair["directive_id"])
+    assert directive_of(answer, "run")["run"].split()[-5] == "report"
 
 
 def test_digest_that_leaves_no_draft_is_retried_with_a_limit(session, ws):
@@ -497,6 +499,20 @@ def test_digest_that_leaves_no_draft_is_retried_with_a_limit(session, ws):
     assert directive_of(answer, "ask_user") and session.state()["waiting"]
     session.answer("Digest configuration fixed")
     assert directive_of(flow.step(session), "spawn_agent")["agents"][0]["role"] == "digest"
+
+
+def test_last_executor_without_a_notification_is_settled_after_the_deadline(session, ws, monkeypatch):
+    approved(session, ws)
+    order = operation_plans.approved(session)[0]["order"]
+    for case in order:
+        close(session, case)
+    agents.register(session, "executor", "exec-1", directive="d-0000", cur=order[-1])
+    assert [d["action"] for d in flow.step(session)["directives"]] == ["wait"]
+    now = flow.time.time()
+    monkeypatch.setattr(flow.time, "time", lambda: now + flow.STALE_S + 1)
+    answer = flow.step(session)
+    assert answer["settled"][0]["case"] == order[-1]
+    assert directive_of(answer, "run")["run"].split()[-5] == "report"
 
 
 def test_idle_events_are_matched_to_turns_even_with_the_same_timestamp(session, ws):

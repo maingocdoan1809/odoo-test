@@ -31,6 +31,8 @@ Each executor is a browser on this computer: `oqa workers N` (or `OQA_MAX_WORKER
 - executor: `oqa live start|act|shot|step|end`, `oqa fixture key|ui|ref`, `oqa pgadmin shot`, `oqa tool` (except the planner's sitemap and knowledge tools), and for its own case `oqa live script|replay` to repair its script. Never `oqa note`, knowledge, `oqa live diagnose` or the plan.
 - coordinator: everything else, but none of the executor's commands.
 
+Database verification goes through the browser executor. The planner includes the approved columns and fixture key in the browser plan. The executor runs `oqa pgadmin shot` and records its verdict with `oqa live step`. [Database evidence](evidence.md#database-evidence-pgadmin)
+
 An agent that is stuck (a control that is not there, data or a file missing, a result it cannot judge) sends the coordinator ONE message (`SendMessage` to `main`) and waits; the coordinator decides (fixes the plan or the data, runs `oqa live diagnose CASE --category automation|precondition ...`, or gives the words to close BLOCKED/PENDING). A pending question to the user stops every worker, so the coordinator asks once and only for what a person must decide.
 
 ## Knowledge summary
