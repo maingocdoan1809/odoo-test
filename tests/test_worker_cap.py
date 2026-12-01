@@ -1,4 +1,5 @@
 """How many case workers may hold a case at once: five by default, set with OQA_MAX_WORKERS, never beyond the ceiling."""
+from conftest import submit_reviewed
 import pytest
 
 from oqa import claims, dispatch_requests, flow, operation_plans, view
@@ -20,7 +21,7 @@ def _plan_everything(session):
     lease = operation_plans.lease_of(session)
     _, items = operation_plans.approved(session)
     for case in lease["cases"]:
-        operation_plans.submit(session, case, lease["token"], {"browser_steps": [s["action"] for s in items[case]["steps"]], "reason": "Browser evidence"})
+        submit_reviewed(session, case, lease["token"], {"browser_steps": [s["action"] for s in items[case]["steps"]], "reason": "Browser evidence"})
 
 
 def _executors(answer):

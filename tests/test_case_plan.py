@@ -1,3 +1,4 @@
+from conftest import submit_reviewed
 from types import SimpleNamespace
 
 import pytest
@@ -119,9 +120,9 @@ def test_runner_leaves_a_database_evidence_case_for_the_worker(session, ws, monk
     flow.step(session)
     lease = operation_plans.lease_of(session)
     with pytest.raises(GateError, match="needs a browser plan"):
-        operation_plans.submit(session, first["id"], lease["token"],
+        submit_reviewed(session, first["id"], lease["token"],
                                {"operations": [item["operation"] for item in first["steps"]]})
-    operation_plans.submit(session, first["id"], lease["token"],
+    submit_reviewed(session, first["id"], lease["token"],
                            {"browser_steps": [item["action"] for item in first["steps"]], "reason": "PgAdmin evidence"})
     decision = flow.step(session)
     executor = next(agent for directive in decision["directives"] for agent in directive.get("agents", [])
@@ -160,7 +161,7 @@ def test_next_hands_a_submitted_catalog_plan_to_an_executor(session, ws, monkeyp
     assert decision["directives"][0]["agents"][0]["role"] == "planner" and claims.table(session) == {}
     lease = operation_plans.lease_of(session)
     assert planned in lease["cases"]
-    operation_plans.submit(session, planned, lease["token"], {"operations": [step["operation"] for step in first["steps"]]})
+    submit_reviewed(session, planned, lease["token"], {"operations": [step["operation"] for step in first["steps"]]})
 
     monkeypatch.setattr(planned_run, "run", lambda *args, **kw: pytest.fail("oqa next ran the browser inline"))
     args = cli.build_parser().parse_args(["next", "--ws", session.ws, "--session", session.id])
@@ -178,7 +179,7 @@ def test_an_unsuccessful_native_attempt_is_not_repeated_by_automatic_dispatch(se
                   reason="Screen not supported", runner="planned")
     flow.step(session)
     lease = operation_plans.lease_of(session)
-    operation_plans.submit(session, case, lease["token"], {"operations": [step["operation"] for step in first["steps"]]})
+    submit_reviewed(session, case, lease["token"], {"operations": [step["operation"] for step in first["steps"]]})
     decision = flow.step(session)
     spawned = [d["agents"][0] for d in decision["directives"] if d["action"] == "spawn_agent" and d["agents"][0]["role"] == "executor" and d["agents"][0]["case"] == case]
     assert spawned and f"live start {case}" in spawned[0]["prompt"] and "planned --cases" not in spawned[0]["prompt"]

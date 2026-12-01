@@ -2,7 +2,7 @@
 import time
 from uuid import uuid4
 
-from . import analysis, case_plan, claims, events, knowledge_flow, pgadmin, replay_targets
+from . import analysis, case_plan, claims, events, knowledge_flow, pgadmin, replay_targets, step_review
 from .state import GateError
 from .store import locked, read_json, write_json
 
@@ -47,7 +47,7 @@ def assign(session, limit=None, priority=None):
             return None, []
         session.require("EXECUTE")
         token = uuid4().hex
-        write_json(_file(session), {"token": token, "expires": time.time() + LEASE_SECONDS, "cases": cases})
+        write_json(_file(session), {"token": token, "expires": time.time() + LEASE_SECONDS, "cases": cases, "step_reviews": True})
         return token, cases
 
 
@@ -93,7 +93,7 @@ def with_operations(item, operations):
                                for step, operation in zip(item["steps"], operations)]}
 
 
-EXTRAS = ("group_hint", "needs_user", "start")
+EXTRAS = ("group_hint", "needs_user", "start", "step_reviews", "coordination")
 
 
 def _check_extras(plan):
@@ -156,6 +156,9 @@ def submit(session, case, token, plan, picks=None):
             raise GateError("Plan one of: " + (", ".join(c for c in window if c in remaining) or "none (you are finished)"))
         item = items[case]
         _validate(item, plan)
+        if lease.get("step_reviews") or "step_reviews" in plan:
+            source = next(c for c in session.cases()["cases"] if c["id"] == case)
+            step_review.validate(plan, item, source)
         if picks is not None:
             if not isinstance(picks, list) or not all(isinstance(pick, str) for pick in picks):
                 raise GateError("Knowledge picks must be a list of fact IDs.")

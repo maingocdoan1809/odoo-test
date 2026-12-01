@@ -694,6 +694,17 @@ def _session_and_workspace(args):
 
 
 
+def cmd_coverage(args):
+    from . import step_review
+    session = Session.open(args.ws, args.session)
+    data = step_review.coverage(session)
+    lines = [report.coverage_summary(data, workspace.load(session.ws).get("language") == "vi")]
+    lines.extend(f"{r['sheet']}!{r['row']} · {r['case']} · {r['step']} · {r['action']} — {r['reason']}"
+                 for r in data["rows"] if r["reason"])
+    lines.extend(f"{name} × {count}" for name, count in data["priorities"].items())
+    return data, "\n".join(lines)
+
+
 def cmd_report(args):
     session = Session.open(args.ws, args.session)
     ws = workspace.load(session.ws)
@@ -1307,6 +1318,7 @@ def build_parser():
     p.add_argument("--headed", action="store_true")
     p = add("mcp", cmd_mcp, "serve the sitemap to the assistant as an MCP server (stdio); --config prints the .mcp.json entry")
     p.add_argument("--config", action="store_true")
+    add("coverage", cmd_coverage, "read per-step planning, live evidence and missing workbook rows")
     p = add("report", cmd_report, "write the Excel evidence per case and the summary; closes the session")
     p.add_argument("--partial", action="store_true", help="write what exists now without closing the session")
     p.add_argument("--no-open", action="store_true", help="do not open the workbook")

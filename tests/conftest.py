@@ -82,3 +82,20 @@ def session(ws, workbook):
 def write(path, data):
     Path(path).write_text(json.dumps(data), encoding="utf-8")
     return path
+
+
+def submit_reviewed(session, case, token, plan, picks=None):
+    """Act as the planner in orchestration tests whose scenario concerns dispatch after review."""
+    from oqa import operation_plans, step_review
+    _, items = operation_plans.approved(session)
+    item = items[case]
+    source = next(c for c in session.cases()["cases"] if c["id"] == case)
+    rows = []
+    for step in item["steps"]:
+        n = step["n"]
+        rows.append({"n": n, "source_steps": list(range(1, len(source["steps"]) + 1)) if n == 1 else [],
+                     "source_checks": list(range(1, len(step_review.expectations(source)) + 1)) if n == len(item["steps"]) else [],
+                     "target": item["id"], "action": step["action"], "data": "case fixture", "profile": item["profile"],
+                     "checks": [*step_review.expectations(source), step["expected"]], "completion": step["expected"], "evidence": step.get("evidence") or "result region",
+                     "operation": (step.get("operation") or {}).get("name", "browser")})
+    return operation_plans.submit(session, case, token, dict(plan, step_reviews=rows), picks)

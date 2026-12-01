@@ -1,4 +1,5 @@
 """oqa next: the whole Execute process as a script. A fake planner submits plans and fake executors close cases; the tests check what the coordinator is told at each step."""
+from conftest import submit_reviewed
 import json
 import random
 
@@ -21,7 +22,7 @@ def submit_plan(session, case, hint=None):
     plan = {"browser_steps": [step["action"] for step in items[case]["steps"]], "reason": "Browser evidence"}
     if hint:
         plan["group_hint"] = hint
-    operation_plans.submit(session, case, lease["token"], plan)
+    submit_reviewed(session, case, lease["token"], plan)
 
 
 def close(session, case, status="PASS"):
@@ -159,7 +160,7 @@ def test_a_case_that_needs_the_user_waits_while_the_others_run_and_is_asked_once
         plan = {"browser_steps": [s["action"] for s in items[case]["steps"]], "reason": "r"}
         if case == held:
             plan["needs_user"] = [f"which file for {case}?"]
-        operation_plans.submit(session, case, lease["token"], plan)
+        submit_reviewed(session, case, lease["token"], plan)
     answer = flow.step(session)
     assert not session.state()["waiting"] and not [d for d in answer["directives"] if d["action"] == "ask_user"]     # others still have work: nobody is stopped
     assert answer["pipeline"][held] == "asking" and "answer" in answer["waiting_on"][held]

@@ -1,6 +1,7 @@
 """The whole host-agent flow through the real command line: what the coordinator and a sub-agent of Claude Code or Copilot CLI run, in the order they run it.
 oqa next issues the planner and the executor, the executor works the case (a fake playwright-cli stands in for the browser), oqa next --done settles it (replays the script), a
 generic script is written by an agent and submitted with --candidate, the dashboard's requests reach the coordinator through oqa wait. No model and no CLI is started by oqa."""
+from conftest import submit_reviewed
 import json
 
 import pytest
@@ -35,7 +36,7 @@ def test_a_case_goes_through_plan_agent_settle_and_a_generic_rewrite(live, pw, t
     lease = operation_plans.lease_of(session)
     _, items = operation_plans.approved(session)
     for case in lease["cases"]:
-        operation_plans.submit(session, case, lease["token"], {"browser_steps": [s["action"] for s in items[case]["steps"]], "reason": "Browser evidence"})
+        submit_reviewed(session, case, lease["token"], {"browser_steps": [s["action"] for s in items[case]["steps"]], "reason": "Browser evidence"})
 
     answer = next_(session, capsys)                                                                  # the plan is ready: an executor takes the case now
     spawned = {d["agents"][0]["case"]: d["agents"][0] for d in answer["directives"] if d["action"] == "spawn_agent" and d["agents"][0]["role"] == "executor"}
