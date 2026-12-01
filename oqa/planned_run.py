@@ -6,7 +6,7 @@ from time import perf_counter
 from urllib.parse import urljoin
 from uuid import uuid4
 
-from . import analysis, browser, captions, case_plan, claims, connect, events, evidence, fixtures, live, operation_plans, record_names, replays, workspace
+from . import analysis, browser, captions, case_plan, claims, connect, events, evidence, fixtures, live, operation_plans, pgadmin, record_names, replays, workspace
 from .case_operations import CaseOperations, MissingPrecondition, UnexpectedOutcome
 from .secrets import default_store
 from .state import GateError
@@ -25,7 +25,7 @@ def _execution_items(items, plans):
 
 def _ready_plan(item):
     steps = item["steps"]
-    if not case_plan.present(steps):
+    if not case_plan.present(steps) or any(pgadmin.is_database_step(step) for step in steps):
         return False
     # These cases need the worker's database workflow and its supplemental evidence.
     evidence_text = " ".join(f"{s['action']} {s.get('evidence', '')}" for s in steps)

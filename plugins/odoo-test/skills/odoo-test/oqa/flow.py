@@ -51,7 +51,7 @@ def _fs_file(session):
 
 def _fs(session):
     data = read_json(_fs_file(session), {}) or {}
-    for key in ("repairs", "reopens", "noverdict", "avoid", "idle_handled", "settled_turns", "report_wait", "asked"):
+    for key in ("repairs", "reopens", "noverdict", "avoid", "idle_handled", "settled_turns", "settle_wait", "asked"):
         data.setdefault(key, {} if key != "asked" else [])
     data.setdefault("cursor", 0)
     data.setdefault("reported", False)
@@ -130,6 +130,9 @@ def step(session, done=None, report_file=None, directive=None):
         out += _done(session, fs, done, report_file, directive=directive, settled=settled)
     out += _drain_idle(session, fs, settled)
     state = session.state()
+    if state["phase"] in ("EXECUTE", "REPORT") and not (state.get("stopped") or state["waiting"]):
+        out += _settle_quiet_executors(session, fs, state["results"], settled)
+        state = session.state()
     phase = state["phase"]
     if state.get("stopped"):
         out.append(_ask(session, "-", "The user stopped the test.", "The user stopped the test. Do nothing until they resume it.", ("wait",)))
@@ -170,23 +173,29 @@ def _confirm(session, state):
                  f"Show the user the strategy ({session.dir / 'strategy.md'}) and ask them to approve it on the dashboard. You may not confirm for them.", ("wait",))]
 
 
-def _report(session, fs):
-    state = session.state()
-    if state["phase"] != "REPORT":
-        return [_plain(session, "done", "7", "The session is finished.", say=f"The session is finished. Results: {session.dir}")] if state["phase"] == "DONE" else []
+def _settle_quiet_executors(session, fs, results, settled):
+    """Settle a recorded verdict if the executor's completion notification never arrives."""
     out = []
     now = time.time()
     working = {name: rec for name, rec in agents.load(session).items()
-               if not name.startswith("_") and rec["role"] == "executor" and rec["alive"] and rec.get("cur")}
+               if not name.startswith("_") and rec["role"] == "executor" and rec["alive"] and rec.get("cur") in results}
+    waits = {name: entry for name, entry in fs["settle_wait"].items() if name in working}
+    fs["settle_wait"] = waits
     for name, rec in working.items():
         turn = [rec.get("directive"), rec.get("seen")]
-        deadline = fs["report_wait"].get(name)
+        deadline = waits.get(name)
         if not deadline or deadline["turn"] != turn:
-            fs["report_wait"][name] = {"turn": turn, "until": now + STALE_S}
+            waits[name] = {"turn": turn, "until": now + STALE_S}
         elif now >= deadline["until"]:
-            out += _done(session, fs, name, None)
-    if out or busy_count(session) or session.state()["phase"] != "REPORT":
-        return out
+            waits.pop(name)
+            out += _done(session, fs, name, None, settled=settled)
+    return out
+
+
+def _report(session, fs):
+    if busy_count(session):
+        return []
+    now = time.time()
     if not fs["reported"]:
         fs["reported"] = True
         return [_run(session, "5", "Every case has a result: write the report. Note first (oqa note --case CASE) any lesson in the agents' reports that was not noted.", "report")]
@@ -197,12 +206,13 @@ def _report(session, fs):
         for name, rec in agents.load(session).items():
             if name.startswith("_") or rec["role"] != "digest" or not rec["alive"]:
                 continue
-            if now - (rec.get("seen") or rec["spawned"]) < claims.LEASE_S:
+            seen = rec.get("seen")
+            if now - (seen or rec["spawned"]) < (claims.LEASE_S if seen else STALE_S):
                 return []
             _done(session, fs, name, None)
         if fs.get("digest_failures", 0) >= MAX_DIGEST_FAILURES:
             question = "The knowledge summary agent stopped without submitting a draft twice. Fix the issue and answer on the dashboard to retry."
-            return _ask_recovery(session, fs, "6", question, {"digest": True})
+            return _ask_recovery(session, "6", question, {"digest": True})
         brief = knowledge_flow.digest(session)
         if not brief:
             return [_run(session, "5", "The run left nothing to learn from: close the session.", "report")]
@@ -243,9 +253,8 @@ def _stuck(session, fs):
     return {case for case, count in fs.get("lost", {}).items() if count >= MAX_LOST_PER_CASE and case not in results}
 
 
-def _ask_recovery(session, fs, step, question, recovery):
-    session.ask(question, retry_cases=recovery.get("cases", []))
-    fs["recovery"] = recovery
+def _ask_recovery(session, step, question, recovery):
+    session.ask(question, recovery=recovery)
     return [_ask(session, step, "The session needs the user's input.", question)]
 
 
@@ -261,7 +270,7 @@ def _ask_needs(session, fs, order, plans, hold):
     lines.extend(f"[{case}] Three executors stopped without a result. Fix the issue and answer to retry the case." for case in sorted(stuck))
     if planner_stuck:
         lines.append("The planner returned three times without a plan. Fix the issue and answer to retry planning.")
-    return _ask_recovery(session, fs, "4.1", "\n".join(lines),
+    return _ask_recovery(session, "4.1", "\n".join(lines),
                          {"cases": sorted(stuck), "planner": planner_stuck, "held": sorted(hold)})
 
 
@@ -390,10 +399,12 @@ def _expire(session, fs):
     for name, rec in agents.load(session).items():
         if name.startswith("_") or not rec["alive"]:
             continue
+        if rec["role"] == "executor" and rec.get("cur") in state["results"]:
+            continue  # the verdict is recorded and the turn is settled separately
         waiting = rec.get("awaiting")
         if waiting and now - waiting["at"] > STALE_S:
             _lose(session, fs, name, rec, "it ran no oqa command after it was sent work: the directive was not carried out")
-        elif rec["role"] == "executor" and rec.get("cur") and rec["cur"] not in state["results"]:
+        elif rec["role"] == "executor" and rec.get("cur"):
             held = table.get(rec["cur"])
             if not held or held["agent"] != name or not held["fresh"]:
                 _lose(session, fs, name, rec, "no activity on its case for too long")
@@ -412,8 +423,7 @@ def _idle_is_current(session, fs, event):
     return event["ts"] > fs["idle_handled"].get(agent, "")
 
 
-def _apply_recovery(fs):
-    recovery = fs.pop("recovery", {})
+def _apply_recovery(fs, recovery):
     fs["asked"].extend(recovery.get("held", []))
     for case in recovery.get("cases", []):
         fs["lost"].pop(case, None)
@@ -434,10 +444,8 @@ def _drain_idle(session, fs, settled):
             out += _done(session, fs, event["agent"], None, stamp=event["ts"], directive=event.get("directive"), settled=settled)
         elif event["kind"] == "regenerate_requested":
             out += _regenerate(session, event["case"])
-        elif event["kind"] == "answered":
-            _apply_recovery(fs)
-        elif event["kind"] == "ask_withdrawn":
-            fs.pop("recovery", None)
+        elif event["kind"] == "answered" and event.get("recovery"):
+            _apply_recovery(fs, event["recovery"])
     fs["cursor"] = len(log)
     return out
 
@@ -586,8 +594,8 @@ def actionable(session):
            for e in log[fs["cursor"]:]):
         reasons.append("an agent has reported or the user asked for something: run oqa next")
     if state["phase"] == "REPORT":
-        if not busy_count(session) or not fs["report_wait"] or any(
-                entry["until"] <= now for entry in fs["report_wait"].values()):
+        if not busy_count(session) or not fs["settle_wait"] or any(
+                entry["until"] <= now for entry in fs["settle_wait"].values()):
             reasons.append("every case has a result: run oqa next")
     if state["phase"] == "EXECUTE":
         try:

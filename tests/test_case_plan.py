@@ -98,11 +98,15 @@ def test_runner_refuses_tampering_after_confirmation(session, ws, monkeypatch):
     assert session.state()["attempts"] == {}
 
 
-def test_runner_leaves_a_database_evidence_case_for_the_worker(session, ws, monkeypatch):
+@pytest.mark.parametrize("database_step", [
+    {"evidence": "PgAdmin picture of resulting database rows"},
+    {"database": [{"state": "draft"}]},
+])
+def test_runner_leaves_a_database_evidence_case_for_the_worker(session, ws, monkeypatch, database_step):
     document = filled(session.cases(), ws)
     first = document["cases"][0]
     first["steps"] = quote_steps()
-    first["steps"][-1]["evidence"] = "PgAdmin picture of resulting database rows"
+    first["steps"][-1].update(database_step)
     session.analysis_submitted(document=document)
     session.connected({})
     strategy, _ = analysis.strategy(document, session.cases(), ws, selected=[first["id"]])
@@ -112,6 +116,17 @@ def test_runner_leaves_a_database_evidence_case_for_the_worker(session, ws, monk
     monkeypatch.setattr(planned_run.browser, "launch", lambda: pytest.fail("browser started"))
     result = planned_run.run(session)
     assert result == {"runs": [], "not_supported": [first["id"]], "waiting": [], "browser_launches": 0}
+    flow.step(session)
+    lease = operation_plans.lease_of(session)
+    with pytest.raises(GateError, match="needs a browser plan"):
+        operation_plans.submit(session, first["id"], lease["token"],
+                               {"operations": [item["operation"] for item in first["steps"]]})
+    operation_plans.submit(session, first["id"], lease["token"],
+                           {"browser_steps": [item["action"] for item in first["steps"]], "reason": "PgAdmin evidence"})
+    decision = flow.step(session)
+    executor = next(agent for directive in decision["directives"] for agent in directive.get("agents", [])
+                    if agent["role"] == "executor")
+    assert "pgadmin shot" in executor["prompt"] and "live start" in executor["prompt"]
 
 
 @pytest.mark.parametrize("database", ["qa", "other"])

@@ -46,6 +46,8 @@ Chỉ người dùng chọn case, duyệt phân tích và strategy (`confirm`), 
 
 Mỗi bước ghi `oracle` = `{source: bd|testcase, ref, quote}`; `quote` phải có trong tài liệu BD đã đăng ký. App sai so với BD (hoặc testcase khi không có BD) là FAIL. Hành vi hiện tại của app không bao giờ là căn cứ. Testcase mâu thuẫn BD thì ghi `testcase_conflicts` và người dùng chọn.
 
+Giữ mỗi lần đối chiếu database thành một bước. Khai báo các dòng kỳ vọng trong `database` để người dùng duyệt cùng strategy. Planner giao bước này cho executor chạy trên trình duyệt với PgAdmin. [Bằng chứng database](references/evidence.md#database-evidence-pgadmin)
+
 ## Điều chỉnh
 
 - `oqa workers N`: số executor chạy cùng lúc (mặc định 5, 1–32; mỗi executor là một trình duyệt, máy yếu thì giảm).

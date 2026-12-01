@@ -80,7 +80,7 @@ def _carry_out(host, answer):
 
 
 def run(session, worker_model="haiku", coordinator_model="sonnet", timeout=480, limit=3600):
-    """Do what oqa next says until every case has a result (or the time limit). Returns {phase, results, pending, agents: {spawned, messaged}}."""
+    """Do what oqa next says until every case is settled or the time limit is reached."""
     if not shutil.which("claude"):
         raise GateError("The harness needs the Claude CLI to stand in for the host's agents.")
     order = (read_json(session.dir / "strategy.json", {}) or {})["order"]
@@ -90,7 +90,8 @@ def run(session, worker_model="haiku", coordinator_model="sonnet", timeout=480, 
     _carry_out(host, answer)
     while time.monotonic() - began < limit:
         state = session.state()
-        if state["phase"] != "EXECUTE" or state.get("stopped") or state.get("waiting"):
+        settling = state["phase"] == "REPORT" and flow.busy_count(session)
+        if (state["phase"] != "EXECUTE" and not settling) or state.get("stopped") or state.get("waiting"):
             break
         if host.api_error:
             print("The Claude API refused the agents (usage limit or outage): stopping the harness.", flush=True)
