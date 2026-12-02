@@ -311,7 +311,7 @@ def test_sql_is_laid_out_one_clause_per_line_and_quoted_text_is_untouched():
     assert pgadmin.format_sql("select 1\nfrom t") == "select 1\nfrom t"
 
 
-def test_a_shows_text_the_page_does_not_carry_is_refused_when_the_step_is_recorded(session, ws, monkeypatch):
+def test_a_shows_text_the_page_does_not_carry_only_warns_when_the_step_is_recorded(session, ws, monkeypatch):
     from oqa import live
     from PIL import Image
     from test_evidence_replay import approved
@@ -328,8 +328,11 @@ def test_a_shows_text_the_page_does_not_carry_is_refused_when_the_step_is_record
 
     monkeypatch.setattr(live, "_run", run)
     live.start(session, "ORD-001")
-    with pytest.raises(GateError, match="could not find 'shows' verbatim"):
-        live.step(session, "ORD-001", 1, "PASS", "The form is empty and ready", target="getByRole('textbox')", verified_code="await page.goto('http://localhost/x');", shows="e.g. Lumber Inc")
+    live.step(session, "ORD-001", 1, "PASS", "The form is empty and ready", target="getByRole('textbox')", verified_code="await page.goto('http://localhost/x');", shows="e.g. Lumber Inc")
+    from oqa import events
+
+    (recorded,) = [event for event in events.read(session.dir) if event["kind"] == "step"]
+    assert recorded["status"] == "PASS" and "e.g. Lumber Inc" in recorded["check_warning"]
 
 
 def test_a_key_asked_before_the_case_starts_is_for_the_next_attempt(session, ws, monkeypatch):

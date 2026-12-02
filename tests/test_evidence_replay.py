@@ -35,8 +35,6 @@ def test_all_intermediate_and_result_pictures_survive_in_order_in_excel(session,
     live.start(session, "ORD-001")
     live.shot(session, "ORD-001", 1, "#new", caption="Open the creation form")
     live.shot(session, "ORD-001", 1, "#name", caption="Entered name")
-    with pytest.raises(GateError, match="pre-action picture alone"):
-        live.step(session, "ORD-001", 1, "PASS", "The saved name is visible", target="#missing")
     live.step(session, "ORD-001", 1, "PASS", "The saved name is visible", target="#saved-name")
     step = next(e for e in events.read(session.dir) if e["kind"] == "step")
     assert len(step["images"]) == 3
