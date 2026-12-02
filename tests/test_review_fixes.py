@@ -215,3 +215,24 @@ def test_unreadable_actions_are_listed_not_fatal():
 
     data = sitemap._build(rpc)
     assert any("not readable" in item["why"] for item in data["unresolved"])
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node executes the generated replay assertion")
+def test_the_outcome_check_reports_the_real_reason_not_the_last_sliver_timeout():
+    script = """
+global.getComputedStyle = () => ({visibility: 'visible'});
+const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
+const check = new AsyncFunction('page', CHECK);
+const page = {
+    locator: () => ({evaluate: async (fn, args, options) => {
+        if (options.timeout < 300) throw new Error('locator.evaluate: Timeout ' + options.timeout + 'ms exceeded.');
+        return fn({innerText: 'Add Contact', getClientRects: () => [1], matches: () => false, querySelectorAll: () => []}, args);
+    }}),
+    waitForTimeout: ms => new Promise(resolve => setTimeout(resolve, ms)),
+};
+check(page).then(() => { console.error('passed although the text is missing'); process.exitCode = 1; })
+    .catch(error => { if (!String(error.message).includes('Expected visible outcome: Email')) { console.error(error.message); process.exitCode = 1; } });
+"""
+    script = script.replace("CHECK", json.dumps(live.outcome_check("Email", [], 800)))
+    done = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, timeout=10)
+    assert done.returncode == 0, done.stderr

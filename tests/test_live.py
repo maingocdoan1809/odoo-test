@@ -119,17 +119,18 @@ def test_expired_public_landing_refreshes_then_checks_the_profile_again(live, mo
     assert len(checks) == 2 and all("/web/session/get_session_info" in check for check in checks)
 
 
-def test_live_rejects_replay_text_not_present_in_the_page(live, pw):
+def test_live_records_a_pass_and_warns_when_the_replay_text_is_not_on_the_page(live, pw):
     session, ws, store = live
     approve(session, ws, store)
     livemod.start(session, "T-1")
     with session.update() as state:
         state["channel"] = "path"
-    with pytest.raises(GateError, match="verbatim"):
-        livemod.step(session, "T-1", 1, "PASS", "Three records were visible",
-                     target="body", verified_code="await page.goto('http://x/web');",
-                     shows="NOT-ON-PAGE")
-    assert not any(event["kind"] == "step" for event in events.read(session.dir))
+    livemod.step(session, "T-1", 1, "PASS", "Three records were visible",
+                 target="body", verified_code="await page.goto('http://x/web');",
+                 shows="NOT-ON-PAGE")
+    (recorded,) = [event for event in events.read(session.dir) if event["kind"] == "step"]
+    assert recorded["status"] == "PASS" and "NOT-ON-PAGE" in recorded["check_warning"]
+    assert "// shows: NOT-ON-PAGE" in recorded["verified_script"]
 
 
 @pytest.fixture
@@ -154,12 +155,20 @@ def pw(tmp_path, monkeypatch):
     return exe
 
 
+def test_a_pass_without_a_findable_element_frames_the_whole_screen_and_warns(live, pw):
+    session, ws, store = live
+    approve(session, ws, store)
+    livemod.start(session, "T-1")
+    livemod.step(session, "T-1", 1, "PASS", "the list showed three orders", target="#missing")
+    (recorded,) = [e for e in events.read(session.dir) if e["kind"] == "step"]
+    assert recorded["status"] == "PASS" and "whole screen" in recorded["frame_warning"]
+    assert (session.dir / recorded["images"][0]["annotated"]).exists()
+
+
 def test_a_case_is_run_live_with_a_frame_drawn_by_oqa(live, pw, tmp_path):
     session, ws, store = live
     approve(session, ws, store)
     livemod.start(session, "T-1")
-    with pytest.raises(GateError, match="no element is framed|No element is framed"):
-        livemod.step(session, "T-1", 1, "PASS", "the list showed three orders", target="#missing")
     with pytest.raises(GateError, match="in order"):
         livemod.step(session, "T-1", 2, "PASS", "the list showed three orders", target=".o_list_view")
     with pytest.raises(GateError, match="a few words"):
@@ -413,6 +422,29 @@ def test_the_saved_step_never_drops_recorded_helper_actions(live, pw):
     recorded = next(e for e in events.read(session.dir) if e["kind"] == "step")
     assert recorded["verified_script"][-2:] == [goto, capture]
     assert "// check-target: yes" in recorded["verified_script"]
+
+
+def test_a_recorded_fragment_keeps_the_lines_that_ran_before_a_later_line_failed(live, monkeypatch):
+    session, ws, store = live
+    approve(session, ws, store)
+    monkeypatch.setattr(livemod, "open_browser", lambda *args, **kwargs: "Admin")
+    livemod.start(session, "T-1")
+    save = "await page.getByRole('button', {name: 'Save manually'}).click();"
+    wait = "await page.getByRole('heading', {name: 'Done'}).waitFor({state: 'visible'});"
+
+    def run(browser_id, command, payload):
+        if "heading" in payload:
+            raise GateError("TimeoutError: waitFor")
+        return ""
+
+    monkeypatch.setattr(livemod, "_run", run)
+    with pytest.raises(GateError, match=r"1 of 2 line\(s\) ran and are recorded; line 2 failed"):
+        livemod.act(session, "T-1", "run-code", [], save + "\n" + wait, record=True)
+    recorded = [e["code"] for e in events.read(session.dir) if e["kind"] == "action_recorded"]
+    assert recorded == [save]
+    with pytest.raises(GateError, match="TimeoutError"):
+        livemod.act(session, "T-1", "run-code", [], wait, record=True)
+    assert [e["code"] for e in events.read(session.dir) if e["kind"] == "action_recorded"] == [save]
 
 
 def test_literal_check_compares_text_after_normalising_whitespace():

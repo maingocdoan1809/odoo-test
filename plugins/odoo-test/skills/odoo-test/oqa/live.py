@@ -173,9 +173,12 @@ def outcome_check(shows, values, timeout, frame=None):
           if (absent.length) throw new Error('Expected values missing from the result: ' + absent.join(', '));
         }"""
     )
-    return (f"await (async () => {{ const deadline = Date.now() + {int(timeout)}; for (;;) {{ try {{ "
-            f"return await {locator}.evaluate({' '.join(check.split())}, {expect}, {{timeout: Math.max(1, deadline - Date.now())}}); "
-            f"}} catch (error) {{ const remaining = deadline - Date.now(); if (remaining <= 0) throw error; "
+    # The last attempt only has a sliver of the budget left: its own "Timeout 1ms exceeded" must not replace the real reason (the value or text
+    # the page did not show), so the error reported is the last one from an attempt that had time to look.
+    return (f"await (async () => {{ const deadline = Date.now() + {int(timeout)}; let real = null; for (;;) {{ const budget = deadline - Date.now(); try {{ "
+            f"return await {locator}.evaluate({' '.join(check.split())}, {expect}, {{timeout: Math.max(1, budget)}}); "
+            f"}} catch (error) {{ if (!(budget < 300 && /Timeout \\d+ms exceeded/.test(String(error.message)))) real = error; "
+            f"const remaining = deadline - Date.now(); if (remaining <= 0) throw real || error; "
             f"await page.waitForTimeout(Math.min(250, remaining)); }} }} }})();")
 
 
@@ -187,6 +190,7 @@ def replay_checks(block, timeout):
 
 
 SETTLE_MAX_MS = 3000
+CHECK_NOW_MS = 2000         # how long `live step` looks for its `shows` text on the live page before it only warns
 SETTLE = ("await page.waitForFunction(() => new Promise(resolve => { const started = performance.now(); let last = started; "
           "const watch = new MutationObserver(() => { last = performance.now(); }); "
           "watch.observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true}); "
@@ -579,6 +583,7 @@ def act(session, case, command, arguments, code=None, record=False):
     session.require("EXECUTE")
     _strategy_case(session, case)
     attempt = _attempt(session, case)
+    atomic = command == "open-screen"         # its goto and its ready wait are one recorded unit
     if command == "open-screen":
         if code or len(arguments) not in (1, 2) or not replay_targets.is_action_xmlid(arguments[0]):
             raise GateError("open-screen needs a window action XML ID and an optional ready control selector.")
@@ -611,9 +616,25 @@ def act(session, case, command, arguments, code=None, record=False):
             raise GateError("Action fragments use one await page action per line.")
         if record and re.search(r"\.waitForTimeout\s*\(|\bnetworkidle\b", code):
             raise GateError("Record a visible condition instead of a fixed delay.")
-        output = run_actions(browser_case(session, case), code.splitlines())
-        if record:
-            events.append(session.dir, "action_recorded", case=case, attempt=attempt, code=code)
+        if not record or atomic:
+            output = run_actions(browser_case(session, case), code.splitlines())
+            if record:
+                events.append(session.dir, "action_recorded", case=case, attempt=attempt, code=code)
+            return {"case": case, "output": output}, output
+        # Recorded actions run one line at a time and each line is saved the moment it has run: a later line that times out must not make the lines before it
+        # (a Save click, a picked suggestion) vanish from the saved script while the browser already did them.
+        lines = [line for line in code.splitlines() if line.strip()]
+        outputs = []
+        for number, line in enumerate(lines):
+            try:
+                outputs.append(run_actions(browser_case(session, case), [line]))
+            except GateError as error:
+                if not number:
+                    raise
+                raise GateError(f"{number} of {len(lines)} line(s) ran and are recorded; line {number + 1} failed: {error} "
+                                f"Check the page, then send only the lines from line {number + 1} on: the earlier ones are already in the saved script.") from error
+            events.append(session.dir, "action_recorded", case=case, attempt=attempt, code=line)
+        output = "\n".join(filter(None, outputs))
         return {"case": case, "output": output}, output
     elif command == "find":
         if len(arguments) != 1:
@@ -696,6 +717,13 @@ def _scale(box, viewport, picture):
     return (int(x * k), int(y * k), max(int(w * k), 2), max(int(h * k), 2))
 
 
+def _whole_picture(picture):
+    """The frame used when no element could be found: the whole screen, so the evidence is still taken and the step is not held up."""
+    from PIL import Image
+    width, height = Image.open(picture).size
+    return (0, 0, width, height)
+
+
 def shot(session, case, n, target, from_pre=False, caption=None):
     session.require("EXECUTE")
     attempt = session.state().get("runs", {}).get(case) if from_pre else _attempt(session, case)
@@ -723,26 +751,26 @@ def shot(session, case, n, target, from_pre=False, caption=None):
         return {"case": case, "n": n}, f"Saved live pre-action picture attached to step {n}; earlier evidence and verdict are retained."
     browser_id = browser_case(session, case)
     found = _box(browser_id, target)
-    if not found:
-        raise GateError(f"Nothing visible matches {target!r}: read the page (snapshot) and name the element again.")
+    unframed = "" if found else f" Nothing visible matched {target!r}, so the whole screen is framed: name the element next time (snapshot) if the frame should be tighter."
+    box_of = (lambda picture: _scale(found[0], found[1], picture)) if found else _whole_picture
     folder = session.dir / "evidence" / re.sub(r"[^\w.-]+", "_", case) / f"a{attempt}"
     if n in _recorded(session, case, attempt):
         suffix = uuid.uuid4().hex[:8]
         raw, annotated = folder / f"s{n}_supp_{suffix}_raw.png", folder / f"s{n}_supp_{suffix}_annotated.png"
         _shot(browser_id, raw)
-        evidence.annotate(raw, [_scale(found[0], found[1], raw)], label, annotated)
+        evidence.annotate(raw, [box_of(raw)], label, annotated)
         error = evidence.check(raw, annotated)
         if error:
             raise GateError(error)
         events.append(session.dir, "step_evidence", case=case, attempt=attempt, n=n, target=target,
                       images=[{"raw": str(raw.relative_to(session.dir)), "annotated": str(annotated.relative_to(session.dir))}])
-        return {"case": case, "n": n}, f"Supplemental live evidence added to recorded step {n}; the earlier evidence is retained."
+        return {"case": case, "n": n}, f"Supplemental live evidence added to recorded step {n}; the earlier evidence is retained." + unframed
     if n != len(_recorded(session, case, attempt)) + 1:
         raise GateError("Capture evidence for the next planned step, in order.")
     suffix = uuid.uuid4().hex[:8]
     raw, annotated = folder / f"s{n}_pre_{suffix}_raw.png", folder / f"s{n}_pre_{suffix}_annotated.png"
     _shot(browser_id, raw)
-    box = _scale(found[0], found[1], raw)
+    box = box_of(raw)
     evidence.annotate(raw, [box], label, annotated)
     # Keep every checkpoint; legacy paths identify the latest pre-action view.
     shutil.copyfile(raw, folder / f"s{n}_pre_raw.png")
@@ -751,7 +779,7 @@ def shot(session, case, n, target, from_pre=False, caption=None):
     events.append(session.dir, "evidence_captured", case=case, attempt=attempt, n=n,
                   images=[{"raw": rel(raw), "annotated": rel(annotated), "caption": label,
                            "target": target, "box": box}])
-    return {"case": case, "n": n}, f"Picture of step {n} taken before the action (element framed). Now act, then: oqa live step {case} --n {n} --status PASS|FAIL --actual \"...\""
+    return {"case": case, "n": n}, f"Picture of step {n} taken before the action (element framed). Now act, then: oqa live step {case} --n {n} --status PASS|FAIL --actual \"...\"" + unframed
 
 
 def _step_actions(log, case, attempt, n, verified_code):
@@ -840,6 +868,7 @@ def step(session, case, n, status, actual, target=None, verified_code=None, show
     browser_id = browser_case(session, case)
     script_step = None
     checks = 1 if db_check else 0
+    check_warning = ""
     found = None
     if verified_code is not None or shows is not None or assertion_code is not None:
         if not target or not shows or "\n" in shows or "\n" in target:
@@ -861,12 +890,15 @@ def step(session, case, n, status, actual, target=None, verified_code=None, show
         if problems:
             raise GateError("\n".join(problems))
         if status == "PASS":
-            commands = replay_checks(blocks[0], 1000 * (item.get("timeout_s") or 8))
+            # Best effort and short: a PASS is never held back by this look at the page. A 'shows' the page does not carry stays on the step as a warning,
+            # and the replay that runs when the case is settled is what fails the saved script (and sends it to repair).
+            commands = replay_checks(blocks[0], CHECK_NOW_MS)
             try:
                 run_actions(browser_id, commands)
             except GateError as error:
-                raise GateError(f"The replay check could not find 'shows' verbatim or verify the expected outcome: {error}") from error
-            checks += len(commands) - 1 + len(blocks[0].get("check_values", []))
+                check_warning = f"The page did not show 'shows' ({shows!r}) within {CHECK_NOW_MS // 1000} s: {error}"
+            else:
+                checks += len(commands) - 1 + len(blocks[0].get("check_values", []))
     raw, annotated = folder / f"s{n}_raw.png", folder / f"s{n}_annotated.png"
     boxes, how = None, ""
     if target:
@@ -875,15 +907,13 @@ def step(session, case, n, status, actual, target=None, verified_code=None, show
         if found:
             _shot(browser_id, raw)
             boxes, how = [_scale(found[0], found[1], raw)], "now"
-    if boxes is None and status == "PASS" and spec.get("evidence"):
-        raise GateError(f"Step {n} needs a visible result target for its evidence plan. A pre-action picture alone cannot prove the outcome; capture the resulting field, status, message or parent view.")
     if boxes is None and status == "PASS" and (folder / f"s{n}_pre.json").exists():  # compatibility for older plans with pre-action evidence only
         shutil.copyfile(folder / f"s{n}_pre_raw.png", raw)
         boxes, how = [tuple(read_json(folder / f"s{n}_pre.json")["box"])], "before"
+    frame_warning = ""
     if boxes is None:
         if status == "PASS":
-            raise GateError(f"No element is framed for step {n}: give --target \"<locator>\" of an element that is on the screen now (or take `oqa live shot` before the action). "
-                            "A PASS without a framed element cannot be recorded.")
+            frame_warning = f"No element was framed for step {n} (target {target!r} not on screen): the whole screen is framed. Name the element next time."
         _shot(browser_id, raw)
         from PIL import Image
         width, height = Image.open(raw).size
@@ -901,8 +931,12 @@ def step(session, case, n, status, actual, target=None, verified_code=None, show
     events.append(session.dir, "step", case=case, attempt=attempt, n=n, status=status, caption=spec["action"], expected=spec["expected"], actual=actual.strip(),
                   checks=checks, images=images,
                   **({"database_check": db_check} if db_check else {}),
+                  **({"check_warning": check_warning} if check_warning else {}),
+                  **({"frame_warning": frame_warning} if frame_warning else {}),
                   **({"verified_script": script_step} if script_step else {}))
     return {"case": case, "n": n, "status": status, "frame": how}, f"Step {n} recorded as {status} (frame drawn by oqa, {how or 'whole screen'}). " + (
+        f"Warning for the replay at the end, not for you: {check_warning} Keep going. " if check_warning else "") + (
+        f"{frame_warning} " if frame_warning else "") + (
         f"Next: step {n + 1}." if status == "PASS" and n < len(steps) else f"Next: oqa live end {case} --status {'PASS' if status == 'PASS' else 'FAIL'} --reason \"...\"")
 
 

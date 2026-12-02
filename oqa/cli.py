@@ -532,6 +532,29 @@ def cmd_next(args):
     return data, json.dumps(data, ensure_ascii=False, indent=2)
 
 
+def cmd_annotate(args):
+    """Draw red frames and a caption on a picture: no session, no browser. The picture comes from `playwright-cli screenshot`, the boxes are x,y,w,h in its pixels."""
+    from . import evidence
+
+    boxes = []
+    for text in args.box:
+        try:
+            x, y, w, h = (int(float(part)) for part in text.split(","))
+        except ValueError as error:
+            raise GateError(f"--box is x,y,w,h in picture pixels, for example 120,80,300,40 (got {text!r}).") from error
+        boxes.append((x, y, w, h))
+    if not boxes:
+        raise GateError("Give at least one --box x,y,w,h.")
+    if not os.path.isfile(args.image):
+        raise GateError(f"No picture at {args.image}.")
+    out = args.out or os.path.splitext(args.image)[0] + "_annotated.png"
+    evidence.annotate(args.image, boxes, args.text, out, ok=not args.fail)
+    problem = evidence.check(args.image, out)
+    if problem:
+        raise GateError(problem)
+    return {"image": out, "boxes": len(boxes)}, f"Annotated picture written to {out}."
+
+
 def cmd_workers(args):
     """Show or set how many case workers may run at once, for every process (the dashboard too). Each worker is a browser: this computer carries about 8."""
     from . import claims
@@ -1229,6 +1252,12 @@ def build_parser():
     p.add_argument("--directive", metavar="ID", help="with --done: the directive ID of the turn that reported")
     p.add_argument("--report-file", metavar="FILE", help="with --done: a file holding the agent's final report (kept for the knowledge summary)")
     p = add("preflight", cmd_preflight, "before dispatching: which cases still need a file or a second profile (read-only; ask the user once for all of them)")
+    p = add("annotate", cmd_annotate, "draw red frames and a caption on a picture (image, boxes x,y,w,h, text); needs no session or browser")
+    p.add_argument("--image", required=True, help="the picture taken with playwright-cli screenshot")
+    p.add_argument("--box", action="append", default=[], metavar="X,Y,W,H", help="a frame in picture pixels; repeat for several (they are numbered)")
+    p.add_argument("--text", required=True, help="the caption written under the picture")
+    p.add_argument("--out", help="where to write it (default: <image>_annotated.png)")
+    p.add_argument("--fail", action="store_true", help="draw the caption in the failure colour")
     p = add("workers", cmd_workers, "show or set how many case workers may run at once (kept for every process, the dashboard too)")
     p.add_argument("number", nargs="?", type=int)
     p = add("results", cmd_results, "import results of scripts run by hand: results import <result.json or the evidence folder>")
