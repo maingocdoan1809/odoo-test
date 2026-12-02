@@ -32,8 +32,8 @@ Mọi quyết định điều phối đã nằm trong script: bước nào, agen
 
 | action | bạn làm |
 |---|---|
-| `spawn_agent` | gọi tool Agent một lần cho mỗi phần tử `agents`, đúng `prompt`, `model`, `subagent_type`, chạy nền |
-| `message_agent` | `SendMessage` tới `to` đúng nguyên văn; không tạo agent mới |
+| `spawn_agent` | dùng tool sub-agent của host (Claude Code: `Agent`; Copilot CLI: tool `task`) một lần cho mỗi phần tử `agents`, đúng `prompt` và `model` của host đang chạy (`subagent_type` chỉ Claude Code), chạy nền |
+| `message_agent` | gửi tin tới `to` đúng nguyên văn bằng cách nhắn agent đang chạy của host (Claude Code: `SendMessage`; Copilot CLI: `write_agent`); không tạo agent mới |
 | `self` | làm việc `prompt` nói (phân tích sơ các case) |
 | `run` | chạy đúng lệnh `run` |
 | `ask_user` | nói với người dùng điều họ cần làm kèm link dashboard, chạy lệnh `then.wait` ở nền rồi dừng |

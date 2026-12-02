@@ -83,7 +83,7 @@ def coverage(session, records=None):
             picture = next((i["annotated"] for i in event.get("images", []) if i.get("annotated")
                             and (session.dir / i["annotated"]).is_file()), "")
             ran = event.get("status") in ("PASS", "FAIL") and bool(event.get("actual") and picture)
-            method = n in replayed or bool(review) and not review.get("gap")
+            method = n in replayed or (bool(review) and not review.get("gap"))
             reasons = []
             if not method:
                 reasons.append(review.get("gap") or "Missing per-step operation and checks")

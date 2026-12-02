@@ -284,12 +284,15 @@ def write_summary(sheet, session: Session, ws, records, t, sheet_names, coverage
         sheet.cell(row, 3, coverage_summary(coverage, vi))
         headers = (["Case", "Sheet", "Dòng", "Bước", "Thao tác", "Có cách chạy và kiểm tra", "Đã chạy có ảnh", "Lý do", "Bước gốc", "Dòng kỳ vọng"]
                    if vi else ["Case", "Sheet", "Row", "Step", "Action", "Method and checks", "Ran with evidence", "Reason", "Source steps", "Expected lines"])
-        sheet.append(headers)
+        lines = [headers]
         for r in coverage["rows"]:
-            sheet.append([r[k] for k in ("case", "sheet", "row", "step", "action", "method", "observed", "reason")]
+            lines.append([r[k] for k in ("case", "sheet", "row", "step", "action", "method", "observed", "reason")]
                          + [", ".join(map(str, r[k])) for k in ("source_steps", "source_checks")])
         for operation, count in coverage["priorities"].items():
-            sheet.append(["Ưu tiên" if vi else "Priority", operation, count])
+            lines.append(["Ưu tiên" if vi else "Priority", operation, count])
+        for offset, values in enumerate(lines, 1):
+            for col, value in enumerate(values, 1):
+                sheet.cell(row + offset, col, value)
     sheet.freeze_panes = sheet.cell(top + 1, 4)
     sheet.sheet_view.zoomScale = 90
 

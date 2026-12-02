@@ -31,7 +31,7 @@ def host_params(role):
     spec = ROLES[role]
     return {"claude_code": {"subagent_type": spec["subagent_type"], "model": spec["model"], "run_in_background": True},
             "codex": {"model": spec["codex"]},
-            "copilot": {"model": spec["copilot"]},
+            "copilot": {"tool": "task", "agent_type": "general-purpose", "mode": "background", "model": spec["copilot"], "name": "<agent_id>", "message_tool": "write_agent"},
             "if_the_host_cannot_use_this_model": "stop and tell the user; never substitute another model family"}
 
 

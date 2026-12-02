@@ -2,7 +2,7 @@
 agent type and the finished prompt. The coordinator decides nothing: it carries the directive out as written and calls oqa next again.
 
     action   spawn_agent    start a new agent (host.* says how, prompt is the whole brief)
-             message_agent  send the next piece of work to an agent that already exists (SendMessage to=agent_id), so it keeps what it learned
+             message_agent  send the next piece of work to an agent that already exists (the host's message tool, to=agent_id), so it keeps what it learned
              self           something only the coordinator does itself (prompt says what)
              run            run exactly one oqa command, then call oqa next
              ask_user       tell the user what they owe, with the dashboard link, and wait for them
@@ -18,9 +18,9 @@ from .store import locked, read_json, write_json
 ACTIONS = ("spawn_agent", "message_agent", "self", "run", "ask_user", "wait", "done")
 
 MUST = {
-    "spawn_agent": ["Call the Agent tool once for each entry of agents, with that entry's prompt word for word, model and subagent_type, in the background.",
+    "spawn_agent": ["Start one sub-agent for each entry of agents with your host's sub-agent tool (Claude Code: Agent; Copilot CLI: the task tool with host.copilot's agent_type, mode and name=agent_id; Codex: the spawn tool), in the background, with that entry's prompt word for word and the model listed under host.<your host>. Only Claude Code takes subagent_type.",
                     "When the agent reports, run oqa next --done <agent_id> --directive <directive_id> --report-file <file with its final report>."],
-    "message_agent": ["Send the message with SendMessage to the agent_id, word for word. Do NOT spawn a new agent for this work.",
+    "message_agent": ["Send the message word for word to the agent_id with your host's way of messaging a running sub-agent (Claude Code: SendMessage; Copilot CLI: write_agent or the equivalent). If the host has none, resume that same agent with the same text. Do NOT spawn a new agent for this work.",
                       "When the agent reports, run oqa next --done <agent_id> --directive <directive_id> --report-file <file with its final report>."],
     "self": ["Do what the prompt says yourself, then run oqa next."],
     "run": ["Run exactly the command given, then run oqa next."],
