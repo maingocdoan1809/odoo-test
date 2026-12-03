@@ -5,23 +5,24 @@ import time
 from .errors import ExpectFailed, ToolError, _num, norm
 from .js import CELL_VALUE, RECORDS
 
-FIND_S = 3.0            # max wait for an element that should be there (same value as session.FIND_S)
+FIND_S = 3.0
+VIEWS = {"form": ".o_form_view", "records": ".o_list_view:not(.o_form_view *), .o_kanban_view:not(.o_form_view *)",
+         "import": ".o_import_data_content"}
 
 
 class Expects:
-    """Mixin of Odoo: needs self.form, self.page, self.shot, self._check, self.visible, self.settle and self.model."""
-
-    def _field(self, name):
-        return self.form.widget(name, for_read=True)
+    def _number(self, value):
+        return self.data._parse_number(value) if hasattr(self, "data") else _num(value, monetary=True)
 
     def expect_field(self, name, equals=None, contains=None, matches=None, empty=None):
-        w = self._field(name)
+        w = self.form.widget(name, for_read=True)
         actual = norm(self.form.read(name, w))
         self.log["observed"].append(actual)
         ok, want = True, ""
         if equals is not None:
             want = f"= {equals!r}"
-            ok = actual == norm(equals) or (_num(actual) is not None and _num(actual) == _num(equals))
+            amount = self._number(actual) if type(equals) in (int, float) else _num(actual)
+            ok = actual == norm(equals) or (amount is not None and amount == _num(equals))
         elif contains is not None:
             want = f"contains {contains!r}"
             ok = norm(contains).lower() in actual.lower()
@@ -38,7 +39,6 @@ class Expects:
         return actual
 
     def expect_text(self, text, within=None):
-        """Visible text somewhere on the page (or inside the dialog when within='dialog')."""
         root = self.page.locator(".modal .modal-content").last if within == "dialog" else self.scope()
         end = time.time() + FIND_S
         while time.time() < end:
@@ -102,7 +102,6 @@ class Expects:
         return texts
 
     def expect_line(self, table, *, row=None, **fields):
-        """Check the visible values of technical columns in one embedded list row."""
         from .lines import ROWS
         if not fields:
             raise ToolError("expect_line needs at least one column and expected value.")
@@ -114,7 +113,6 @@ class Expects:
             self.shot(f"{table}: expected {wanted}, found {count} rows", [widget], ok=False)
             raise ExpectFailed(f"{table}: expected {wanted}, found {count} rows", wanted, count)
         line = rows.nth(0 if row is None else row)
-        parse_number = self.data._parse_number if hasattr(self, "data") else _num
         observed, targets = {}, []
         for field, expected in fields.items():
             cell = line.locator(f"td[name='{field}']:visible")
@@ -123,7 +121,7 @@ class Expects:
             actual = norm(cell.evaluate(CELL_VALUE))
             targets.append(cell)
             observed[field] = actual
-            equal_number = type(expected) in (int, float) and parse_number(actual) == expected
+            equal_number = type(expected) in (int, float) and self._number(actual) == expected
             if actual != norm(expected) and not equal_number:
                 self.shot(f"{table}.{field}: expected {expected!r}, got {actual!r}", [cell], ok=False)
                 raise ExpectFailed(f"{table}.{field}: expected {expected!r}, got {actual!r}", expected, actual)
@@ -146,9 +144,14 @@ class Expects:
         area = self.visible(".o_form_statusbar, .o_control_panel, .o_form_view, .o_content", self.page, timeout=0)[:1]
         self._check("absent", f"{what!r} not visible ✓", area)
 
-    def expect_visible(self, button=None, field=None):
-        sel = f"button[name='{button}']" if button else f".o_field_widget[name='{field}']"
-        found = self.visible(sel, self.page)
+    def expect_visible(self, button=None, field=None, *, view=None):
+        if view is not None and view not in VIEWS:
+            raise ToolError(f"Unknown view {view!r}. Use one of {', '.join(VIEWS)}.")
+        sel = VIEWS[view] if view else f"button[name='{button}']" if button else f".o_field_widget[name='{field}']"
+        what = view or button or field
+        found = self.visible(sel, self.scope())
         if not found:
-            raise ExpectFailed(f"{button or field!r} is not visible", "visible", "absent")
-        self._check("visible", f"{button or field!r} visible ✓", found[:1])
+            if field and self.visible(VIEWS["records"], self.scope(), timeout=0):
+                raise ToolError(f"{field!r} checks a form widget on a records view. Use expect_visible(view='records') to check the view.", self.diagnose())
+            raise ExpectFailed(f"{what!r} is not visible", "visible", "absent")
+        self._check("visible", f"{what!r} visible ✓", found[:1])

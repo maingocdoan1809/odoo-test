@@ -89,7 +89,7 @@ def pick_host():
 
 def model_for(host, role):
     custom = (settings().get("models") or {}).get(host, {})
-    return custom.get(role, MODELS[host].get(role))
+    return custom.get(role, MODELS[host].get("fix" if role == "verify" else role))
 
 
 def command(host, model, prompt_file, out_file):
@@ -136,7 +136,7 @@ def ask(role, prompt, *, host=None, timeout=600, log_dir=None):
                 continue
             text = paths.clean(of.read_text(encoding="utf-8") if host == "codex" and of.is_file() else proc.stdout).strip()
             if log_dir:
-                paths.write_text(Path(log_dir) / f"{role}-{int(started)}-{attempt}.log",
+                paths.write_text(Path(log_dir) / f"{role}-{int(started)}-{Path(tmp).name}-{attempt}.log",
                                  f"$ {' '.join(cmd[:8])}\n--- prompt ---\n{prompt}\n--- out ---\n{text}\n--- err ---\n{paths.clean(proc.stderr)}")
             if proc.returncode == 0 and text:
                 return text

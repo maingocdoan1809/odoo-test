@@ -33,8 +33,11 @@ def norm(text):
     return re.sub(r"\s+", " ", str(text if text is not None else "")).strip()
 
 
-def _num(text, decimal=".", thousands=","):
+def _num(text, decimal=".", thousands=",", *, monetary=False):
     value = str(text)
+    if monetary:
+        token = r"(?:[A-Z]{3}\b|[$¢£¤¥฿\u20a0-\u20cf])"
+        value = re.sub(rf"^([+-]?)\s*{token}\s*|\s*{token}$", r"\1", norm(text))
     if thousands and thousands != decimal:
         value = value.replace(thousands, "")
     try:

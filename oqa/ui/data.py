@@ -1,4 +1,3 @@
-"""Test data for one run. Read existing records and prepare approved fixtures here; check outcomes with o.expect_* on screen."""
 import datetime as dt
 import re
 import shutil
@@ -94,7 +93,6 @@ class Data:
         return rid
 
     def create_many(self, model, n, make):
-        """n records from make(i) -> vals. Example: 81 records so a list has two pages."""
         self._guard(model, "create")
         vals = [make(i) for i in range(n)]
         ids = self.o.rpc.call(model, "create", [vals], write=True)
@@ -130,14 +128,13 @@ class Data:
 
     def _parse_number(self, text):
         f = self._lang_formats()
-        return _num(text, f.get("decimal_point", "."), f.get("thousands_sep", ","))
+        return _num(text, f.get("decimal_point", "."), f.get("thousands_sep", ","), monetary=True)
 
     def _date_format(self, with_time):
         f = self._lang_formats()
         return f["date_format"] + (" " + f["time_format"] if with_time else "")
 
     def parse_date(self, value, with_time=False):
-        """Normalize a date object, ISO value or localized value read on the Odoo screen."""
         if isinstance(value, dt.date):
             value = value.isoformat() if with_time else value.strftime("%Y-%m-%d")
         try:
@@ -153,7 +150,6 @@ class Data:
         return value.strftime(self._date_format(with_time))
 
     def file(self, name, **replace):
-        """Prepare a supplied file or bundled fixture with values for this run."""
         src = self.files_dir / name if self.files_dir else None
         if (not src or not src.is_file()) and name in {"fixture.docx", "fixture.csv"}:
             src = Path(__file__).with_name("fixtures") / name

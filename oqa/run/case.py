@@ -51,7 +51,6 @@ def _step_no(stmt):
 
 
 def units(source):
-    """Return module declarations and the test prelude followed by numbered step units."""
     tree = ast.parse(source)
     fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "test"), None)
     if fn is None:
@@ -148,7 +147,6 @@ class Live:
         self.runs = 0
 
     def run(self, script, start=None):
-        """Run the script (all of it, or from step `start` on the current page). Returns the result dict."""
         script = str(script)
         source = Path(script).read_text(encoding="utf-8-sig")
         self.runs += 1
@@ -203,7 +201,6 @@ class Live:
 
 
 def run(ws, env_name, profile, script, out, *, case="", plan=None, headless=True, run_id=None, files_dir=None):
-    """One shot: every step in a fresh browser. Returns the result dict (also out/result.json)."""
     out = Path(out)
     try:
         live = Live(ws, env_name, profile, out, case=case, plan=plan, headless=headless, run_id=run_id, files_dir=files_dir)
@@ -220,7 +217,6 @@ def run(ws, env_name, profile, script, out, *, case="", plan=None, headless=True
 
 
 def serve(a, plan):
-    """Live mode: JSON commands on stdin, one JSON answer per line on stdout."""
     try:
         live = Live(a.ws, a.env, a.profile, a.out, case=a.case, plan=plan, headless=not a.headed, run_id=a.run_id, files_dir=a.files)
     except Exception as err:
@@ -234,7 +230,15 @@ def serve(a, plan):
             live.close(keep_trace=bool(cmd.get("trace")))
             print(json.dumps({"closed": True}), flush=True)
             return
-        res = live.run(cmd["script"], cmd.get("from"))
+        if cmd.get("op") == "inspect":
+            snapshot = live.o.diagnose()
+            try:
+                snapshot["accessibility"] = live.page.locator("body").aria_snapshot(timeout=1000)[:9000]
+            except Exception:
+                pass
+            res = {"page": snapshot} if set(snapshot) != {"error"} else {"unavailable": snapshot["error"]}
+        else:
+            res = live.run(cmd["script"], cmd.get("from"))
         print(json.dumps(res, ensure_ascii=False, default=str), flush=True)
     live.close()
 

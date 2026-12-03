@@ -91,12 +91,10 @@ class Odoo(Expects):
             return {"error": str(e)}
 
     def scope(self):
-        """The top dialog when one is open, else the page."""
         modal = self.page.locator(".modal:visible .modal-content")
         return modal.last if modal.count() else self.page
 
     def visible(self, selector, root=None, timeout=FIND_S):
-        """Visible CSS matches, waiting up to `timeout` for at least one."""
         from playwright.sync_api import TimeoutError as BrowserTimeout
 
         root = root or self.scope()
@@ -216,7 +214,6 @@ class Odoo(Expects):
         self._wait_view()
 
     def back(self):
-        """Breadcrumb back to the previous screen (e.g. from a saved form to its list)."""
         crumbs = self.visible(".o_breadcrumb .breadcrumb-item a, .o_breadcrumb a", self.page, timeout=1)
         if not crumbs:
             raise ToolError("No breadcrumb to go back to.", self.diagnose())
@@ -240,7 +237,6 @@ class Odoo(Expects):
             self.data._remember_created(model, [rid])
 
     def _click_target(self, target):
-        """Dismiss an Odoo tooltip without forcing a click through an overlay."""
         tooltip = self.page.locator(".o-tooltip:visible")
         if tooltip.count():
             self.page.mouse.move(0, 0)

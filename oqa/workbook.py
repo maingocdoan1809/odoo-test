@@ -6,11 +6,11 @@ from pathlib import Path
 from . import OqaError
 
 SYNONYMS = {
-    "id": ["id", "case id", "testcase id", "tc id", "mã testcase", "mã test case", "mã case", "mã", "no", "no.", "stt", "項番", "テストケースid", "ケースid", "番号"],
+    "id": ["id", "case id", "testcase id", "tc id", "số testcase", "mã testcase", "mã test case", "mã case", "mã", "no", "no.", "stt", "項番", "テストケースid", "ケースid", "番号"],
     "title": ["title", "name", "testcase", "test case", "summary", "tiêu đề", "tên", "tên testcase", "chức năng", "項目", "テスト項目", "タイトル", "概要"],
-    "precondition": ["precondition", "pre-condition", "preconditions", "điều kiện", "tiền điều kiện", "điều kiện tiên quyết", "前提条件", "事前条件"],
+    "precondition": ["precondition", "pre-condition", "preconditions", "điều kiện", "tiền điều kiện", "điều kiện tiền đề", "điều kiện tiên quyết", "前提条件", "事前条件"],
     "steps": ["steps", "step", "procedure", "test steps", "các bước", "bước", "thao tác", "hành động", "bước thực hiện", "手順", "操作手順", "テスト手順"],
-    "expected": ["expected", "expected result", "expected results", "kết quả mong đợi", "kết quả mong muốn", "kỳ vọng", "期待結果", "期待値", "確認内容"],
+    "expected": ["expected", "expect", "expected result", "expected results", "kết quả mong đợi", "kết quả mong muốn", "kỳ vọng", "期待結果", "期待値", "確認内容"],
     "role": ["role", "profile", "user", "account", "vai trò", "tài khoản", "ロール", "ユーザー", "権限"],
     "data": ["data", "test data", "dữ liệu", "dữ liệu test", "テストデータ", "入力値"],
     "result": ["result (oqa)", "test result", "result", "kết quả kiểm thử", "kết quả", "テスト結果", "結果"],
