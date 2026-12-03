@@ -125,6 +125,12 @@ def test_analysis_review_confirm_run_with_fix(tmp_path):
     assert res["verdict"] == "PASS" and res["fixes"] == 1                    # the lint refusal went back to the agent
     assert asked == ["analyze", "write", "fix"] and len(runs) == 1 and "o.page" not in runs[0]
     assert (flow.case_dir(sid, "C1") / "context.md").read_text().startswith("# Case C1")
+    timed = [e for e in store.events(sid) if e["kind"] == "agent_call"]
+    assert [(e["data"]["role"], e["case_id"]) for e in timed] == [
+        ("analyze", None), ("write", "C1"), ("fix", "C1"),
+    ]
+    assert timed[0]["data"]["batch"] == ["C1"]
+    assert all(e["data"]["outcome"] == "returned" and e["data"]["seconds"] >= 0 for e in timed)
 
 
 def test_bd_quote_must_exist_and_conflicts_block_confirm(tmp_path):
@@ -156,6 +162,16 @@ def test_generated_review_keeps_a_question_grounded_in_the_bd():
     item = {"verdict": "needs_info", "questions": [{"question": question, "source": "bd", "quote": quote}]}
     assert analyze.check(item, {}, [{"text": quote}], [], generated=True) == []
     assert item["verdict"] == "needs_info" and item["questions"] == [question]
+
+
+def test_matched_numbered_workbook_checkpoints_keep_their_original_expectations():
+    raw = {"id": "QA-13", "steps": "1. Open the invoice.\n2. Read the sales link.",
+           "expected": "1. The invoice form opens.\n2. The invoice shows one linked sale order."}
+    item = {"steps": [{"n": 1, "expected": "The Name widget is visible.", "oracle": {"source": "testcase", "quote": "invented"}}]}
+    assert analyze.check(item, raw, [], [], generated=True) == []
+    assert [step["expected"] for step in item["steps"]] == [
+        "The invoice form opens.", "The invoice shows one linked sale order.",
+    ]
 
 
 def test_confirmed_precondition_approves_creation_and_confirmation_separately(tmp_path):
@@ -310,13 +326,56 @@ def test_repair_restarts_browser_when_failed_step_may_have_changed_form(tmp_path
                 return {"verdict": "ERROR", "error": "field not found", "steps": [{"n": 1, "status": "ERROR"}]}
             return {"verdict": "BLOCKED", "error": "fixture unavailable", "steps": []}
 
+        def inspect(self):
+            return {"page": {"title": "Live records"}}
+
         def close(self, trace=False):
             closed.append((self.name, trace))
 
     monkeypatch.setattr(flow, "LiveProc", FakeBrowser)
-    flow.run_case(sid, "C1", ask=lambda role, prompt, **kw: SCRIPT)
+    answers = iter([SCRIPT, "OBSERVED: Live records\n" + SCRIPT, "OBSERVED: Live records\nVERDICT BLOCKED: fixture unavailable"])
+    flow.run_case(sid, "C1", ask=lambda *_a, **_kw: next(answers))
     assert seen == [("live1", None), ("live2", None)]
     assert closed[0] == ("live1", True)
+
+
+@pytest.mark.parametrize(("candidate", "answer", "expected"), [
+    ("PASS", "OBSERVED: Real Odoo view\nVERDICT PASS: checks match", "PASS"),
+    ("PASS", "OBSERVED: `Real Odoo view`; visible in the snapshot.\n\nVERDICT PASS: checks match", "PASS"),
+    ("PASS", "VERDICT PASS: trust the script", "NEEDS_FIX"),
+    ("FAIL", "OBSERVED: Real Odoo view\nVERDICT FAIL: contradiction", "FAIL"),
+    ("FAIL", "OBSERVED: Invented browser text\nVERDICT FAIL: contradiction", "NEEDS_FIX"),
+    ("BLOCKED", "OBSERVED: Real Odoo view\nVERDICT BLOCKED: access is denied", "BLOCKED"),
+])
+def test_live_case_requires_an_agent_decision_tied_to_browser_evidence(tmp_path, monkeypatch, candidate, answer, expected):
+    sid = _session(tmp_path)
+    store.update_case(sid, "C1", analysis={"steps": [{"n": 1}]})
+    inspected = []
+
+    class FakeBrowser:
+        def __init__(self, *_args):
+            pass
+
+        def run(self, *_args):
+            return {"verdict": candidate, "steps": []}
+
+        def inspect(self):
+            inspected.append(True)
+            return {"page": {"title": "Real Odoo view"}}
+
+        def close(self, **_kwargs):
+            pass
+
+    monkeypatch.setattr(flow, "LiveProc", FakeBrowser)
+
+    def ask(role, prompt, **_kwargs):
+        if role == "write":
+            return SCRIPT
+        assert inspected and "Real Odoo view" in prompt
+        return answer
+
+    assert flow.run_case(sid, "C1", ask=ask)["verdict"] == expected
+    assert len(inspected) == 1
 
 
 def test_cancelling_during_script_generation_keeps_the_case_stopped(tmp_path):

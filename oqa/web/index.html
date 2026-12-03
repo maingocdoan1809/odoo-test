@@ -676,7 +676,8 @@ async function confirmRun(sha){if(!confirm("Xác nhận phân tích và bắt đ
 const EVENT_LABELS = {
   session_created: "Tạo phiên", analyzed: "Hoàn tất phân tích", analysis_error: "Lỗi phân tích",
   reviewed: "Cập nhật nội dung duyệt", phase: "Đổi giai đoạn", run: "Chạy script", fix: "Sửa script",
-  case_done: "Kết thúc case", agent_error: "Lỗi agent", replay: "Chạy lại với dữ liệu mới", report: "Xuất báo cáo"
+  case_done: "Kết thúc case", agent_error: "Lỗi agent", browser_verified: "Agent đối chiếu Playwright",
+  verdict_rejected: "Yêu cầu agent kiểm tra lại", replay: "Chạy lại với dữ liệu mới", report: "Xuất báo cáo"
 };
 
 function activity(events) {
@@ -684,7 +685,7 @@ function activity(events) {
   if (!items.length) return '<p class="mut small">Chưa có hoạt động.</p>';
   return `<ul class="events">${items.map(e => {
     const data = e.data || {};
-    const detail = [e.case_id, data.error || data.verdict || data.status || PHASES[data.phase] || data.path].filter(Boolean).join(" · ");
+    const detail = [e.case_id, data.error || data.verdict || data.status || PHASES[data.phase] || data.path, data.observed].filter(Boolean).join(" · ");
     return `<li><time class="mut small">${new Date(e.at * 1000).toLocaleTimeString("vi-VN")}</time>
       <div><strong>${esc(EVENT_LABELS[e.kind] || e.kind)}</strong>${detail ? `<div class="mut small">${esc(detail)}</div>` : ""}</div></li>`;
   }).join("")}</ul>`;

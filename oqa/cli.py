@@ -3,6 +3,7 @@ import argparse
 import getpass
 import json
 import sys
+from functools import partial
 import threading
 import time
 from pathlib import Path
@@ -74,10 +75,8 @@ def cmd_sitemap(a):
 
 
 def cmd_run_start(a):
-    """Create the session, analyze, serve the dashboard; after the user confirms there, run every case; exit when done or stopped."""
     from .agents import host
     from .web import server
-    store.init()
     ws = workspace.load(a.ws)
     if a.sitemap or not (paths.ws_dir(a.ws) / f"sitemap.{a.profile}.json").is_file():
         from .odoo import sitemap
@@ -86,7 +85,7 @@ def cmd_run_start(a):
     sid = store.new_session(a.ws, str(Path(a.file).resolve()), {"profile": a.profile, "refs": [str(Path(r).resolve()) for r in a.refs or []],
                                                                "files_dir": str(Path(a.files).resolve()) if a.files else ""})
     log_dir = flow.session_dir(sid) / "agent"
-    cases, how = workbook.read_any(a.file, a.cases, ask=host.ask, log_dir=log_dir)
+    cases, how = workbook.read_any(a.file, a.cases, ask=partial(store.ask_agent, sid, host.ask), log_dir=log_dir)
     store.add_cases(sid, cases)
     store.event(sid, "intake", data={"cases": len(cases), "how": how})
     srv, url = server.serve(a.port, open_browser=not a.no_browser)

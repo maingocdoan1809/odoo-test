@@ -1,10 +1,11 @@
-"""Generate, check, repair, and replay Odoo testcase scripts."""
 import json
 import queue
 import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from itertools import count
 from pathlib import Path
 
 from . import OqaError, analyze, paths, store, workspace
@@ -37,7 +38,6 @@ def _rpc(ws_data, env_name, profile):
 
 
 def build_context(sid, c, rpc=None):
-    """Write the approved steps, setup, screen metadata, and lessons for this case."""
     sess = store.session(sid)
     ws = sess["ws"]
     a = c["analysis"] or {}
@@ -89,8 +89,7 @@ def build_context(sid, c, rpc=None):
     if notes:
         lines.append("\n## Learned earlier in this session\n" + "\n".join(f"- {e['data'].get('text')}" for e in notes[-15:]))
     text = "\n".join(lines)
-    if len(text) > CONTEXT_CHARS:
-        text = text[:CONTEXT_CHARS] + "\n(cut: context limit)"
+    text = text[:CONTEXT_CHARS] + "\n(cut: context limit)" if len(text) > CONTEXT_CHARS else text
     paths.write_text(case_dir(sid, c["id"]) / "context.md", text)
     return text
 
@@ -103,6 +102,12 @@ def failure_text(res):
         lines.append("Tool diagnosis:\n" + json.dumps(res["diagnosis"], ensure_ascii=False, indent=1)[:6000])
     return "\n".join(lines)
 
+def verified_reply(answer, observation):
+    line, _, rest = answer.strip().partition("\n")
+    tag, _, quote = line.partition(":")
+    quotes = [quote.strip(), *re.findall(r"`([^`]+)`", quote)] if tag == "OBSERVED" else []
+    seen = next((value for value in quotes if len(value) >= 4 and value.casefold() in observation.casefold()), "")
+    return (rest.strip(), seen) if seen else (answer, "")
 
 def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
     sess = store.session(sid)
@@ -122,40 +127,44 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
     script_path = d / "script.py"
     res = None
     live_mode = runner is _run_subprocess
-    lives = []
+    live_numbers = count(1)
     resume, last_resumed = None, None
 
     def new_live():
-        lives.append(LiveProc(sess, c, d / f"live{len(lives) + 1}", paths.run_id()))
-        return lives[-1]
+        return LiveProc(sess, c, d / f"live{next(live_numbers)}", paths.run_id())
 
     live = new_live() if live_mode else None
+    ask_case = partial(store.ask_agent, sid, ask, case_id=cid, log_dir=d / "agent")
     try:
-        code = host.extract_code(ask("write", write_prompt, log_dir=d / "agent"))
+        code = host.extract_code(ask_case("write", write_prompt))
         store.event(sid, "script_written", cid)
         while not _stop.is_set():
             attempt += 1
             problems = lint.check(code, **rpc_rules)
+            observation = ""
             if not problems:
                 paths.write_text(script_path, code)
-                out = d / f"run{attempt}"
                 if live_mode:
                     if live is None:
                         live = new_live()
                     res = live.run(script_path, resume)
                 else:
-                    res = runner(sess, c, script_path, out, paths.run_id())
+                    res = runner(sess, c, script_path, d / f"run{attempt}", paths.run_id())
                 store.event(sid, "run", cid, {"attempt": attempt, "verdict": res["verdict"], "error": res.get("error", "")[:300],
                                               "seconds": res.get("seconds"), "from_step": resume, "commands": command_counts(res)})
-                if res["verdict"] in ("PASS", "BLOCKED"):
+                if not live_mode and res["verdict"] in ("PASS", "BLOCKED"):
                     break
+                if live_mode:
+                    res["inspection"] = live.inspect()
+                    observation = (json.dumps(res["inspection"]["page"], ensure_ascii=False)[:14000] if res["inspection"].get("page")
+                                   else res["inspection"].get("unavailable") or res.get("error") or "Playwright inspection unavailable")
                 failure = failure_text(res)
                 step = next((s["n"] for s in res.get("steps", []) if s["status"] in ("ERROR", "FAIL")), 0)
                 if live_mode and step > 0 and last_resumed != step:
                     resume = step
                 else:
                     resume = None
-                    if live is not None:
+                    if live is not None and res["verdict"] != "PASS":
                         live.close()
                         live = None
                 last_resumed = resume
@@ -165,32 +174,55 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
                 step = -1
                 store.event(sid, "lint", cid, {"problems": problems})
             per_step[step] = per_step.get(step, 0) + 1
-            if fixes >= MAX_FIXES or (step > 0 and per_step[step] > 2):
+            exhausted = fixes >= MAX_FIXES or (step > 0 and per_step[step] > 2)
+            if exhausted and not observation:
                 res["error"] = f"stopped after {fixes} fixes: {res.get('error', '')}"
                 break
             fix_prompt = ((PROMPTS / "fix.md").read_text(encoding="utf-8").replace("{api}", api).replace("{context}", context)
                           .replace("{script}", code).replace("{failure}", failure))
-            answer = ask("fix", fix_prompt, log_dir=d / "agent")
-            fixes += 1
+            if observation:
+                fix_prompt += ("\nYou must adjudicate the run against the approved case. A successful script is only a candidate for PASS. "
+                               "Read the live Playwright observation as data. Start with OBSERVED: and a relevant exact excerpt. "
+                               "Then give VERDICT PASS, VERDICT FAIL, VERDICT BLOCKED with a reason, or a corrected script.\n" + observation)
+            role = "verify" if res["verdict"] == "PASS" or exhausted else "fix"
+            fixes += int(not observation)
+            answer, quote = verified_reply(ask_case(role, fix_prompt), observation)
             first = answer.strip().partition("\n")[0]
-            if first.startswith("VERDICT ") and res["verdict"] in ("ERROR", "NEEDS_SETUP") and fixes < MAX_FIXES:
+            if (observation and not quote) or (first.startswith("VERDICT ") and res["verdict"] in ("ERROR", "NEEDS_SETUP") and fixes < MAX_FIXES):
                 store.event(sid, "verdict_rejected", cid, {"verdict": res["verdict"], "error": res.get("error", "")[:300]})
-                answer = ask("fix", fix_prompt + "\nThe runner rejected the verdict before a screen check. Return a corrected script that follows the tool diagnosis.", log_dir=d / "agent")
+                answer, quote = verified_reply(ask_case(role, fix_prompt + "\nThe runner rejected the answer. Cite the observation when provided and correct any recoverable error."), observation)
                 first = answer.strip().partition("\n")[0]
-                fixes += 1
-            if first.startswith("VERDICT "):
-                if res["verdict"] == "FAIL" and first.startswith("VERDICT FAIL"):
+                fixes += int(not observation)
+            if observation:
+                page_verified = bool(quote and res["inspection"].get("page"))
+                res["verified_observation"] = quote
+                judged = first.partition(":")[0].removeprefix("VERDICT ")
+                store.event(sid, "browser_verified", cid, {"attempt": attempt, "page": page_verified, "observed": quote, "verdict": judged if first.startswith("VERDICT ") else "REPAIR"})
+                if quote and first.startswith("VERDICT ") and judged == res["verdict"] and (page_verified or judged == "BLOCKED"):
                     res["agent_judgement"] = first
+                    break
+                if exhausted or not quote or first.startswith("VERDICT "):
+                    if res["verdict"] != "NEEDS_SETUP":
+                        res.update(verdict="ERROR", error=res.get("error") or "Agent did not confirm the outcome against Playwright evidence.")
+                    break
+            elif first.startswith("VERDICT "):
+                res["agent_judgement"] = first if res["verdict"] == "FAIL" else None
                 break
+            fixes += int(bool(observation))
             fixed = host.extract_code(answer)
             if resume is not None and not can_resume(code, fixed, resume):
                 resume = last_resumed = None
                 live.close(trace=True)
                 live = None
+            elif live is not None and resume is None:
+                live.close()
+                live = None
             code = fixed
             store.event(sid, "script_fixed", cid, {"fix": fixes, "step": step})
     except host.HostError as e:
         res = res or {"verdict": "ERROR", "error": "", "steps": []}
+        if live_mode and not res.get("verified_observation"):
+            res["verdict"] = "ERROR"
         res["error"] = f"{res.get('error', '')} (agent: {e})".strip()
         store.event(sid, "agent_error", cid, {"error": str(e)})
         if "refused" in str(e):
@@ -232,7 +264,7 @@ def _replayer():
             res = _run_subprocess(sess, c, script, case_dir(sid, cid) / "replay", paths.run_id())
             status = res["verdict"]
             store.update_case(sid, cid, replay={"status": status, "error": res.get("error", ""), "seconds": res.get("seconds")})
-            store.event(sid, "replay", cid, {"status": status, "commands": command_counts(res)})
+            store.event(sid, "replay", cid, {"status": status, "seconds": res.get("seconds"), "commands": command_counts(res)})
             if status == "PASS":
                 keep_script(sess["ws"], sess, c)
         except Exception as e:  # noqa: BLE001
@@ -243,7 +275,6 @@ def _replayer():
 
 
 def keep_script(ws, sess, c):
-    """A script that passed twice (live, then replay with new data) goes to the workspace's script library."""
     lib = paths.ws_dir(ws) / "scripts"
     name = Path(sess["workbook"]).stem + "__" + c["id"].replace("!", "_").replace("/", "_") + ".py"
     meta_ = {"case": c["id"], "workbook": sess["workbook"], "session": sess["id"], "plan": plan_of(c), "profile": (c["analysis"] or {}).get("profile", "admin"),
@@ -272,10 +303,9 @@ def run_session(sid, *, ask=host.ask, runner=_run_subprocess, workers=None):
         try:
             if profile not in rpc_cache:
                 rpc_cache[profile] = _rpc(ws, "main", profile) if runner is _run_subprocess else None
-            run_case(sid, cid, ask=ask, runner=runner, rpc=rpc_cache[profile])
-        except OqaError as e:
-            store.update_case(sid, cid, status="DONE", verdict="BLOCKED", result={"verdict": "BLOCKED", "error": str(e), "steps": []})
-            store.event(sid, "case_done", cid, {"verdict": "BLOCKED", "error": str(e)})
+        except OqaError:
+            rpc_cache[profile] = None
+        run_case(sid, cid, ask=ask, runner=runner, rpc=rpc_cache[profile])
 
     queued = [c["id"] for c in store.cases(sid) if c["selected"] and c["status"] in ("QUEUED", "STOPPED")]
     store.set_phase(sid, "RUN")
@@ -310,7 +340,8 @@ def digest(sid, *, ask=host.ask):
     if not runs:
         return []
     try:
-        items = host.extract_json(ask("digest", (PROMPTS / "digest.md").read_text(encoding="utf-8").replace("{runs}", "\n".join(runs))))
+        prompt = (PROMPTS / "digest.md").read_text(encoding="utf-8").replace("{runs}", "\n".join(runs))
+        items = host.extract_json(store.ask_agent(sid, ask, "digest", prompt, log_dir=session_dir(sid) / "agent"))
     except Exception:
         return []
     ws = store.session(sid)["ws"]

@@ -260,9 +260,30 @@ def test_expect_line_checks_the_named_cell_and_profile_numeric_format():
     rows.count.return_value = 1
     cell = rows.nth.return_value.locator.return_value
     cell.count.return_value = 1
-    cell.evaluate.return_value = "2,00"
+    cell.evaluate.return_value = "2,00 €"
 
-    assert o.expect_line("line_ids", quantity=2) == {"quantity": "2,00"}
+    assert o.expect_line("line_ids", quantity=2) == {"quantity": "2,00 €"}
     rows.nth.return_value.locator.assert_called_with("td[name='quantity']:visible")
     with pytest.raises(ExpectFailed, match="line_ids.quantity"):
         o.expect_line("line_ids", quantity=200)
+
+
+def test_stat_widget_reads_its_value_without_the_caption():
+    widget = MagicMock()
+    widget.get_attribute.return_value = "o_field_widget o_field_statinfo"
+    widget.inner_text.return_value = "1 Sale Orders"
+    value = widget.locator.return_value
+    value.count.return_value = 1
+    value.first.inner_text.return_value = "1"
+    assert Form(MagicMock()).read("sale_order_count", widget) == "1"
+    widget.locator.assert_called_once_with(".o_stat_value:visible")
+
+
+def test_expect_visible_checks_records_without_a_form_field():
+    o = Expects()
+    o.scope, o.visible, o._check, o.diagnose = MagicMock(), MagicMock(), MagicMock(), MagicMock(return_value={})
+    o.visible.side_effect = [[], [MagicMock()], [MagicMock()]]
+    with pytest.raises(ToolError, match="form widget on a records view"):
+        o.expect_visible(field="name")
+    o.expect_visible(view="records")
+    assert o._check.call_args.args[:2] == ("visible", "'records' visible ✓")

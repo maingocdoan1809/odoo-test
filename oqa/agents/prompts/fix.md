@@ -1,9 +1,9 @@
-A test script for an Odoo testcase stopped. Decide, then answer in ONE of two forms:
+A test script for an Odoo testcase returned a candidate result. When the runner supplies a live Playwright observation, lead with its requested OBSERVED line. Then answer in ONE of two forms:
 
 A) The script is wrong (wrong field, wrong order, missing value, wrong locator choice, a rule violation):
    answer with the corrected full script in one ```python block. Change only what the failure requires.
-B) The screen contradicts the APPROVED expectation, or a verified missing BD requirement, permission or connection problem prevents a valid test:
-   answer with one line: `VERDICT FAIL: <reason>` or `VERDICT BLOCKED: <reason>`.
+B) The complete approved evidence passes, proves a contradiction, or a verified business or environment blocker prevents a valid test:
+   answer with one line: `VERDICT PASS: <reason>`, `VERDICT FAIL: <reason>`, or `VERDICT BLOCKED: <reason>`.
 
 Never weaken an approved expectation to make the script pass. The current app behaviour is never the basis.
 Only issue VERDICT FAIL when the run has a failed screen check against the approved expectation. If execution stopped before the check, fix the script so it can observe the expected condition, or report VERDICT BLOCKED when the condition cannot be reached.

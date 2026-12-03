@@ -29,7 +29,8 @@ For a custom action opened by a screen button, pass `label=` to `o.list.search` 
 Checks (all read the screen, each takes the evidence picture): `o.expect_field("field", equals=|contains=|matches=|empty=)`,
 `o.expect_notification("text")` (right after the action: Odoo hides it after 2-3 s), `o.expect_text("text", within="dialog")`,
 `o.expect_count(n)` (pager total), `o.expect_rows(contains=[...], absent=[...])`, `o.expect_absent(button=|field=|text=)`,
-`o.expect_visible(button=|field=)`, `o.pgadmin.check("SELECT ... WHERE name = '%s'" % data.key("x"), expect=[{"col": "value"}])`.
+`o.expect_visible(button=|field=|view=)`, `o.pgadmin.check("SELECT ... WHERE name = '%s'" % data.key("x"), expect=[{"col": "value"}])`.
+When the expected result is opening a screen, use `o.expect_visible(view="records")` for a list or kanban and `view="form"` for a form. After `o.list.import_file(path)`, use `view="import"` to check the preview. Check field values only when the expected result specifies them.
 `o.expect_line("table_field", row=0, quantity=2, price_unit=100)` checks named columns in one visible inline row. Supply the zero-based `row` index whenever the table has multiple visible rows.
 Data: `data.key("label")` unique per run; `data.pick("model", domain)` display text of an existing record (read only);
 `data.count("model", domain)`; `data.ref("k")` id of a setup record; `data.date(days)`; `data.parse_date(text, with_time=False)` for a date read on screen; `data.format_date(d, with_time=False)` for a date comparison in the profile's format; `data.file("name.csv", code=data.key("c"))`.

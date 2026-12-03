@@ -41,10 +41,7 @@ def _run_subprocess(sess, c, script, out, run_id, env_name="main", headless=True
         err = "timeout"
     finally:
         _children.discard(proc)
-    res = paths.read_json(out / "result.json")
-    if not res:
-        res = {"verdict": "ERROR", "error": "runner crashed: " + paths.clean(err)[-800:], "steps": []}
-    return res
+    return paths.read_json(out / "result.json") or {"verdict": "ERROR", "error": "runner crashed: " + paths.clean(err)[-800:], "steps": []}
 
 
 _children = set()
@@ -52,8 +49,6 @@ _stop = threading.Event()
 
 
 class LiveProc:
-    """Warm a case browser while the agent writes the script and reuse it for safe retries."""
-
     def __init__(self, sess, c, out, run_id, env_name="main", headless=True):
         self.out = out
         self.proc = _launch_case(sess, c, out, run_id, env_name, headless, "--serve", stdin=subprocess.PIPE,
@@ -67,15 +62,24 @@ class LiveProc:
             raise OqaError("the case browser stopped")
         return json.loads(line)
 
+    def _request(self, op, **data):
+        self.proc.stdin.write(json.dumps({"op": op, **data}) + "\n")
+        self.proc.stdin.flush()
+        return self._line()
+
+    def inspect(self):
+        try:
+            return self._request("inspect") if self.ready and self.ready.get("ready") else {}
+        except (OqaError, ValueError, OSError) as err:
+            return {"unavailable": str(err)}
+
     def run(self, script, start=None):
         try:
             if self.ready is None:
                 self.ready = self._line()
                 if not self.ready.get("ready"):
                     return {**self.ready, "verdict": self.ready.get("verdict", "BLOCKED")}
-            self.proc.stdin.write(json.dumps({"op": "run", "script": str(script), "from": start}) + "\n")
-            self.proc.stdin.flush()
-            return self._line()
+            return self._request("run", script=str(script), **{"from": start})
         except (OqaError, ValueError, OSError) as e:
             return {"verdict": "ERROR", "error": f"runner: {e}", "steps": []}
 

@@ -1,4 +1,4 @@
-"""Analyze cases, business evidence and approved setup before execution."""
+import re
 from pathlib import Path
 
 from . import OqaError, store, workspace
@@ -11,7 +11,6 @@ PARALLEL = 4
 
 
 def read_refs(files):
-    """Plain text of the reference documents (BD): .md/.txt as is, .xlsx cell text, .docx paragraphs, .pdf skipped with a note."""
     out = []
     for f in files or []:
         p = Path(f)
@@ -25,7 +24,6 @@ def read_refs(files):
                                  for ws in wb.worksheets for row in ws.iter_rows(values_only=True) if any(c is not None for c in row))
             elif p.suffix.lower() == ".docx":
                 import zipfile
-                import re
                 xml = zipfile.ZipFile(p).read("word/document.xml").decode("utf-8", "replace")
                 text = "\n".join(re.sub(r"<[^>]+>", "", para) for para in re.findall(r"<w:p[ >].*?</w:p>", xml, re.S))
             else:
@@ -38,6 +36,16 @@ def read_refs(files):
 
 def _norm(s):
     return " ".join(str(s or "").split()).lower()
+
+
+def _numbered_steps(raw):
+    parts = [re.split(r"(?m)^[ \t]*(\d+)[.)][ \t]+", str(raw.get(key) or "").strip()) for key in ("steps", "expected")]
+    numbers = parts[0][1::2]
+    if not numbers or numbers != parts[1][1::2] or any(part[0] for part in parts) or len(set(numbers)) != len(numbers):
+        return []
+    return [{"n": int(n), "action": action.strip(), "expected": expected.strip(),
+             "oracle": {"source": "testcase", "ref": raw.get("id"), "quote": expected.strip()}}
+            for n, action, expected in zip(numbers, parts[0][2::2], parts[1][2::2])]
 
 
 def _rpc_setup_problems(item, *, use_ui=False):
@@ -58,11 +66,12 @@ def _rpc_setup_problems(item, *, use_ui=False):
 
 
 def check(item, raw, refs, actions, *, generated=False):
-    """Problems a human must see: quotes that are not in their source, unknown screens, RPC setup on what is checked."""
     problems = []
     ref_text = _norm(" ".join(r["text"] for r in refs))
     tc_text = _norm(" ".join(str(raw.get(k, "")) for k in ("title", "precondition", "steps", "expected", "data")))
     if generated:
+        if not refs and not item.get("conflicts") and not any(s.get("database") is not None for s in item.get("steps", [])):
+            item["steps"] = _numbered_steps(raw) or item.get("steps", [])
         sources = {"bd": ref_text, "testcase": tc_text}
         item["questions"] = list(dict.fromkeys(q["question"].strip() for q in (item.get("questions") or [])
             if isinstance(q, dict) and isinstance(q.get("question"), str) and q["question"].strip()
@@ -95,22 +104,21 @@ def run(sid, *, ask=host.ask, log_dir=None, only=None):
     smap = sitemap.load(sess["ws"], profile) or {"actions": [], "version": "?"}
     refs = read_refs(data.get("refs"))
     folder = Path(data["files_dir"]) if data.get("files_dir") else None
-    files = ", ".join(sorted(p.name for p in folder.iterdir() if p.is_file())[:40]) if folder and folder.is_dir() else ""
+    files = sorted(p.name for p in folder.iterdir() if p.is_file()) if folder and folder.is_dir() else []
     knowledge = "\n".join(f"- [{k['model'] or k['screen']}] {k['text']}" for k in store.knowledge(sess["ws"], "approved")) or "(none)"
     template = (PROMPTS / "analyze.md").read_text(encoding="utf-8")
     todo = [c for c in store.cases(sid) if c["selected"] and (only is None or c["id"] in only)]
     batches = [todo[i:i + BATCH] for i in range(0, len(todo), BATCH)]
 
     def one(batch):
-        cases_text = "\n\n".join(
-            f"### {c['id']}\nTitle: {c['raw'].get('title')}\nRole: {c['raw'].get('role')}\nPrecondition: {c['raw'].get('precondition')}\n"
-            f"Steps:\n{c['raw'].get('steps')}\nExpected:\n{c['raw'].get('expected')}\nData: {c['raw'].get('data')}" for c in batch)
+        fields = ("title", "role", "precondition", "steps", "expected", "data")
+        cases_text = "\n\n".join("\n".join([f"### {c['id']}", *(f"{key.title()}: {c['raw'][key]}" for key in fields if c["raw"].get(key))]) for c in batch)
         prompt = (template.replace("{profiles}", ", ".join(ws["profiles"])).replace("{version}", str(smap.get("version")))
                   .replace("{actions}", sitemap.action_list(smap) or "(sitemap not built)").replace("{knowledge}", knowledge)
                   .replace("{refs}", "\n\n".join(f"### {r['name']}\n{r['text'][:40000]}" for r in refs) or "(none registered)")
-                  .replace("{cases}", cases_text).replace("{files}", files or "(none supplied)"))
+                  .replace("{cases}", cases_text).replace("{files}", ", ".join(files[:40]) or "(none supplied)"))
         try:
-            answer = host.extract_json(ask("analyze", prompt, log_dir=log_dir))
+            answer = host.extract_json(store.ask_agent(sid, ask, "analyze", prompt, batch=[c["id"] for c in batch], log_dir=log_dir))
         except host.HostError as e:                        # one failed batch does not stop the others
             for c in batch:
                 store.update_case(sid, c["id"], status="ANALYSIS_MISSING")
@@ -125,6 +133,7 @@ def run(sid, *, ask=host.ask, log_dir=None, only=None):
                 store.update_case(sid, c["id"], status="ANALYSIS_MISSING")
                 continue
             item["problems"] = check(item, c["raw"], refs, smap.get("actions", []), generated=True)
+            item["files"] = [name for name in (item.get("files") or []) if name in files]
             item.pop("answers", None)
             if item.get("conflicts"):
                 item.setdefault("decisions", {})

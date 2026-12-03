@@ -1,4 +1,3 @@
-"""Form and list of the Odoo web client, by technical names. Every Odoo-base lesson of v1 lives here once (LESSONS.md §4)."""
 import datetime as dt
 import re
 import time
@@ -67,6 +66,10 @@ class Form:
     def read(self, name, w=None):
         w = w or self.widget(name, for_read=True)
         classes = (w.get_attribute("class") or "").split()
+        if "o_field_statinfo" in classes:
+            value = w.locator(".o_stat_value:visible")
+            if value.count():
+                return value.first.inner_text()
         table = w.locator(".o_list_view.o_field_x2many:visible")
         if "o_field_x2many" in classes or table.count():
             from .lines import row_values
@@ -103,7 +106,6 @@ class Form:
         return v
 
     def set(self, **values):
-        """Fill fields in the order given (put a field before the ones it controls: record type before category)."""
         for name, value in values.items():
             self._set_one(name, value)
             self.o.settle()
@@ -196,7 +198,6 @@ class Form:
         raise ToolError(f"{name}: no choice matches {value!r} (offered: {real[:8]}).", o.diagnose())
 
     def _confirm_choice(self, name, choice):
-        """Read the field back after choosing (onchanges may re-render it). A choice that did not take is reported now."""
         end = time.time() + FIND_S
         got, wanted = "", norm(choice.replace(",", " "))
         while time.time() < end:
@@ -251,7 +252,6 @@ class Form:
         raise ToolError(f"{name}: no selectable option with the current form values. {reason}", o.diagnose())
 
     def _lookup_first(self, name):
-        """Find a typing hint for static domains, or explain dependent choices."""
         o = self.o
         form = (o._form_meta() or {}).get("fields", [])
         try:

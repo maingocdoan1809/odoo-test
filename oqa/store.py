@@ -199,6 +199,18 @@ def events(sid, after=0, case_id=None):
         return [_row(r) for r in c.execute(q, args).fetchall()]
 
 
+def ask_agent(sid, ask, role, prompt, *, case_id=None, batch=None, **kwargs):
+    started = time.perf_counter()
+    outcome = "error"
+    try:
+        answer = ask(role, prompt, **kwargs)
+        outcome = "returned"
+        return answer
+    finally:
+        event(sid, "agent_call", case_id, {"role": role, "seconds": round(time.perf_counter() - started, 3),
+                                           "outcome": outcome, "batch": batch})
+
+
 def add_knowledge(ws, text, *, model="", screen="", kind="quirk", evidence="", status="draft", scope="workspace"):
     init()
     kid = uuid.uuid4().hex[:10]

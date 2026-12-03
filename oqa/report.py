@@ -1,5 +1,4 @@
-"""The result workbook: a copy of the user's workbook with oqa columns in each case row, one evidence sheet per case
-(step, expected, basis, check, picture) and a summary sheet."""
+"""Add results to the source workbook and append a summary and evidence sheets."""
 import time
 from pathlib import Path
 
@@ -23,11 +22,9 @@ def write(sid, out=None):
     from openpyxl.styles import Alignment, Font, PatternFill
 
     sess = store.session(sid)
-    cases = store.cases(sid)
+    cases = [c for c in store.cases(sid) if c["selected"]]
     results = {}
     for c in cases:
-        if not c["selected"]:
-            continue
         r = c["result"] or {}
         note = r.get("error") or ""
         if r.get("agent_judgement"):
@@ -44,8 +41,6 @@ def write(sid, out=None):
     for cell in summary[1]:
         cell.font = bold
     for c in cases:
-        if not c["selected"]:
-            continue
         r = c["result"] or {}
         secs = round((c["finished"] or 0) - (c["started"] or 0), 1) if c["finished"] and c["started"] else ""
         summary.append([c["id"], c["raw"].get("title", ""), c["verdict"] or c["status"], (c["replay"] or {}).get("status", ""), secs,
@@ -64,7 +59,7 @@ def write(sid, out=None):
                         counts.get("fixture_needed", 0), counts.get("execution_errors", 0), counts.get("unmeasured_attempts", 0)])
     for c in cases:
         r = c["result"]
-        if not c["selected"] or not r:
+        if not r:
             continue
         ws = wb.create_sheet(_sheet_name(wb, c["id"]))
         ws.append([f"{c['id']} · {c['raw'].get('title', '')}"])
