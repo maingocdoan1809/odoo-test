@@ -87,6 +87,32 @@ def test_bd_quote_must_exist_and_conflicts_block_confirm(tmp_path):
     assert analyze.ready_to_confirm(sid) == ["C1: 1 BD/testcase conflict(s) need a choice"]
 
 
+def test_needs_info_answers_are_required_and_reach_the_runner(tmp_path):
+    sid = _session(tmp_path)
+    first, second = "Which ticket type?", "Which date?"
+    analysis = {"verdict": "needs_info", "questions": [first, second], "steps": [{"n": 1}]}
+    store.update_case(sid, "C1", analysis=analysis)
+    store.set_phase(sid, "REVIEW")
+    initial_hash = analyze.strategy_hash(sid)
+    store.update_review_case(sid, "C1", answers={first: "  Incident  ", second: "  "})
+    assert analyze.ready_to_confirm(sid) == ["C1: còn 1 câu hỏi chưa trả lời"]
+    with pytest.raises(analyze.OqaError, match="chưa trả lời"):
+        analyze.confirm(sid, analyze.strategy_hash(sid))
+    store.update_review_case(sid, "C1", analysis={**analysis, "questions": [second, first]})
+    store.update_review_case(sid, "C1", answers={second: "Today"})
+    assert not analyze.ready_to_confirm(sid)
+    with pytest.raises(analyze.OqaError, match="changed"):
+        analyze.confirm(sid, initial_hash)
+    analyze.confirm(sid, analyze.strategy_hash(sid))
+    case = store.case(sid, "C1")
+    assert case["status"] == "QUEUED"
+    context = flow.build_context(sid, case)
+    assert f"Question: {first}\n  Answer: Incident" in context
+    assert f"Question: {second}\n  Answer: Today" in context
+    with pytest.raises(analyze.OqaError, match="không ở bước duyệt"):
+        store.update_review_case(sid, "C1", answers={first: "Service request"})
+
+
 def test_fail_judgement_and_stop_after_fix_budget(tmp_path):
     sid = _session(tmp_path)
     store.update_case(sid, "C1", analysis={"steps": [{"n": 1}], "under_test": [], "setup": []}, status="QUEUED")

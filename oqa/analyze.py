@@ -7,7 +7,8 @@ from .agents import host
 from .odoo import sitemap
 
 PROMPTS = Path(__file__).parent / "agents" / "prompts"
-BATCH = 5
+BATCH = 3
+PARALLEL = 4
 
 
 def read_refs(files):
@@ -75,8 +76,9 @@ def run(sid, *, ask=host.ask, log_dir=None):
     knowledge = "\n".join(f"- [{k['model'] or k['screen']}] {k['text']}" for k in store.knowledge(sess["ws"], "approved")) or "(none)"
     template = (PROMPTS / "analyze.md").read_text(encoding="utf-8")
     todo = [c for c in store.cases(sid) if c["selected"]]
-    for i in range(0, len(todo), BATCH):
-        batch = todo[i:i + BATCH]
+    batches = [todo[i:i + BATCH] for i in range(0, len(todo), BATCH)]
+
+    def one(batch):
         cases_text = "\n\n".join(
             f"### {c['id']}\nTitle: {c['raw'].get('title')}\nRole: {c['raw'].get('role')}\nPrecondition: {c['raw'].get('precondition')}\n"
             f"Steps:\n{c['raw'].get('steps')}\nExpected:\n{c['raw'].get('expected')}\nData: {c['raw'].get('data')}" for c in batch)
@@ -84,7 +86,13 @@ def run(sid, *, ask=host.ask, log_dir=None):
                   .replace("{actions}", sitemap.action_list(smap) or "(sitemap not built)").replace("{knowledge}", knowledge)
                   .replace("{refs}", "\n\n".join(f"### {r['name']}\n{r['text'][:40000]}" for r in refs) or "(none registered)")
                   .replace("{cases}", cases_text))
-        answer = host.extract_json(ask("analyze", prompt, log_dir=log_dir))
+        try:
+            answer = host.extract_json(ask("analyze", prompt, log_dir=log_dir))
+        except host.HostError as e:                        # one failed batch does not stop the others
+            for c in batch:
+                store.update_case(sid, c["id"], status="ANALYSIS_MISSING")
+                store.event(sid, "analysis_error", c["id"], {"error": str(e)[:300]})
+            return
         if isinstance(answer, dict):
             answer = [answer]
         by_id = {a.get("id"): a for a in answer if isinstance(a, dict)}
@@ -94,17 +102,25 @@ def run(sid, *, ask=host.ask, log_dir=None):
                 store.update_case(sid, c["id"], status="ANALYSIS_MISSING")
                 continue
             item["problems"] = check(item, c["raw"], refs, smap.get("actions", []))
+            item.pop("answers", None)
             if item.get("conflicts"):
                 item.setdefault("decisions", {})
             store.update_case(sid, c["id"], analysis=item, status="REVIEW")
             store.event(sid, "analyzed", c["id"], {"verdict": item.get("verdict"), "problems": item["problems"]})
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=PARALLEL) as pool:        # batches in parallel: 10 cases take one agent call's time
+        list(pool.map(one, batches))
     store.set_phase(sid, "REVIEW")
 
 
 def ready_to_confirm(sid):
-    """Reasons the strategy cannot be confirmed yet (unanswered conflicts, cases without analysis)."""
+    return _review_blockers(store.cases(sid))
+
+
+def _review_blockers(cases):
     reasons = []
-    for c in store.cases(sid):
+    for c in cases:
         if not c["selected"]:
             continue
         a = c["analysis"]
@@ -114,26 +130,35 @@ def ready_to_confirm(sid):
         open_conflicts = [k for k in range(len(a.get("conflicts", []))) if str(k) not in (a.get("decisions") or {})]
         if open_conflicts:
             reasons.append(f"{c['id']}: {len(open_conflicts)} BD/testcase conflict(s) need a choice")
+        if a.get("verdict") == "needs_info":
+            questions = a.get("questions") or []
+            answers = a.get("answers") or {}
+            if not questions:
+                reasons.append(f"{c['id']}: cần bổ sung yêu cầu làm rõ trong phân tích")
+            else:
+                missing = sum(not (answers.get(q) or "").strip() for q in set(questions))
+                if missing:
+                    reasons.append(f"{c['id']}: còn {missing} câu hỏi chưa trả lời")
     return reasons
 
 
 def strategy_hash(sid):
+    return _strategy_hash(store.cases(sid))
+
+
+def _strategy_hash(cases):
     import hashlib
     import json
-    payload = [(c["id"], c["analysis"]) for c in store.cases(sid) if c["selected"]]
+    payload = [(c["id"], c["analysis"]) for c in cases if c["selected"]]
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
 def confirm(sid, sha, by="user"):
-    reasons = ready_to_confirm(sid)
-    if reasons:
-        raise OqaError("Cannot confirm yet: " + "; ".join(reasons))
-    if sha != strategy_hash(sid):
-        raise OqaError("The analysis changed since you looked at it: reload and confirm again.")
-    store.update_session_data(sid, confirmed=sha, confirmed_by=by)
-    for c in store.cases(sid):
-        if c["selected"]:
-            v = (c["analysis"] or {}).get("verdict")
-            store.update_case(sid, c["id"], status="QUEUED" if v != "skip" else "SKIPPED", verdict=None if v != "skip" else "SKIPPED")
-    store.set_phase(sid, "RUN")
-    store.event(sid, "confirmed", data={"sha": sha, "by": by})
+    def validate(cases):
+        reasons = _review_blockers(cases)
+        if reasons:
+            raise OqaError("Cannot confirm yet: " + "; ".join(reasons))
+        if sha != _strategy_hash(cases):
+            raise OqaError("The analysis changed since you looked at it: reload and confirm again.")
+
+    store.confirm_review(sid, sha, by, validate)

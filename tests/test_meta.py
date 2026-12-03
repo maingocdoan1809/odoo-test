@@ -1,4 +1,7 @@
+import pytest
+
 from oqa.odoo import meta
+from oqa.odoo.rpc import RpcError
 
 
 def test_modifiers_17_expressions():
@@ -79,3 +82,25 @@ def test_field_domain_is_shown_to_the_agent():
     info = {"partner_id": {"string": "Contact", "type": "many2one", "relation": "res.partner"}}
     scr = {"name": "T", "xmlid": "m.a", "model": "x", "views": {"form": meta.parse_arch(arch, info)}}
     assert "choices limited by `[('company_id', '=', company_id)]`" in meta.describe(scr, {"partner_id"})
+
+
+def test_sitemap_can_show_model_fields_when_odoo_cannot_build_view():
+    class BrokenView:
+        major = 19
+
+        def action(self, xmlid):
+            return {"id": 300, "name": "Dashboards", "res_model": "spreadsheet.dashboard.group", "view_mode": "form"}
+
+        def get_views(self, model, views):
+            raise RpcError("Odoo refused get_views: 74")
+
+        def fields(self, model):
+            return {"name": {"string": "Name", "type": "char", "required": True}}
+
+    odoo = BrokenView()
+    with pytest.raises(RpcError, match="get_views: 74"):
+        meta.screen(odoo, "dashboard.action")
+    screen = meta.screen(odoo, "dashboard.action", include_model_fields_on_error=True)
+    assert screen["views"] == {}
+    assert screen["view_error"] == "Odoo refused get_views: 74"
+    assert screen["model_fields"] == [{"name": "name", "label": "Name", "string": "Name", "type": "char", "required": True}]
