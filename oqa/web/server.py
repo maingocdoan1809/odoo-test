@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .. import OqaError, analyze, flow, paths, store, workspace
-from ..odoo import sitemap
+from ..odoo import meta, sitemap
 from ..run import regress
 
 HERE = Path(__file__).parent
@@ -72,7 +72,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, store.knowledge(q["ws"]))
             if route == "/api/screens":
                 data = sitemap.load(q["ws"], q.get("profile", "admin")) or {"actions": []}
-                return self._send(200, sitemap.find(data, q.get("q", ""), limit=200) if q.get("q") else data["actions"][:300])
+                return self._send(200, sitemap.find(data, q.get("q", ""), limit=None))
+            if route == "/api/screen":
+                ws, profile, xmlid = q["ws"], q.get("profile", "admin"), q["xmlid"]
+                data = sitemap.load(ws, profile) or {}
+                action = next((a for a in data.get("actions", []) if a["xmlid"] == xmlid), None)
+                if action is None:
+                    return self._send(404, {"error": "Không tìm thấy action trong sitemap của workspace."})
+                screen = data.get("screens", {}).get(xmlid)
+                if screen is None:
+                    screen = meta.screen(flow._rpc(workspace.load(ws), "main", profile), xmlid,
+                                         include_model_fields_on_error=True)
+                return self._send(200, {**screen, "menu": action["menu"], "view_mode": action["view_mode"]})
             return self._send(404, {"error": "unknown route"})
         except (OqaError, KeyError) as e:
             return self._send(400, {"error": str(e)})
@@ -84,20 +95,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             sid = body.get("session")
             if route == "/api/select":
-                for cid, on in body["cases"].items():
-                    store.update_case(sid, cid, selected=1 if on else 0)
+                store.select_review_cases(sid, body["cases"])
                 return self._send(200, {"ok": True})
             if route == "/api/review":
-                c = store.case(sid, body["case"])
-                a = c["analysis"] or {}
-                if "analysis" in body:
-                    a = body["analysis"]
-                if "decision" in body:                       # {"index": 0, "follow": "bd"|"testcase"}
-                    a.setdefault("decisions", {})[str(body["decision"]["index"])] = body["decision"]["follow"]
-                if "skip" in body:
-                    store.update_case(sid, c["id"], selected=0 if body["skip"] else 1)
-                store.update_case(sid, c["id"], analysis=a)
-                store.event(sid, "reviewed", c["id"], {"by": "user"})
+                store.update_review_case(sid, body["case"], analysis=body.get("analysis"),
+                                         decision=body.get("decision"), skip=body.get("skip"), answers=body.get("answers"))
                 return self._send(200, {"ok": True})
             if route == "/api/confirm":
                 analyze.confirm(sid, body["sha"])

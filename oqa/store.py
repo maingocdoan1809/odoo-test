@@ -6,7 +6,7 @@ import time
 import uuid
 from contextlib import contextmanager
 
-from . import paths
+from . import OqaError, paths
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, ws TEXT, workbook TEXT, phase TEXT, created REAL, data TEXT DEFAULT '{}');
@@ -127,6 +127,70 @@ def update_case(sid, cid, **values):
     vals = [(_j(v) if k in ("raw", "analysis", "result", "replay") else v) for k, v in values.items()]
     with conn() as c:
         c.execute(f"UPDATE cases SET {cols} WHERE session=? AND id=?", (*vals, sid, cid))
+
+
+@contextmanager
+def _review_transaction(sid):
+    with conn() as c:
+        c.execute("BEGIN IMMEDIATE")
+        session = _row(c.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone())
+        if not session or session["phase"] != "REVIEW":
+            raise OqaError("Phiên hiện không ở bước duyệt.")
+        yield c, session
+        c.execute("COMMIT")
+
+
+def select_review_cases(sid, selection):
+    with _review_transaction(sid) as (c, _):
+        c.executemany("UPDATE cases SET selected=? WHERE session=? AND id=?",
+                      [(int(bool(on)), sid, cid) for cid, on in selection.items()])
+
+
+def update_review_case(sid, cid, *, analysis=None, decision=None, skip=None, answers=None):
+    with _review_transaction(sid) as (c, _):
+        row = _row(c.execute("SELECT * FROM cases WHERE session=? AND id=?", (sid, cid)).fetchone())
+        if not row:
+            raise OqaError(f"Không tìm thấy case {cid}.")
+        current = row["analysis"] or {}
+        if analysis is not None and not isinstance(analysis, dict):
+            raise OqaError("Phân tích phải là một đối tượng JSON.")
+        revised = current.copy() if analysis is None else analysis.copy()
+        if decision is not None:
+            revised.setdefault("decisions", {})[str(decision["index"])] = decision["follow"]
+        questions = revised.get("questions") or []
+        if not isinstance(questions, list) or any(not isinstance(q, str) for q in questions):
+            raise OqaError("Câu hỏi làm rõ phải là danh sách văn bản.")
+        saved = {q: v for q, v in (current.get("answers") or {}).items() if q in questions}
+        if answers is not None:
+            if not isinstance(answers, dict) or any(q not in questions or not isinstance(v, str) for q, v in answers.items()):
+                raise OqaError("Câu hỏi đã thay đổi. Tải lại phiên trước khi lưu câu trả lời.")
+            for question, value in answers.items():
+                if value.strip():
+                    saved[question] = value.strip()
+                else:
+                    saved.pop(question, None)
+        if saved:
+            revised["answers"] = saved
+        else:
+            revised.pop("answers", None)
+        selected = row["selected"] if skip is None else int(not skip)
+        c.execute("UPDATE cases SET analysis=?, selected=? WHERE session=? AND id=?", (_j(revised), selected, sid, cid))
+    event(sid, "reviewed", cid, {"by": "user"})
+
+
+def confirm_review(sid, sha, by, validate):
+    with _review_transaction(sid) as (c, session):
+        selected = [_row(r) for r in c.execute("SELECT * FROM cases WHERE session=? AND selected=1 ORDER BY seq", (sid,))]
+        validate(selected)
+        for case in selected:
+            skipped = (case["analysis"] or {}).get("verdict") == "skip"
+            c.execute("UPDATE cases SET status=?, verdict=? WHERE session=? AND id=?",
+                      ("SKIPPED" if skipped else "QUEUED", "SKIPPED" if skipped else None, sid, case["id"]))
+        data = session["data"]
+        data.update(confirmed=sha, confirmed_by=by)
+        c.execute("UPDATE sessions SET data=?, phase='RUN' WHERE id=?", (_j(data), sid))
+    event(sid, "phase", data={"phase": "RUN"})
+    event(sid, "confirmed", data={"sha": sha, "by": by})
 
 
 # events -------------------------------------------------------------------

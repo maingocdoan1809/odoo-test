@@ -5,6 +5,8 @@ import ast
 import re
 import xml.etree.ElementTree as ET
 
+from .rpc import RpcError
+
 MODIFIERS = ("invisible", "readonly", "required", "column_invisible")
 
 
@@ -263,7 +265,7 @@ def parse_arch(arch, fields_info=None, view_type="form"):
     return {"type": view_type, "fields": fields, "buttons": buttons, "filters": filters}
 
 
-def screen(odoo, action_xmlid):
+def screen(odoo, action_xmlid, *, include_model_fields_on_error=False):
     """Everything about one window action: model, its form/list/search views parsed."""
     action = odoo.action(action_xmlid)
     model = action.get("res_model")
@@ -277,7 +279,17 @@ def screen(odoo, action_xmlid):
         own["search"] = action["search_view_id"][0] if isinstance(action["search_view_id"], list) else action["search_view_id"]
     old = bool(odoo.major and odoo.major < 17)
     pairs = [(own.get(m) or False, "tree" if old and m == "list" else m) for m in wanted]
-    answer = odoo.get_views(model, pairs)
+    try:
+        answer = odoo.get_views(model, pairs)
+    except RpcError as error:
+        if not include_model_fields_on_error:
+            raise
+        fields = [
+            {**field, "name": name, "label": field.get("string") or name}
+            for name, field in odoo.fields(model).items()
+        ]
+        return {"xmlid": action_xmlid, "name": action.get("name"), "model": model, "action_id": action["id"],
+                "views": {}, "view_error": str(error), "model_fields": fields}
     info = odoo.fields(model)
     views = {}
     for vtype, view in (answer.get("views") or {}).items():

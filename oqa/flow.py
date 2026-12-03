@@ -45,6 +45,13 @@ def build_context(sid, c, rpc=None):
     lines = [f"# Case {c['id']}: {c['raw'].get('title', '')}", f"Profile: {profile}", ""]
     if c["raw"].get("precondition"):
         lines += ["## Precondition (workbook)", c["raw"]["precondition"], ""]
+    if a.get("answers"):
+        lines.append("## Approved user clarifications")
+        for question in a.get("questions") or []:
+            answer = a["answers"].get(question)
+            if answer:
+                lines.extend([f"- Question: {question}", f"  Answer: {answer}"])
+        lines.append("")
     lines.append("## Approved steps")
     decisions = a.get("decisions") or {}
     for s in a.get("steps", []):

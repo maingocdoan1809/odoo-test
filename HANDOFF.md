@@ -1,22 +1,29 @@
-# Bàn giao oqa v2 (03/12/2026, 17:00 giờ Việt Nam)
+# Bàn giao oqa v2 (03/12/2026)
 
-Nhánh `v2` (orphan, không chung lịch sử với `main`), worktree tại `/home/doanmn/odoo-test-v2`. **Chưa commit.**
+Mã v2 nằm trên nhánh độc lập `v2`. Worktree trên máy đang thử là `/home/doanmn/odoo-test-v2`.
 Đọc theo thứ tự: file này → [PLAN.md](PLAN.md) (thiết kế và các quyết định đã chốt) → [LESSONS.md](LESSONS.md) (bài học v1) → [CLAUDE.md](CLAUDE.md) (luật làm việc trong repo).
 
 ## 1. Tóm tắt trạng thái
 
 | Hạng mục | Trạng thái |
 |---|---|
-| Khung v2 đủ luồng: workbook → AI phân tích → duyệt → chạy song song → báo cáo Excel → regression | Đã viết, đã chạy trọn trên Odoo 19 thật |
-| Thư viện Odoo `oqa/ui` | Chạy được form, list, search, selection (select + menu 18/19 + radio), many2one, ngày, chụp ảnh có khung |
-| Script viết tay AL08 (Release) | PASS 3/3 bước, 15–18 giây/lượt, chạy lại với dữ liệu mới vẫn PASS |
-| AI tự làm trọn AL08 (phân tích, viết script, chạy) | PASS (phiên `20261203-165418-ee1e`) |
-| AI tự làm AL01, AL02 (form Ticket) | BLOCKED: lỗi chung của tool, xem mục 4 |
-| Unit test | 27 test đạt, không cần trình duyệt (`~/.odoo-test/venv/bin/python -m pytest`) |
-| Kích thước | Lõi Python 4.066 dòng, file lớn nhất 444 dòng; dashboard 1 file HTML; test 467 dòng |
-| 3 host AI | Đã gọi thật được: Claude Code 2.1.335, Codex 0.172.0 (5,8 giây), Copilot CLI 1.0.119 (11,9 giây) |
-| PgAdmin | Đã port driver từ v1 (`oqa/ui/pgadmin.py`), **chưa chạy thử** trong v2 |
-| Bootstrap Windows / Store Python | Đã viết `bin/oqa.cmd`, `bootstrap.py`, `oqa doctor`, **chưa thử trên Windows** |
+| Luồng workbook → phân tích → duyệt → chạy UI → Excel → replay | Đã chạy trọn trên Odoo 19 với AL08. Lượt Codex đủ 10 case đang chờ duyệt |
+| Giữ trình duyệt và sửa script tại bước lỗi | Đã có trong commit `8ca4b56`. Cùng commit bổ sung cách chọn giá trị mặc định và many2one dùng chung |
+| Phân tích song song | Mỗi nhóm tối đa 3 case, chạy tối đa 4 nhóm. Lỗi host ở một nhóm được ghi theo case để các nhóm khác tiếp tục |
+| Dashboard | Sidebar theo phiên, tab Duyệt và Tiến độ. Có kết quả, lịch sử, bằng chứng, xuất Excel và giao diện mobile |
+| `needs_info` | Nhập và lưu câu trả lời theo case. Xác nhận khi các case đã chọn đủ thông tin. Câu trả lời đi vào ngữ cảnh viết và sửa script |
+| Sitemap | Cây menu, tìm toàn bộ 307 action của `astralink_local`, chọn view để xem trường, nút, bộ lọc và điều kiện. Tickets có 216 trường Form, 167 trường Danh sách và 12 trường Tìm kiếm |
+| Kiểm thử | 30 unit test đạt. Đã kiểm tra dashboard trên Chromium desktop/mobile, luồng lưu câu trả lời với dữ liệu thử, sitemap trên Odoo thật và truy cập từ Windows |
+| PgAdmin và bootstrap Windows | Driver PgAdmin đã có, chưa chạy PgAdmin trong v2. Launcher Windows đã viết, chưa kiểm tra cài mới trên Windows |
+
+### Các phiên gần nhất
+
+| Phiên | Kết quả |
+|---|---|
+| `20261203-172118-4962` · Codex · AL01–AL10 | Đã phân tích 10/10. `REVIEW`: AL01 `ready`, AL02–AL10 `needs_info` với 13 câu hỏi. Chưa xác nhận chạy |
+| `20261203-170831-ed8d` · Claude · AL01–AL10 | 10 `BLOCKED`. AL01 chọn `case_origin_id` xong vẫn trống. AL02–AL10 gặp lỗi rule CLI `MultiEdit` |
+| `20261203-170520-f6e1` · Claude · AL01, AL02 | Cả hai PASS lần đầu. Replay AL02 PASS. Replay AL01 lỗi ô `case_classification` trống sau khi chọn |
+| `20261203-165418-ee1e` · Claude · AL08 | PASS từ phân tích đến chạy UI |
 
 ## 2. Môi trường đang dùng để thử
 
@@ -24,7 +31,7 @@ Nhánh `v2` (orphan, không chung lịch sử với `main`), worktree tại `/ho
   `cd /home/doanmn/astralink/v19 && PYTHONPATH=/home/doanmn/astralink/source_base/odoo_19 .venv/bin/python -m odoo -c odoo_v19.conf`
   (đang chạy nền từ phiên này).
 - Thư mục dữ liệu v2: `~/.odoo-test-v2` (tách khỏi v1 `~/.odoo-test`). SQLite: `~/.odoo-test-v2/oqa.db`.
-  Workspace `astralink_local` đã tạo, mật khẩu admin/PgAdmin được copy từ kho bí mật của v1 vào `~/.odoo-test-v2/secrets.json`.
+  Workspace `astralink_local` và thông tin đăng nhập Odoo/PgAdmin đã được cấu hình cục bộ.
 - Python dùng khi phát triển: `~/.odoo-test/venv/bin/python` (đã có playwright, openpyxl, pytest). Chạy lệnh từ thư mục repo với `PYTHONPATH=.`.
 - Workbook thử: `/home/doanmn/odoo-test/temp/astralink-itsm-ten-cases.xlsx` (AL01–AL10).
 - Database Odoo 17 tạo nhầm (`oqa_v2_odoo17_test`) đã xóa cùng filestore. Người dùng chốt: chỉ tập trung Odoo 19 `astralink_local`.
@@ -39,36 +46,27 @@ $PY -m oqa sitemap build --ws astralink_local                     # ~1,4 giây, 
 $PY -m oqa sitemap screen --ws astralink_local nev_helpdesk.sh_helpdesk_ticket_action --fields subject
 $PY -m oqa script FILE.py --ws astralink_local --case AL08 --plan plan.json   # chạy 1 script
 $PY -m oqa lint FILE.py
-OQA_HOST=claude $PY -m oqa run start --file WORKBOOK --ws astralink_local --cases AL01,AL02 --no-browser --yes   # trọn luồng, tự xác nhận (chỉ để thử)
-$PY -m oqa dashboard --ws astralink_local                         # http://127.0.0.1:8765
+OQA_HOST=codex $PY -m oqa run start --file WORKBOOK --ws astralink_local --port 8800 --no-browser
+OQA_HOST=codex $PY -m oqa dashboard --ws astralink_local --port 8800 --no-browser
 ```
 
-Ví dụ script đạt trên Odoo thật: `/tmp/claude-1000/-home-doanmn-odoo-test/f373cbe8-464a-4c0e-b1d9-819632607705/scratchpad/v2/al08.py`
-(thư mục tạm, có thể đã bị xóa; nội dung tương tự nằm trong `~/.odoo-test-v2/workspaces/astralink_local/sessions/20261203-165418-ee1e/cases/AL08/script.py`).
+Dòng đầu tạo phiên mới. Dòng sau mở dashboard cho một phiên đã lưu. Dùng cổng còn trống. Từ Windows/WSL trên máy đang thử, `8800` và `8799` đã truy cập được. Để tiếp tục phiên Codex hiện tại, mở tab Duyệt tại
+`http://127.0.0.1:8800/?ws=astralink_local&session=20261203-172118-4962&tab=review`.
+
+Script AL08 đã chạy đạt được lưu tại `~/.odoo-test-v2/workspaces/astralink_local/sessions/20261203-165418-ee1e/cases/AL08/script.py`.
 
 ## 4. Việc còn lại, theo thứ tự ưu tiên
 
-Người dùng yêu cầu: **không vá riêng cho AL01**, chỉ sửa phần chung vì sau này còn nhiều case khó hơn.
-
-1. **Giữ trình duyệt và chạy tiếp từ bước lỗi** (PLAN §3 bước 3–4). Hiện `flow.run_case` chạy lại script từ đầu sau mỗi lần AI sửa
-   (mỗi vòng ~15–20 giây chạy + ~15 giây AI), nên ngân sách `MAX_FIXES = 4`, tối đa 2 lần/bước nhanh cạn trên form phức tạp.
-   Cách làm: một tiến trình runner sống suốt case (nhận lệnh "chạy bước n với code này" qua stdin/socket), giữ `page`, chỉ chạy lại bước lỗi.
-2. **`first_choice` trả "no choice" khi ô trống không gợi ý gì** (Contact Name trên Ticket: domain tĩnh
-   `[('is_company','=',False),('partner_type','=','contact')]`). Cách chung: khi danh sách trống, gõ thử tên bản ghi đầu tiên lấy qua
-   RPC `name_search` với domain tĩnh của field (đã có trong metadata, trường `domain`) rồi chọn như `_pick`.
-3. **Giá trị field ẩn không có trên màn hình**, nên `meta.why` không tính được điều kiện dùng field ẩn (ví dụ `case_record_type`).
-   Cách chung: đọc giá trị bản ghi đang mở từ web client, hoặc gọi `onchange`/`default_get` qua RPC với giá trị đang thấy.
-4. **Thử PgAdmin trong v2** với `temp/pgadmin-four-cases.xlsx` (PG01–PG04) của repo v1.
-5. **Đo 10 case AL01–AL10** khi mục 1–3 xong. Mốc P2 của PLAN: case đơn giản dưới 3 phút, lệnh lỗi do tool dưới 5%.
-6. Thử bootstrap trên Windows (Store Python, python.org, không có Python) và `oqa doctor --fix`.
-7. Dashboard: đã chạy được API và trang (HTTP 200), **chưa thử thao tác duyệt bằng tay trên trình duyệt** (chọn case, chọn BD/testcase, sửa JSON, xác nhận).
-8. Đóng gói skill/plugin cho v2 (`publish`, `repo` như v1) chưa làm. `SKILL.md` của v2 đã viết.
+1. Duyệt và trả lời các câu hỏi trong phiên Codex, rồi chạy AL01–AL10 trên Odoo 19. Đo theo mốc P2 trong PLAN.
+2. Điều tra lỗi many2one sau khi chọn ở AL01. Sửa trong thư viện dùng chung. Kiểm tra cả điều kiện phụ thuộc vào giá trị field ẩn như `case_record_type`.
+3. Sửa cấu hình Claude CLI từ chối rule `MultiEdit` nếu cần chạy lại với Claude.
+4. Xử lý cấu hình Odoo của `spreadsheet.dashboard.group`. ACL đang tham chiếu nhóm `Dashboard / Admin` số 74 đã lưu trữ, nên `get_views` dừng với `KeyError: 74`. Sitemap lấy được 11 trường khai báo trên model qua `fields_get`. Chi tiết view phụ thuộc vào cấu hình Odoo.
+5. Chạy thử PgAdmin với workbook PG01–PG04 của v1, thử bootstrap sạch trên Windows, rồi đóng gói skill/plugin v2.
 
 ## 5. Khác với PLAN.md (cần biết)
 
 - Agent **không có tool nào**: oqa đưa toàn bộ thông tin trong prompt và tự chạy mọi thứ agent viết. Nhờ vậy không cần giới hạn tool theo host,
   và Codex không cần mở mạng. `agents/host.py` dùng `claude -p --disallowedTools ...`, `codex exec -s read-only`, `copilot --deny-tool shell --deny-tool write`.
-- Mỗi lần sửa chạy lại cả script (xem mục 4.1).
 - Dashboard dùng polling 2,5 giây, chưa dùng Server-Sent Events.
 - Đọc workbook: nhận diện tiêu đề cột trước (cần ít nhất 3 tiêu đề trên một dòng); nếu không, AI chỉ trả **vị trí ô**, code tự chép nội dung nguyên văn
   (`workbook.read_any`, `read_by_layout`). Người dùng yêu cầu không fix cứng theo template.
@@ -94,7 +92,23 @@ Người dùng yêu cầu: **không vá riêng cho AL01**, chỉ sửa phần ch
 | Chọn case `AL01` bị hiểu là ô `AL1` | `_regions` chỉ nhận vùng có `!` hoặc `:` |
 | Sheet dạng dọc bị nhận nhầm là bảng | cần ít nhất 3 tiêu đề trên một dòng |
 
-## 7. Nhờ người tiếp theo
+## 7. Dùng nhánh v2 trên máy khác
 
-- Commit nhánh `v2` khi người dùng đồng ý (chưa commit theo luật của repo).
-- Không chạy nhiều lượt AI liên tục: mỗi lượt 2–3 case dùng khoảng 6–10 lần gọi Sonnet (người dùng đang giới hạn hạn mức tuần).
+Clone nhánh từ cùng remote trên máy mới:
+
+```sh
+git clone --branch v2 https://github.com/maingocdoan1809/odoo-test.git odoo-test-v2
+cd odoo-test-v2
+./bin/oqa doctor
+```
+
+Nếu máy đích đã có clone và muốn giữ v1 trong thư mục hiện tại, chạy từ clone đó:
+
+```sh
+git fetch origin refs/heads/v2:refs/remotes/origin/v2
+git worktree add --track -b v2 ../odoo-test-v2 origin/v2
+```
+
+Dùng `bin\oqa.cmd doctor` trên Windows, hoặc `./bin/oqa doctor` trên Linux/WSL. Cài và đăng nhập Codex CLI trên máy đích, cấu hình workspace trỏ tới Odoo mà máy đó truy cập được, rồi kiểm tra bằng `oqa ws check` và tạo sitemap. Đường dẫn workbook và địa chỉ `localhost:8081` ở trên thuộc máy thử hiện tại.
+
+Git đồng bộ mã và tài liệu. Phiên đang chạy, SQLite, workbook, script sinh ra và bằng chứng nằm trong dữ liệu cục bộ. Nếu cần mang đúng phiên sang máy khác, sao lưu dữ liệu bằng cơ chế backup của SQLite và mang cả thư mục artifact đi cùng. Kiểm tra lại các đường dẫn tuyệt đối trong dữ liệu phiên và cấu hình thông tin đăng nhập riêng trên máy đích.
