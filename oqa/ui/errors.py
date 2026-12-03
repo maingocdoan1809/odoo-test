@@ -19,6 +19,14 @@ class FixtureNeeded(ToolError):
                          {"model": model, "domain": domain, "field": field, "fixture_recovery": recovery})
 
 
+class FileNeeded(ToolError):
+    def __init__(self, name, supported):
+        formats = ", ".join(supported)
+        super().__init__(f"Input file {name!r} is missing. Generate it from the approved testcase data before the first step "
+                         f"with data.file({name!r}, text=...). Supported text formats: {formats}.",
+                         {"file": name, "fixture_recovery": "Generate the missing input file from the approved testcase data."})
+
+
 class ExpectFailed(OqaError):
     def __init__(self, message, expected=None, actual=None):
         super().__init__(message)

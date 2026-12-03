@@ -339,6 +339,53 @@ def test_repair_restarts_browser_when_failed_step_may_have_changed_form(tmp_path
     assert closed[0] == ("live1", True)
 
 
+def test_hidden_button_repair_must_observe_and_reuses_the_same_browser(tmp_path, monkeypatch):
+    sid = _session(tmp_path)
+    store.update_case(sid, "C1", analysis={"steps": [{"n": 1}]}, status="QUEUED")
+    script = '''
+def test(o, data):
+    with o.step(1, "Open invoice"):
+        o.click(name="action_view_invoice")
+        o.expect_visible(view="form")
+'''
+    repaired = script.replace('        o.click(name="action_view_invoice")',
+                              '        page = o.observe()\n        o.click(label="Create Draft Invoice")')
+    seen = []
+
+    class FakeBrowser:
+        def __init__(self, _session, _case, out, _run_id):
+            self.name = out.name
+
+        def run(self, _script, start):
+            seen.append((self.name, start))
+            if len(seen) == 1:
+                return {"verdict": "ERROR", "error": "ToolError: Button 'action_view_invoice' is not visible here. It is hidden when `invoice_count == 0`.",
+                        "steps": [{"n": 1, "status": "ERROR"}],
+                        "commands": [{"name": "o.click", "status": "error", "error_type": "ToolError", "step": 1}]}
+            return {"verdict": "PASS", "steps": [{"n": 1, "status": "PASS"}], "commands": []}
+
+        def inspect(self):
+            return {"page": {"title": "Sales Order", "controls": [{"label": "Create Draft Invoice"}]}}
+
+        def close(self, **_kwargs):
+            pass
+
+    monkeypatch.setattr(flow, "LiveProc", FakeBrowser)
+    answers = iter([script, "OBSERVED: Sales Order\n" + script, "OBSERVED: Sales Order\n" + repaired,
+                    "OBSERVED: Sales Order\nVERDICT PASS: approved screen checks passed"])
+    prompts = []
+
+    def ask(role, prompt, **_kwargs):
+        prompts.append((role, prompt))
+        return next(answers)
+
+    result = flow.run_case(sid, "C1", ask=ask)
+    assert result["verdict"] == "PASS"
+    assert seen == [("live1", None), ("live1", 1)]
+    assert any(e["kind"] == "browser_probe_accepted" for e in store.events(sid))
+    assert "MANDATORY LIVE-BROWSER REPAIR" in prompts[2][1]
+
+
 @pytest.mark.parametrize(("candidate", "answer", "expected"), [
     ("PASS", "OBSERVED: Real Odoo view\nVERDICT PASS: checks match", "PASS"),
     ("PASS", "OBSERVED: `Real Odoo view`; visible in the snapshot.\n\nVERDICT PASS: checks match", "PASS"),

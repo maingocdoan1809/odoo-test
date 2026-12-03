@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 from .. import paths
-from .errors import FixtureNeeded, ToolError, _num
+from .errors import FileNeeded, FixtureNeeded, ToolError, _num
 
 
 def _slug(text):
@@ -150,11 +150,22 @@ class Data:
         return value.strftime(self._date_format(with_time))
 
     def file(self, name, **replace):
+        name = Path(name).name
         src = self.files_dir / name if self.files_dir else None
         if (not src or not src.is_file()) and name in {"fixture.docx", "fixture.csv"}:
             src = Path(__file__).with_name("fixtures") / name
         if not src or not src.is_file():
-            raise ToolError(f"Case file {name!r} is unavailable. Use a supplied case file or a bundled fixture (fixture.docx or fixture.csv).")
+            text = replace.pop("text", None)
+            if text is not None and Path(name).suffix.lower() in {".csv", ".txt", ".json", ".xml"}:
+                self.work_dir.mkdir(parents=True, exist_ok=True)
+                dst = self.work_dir / f"{self.run_id}_{name}"
+                dst.write_text(str(text), encoding="utf-8-sig")
+                return dst
+            if text is not None and Path(name).suffix.lower() == ".docx":
+                src = Path(__file__).with_name("fixtures") / "fixture.docx"
+                replace["text"] = text
+            else:
+                raise FileNeeded(name, (".csv", ".txt", ".json", ".xml", "DOCX via fixture.docx"))
         dst = self.work_dir / f"{paths.run_id() if name in {'fixture.docx', 'fixture.csv'} else self.run_id}_{src.name}"
         if replace and src.suffix.lower() == ".docx":
             from xml.sax.saxutils import escape

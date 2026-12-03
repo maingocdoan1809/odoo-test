@@ -60,6 +60,33 @@ def test(o, data):
     assert not case.can_resume(indirect, fixed, 2)
 
 
+def test_hidden_button_noop_can_resume_only_after_live_observation_is_added():
+    source = '''
+def test(o, data):
+    with o.step(1, "Create invoice"):
+        o.click(name="action_view_invoice")
+        o.expect_visible(view="form")
+'''
+    fixed = source.replace('        o.click(name="action_view_invoice")',
+                          '        page = o.observe()\n        o.click(label="Create Draft Invoice")')
+    result = {"error": "ToolError: Button 'action_view_invoice' is not visible here.",
+              "commands": [{"name": "o.click", "status": "error", "step": 1}]}
+    assert case.can_resume(source, fixed, 1, result)
+    assert not case.can_resume(source, source.replace("action_view_invoice", "action_confirm"), 1, result)
+
+
+def test_command_records_the_enclosing_ui_step():
+    class Screen:
+        current = {"n": 7}
+
+        def inspect(self):
+            return "ok"
+
+    commands = []
+    assert record_commands(commands)("o.observe", Screen().inspect) == "ok"
+    assert commands[0]["step"] == 7
+
+
 @pytest.mark.parametrize(("error", "expected_status"), [(ToolError, "error"), (ExpectFailed, "expectation_failed")])
 def test_command_metric_records_the_invocation_result_without_counting_helpers(error, expected_status):
     def check(**fields):

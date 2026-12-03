@@ -26,6 +26,11 @@
     return n + (c.includes('o_readonly_modifier') ? '[ro]' : '') + (c.includes('o_required_modifier') ? '[req]' : '') + '=' + String(val).slice(0, 60);
   });
   out.buttons = [...document.querySelectorAll('button')].filter(vis).slice(0, 60).map(b => (b.getAttribute('name') ? b.getAttribute('name') + ' ' : '') + '"' + txt(b).slice(0, 40) + '"');
+  out.controls = [...document.querySelectorAll('button, a, [role="button"], [role="tab"], [role="menuitem"]')].filter(vis).slice(0, 100).map(e => ({
+    tag: e.tagName.toLowerCase(), role: e.getAttribute('role') || '', name: e.getAttribute('name') || '',
+    label: e.getAttribute('aria-label') || e.getAttribute('title') || txt(e).slice(0, 80),
+    disabled: !!e.disabled || e.getAttribute('aria-disabled') === 'true'
+  }));
   out.rows = document.querySelectorAll('.o_data_row').length;
   out.pager = (document.querySelector('.o_pager_value, .o_pager_counter') || {}).innerText || '';
   return out;

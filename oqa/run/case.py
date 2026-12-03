@@ -13,8 +13,9 @@ from pathlib import Path
 from .. import OqaError, paths, workspace
 from ..odoo import sitemap
 from ..odoo.rpc import Odoo as Rpc
+from ..ui.errors import FileNeeded
 
-VERDICT = {"ExpectFailed": "FAIL", "Blocked": "BLOCKED", "FixtureNeeded": "NEEDS_SETUP"}
+VERDICT = {"ExpectFailed": "FAIL", "Blocked": "BLOCKED", "FixtureNeeded": "NEEDS_SETUP", "FileNeeded": "NEEDS_SETUP"}
 
 
 def launch(pw, headless=True, *, with_channel=False):
@@ -69,11 +70,32 @@ def units(source):
     return out
 
 
+def _hidden_button_failure(result):
+    error = (result or {}).get("error", "")
+    return "Button " in error and "not visible here" in error
+
+
+def _observe_in_step(source, step):
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.With):
+            continue
+        call = node.items[0].context_expr
+        if not (isinstance(call, ast.Call) and ast.unparse(call.func) == "o.step" and call.args
+                and isinstance(call.args[0], ast.Constant) and call.args[0].value == step):
+            continue
+        return any(isinstance(n, ast.Call) and ast.unparse(n.func) == "o.observe" for n in ast.walk(node))
+    return False
+
+
 READ_ONLY_CHECKS = {"expect_field", "expect_text", "expect_notification", "expect_count",
                     "expect_rows", "expect_line", "expect_absent", "expect_visible", "expect_form"}
 
 
-def can_resume(previous, fixed, step):
+def can_resume(previous, fixed, step, result=None):
     """Reuse the page only when the failed unit performed checks and the fix preserves its inputs."""
     try:
         old, new = units(previous), units(fixed)
@@ -87,6 +109,22 @@ def can_resume(previous, fixed, step):
 
     if prefix(old) != prefix(new):
         return False
+    # A technical button lookup that fails because the button is hidden has made no click.
+    # Let the repair inspect and continue on that exact page when the failed step had no earlier write/action.
+    calls = [c for c in (result or {}).get("commands", []) if c.get("step") == step]
+    hidden_noop = (step > 0 and "Button " in (result or {}).get("error", "")
+                   and "not visible here" in (result or {}).get("error", "") and calls
+                   and calls[-1].get("name") == "o.click" and calls[-1].get("status") == "error")
+    safe = {"o.observe", "o.open", "o.goto_record", "o.back", "o.menu", "o.expect_visible", "o.expect_field",
+            "o.expect_text", "o.expect_form", "o.list.search", "o.list.filter", "o.list.group", "o.list.clear",
+            "o.form.value", "o.form.record_id", "o.form.set"}
+    if hidden_noop and all(c.get("name") in safe and c.get("status") == "ok" for c in calls[:-1]):
+        try:
+            block = next(node for node in ast.walk(ast.parse(fixed)) if isinstance(node, ast.With) and _step_no(node) == step)
+            if any(isinstance(n, ast.Call) and ast.unparse(n.func) == "o.observe" for n in ast.walk(block)):
+                return True
+        except (OqaError, SyntaxError, StopIteration):
+            pass
     statements = old[index][1]
     if len(statements) != 1 or not isinstance(statements[0], ast.With) or len(statements[0].items) != 1:
         return False

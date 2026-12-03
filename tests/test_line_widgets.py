@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -13,7 +13,7 @@ def test_add_line_scopes_form_fields_and_restores_scope_on_error():
     o = MagicMock()
     form = Form(o)
     table, add_row = MagicMock(), MagicMock()
-    o.visible.side_effect = lambda selector, root: [add_row] if selector == ADD else [table]
+    o.visible.side_effect = lambda selector, root, **kwargs: [add_row] if selector == ADD else [table]
     form.set = MagicMock()
     edit_row = table.locator.return_value.first
 
@@ -30,6 +30,43 @@ def test_add_line_scopes_form_fields_and_restores_scope_on_error():
     assert form.row is None
 
 
+def test_kanban_x2many_add_uses_the_visible_new_card_control():
+    o = MagicMock()
+    form = Form(o)
+    widget, button = MagicMock(), MagicMock()
+    widget.locator.side_effect = lambda selector: MagicMock(count=lambda: 1) if ".o_kanban_view" in selector else MagicMock(count=lambda: 0)
+    widget.get_attribute.return_value = "o_field_widget o_field_x2many_kanban"
+    button.get_attribute.return_value = "o-kanban-button-new"
+    button.inner_text.return_value = "New"
+    modal, save = MagicMock(), MagicMock()
+    o.visible.side_effect = [[button], [modal], [save]]
+    o.model = "parent.model"
+    o._form_meta.return_value = {"fields": [{"name": "child_ids", "relation": "child.model"}]}
+    def set_values(**_values):
+        assert o.model == "child.model"
+    form.set = MagicMock(side_effect=set_values)
+    form.lines._field = MagicMock(return_value=widget)
+
+    form.lines.add("child_ids", name="Contact A", email="a@example.invalid")
+
+    assert o._click_target.call_args_list == [call(button), call(save)]
+    form.set.assert_called_once_with(name="Contact A", email="a@example.invalid")
+    assert o.model == "parent.model"
+
+
+def test_kanban_x2many_exposes_card_text_and_count():
+    form = Form(MagicMock())
+    widget, card = MagicMock(), MagicMock()
+    widget.get_attribute.return_value = "o_field_widget o_field_x2many_kanban"
+    widget.locator.side_effect = lambda selector: (MagicMock(count=lambda: 1) if ".o_kanban_view" in selector
+                                                     else MagicMock(all=lambda: [card]))
+    card.inner_text.return_value = "Contact A a@example.invalid"
+    form.lines._field = MagicMock(return_value=widget)
+    assert form.lines.cards("child_ids") == ["Contact A a@example.invalid"]
+    form.lines._field = MagicMock(return_value=widget)
+    assert form.lines.count("child_ids") == 1
+
+
 def test_x2many_reads_row_text_instead_of_only_descendant_tags():
     widget = MagicMock()
     widget.get_attribute.return_value = "o_field_widget o_field_sol_o2m o_field_one2many"
@@ -41,12 +78,24 @@ def test_x2many_reads_row_text_instead_of_only_descendant_tags():
     rows.evaluate_all.assert_called_once_with(ROW_CELLS)
 
 
+def test_x2many_reads_visible_kanban_card_text():
+    widget, empty_list, cards, card = (MagicMock() for _ in range(4))
+    widget.get_attribute.return_value = "o_field_widget o_field_x2many_kanban"
+    empty_list.count.return_value = 0
+    cards.count.return_value = 2
+    cards.all.return_value = [card, card]
+    card.inner_text.return_value = "Contact A a@example.invalid"
+    widget.locator.side_effect = {".o_list_view.o_field_x2many:visible": empty_list,
+                                  ".o_kanban_view:visible .o_kanban_record:visible": cards}.__getitem__
+    assert Form(MagicMock()).read("child_ids", widget) == "Contact A a@example.invalid\nContact A a@example.invalid"
+
+
 def test_add_line_replaces_default_tags_after_setting_other_fields():
     o = MagicMock()
     form = Form(o)
     form.set = MagicMock()
     table, add_row, tax_widget = MagicMock(), MagicMock(), MagicMock()
-    o.visible.side_effect = lambda selector, root: [add_row] if selector == ADD else [table]
+    o.visible.side_effect = lambda selector, root, **kwargs: [add_row] if selector == ADD else [table]
     form.widget = MagicMock(return_value=tax_widget)
     tags = tax_widget.locator.return_value
     tags.count.side_effect = [2, 0]
