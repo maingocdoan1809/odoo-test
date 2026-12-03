@@ -52,7 +52,8 @@ class Odoo:
         self.in_setup = False
         self.model = None                              # model of the screen on display
         self._shot_hashes = set()
-        from .widgets import Form, ListView
+        from .listview import ListView
+        from .widgets import Form
         self.form, self.list = Form(self), ListView(self)
         self._pg = None
         page.add_init_script(js.PENDING_HOOK)

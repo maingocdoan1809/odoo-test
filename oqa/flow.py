@@ -13,7 +13,7 @@ from .odoo.rpc import Odoo as Rpc
 from .run import lint
 
 PROMPTS = Path(__file__).parent / "agents" / "prompts"
-MAX_FIXES = 4                 # per case; at most 2 on the same step
+MAX_FIXES = 6                 # per case; at most 3 on the same step (a fix re-runs from the failing step, so a fix is cheap)
 MAX_AGENT_ERRORS = 3
 CONTEXT_CHARS = 32000         # ~8k tokens
 
@@ -127,6 +127,58 @@ _children = set()
 _stop = threading.Event()
 
 
+class LiveProc:
+    """A case's browser kept open between the agent's fixes (oqa.run.case --serve). Started at once, so the browser warms up
+    while the agent writes the script; a fixed script runs again from the failing step instead of from step 1."""
+
+    def __init__(self, sess, c, out, run_id, env_name="main", headless=True):
+        import subprocess
+        import sys
+        a = c["analysis"] or {}
+        out.mkdir(parents=True, exist_ok=True)
+        plan_file = out / "plan.json"
+        paths.write_json(plan_file, plan_of(c))
+        cmd = [sys.executable, "-m", "oqa.run.case", "--serve", "--ws", sess["ws"], "--env", env_name, "--profile", a.get("profile") or "admin",
+               "--out", str(out), "--case", c["id"], "--plan", str(plan_file), "--run-id", run_id]
+        if sess["data"].get("files_dir"):
+            cmd += ["--files", sess["data"]["files_dir"]]
+        if not headless:
+            cmd.append("--headed")
+        self.out = out
+        self.proc = subprocess.Popen(cmd, cwd=str(Path(__file__).parent.parent), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                                     env={**__import__("os").environ, "PYTHONUTF8": "1"})
+        _children.add(self.proc)
+        self.ready = None
+
+    def _line(self):
+        line = self.proc.stdout.readline()
+        if not line:
+            raise OqaError("the case browser stopped")
+        return json.loads(line)
+
+    def run(self, script, start=None):
+        try:
+            if self.ready is None:
+                self.ready = self._line()
+                if not self.ready.get("ready"):
+                    return {**self.ready, "verdict": self.ready.get("verdict", "BLOCKED")}
+            self.proc.stdin.write(json.dumps({"op": "run", "script": str(script), "from": start}) + "\n")
+            self.proc.stdin.flush()
+            return self._line()
+        except (OqaError, ValueError, OSError) as e:
+            return {"verdict": "ERROR", "error": f"runner: {e}", "steps": []}
+
+    def close(self, trace=False):
+        try:
+            self.proc.stdin.write(json.dumps({"op": "close", "trace": trace}) + "\n")
+            self.proc.stdin.flush()
+            self.proc.wait(timeout=30)
+        except Exception:
+            self.proc.kill()
+        _children.discard(self.proc)
+
+
 def failure_text(res):
     lines = [f"Verdict: {res['verdict']}", f"Error: {res.get('error')}"]
     for s in res.get("steps", []):
@@ -150,6 +202,15 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
     agent_errors, fixes, per_step = 0, 0, {}
     script_path = d / "script.py"
     res = None
+    live_mode = runner is _run_subprocess
+    lives = []
+    resume, last_resumed = None, None
+
+    def new_live():
+        lives.append(LiveProc(sess, c, d / f"live{len(lives) + 1}", f"{time.strftime('%H%M%S')}l{len(lives) + 1}"))
+        return lives[-1]
+
+    live = new_live() if live_mode else None
     try:
         code = host.extract_code(ask("write", write_prompt, log_dir=d / "agent"))
         store.event(sid, "script_written", cid)
@@ -161,20 +222,34 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
             if not problems:
                 paths.write_text(script_path, code)
                 out = d / f"run{attempt}"
-                res = runner(sess, c, script_path, out, f"{time.strftime('%H%M%S')}a{attempt}")
+                if live_mode:
+                    if live is None:
+                        live = new_live()
+                    res = live.run(script_path, resume)
+                else:
+                    res = runner(sess, c, script_path, out, f"{time.strftime('%H%M%S')}a{attempt}")
                 store.event(sid, "run", cid, {"attempt": attempt, "verdict": res["verdict"], "error": res.get("error", "")[:300],
-                                              "seconds": res.get("seconds")})
+                                              "seconds": res.get("seconds"), "from_step": resume})
                 if res["verdict"] in ("PASS", "BLOCKED"):
                     break
                 failure = failure_text(res)
                 step = next((s["n"] for s in res.get("steps", []) if s["status"] in ("ERROR", "FAIL")), 0)
+                # next run: from the failing step on the open page; if that was already a resume of this step, from a fresh browser
+                if live_mode and step > 0 and last_resumed != step:
+                    resume = step
+                else:
+                    resume = None
+                    if live is not None:
+                        live.close()
+                        live = None
+                last_resumed = resume
             else:
                 res = {"verdict": "ERROR", "error": "script rules: " + "; ".join(problems), "steps": []}
                 failure = "The script breaks these rules (fix them):\n" + "\n".join(f"- {p}" for p in problems)
                 step = -1
                 store.event(sid, "lint", cid, {"problems": problems})
             per_step[step] = per_step.get(step, 0) + 1
-            if fixes >= MAX_FIXES or (step > 0 and per_step[step] > 2):
+            if fixes >= MAX_FIXES or (step > 0 and per_step[step] > 3):
                 res["error"] = f"stopped after {fixes} fixes: {res.get('error', '')}"
                 break
             fix_prompt = ((PROMPTS / "fix.md").read_text(encoding="utf-8").replace("{api}", api).replace("{context}", context)
@@ -200,6 +275,8 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
         store.event(sid, "agent_error", cid, {"error": str(e)})
         if "refused" in str(e):
             stop(sid, reason=str(e))
+    if live is not None:
+        live.close(trace=bool(res) and res.get("verdict") != "PASS")
     verdict = res["verdict"] if res else "ERROR"
     if verdict == "ERROR":
         verdict = "BLOCKED"                     # a run that could not finish is not a verdict about the app

@@ -1,4 +1,4 @@
-*.cmd text eol=crlf
 * text=auto eol=lf
+*.cmd text eol=crlf
 *.png binary
 *.xlsx binary
