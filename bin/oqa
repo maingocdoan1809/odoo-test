@@ -1,0 +1,14 @@
+#!/bin/sh
+# oqa launcher for Linux, macOS, WSL and Git Bash. Finds a Python 3.10+ that really runs.
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+export PYTHONUTF8=1
+for P in python3 python py; do
+  if command -v "$P" >/dev/null 2>&1 && "$P" -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >/dev/null 2>&1; then
+    exec "$P" "$HERE/bootstrap.py" "$@"
+  fi
+done
+if command -v uv >/dev/null 2>&1; then
+  exec uv run --python 3.12 --no-project "$HERE/bootstrap.py" "$@"
+fi
+echo "oqa: no working Python 3.10+ found. Install python3, or uv: curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
+exit 1
