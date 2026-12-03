@@ -1,5 +1,4 @@
-"""AI review of the testcases: quality scores, split steps with their basis (BD > testcase), what the case checks (under_test)
-and what may be prepared over RPC (setup). The user reviews it on the dashboard before anything runs."""
+"""Analyze cases, business evidence and approved setup before execution."""
 from pathlib import Path
 
 from . import OqaError, store, workspace
@@ -41,11 +40,37 @@ def _norm(s):
     return " ".join(str(s or "").split()).lower()
 
 
-def check(item, raw, refs, actions):
+def _rpc_setup_problems(item, *, use_ui=False):
+    tested = {tuple(t) for t in item.get("under_test", []) if len(t) == 2}
+    problems = []
+    for entry in item.get("setup", []):
+        if entry.get("via") != "rpc":
+            continue
+        model, op = entry.get("model"), entry.get("op")
+        if not model or not op or op == "*" or (model, op) in tested or (model, "*") in tested:
+            if use_ui:
+                entry["via"] = "ui"
+            elif not model or not op or op == "*":
+                problems.append("setup over RPC needs an exact model and operation")
+            else:
+                problems.append(f"setup over RPC on what the case checks ({model} {op}): must be done on screen")
+    return problems
+
+
+def check(item, raw, refs, actions, *, generated=False):
     """Problems a human must see: quotes that are not in their source, unknown screens, RPC setup on what is checked."""
     problems = []
     ref_text = _norm(" ".join(r["text"] for r in refs))
     tc_text = _norm(" ".join(str(raw.get(k, "")) for k in ("title", "precondition", "steps", "expected", "data")))
+    if generated:
+        sources = {"bd": ref_text, "testcase": tc_text}
+        item["questions"] = list(dict.fromkeys(q["question"].strip() for q in (item.get("questions") or [])
+            if isinstance(q, dict) and isinstance(q.get("question"), str) and q["question"].strip()
+            and q.get("source") in ("bd", "testcase") and (q["source"] == "bd" or any(
+                term in _norm(q.get("quote")) for term in (" bd", "bd ", "business design", "đặc tả", "業務設計")))
+            and _norm(q.get("quote")) and _norm(q["quote"]) in sources.get(q.get("source"), "")))
+        if item.get("verdict") != "skip":
+            item["verdict"] = "needs_info" if item["questions"] else "ready"
     for s in item.get("steps", []):
         o = s.get("oracle") or {}
         q = _norm(o.get("quote"))
@@ -59,23 +84,21 @@ def check(item, raw, refs, actions):
     for x in item.get("screens", []):
         if known and x not in known:
             problems.append(f"screen {x} is not an action of this database")
-    tested = {(m, op) for m, op in (tuple(t) for t in item.get("under_test", []) if len(t) == 2)}
-    for st in item.get("setup", []):
-        if st.get("via") == "rpc" and ((st.get("model"), st.get("op")) in tested or (st.get("model"), "*") in tested):
-            problems.append(f"setup over RPC on what the case checks ({st.get('model')} {st.get('op')}): must be done on screen")
-    return problems
+    return problems + _rpc_setup_problems(item, use_ui=generated)
 
 
-def run(sid, *, ask=host.ask, log_dir=None):
+def run(sid, *, ask=host.ask, log_dir=None, only=None):
     sess = store.session(sid)
     ws = workspace.load(sess["ws"])
     data = sess["data"]
     profile = data.get("profile") or next(iter(ws["profiles"]), "admin")
     smap = sitemap.load(sess["ws"], profile) or {"actions": [], "version": "?"}
     refs = read_refs(data.get("refs"))
+    folder = Path(data["files_dir"]) if data.get("files_dir") else None
+    files = ", ".join(sorted(p.name for p in folder.iterdir() if p.is_file())[:40]) if folder and folder.is_dir() else ""
     knowledge = "\n".join(f"- [{k['model'] or k['screen']}] {k['text']}" for k in store.knowledge(sess["ws"], "approved")) or "(none)"
     template = (PROMPTS / "analyze.md").read_text(encoding="utf-8")
-    todo = [c for c in store.cases(sid) if c["selected"]]
+    todo = [c for c in store.cases(sid) if c["selected"] and (only is None or c["id"] in only)]
     batches = [todo[i:i + BATCH] for i in range(0, len(todo), BATCH)]
 
     def one(batch):
@@ -85,7 +108,7 @@ def run(sid, *, ask=host.ask, log_dir=None):
         prompt = (template.replace("{profiles}", ", ".join(ws["profiles"])).replace("{version}", str(smap.get("version")))
                   .replace("{actions}", sitemap.action_list(smap) or "(sitemap not built)").replace("{knowledge}", knowledge)
                   .replace("{refs}", "\n\n".join(f"### {r['name']}\n{r['text'][:40000]}" for r in refs) or "(none registered)")
-                  .replace("{cases}", cases_text))
+                  .replace("{cases}", cases_text).replace("{files}", files or "(none supplied)"))
         try:
             answer = host.extract_json(ask("analyze", prompt, log_dir=log_dir))
         except host.HostError as e:                        # one failed batch does not stop the others
@@ -101,7 +124,7 @@ def run(sid, *, ask=host.ask, log_dir=None):
             if not item:
                 store.update_case(sid, c["id"], status="ANALYSIS_MISSING")
                 continue
-            item["problems"] = check(item, c["raw"], refs, smap.get("actions", []))
+            item["problems"] = check(item, c["raw"], refs, smap.get("actions", []), generated=True)
             item.pop("answers", None)
             if item.get("conflicts"):
                 item.setdefault("decisions", {})
@@ -127,18 +150,19 @@ def _review_blockers(cases):
         if not a:
             reasons.append(f"{c['id']}: no analysis")
             continue
+        if a.get("verdict") != "skip":
+            reasons.extend(f"{c['id']}: {problem}" for problem in _rpc_setup_problems(a))
         open_conflicts = [k for k in range(len(a.get("conflicts", []))) if str(k) not in (a.get("decisions") or {})]
         if open_conflicts:
             reasons.append(f"{c['id']}: {len(open_conflicts)} BD/testcase conflict(s) need a choice")
         if a.get("verdict") == "needs_info":
             questions = a.get("questions") or []
             answers = a.get("answers") or {}
-            if not questions:
+            missing = sum(not (answers.get(q) or "").strip() for q in set(questions))
+            if missing:
+                reasons.append(f"{c['id']}: còn {missing} câu hỏi chưa trả lời")
+            elif not questions:
                 reasons.append(f"{c['id']}: cần bổ sung yêu cầu làm rõ trong phân tích")
-            else:
-                missing = sum(not (answers.get(q) or "").strip() for q in set(questions))
-                if missing:
-                    reasons.append(f"{c['id']}: còn {missing} câu hỏi chưa trả lời")
     return reasons
 
 
@@ -151,6 +175,13 @@ def _strategy_hash(cases):
     import json
     payload = [(c["id"], c["analysis"]) for c in cases if c["selected"]]
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def require_confirmed(sid):
+    session = store.session(sid)
+    if not session or session["data"].get("confirmed") != strategy_hash(sid):
+        raise OqaError("Confirm the current testcase plan before executing it.")
+    return session
 
 
 def confirm(sid, sha, by="user"):

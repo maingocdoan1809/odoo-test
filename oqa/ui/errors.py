@@ -1,0 +1,43 @@
+"""Errors and text helpers shared by the Odoo session and its checks."""
+import re
+
+from .. import OqaError
+
+
+class ToolError(OqaError):
+    def __init__(self, message, diagnosis=None):
+        super().__init__(message)
+        self.diagnosis = diagnosis or {}
+
+
+class FixtureNeeded(ToolError):
+    def __init__(self, o, model, domain, *, field=None):
+        operation = (model, "create")
+        rpc = operation in (o.setup_allowed or ()) and not ({operation, (model, "*")} & o.under_test)
+        recovery = f"Use data.create({model!r}, ...) inside o.setup() to create a fresh fixture." if rpc else "Prepare the fixture on the Odoo UI before the first check."
+        super().__init__(f"Not enough accessible {model} records for {domain!r}. {recovery}",
+                         {"model": model, "domain": domain, "field": field, "fixture_recovery": recovery})
+
+
+class ExpectFailed(OqaError):
+    def __init__(self, message, expected=None, actual=None):
+        super().__init__(message)
+        self.expected, self.actual = expected, actual
+
+
+class Blocked(OqaError):
+    pass
+
+
+def norm(text):
+    return re.sub(r"\s+", " ", str(text if text is not None else "")).strip()
+
+
+def _num(text, decimal=".", thousands=","):
+    value = str(text)
+    if thousands and thousands != decimal:
+        value = value.replace(thousands, "")
+    try:
+        return float(norm(value).replace(" ", "").replace(decimal or ".", "."))
+    except ValueError:
+        return None

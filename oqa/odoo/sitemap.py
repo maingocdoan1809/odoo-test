@@ -1,9 +1,13 @@
 """The workspace's map of Odoo: menus and window actions with their XML IDs (built once per workspace and profile, cached),
 plus parsed screens cached on first use. Only the slices a case needs go into its context."""
 import time
+from threading import Lock
 
 from .. import paths
 from . import meta
+
+SCREEN_SCHEMA = 3
+_screen_cache_lock = Lock()
 
 
 def _file(ws, profile):
@@ -40,10 +44,15 @@ def load(ws, profile):
 
 def screen(odoo, ws, profile, xmlid):
     data = load(ws, profile) or {"actions": [], "screens": {}}
-    if xmlid not in data.get("screens", {}):
-        data.setdefault("screens", {})[xmlid] = meta.screen(odoo, xmlid)
+    cached = data.get("screens", {}).get(xmlid, {})
+    if cached.get("schema") == SCREEN_SCHEMA:
+        return cached
+    detail = {**meta.screen(odoo, xmlid), "schema": SCREEN_SCHEMA}
+    with _screen_cache_lock:
+        data = load(ws, profile) or data
+        data.setdefault("screens", {})[xmlid] = detail
         paths.write_json(_file(ws, profile), data)
-    return data["screens"][xmlid]
+    return detail
 
 
 def find(data, text, limit=20):

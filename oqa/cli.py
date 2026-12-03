@@ -56,11 +56,7 @@ def cmd_ws(a):
 
 
 def _rpc(ws, profile, env="main"):
-    from .odoo.rpc import Odoo
-    w = workspace.load(ws)
-    e = workspace.env(w, env)
-    login, pw = workspace.credentials(w, env, profile)
-    return Odoo(e["url"], e["db"]).login(login, pw)
+    return flow._rpc(workspace.load(ws), env, profile)
 
 
 def cmd_sitemap(a):
@@ -118,9 +114,12 @@ def cmd_run_start(a):
 
 
 def status(sid):
+    from .run.commands import summarize_commands
+
     s = store.session(sid)
     cs = store.cases(sid)
-    out = {"session": sid, "phase": s["phase"], "report": s["data"].get("report"), "cases": {}}
+    out = {"session": sid, "phase": s["phase"], "report": s["data"].get("report"),
+           "commands": summarize_commands(store.events(sid)), "cases": {}}
     for c in cs:
         if c["selected"]:
             out["cases"][c["id"]] = {"verdict": c["verdict"] or c["status"], "replay": (c["replay"] or {}).get("status"),
@@ -146,7 +145,7 @@ def cmd_dashboard(a):
 
 def cmd_script(a):
     from .run import case
-    out = Path(a.out or paths.ws_dir(a.ws) / "manual" / time.strftime("%Y%m%d-%H%M%S"))
+    out = Path(a.out) if a.out else paths.ws_dir(a.ws) / "manual" / paths.run_id()
     plan = json.loads(Path(a.plan).read_text(encoding="utf-8")) if a.plan else {}
     res = case.run(a.ws, a.env, a.profile, a.file, out, case=a.case or Path(a.file).stem, plan=plan, headless=not a.headed)
     _print({"verdict": res["verdict"], "error": res["error"], "seconds": res.get("seconds"), "out": str(out),
@@ -156,7 +155,7 @@ def cmd_script(a):
 
 def cmd_lint(a):
     from .run import lint
-    problems = lint.check(Path(a.file).read_text(encoding="utf-8"))
+    problems = lint.check(Path(a.file).read_text(encoding="utf-8-sig"))
     _print(problems or "OK")
     return 1 if problems else 0
 

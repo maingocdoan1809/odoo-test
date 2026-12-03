@@ -4,7 +4,7 @@ import json
 import sqlite3
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 
 from . import OqaError, paths
 
@@ -29,14 +29,11 @@ def db_path():
 
 @contextmanager
 def conn():
-    c = sqlite3.connect(db_path(), timeout=30, isolation_level=None)
-    c.row_factory = sqlite3.Row
-    c.execute("PRAGMA journal_mode=WAL")
-    c.execute("PRAGMA busy_timeout=30000")
-    try:
+    with closing(sqlite3.connect(db_path(), timeout=30, isolation_level=None)) as c:
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA busy_timeout=30000")
         yield c
-    finally:
-        c.close()
 
 
 def init():
@@ -60,8 +57,6 @@ def _row(row, json_cols=("raw", "analysis", "result", "replay", "data", "detail"
                 pass
     return out
 
-
-# sessions -----------------------------------------------------------------
 
 def new_session(ws, workbook, data=None):
     init()
@@ -101,8 +96,6 @@ def update_session_data(sid, **values):
         c.execute("COMMIT")
     return data
 
-
-# cases --------------------------------------------------------------------
 
 def add_cases(sid, raws):
     with conn() as c:
@@ -193,8 +186,6 @@ def confirm_review(sid, sha, by, validate):
     event(sid, "confirmed", data={"sha": sha, "by": by})
 
 
-# events -------------------------------------------------------------------
-
 def event(sid, kind, case_id=None, data=None):
     init()
     with conn() as c:
@@ -207,8 +198,6 @@ def events(sid, after=0, case_id=None):
         args = (sid, after, case_id) if case_id else (sid, after)
         return [_row(r) for r in c.execute(q, args).fetchall()]
 
-
-# knowledge ----------------------------------------------------------------
 
 def add_knowledge(ws, text, *, model="", screen="", kind="quirk", evidence="", status="draft", scope="workspace"):
     init()
@@ -235,8 +224,6 @@ def delete_knowledge(kid):
     with conn() as c:
         c.execute("DELETE FROM knowledge WHERE id=?", (kid,))
 
-
-# regression ---------------------------------------------------------------
 
 def record_regression(ws, env, script, case_id, status, detail, seconds):
     init()

@@ -1,6 +1,8 @@
 import openpyxl
+import pytest
 
 from oqa import store, workbook
+from oqa import OqaError
 
 
 def _wb(path, rows, title="Testcases"):
@@ -27,6 +29,17 @@ def test_japanese_headers_and_selection(tmp_path):
     assert [c["id"] for c in workbook.read(p, "Testcases!A3:D3")] == ["2"]
 
 
+def test_vietnamese_action_header_selects_by_id_and_keeps_the_result_column(tmp_path):
+    p = _wb(tmp_path / "steps.xlsx",
+            [["Mã testcase", "Chức năng", "Tên testcase", "Hành động", "Kết quả mong đợi", "Kết quả"],
+             ["TC1", "Danh mục", "Mở hồ sơ", "Mở", "Thấy hồ sơ", None],
+             ["TC2", "Danh mục", "Tìm hồ sơ", "Tìm", "Có kết quả", None]])
+    cases, how = workbook.read_any(p, "TC2", ask=lambda *a, **kw: pytest.fail("unnecessary agent call"))
+    case, = cases
+    assert how == "header" and case["title"] == "Tìm hồ sơ"
+    assert case["steps"] == "Tìm" and case["result_cell"] == "Testcases!F3"
+
+
 def test_layout_mapped_by_agent_copies_text_from_cells(tmp_path):
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -48,6 +61,8 @@ def test_layout_mapped_by_agent_copies_text_from_cells(tmp_path):
     assert how == "agent" and cases[0]["steps"] == "Open the form\nSave it" and cases[0]["expected"] == "Saved with a number"
     out = workbook.write_results(tmp_path / "v.xlsx", None, {"TC-01": {"sheet": "TC-01", "row": 3, "result_cell": "TC-01!B8", "verdict": "PASS"}})
     assert out["TC-01"]["B8"].value == "PASS"
+    with pytest.raises(OqaError, match="INVALID"):
+        workbook.read_any(tmp_path / "v.xlsx", "INVALID", ask=fake_ask)
 
 
 def test_write_results_in_case_rows(tmp_path):

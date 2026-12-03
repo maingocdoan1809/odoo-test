@@ -8,12 +8,7 @@ WRITE_CALLS = {"create", "create_many", "write", "call"}
 
 
 def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()):
-    """
-    run_keys: values that belong to one run (keys, ids) and must not appear literally.
-    observed: values the app showed during the run (e.g. 'TMR00008250'): never an expectation.
-    setup_allowed: {(model, op)} approved for RPC setup; None = do not check the list.
-    under_test: {(model, op)} the testcase checks: never over RPC.
-    """
+    """Reject test-specific literals, disallowed script calls and RPC writes outside approved setup."""
     problems = []
     try:
         tree = ast.parse(source)
@@ -68,8 +63,8 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
                     problems.append(f"Line {node.lineno}: {op} on {model} is what the testcase checks: do it on the screen, not over RPC.")
                 if setup_allowed is not None and model and (model, op) not in setup_allowed:
                     problems.append(f"Line {node.lineno}: RPC {op} on {model} was not approved as setup for this case.")
-            if isinstance(fn, ast.Attribute) and fn.attr == "rpc":
-                problems.append(f"Line {node.lineno}: direct RPC is not allowed in scripts; use data.pick / data.create in setup.")
+        if isinstance(node, ast.Attribute) and node.attr in {"rpc", "_created", "_generated", "_remember_created", "remember_saved_fixture"}:
+            problems.append(f"Line {node.lineno}: direct RPC and fixture internals are not allowed; use the documented data methods.")
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             v = node.value
             if re.search(r"/action-\d+|[#&?]action=\d+|[#&?]id=\d+|/odoo/[\w.-]+/\d+", v):
@@ -83,16 +78,36 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
                                     "read it in an earlier step (x = o.form.value(...)) and compare with that.")
             if re.fullmatch(r"AUTO_TEST_\w+", v):
                 problems.append(f"Line {node.lineno}: fixed test name {v!r}; use data.key('label').")
-    for i, node in enumerate(steps, 1):
+    for node in steps:
         body = ast.unparse(node)
         if not re.search(r"\bo\.(expect_\w+|pgadmin\.check)\(", body):
             problems.append(f"Step block at line {node.lineno} has no o.expect_* (or o.pgadmin.check): every step proves its expected result on screen.")
+        problems.extend(_overlapping_amounts(node))
     if not steps:
         problems.append("No `with o.step(n, ...)` block.")
     for s in setups:
         if steps and s.lineno > steps[0].lineno:
             problems.append(f"Line {s.lineno}: o.setup() must come before step 1.")
     return list(dict.fromkeys(problems))
+
+
+def _overlapping_amounts(step):
+    """Reject numeric substring checks that can prove each other on the same displayed field."""
+    amounts = {}
+    for call in ast.walk(step):
+        if not isinstance(call, ast.Call) or ast.unparse(call.func) != "o.expect_field":
+            continue
+        args = dict(zip(("name", "equals", "contains"), call.args))
+        args.update((kw.arg, kw.value) for kw in call.keywords)
+        field, amount = (getattr(args.get(key), "value", None) for key in ("name", "contains"))
+        if isinstance(field, str) and isinstance(amount, str) and re.fullmatch(r"[+-]?\d+(?:[.,]\d+)?", amount):
+            amounts.setdefault(field, set()).add(amount)
+    return [
+        f"Step at line {step.lineno}: numeric contains checks on {field!r} can overlap; "
+        "use matches with numeric boundaries or match the label and complete amount."
+        for field, values in amounts.items()
+        if any(a != b and a in b for a in values for b in values)
+    ]
 
 
 def _with_name(item):

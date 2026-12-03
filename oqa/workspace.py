@@ -40,8 +40,6 @@ def env(ws_data, name="main"):
     return {"name": name, "url": e["url"].rstrip("/"), "db": e.get("db", "")}
 
 
-# secrets ------------------------------------------------------------------
-
 def _secrets_file():
     return paths.home() / "secrets.json"
 

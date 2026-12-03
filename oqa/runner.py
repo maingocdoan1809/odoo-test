@@ -1,0 +1,89 @@
+"""Child processes that run scripts (one Chromium per process): a one-shot run and the live process that keeps its browser open."""
+import json
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+from . import OqaError, paths
+
+def plan_of(c):
+    a = c["analysis"] or {}
+    return {"steps": [s["n"] for s in a.get("steps", [])], "screens": a.get("screens", []),
+            "under_test": [list(t) for t in a.get("under_test", []) if len(t) == 2],
+            "setup_allowed": [[s["model"], s["op"]] for s in a.get("setup", []) if s.get("via") == "rpc"]}
+
+
+def _launch_case(sess, c, out, run_id, env_name, headless, *args, **streams):
+    a = c["analysis"] or {}
+    plan_file = out / "plan.json"
+    paths.write_json(plan_file, plan_of(c))
+    cmd = [sys.executable, "-m", "oqa.run.case", "--ws", sess["ws"], "--env", env_name, "--profile", a.get("profile") or "admin",
+           "--out", str(out), "--case", c["id"], "--plan", str(plan_file), "--run-id", run_id, *args]
+    files = sess["data"].get("files_dir")
+    if files:
+        cmd += ["--files", files]
+    if not headless:
+        cmd.append("--headed")
+    return subprocess.Popen(cmd, cwd=str(Path(__file__).parent.parent), text=True, encoding="utf-8", errors="replace",
+                            env={**os.environ, "PYTHONUTF8": "1"}, **streams, **paths.popen_group())
+
+
+def _run_subprocess(sess, c, script, out, run_id, env_name="main", headless=True):
+    proc = _launch_case(sess, c, out, run_id, env_name, headless, "--script", str(script),
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    _children.add(proc)
+    try:
+        _, err = proc.communicate(timeout=900)
+    except Exception:
+        paths.kill_tree(proc)
+        err = "timeout"
+    finally:
+        _children.discard(proc)
+    res = paths.read_json(out / "result.json")
+    if not res:
+        res = {"verdict": "ERROR", "error": "runner crashed: " + paths.clean(err)[-800:], "steps": []}
+    return res
+
+
+_children = set()
+_stop = threading.Event()
+
+
+class LiveProc:
+    """Warm a case browser while the agent writes the script and reuse it for safe retries."""
+
+    def __init__(self, sess, c, out, run_id, env_name="main", headless=True):
+        self.out = out
+        self.proc = _launch_case(sess, c, out, run_id, env_name, headless, "--serve", stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        _children.add(self.proc)
+        self.ready = None
+
+    def _line(self):
+        line = self.proc.stdout.readline()
+        if not line:
+            raise OqaError("the case browser stopped")
+        return json.loads(line)
+
+    def run(self, script, start=None):
+        try:
+            if self.ready is None:
+                self.ready = self._line()
+                if not self.ready.get("ready"):
+                    return {**self.ready, "verdict": self.ready.get("verdict", "BLOCKED")}
+            self.proc.stdin.write(json.dumps({"op": "run", "script": str(script), "from": start}) + "\n")
+            self.proc.stdin.flush()
+            return self._line()
+        except (OqaError, ValueError, OSError) as e:
+            return {"verdict": "ERROR", "error": f"runner: {e}", "steps": []}
+
+    def close(self, trace=False):
+        try:
+            self.proc.stdin.write(json.dumps({"op": "close", "trace": trace}) + "\n")
+            self.proc.stdin.flush()
+            self.proc.wait(timeout=30)
+        except Exception:
+            paths.kill_tree(self.proc)
+        _children.discard(self.proc)

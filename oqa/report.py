@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 
 from . import paths, store, workbook
+from .run.commands import summarize_commands
 
 IMG_W = 960                     # pictures scaled to half of the 1920 px viewport
 
@@ -37,7 +38,7 @@ def write(sid, out=None):
     wb = workbook.write_results(sess["workbook"], None, results)
     bold = Font(bold=True)
     wrap = Alignment(wrap_text=True, vertical="top")
-    fills = {"PASS": "C6EFCE", "FAIL": "FFC7CE", "BLOCKED": "FFEB9C", "ERROR": "FFEB9C"}
+    fills = {"PASS": "C6EFCE", "FAIL": "FFC7CE", **dict.fromkeys(("BLOCKED", "ERROR", "NEEDS_SETUP", "NEEDS_FIX"), "FFEB9C")}
     summary = wb.create_sheet(_sheet_name(wb, "oqa summary"), 0)
     summary.append(["Case", "Title", "Verdict", "Replay (new data)", "Seconds", "Fixes", "Note"])
     for cell in summary[1]:
@@ -54,6 +55,13 @@ def write(sid, out=None):
             summary.cell(summary.max_row, 3).fill = PatternFill("solid", fgColor=fills[v])
     summary.column_dimensions["B"].width = 50
     summary.column_dimensions["G"].width = 80
+    summary.append([])
+    summary.append(["Phase", "Commands", "Command errors", "Error %", "Expectation failures", "Blocked commands",
+                    "Fixture gaps", "Execution errors outside commands", "Attempts without measurements"])
+    for phase, counts in summarize_commands(store.events(sid)).items():
+        summary.append([phase, counts["total"], counts.get("error", 0), counts["error_pct"],
+                        counts.get("expectation_failed", 0), counts.get("blocked", 0),
+                        counts.get("fixture_needed", 0), counts.get("execution_errors", 0), counts.get("unmeasured_attempts", 0)])
     for c in cases:
         r = c["result"]
         if not c["selected"] or not r:

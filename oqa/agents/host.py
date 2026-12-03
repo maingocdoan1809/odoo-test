@@ -1,17 +1,18 @@
-"""The only place that knows Claude Code, Codex and Copilot CLI. The core calls `ask(role, prompt)` and gets text back.
-Agents get no tools: oqa gives them everything in the prompt and runs everything they write (PLAN.md §6).
-Flags verified on 03/12/2026: claude 2.1.335, codex 0.172.0, copilot 1.0.119."""
+"""Call Claude Code, Codex or Copilot CLI with prompts and return their final text."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import time
+from functools import lru_cache
 from pathlib import Path
 
 from .. import OqaError, paths
 
 HOSTS = ("claude", "codex", "copilot")
+REFUSAL = re.compile(r"\b(?:rate limit|weekly limit|usage limit|quota|credit balance|out of credits|unauthorized|not logged in|login required|overloaded)\b", re.I)
 # role -> model per host. Writing and fixing scripts needs a capable model; analysis too.
 MODELS = {
     "claude": {"analyze": "sonnet", "write": "sonnet", "fix": "sonnet", "digest": "haiku"},
@@ -32,8 +33,48 @@ def available():
     return [h for h in HOSTS if shutil.which(h)]
 
 
+@lru_cache(maxsize=1)
+def _parent_host():
+    """Find the nearest agent CLI above this process, including through shell shims."""
+    if os.name == "nt":
+        cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+               "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name | "
+               "ForEach-Object { '{0} {1} {2}' -f $_.ProcessId,$_.ParentProcessId,$_.Name }"]
+    else:
+        cmd = ["ps", "-ax", "-o", "pid=,ppid=,comm="]
+    try:
+        rows = subprocess.check_output(cmd, encoding="utf-8", errors="replace", timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    parents = {}
+    for row in rows.splitlines():
+        fields = row.split(maxsplit=2)
+        if len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit():
+            parents[int(fields[0])] = int(fields[1]), Path(fields[2]).stem.lower()
+    pid = os.getppid()
+    while pid in parents:
+        parent, executable = parents.pop(pid)
+        if executable in HOSTS:
+            return executable
+        if executable == "copilot-shim":
+            return "copilot"
+        pid = parent
+    return None
+
+
+def _active_host():
+    parent = _parent_host()
+    if parent:
+        return parent
+    if os.environ.get("CODEX_THREAD_ID"):
+        return "codex"
+    if os.environ.get("CLAUDECODE"):
+        return "claude"
+    return None
+
+
 def pick_host():
-    want = os.environ.get("OQA_HOST") or settings().get("host")
+    want = _active_host() or os.environ.get("OQA_HOST") or settings().get("host")
     have = available()
     if want:
         if want not in HOSTS:
@@ -60,6 +101,7 @@ def command(host, model, prompt_file, out_file):
         return cmd, "stdin"
     if host == "codex":
         cmd = ["codex", "exec", "-s", "read-only", "--skip-git-repo-check", "-o", str(out_file)]
+        cmd += ["--disable", "shell_tool", "--disable", "skill_search", "-c", 'web_search="disabled"']
         if model:
             cmd += ["-m", model]
         return cmd + ["-"], "stdin"
@@ -79,6 +121,7 @@ def ask(role, prompt, *, host=None, timeout=600, log_dir=None):
         pf, of = Path(tmp) / "prompt.md", Path(tmp) / "out.txt"
         pf.write_text(prompt, encoding="utf-8")
         cmd, mode = command(host, model, pf, of)
+        cmd[0] = shutil.which(cmd[0]) or cmd[0]      # Windows: npm CLIs are .cmd files that CreateProcess cannot find by bare name
         if mode == "arg":
             cmd = [prompt if c == "@PROMPT@" else c for c in cmd]
         last = ""
@@ -97,9 +140,13 @@ def ask(role, prompt, *, host=None, timeout=600, log_dir=None):
                                  f"$ {' '.join(cmd[:8])}\n--- prompt ---\n{prompt}\n--- out ---\n{text}\n--- err ---\n{paths.clean(proc.stderr)}")
             if proc.returncode == 0 and text:
                 return text
-            last = paths.clean(proc.stderr).strip()[-600:] or f"exit {proc.returncode}, empty answer"
-            if any(w in last.lower() for w in ("rate limit", "quota", "credit", "unauthorized", "not logged", "login", "overloaded")):
-                raise HostError(f"{host} refused the request: {last}")
+            stderr = paths.clean(proc.stderr).replace(prompt, "", 1).strip()
+            lines = [line.strip() for output in (text, stderr) for line in output.splitlines()
+                     if line.strip() and not line.lstrip().lower().startswith("warning:")]
+            refusal = next((line for line in reversed(lines) if REFUSAL.search(line) and (host != "codex" or line.lower().startswith("error:"))), None)
+            if refusal:
+                raise HostError(f"{host} refused the request: {refusal[:600]}")
+            last = "\n".join(lines)[-600:] or f"exit {proc.returncode}, empty answer"
         raise HostError(f"{host} failed: {last}")
 
 

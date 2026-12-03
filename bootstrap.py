@@ -49,7 +49,7 @@ def ensure():
 
 
 def main():
-    py = ensure()
+    py = sys.executable if os.environ.get("OQA_USE_SYSTEM_PYTHON") == "1" else ensure()
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": str(HERE) + os.pathsep + os.environ.get("PYTHONPATH", "")}
     sys.exit(subprocess.call([str(py), "-m", "oqa", *sys.argv[1:]], env=env, cwd=os.getcwd()))
 

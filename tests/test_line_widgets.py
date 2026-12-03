@@ -1,0 +1,268 @@
+from unittest.mock import MagicMock
+
+import pytest
+
+from oqa.ui.errors import ExpectFailed, ToolError
+from oqa.ui.expect import Expects
+from oqa.ui.js import ROW_CELLS
+from oqa.ui.lines import ADD, ROWS
+from oqa.ui.widgets import Form
+
+
+def test_add_line_scopes_form_fields_and_restores_scope_on_error():
+    o = MagicMock()
+    form = Form(o)
+    table, add_row = MagicMock(), MagicMock()
+    o.visible.side_effect = lambda selector, root: [add_row] if selector == ADD else [table]
+    form.set = MagicMock()
+    edit_row = table.locator.return_value.first
+
+    def fill(**values):
+        assert form.row is edit_row
+        assert values == {"product_template_id": "Laptop", "product_uom_qty": 2}
+        raise ToolError("invalid line")
+
+    form.set.side_effect = fill
+    with pytest.raises(ToolError, match="invalid line"):
+        form.lines.add("order_line", product_template_id="Laptop", product_uom_qty=2)
+    add_row.click.assert_called_once()
+    edit_row.wait_for.assert_called_once_with(state="visible", timeout=3000)
+    assert form.row is None
+
+
+def test_x2many_reads_row_text_instead_of_only_descendant_tags():
+    widget = MagicMock()
+    widget.get_attribute.return_value = "o_field_widget o_field_sol_o2m o_field_one2many"
+    table, rows = MagicMock(), MagicMock()
+    table.count.return_value = 1
+    rows.evaluate_all.return_value = [["Laptop", "2", "15%"]]
+    widget.locator.side_effect = {".o_list_view.o_field_x2many:visible": table, ROWS: rows}.__getitem__
+    assert Form(MagicMock()).read("order_line", widget) == "Laptop 2 15%"
+    rows.evaluate_all.assert_called_once_with(ROW_CELLS)
+
+
+def test_add_line_replaces_default_tags_after_setting_other_fields():
+    o = MagicMock()
+    form = Form(o)
+    form.set = MagicMock()
+    table, add_row, tax_widget = MagicMock(), MagicMock(), MagicMock()
+    o.visible.side_effect = lambda selector, root: [add_row] if selector == ADD else [table]
+    form.widget = MagicMock(return_value=tax_widget)
+    tags = tax_widget.locator.return_value
+    tags.count.side_effect = [2, 0]
+    remove = tags.locator.return_value
+    remove.count.return_value = 1
+
+    form.lines.add("invoice_line_ids", product_id="Consulting", replace_tags={"tax_ids": ["10%"]})
+
+    assert remove.first.click.call_count == 2
+    assert [call.kwargs for call in form.set.call_args_list] == [
+        {"product_id": "Consulting"}, {"tax_ids": ["10%"]},
+    ]
+
+
+def test_edit_line_activates_the_named_cell_of_the_selected_row():
+    o = MagicMock()
+    form = Form(o)
+    form.lines._show_optional = MagicMock()
+    form.set = MagicMock()
+    table, rows, selected, clicked = (MagicMock() for _ in range(4))
+    o.visible.return_value = [table]
+    table.locator.side_effect = {ROWS: rows, ".o_selected_row:visible": selected}.__getitem__
+    rows.count.return_value = 2
+    target = rows.nth.return_value
+    target.and_.return_value.count.return_value = 0
+    target.locator.return_value = clicked
+    clicked.count.return_value = 1
+
+    form.lines.set("line_ids", row=1, quantity=3)
+    rows.nth.assert_called_once_with(1)
+    target.locator.assert_called_once_with("td[name='quantity']:visible")
+    o._click_target.assert_called_once_with(clicked)
+    form.set.assert_called_once_with(quantity=3)
+    assert form.row is None
+
+
+def test_hidden_line_column_is_enabled_by_technical_checkbox_name():
+    o, table, toggle, checkbox, header = (MagicMock() for _ in range(5))
+    header.count.return_value = 0
+    toggle.count.return_value = 1
+    checkbox.is_checked.return_value = False
+    table.locator.side_effect = {
+        "th[data-name='discount']:visible": header,
+        ".o_optional_columns_dropdown button:visible": toggle,
+    }.__getitem__
+    o.visible.return_value = [checkbox]
+    Form(o).lines._show_optional(table, {"discount"})
+    assert "input[name='discount']" in o.visible.call_args.args[0]
+    assert [call.args[0] for call in o._click_target.call_args_list] == [toggle, checkbox]
+
+
+def test_statusbar_value_is_the_current_status():
+    widget = MagicMock()
+    widget.get_attribute.return_value = "o_field_widget o_field_statusbar"
+    current, table = MagicMock(), MagicMock()
+    table.count.return_value = 0
+    current.count.return_value = 1
+    current.first.inner_text.return_value = "Draft"
+    widget.locator.side_effect = {".o_list_view.o_field_x2many:visible": table,
+                                  ".o_arrow_button_current:visible, [aria-current=step]:visible": current}.__getitem__
+    assert Form(MagicMock()).read("state", widget) == "Draft"
+
+
+def test_many2many_returns_selected_tags_even_with_a_search_input():
+    widget = MagicMock()
+    widget.get_attribute.return_value = "o_field_widget o_field_many2many_tax_tags"
+    empty, tags, search = MagicMock(), MagicMock(), MagicMock()
+    empty.count.return_value = 0
+    tags.count.return_value = 2
+    tags.all_inner_texts.return_value = ["15%", "10%"]
+    search.first.input_value.return_value = ""
+    widget.locator.side_effect = {
+        ".o_list_view.o_field_x2many:visible": empty,
+        "input[type=checkbox]": empty, "select": empty,
+        ".o_tag, .badge": tags, "input[type=radio]:checked": empty, "input:not([type=hidden]), textarea": search,
+    }.__getitem__
+    assert Form(MagicMock()).read("tax_ids", widget) == "15%, 10%"
+
+
+def test_many2one_does_not_choose_the_first_of_duplicate_exact_labels():
+    o, widget = MagicMock(), MagicMock()
+    o.page.locator.return_value.evaluate_all.return_value = [["ACME", ""], ["ACME", ""]]
+    with pytest.raises(ToolError, match="2 options have the same label"):
+        Form(o)._pick(widget, "partner_id", "ACME")
+    o.page.locator.return_value.filter.assert_not_called()
+
+
+def test_many2one_reports_an_unset_dependency_without_querying_an_unresolved_domain():
+    o = MagicMock()
+    o._form_meta.return_value = {"fields": [
+        {"name": "department_id"},
+        {"name": "job_id", "relation": "hr.job", "domain": "[('department_id', '=', department_id)]"},
+    ]}
+    form = Form(o)
+    form.values = MagicMock(return_value={"department_id": False})
+    value, reason = form._lookup_first("job_id")
+    assert value is None and "fields referenced by the live domain: department_id" in reason
+    form.values.return_value = {"department_id": "Engineering"}
+    value, reason = form._lookup_first("job_id")
+    assert value is None and "current form and context" in reason
+    o.rpc.search_read.assert_not_called()
+
+
+def test_many2one_distinguishes_no_records_from_a_typing_hint():
+    from oqa.ui.errors import FixtureNeeded
+
+    o = MagicMock()
+    o.setup_allowed, o.under_test = {("hr.job", "create")}, set()
+    o._form_meta.return_value = None
+    o.rpc.fields.return_value = {"job_id": {"relation": "hr.job", "domain": []}}
+    o.rpc.search_read.side_effect = [[], [{"display_name": "Sales Manager"}]]
+    form = Form(o)
+    with pytest.raises(FixtureNeeded, match="data.create") as err:
+        form._lookup_first("job_id")
+    assert err.value.diagnosis["field"] == "job_id"
+    assert form._lookup_first("job_id") == ("Sales Manager", "")
+
+
+def test_radio_selection_error_lists_the_visible_labels():
+    o, widget, empty, options = (MagicMock() for _ in range(4))
+    person, company = MagicMock(), MagicMock()
+    person.inner_text.return_value = "Person"
+    company.inner_text.return_value = "Company"
+    empty.count.return_value = 0
+    options.all.return_value = [person, company]
+    widget.locator.side_effect = lambda sel: options if ".o_selection_badge" in sel else empty
+    form = Form(o)
+    with pytest.raises(ToolError, match="Options: .*Person.*Company"):
+        form._select(widget, "company_type", "Individual")
+    form._select(widget, "company_type", "Person")
+    o._click_target.assert_called_once_with(person)
+
+
+def test_radio_field_reads_the_checked_labels_text():
+    widget, empty, checked = (MagicMock() for _ in range(3))
+    widget.get_attribute.return_value = "o_field_radio"
+    empty.count.return_value = 0
+    checked.count.return_value = 1
+    checked.first.locator.return_value.inner_text.return_value = "Company"
+    widget.locator.side_effect = lambda sel: checked if sel == "input[type=radio]:checked" else empty
+    assert Form(MagicMock()).read("company_type", widget) == "Company"
+
+
+def test_many2one_can_match_the_rendered_company_and_contact_across_a_separator():
+    o, widget = MagicMock(), MagicMock()
+    o.page.locator.return_value.evaluate_all.return_value = [["Company B Alex", ""], ["Company A Alex", ""]]
+    form = Form(o)
+    form._confirm_choice = MagicMock()
+    form._pick(widget, "partner_id", "Company B, Alex")
+    form._confirm_choice.assert_called_once_with("partner_id", "Company B Alex")
+    assert o.page.locator.return_value.filter.call_args.kwargs["has_text"].match("Company B  Alex")
+
+
+def test_save_reports_when_form_stays_dirty_without_a_validation_message(monkeypatch):
+    o = MagicMock()
+    o.visible.return_value = [MagicMock()]
+    o.page.url = "http://odoo/new"
+    o.page.evaluate.return_value = {"n": [], "d": [], "inv": []}
+    clock = iter([0, 1, 5])
+    monkeypatch.setattr("oqa.ui.widgets.time.time", lambda: next(clock))
+    with pytest.raises(ToolError, match="Save neither succeeded nor showed a message"):
+        Form(o).save()
+
+
+def test_date_activates_the_odoo_19_date_button_before_editing():
+    o, widget = MagicMock(spec=["page", "_click_target"]), MagicMock()
+    inp, button = MagicMock(), MagicMock()
+    widget.locator.side_effect = {"input:visible": inp, "button[data-field]:visible": button}.__getitem__
+    inp.first.count.return_value = 0
+    Form(o)._date(widget, "12/18/2026", "date")
+    o._click_target.assert_called_once_with(button.first)
+    inp.first.fill.assert_called_once_with("12/18/2026")
+
+
+def test_setting_an_existing_localized_date_does_not_reopen_the_date_picker():
+    from datetime import date
+
+    o = MagicMock()
+    o.data.format_date.return_value = "12/04/2026"
+    form = Form(o)
+    form.widget = MagicMock()
+    form.read = MagicMock(return_value="12/04/2026")
+    form._set_one("date", date(2026, 12, 4))
+    form.widget.assert_called_once_with("date", for_read=True)
+
+
+def test_read_date_uses_the_full_value_from_the_odoo_tooltip():
+    widget = MagicMock()
+    widget.get_attribute.return_value = "o_field_date"
+    empty, tooltip = MagicMock(), MagicMock()
+    empty.count.return_value = 0
+    tooltip.first.get_attribute.return_value = "12/18/2026"
+    widget.locator.side_effect = {
+        ".o_list_view.o_field_x2many:visible": empty, "input[type=checkbox]": empty,
+        "select": empty, ".o_tag, .badge": empty, "input:not([type=hidden]), textarea": empty,
+        "input[type=radio]:checked": empty, "[data-tooltip]:visible": tooltip,
+    }.__getitem__
+    assert Form(MagicMock()).read("validity_date", widget) == "12/18/2026"
+
+
+def test_expect_line_checks_the_named_cell_and_profile_numeric_format():
+    from oqa.ui.data import Data
+
+    o = Expects()
+    o.form, o.rpc, o.shot, o._check = (MagicMock() for _ in range(4))
+    o.rpc.user_context = {"lang": "fr_FR"}
+    o.rpc.search_read.return_value = [{"decimal_point": ",", "thousands_sep": " "}]
+    Data(o)
+    table = o.form.lines._field.return_value
+    rows = table.locator.return_value
+    rows.count.return_value = 1
+    cell = rows.nth.return_value.locator.return_value
+    cell.count.return_value = 1
+    cell.evaluate.return_value = "2,00"
+
+    assert o.expect_line("line_ids", quantity=2) == {"quantity": "2,00"}
+    rows.nth.return_value.locator.assert_called_with("td[name='quantity']:visible")
+    with pytest.raises(ExpectFailed, match="line_ids.quantity"):
+        o.expect_line("line_ids", quantity=200)

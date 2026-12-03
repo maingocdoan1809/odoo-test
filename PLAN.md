@@ -49,7 +49,7 @@ Workbook ──> 1. Nhận case ──> 2. AI phân tích + chấm chất lượ
    - Lần sửa bước, lần chạy lại dùng cùng file này.
 2. AI viết **script nháp cho cả case** trong một lượt.
 3. `oqa run CASE` chạy script trên trình duyệt đang mở, dừng ở bước lỗi đầu tiên, **giữ nguyên trạng thái trình duyệt**.
-4. Bước lỗi: AI nhận chẩn đoán và chỉ sửa bước đó, chạy tiếp từ đó. Mỗi bước tối đa 2 lần sửa.
+4. Bước lỗi: AI nhận chẩn đoán và sửa nguyên nhân. Chỉ chạy tiếp từ bước lỗi khi bước đó chỉ đọc màn hình và phần script trước đó giữ nguyên. Nếu bước có thể đã đổi trạng thái, bắt đầu trên trình duyệt mới với dữ liệu mới. Mỗi bước tối đa 2 lần sửa.
 5. Đủ bước thì Python ghép script, kiểm luật (mục 5), rồi đưa sang replay nền.
 
 Mục tiêu: case đơn giản cần 1–2 lượt AI. v1 cần khoảng 50 lệnh.
@@ -187,7 +187,7 @@ Người dùng hay có Python của Microsoft Store, bản giả `python3` của
 
 - `oqa` là một tiến trình Python giữ vòng lặp. Mỗi case chạy trong một tiến trình con, kèm một trình duyệt riêng.
 - **Không phụ thuộc host.** Lõi chỉ biết một hàm `ask(role, prompt, tools) -> text`. Mọi khác biệt giữa các host (lệnh, tên model, cách giới hạn tool) nằm trong `agents/host.py`, mỗi host một adapter khoảng 50 dòng. Thêm host mới thì chỉ thêm adapter.
-- Người dùng mở `oqa` từ host nào cũng được (Claude Code, Codex, Copilot CLI, terminal). Host dùng để chạy agent được chọn trong `settings` hoặc tự nhận theo CLI có trên máy. Hai việc này độc lập với nhau.
+- Khi mở `oqa` từ Claude Code, Codex hoặc Copilot CLI, dùng chính CLI đang điều phối để phân tích, viết và sửa script. Khi mở từ terminal thường, dùng `OQA_HOST`, `settings`, hoặc CLI có trên máy theo thứ tự đó.
 - Mỗi adapter có một bài test nghiệm thu riêng: chạy H01 qua đúng host đó.
 - Gọi AI ở chế độ không giao diện:
 

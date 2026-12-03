@@ -1,4 +1,5 @@
 """JSON-RPC to Odoo with a session cookie, as one user (a profile). Used for metadata, setup data and lookups, never to judge a verdict."""
+import datetime as dt
 import http.cookiejar
 import json
 import urllib.error
@@ -14,22 +15,41 @@ class RpcError(OqaError):
     pass
 
 
+def _json_value(value):
+    if isinstance(value, dt.datetime):
+        if value.utcoffset() is not None:
+            value = value.astimezone(dt.timezone.utc).replace(tzinfo=None)
+        return value.isoformat(sep=" ", timespec="seconds")
+    if isinstance(value, dt.date):
+        return value.isoformat()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
 class Odoo:
-    def __init__(self, url, db=""):
+    def __init__(self, url, db="", *, browser_request=None):
         self.url, self.db = url.rstrip("/"), db
         self.jar = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        self.browser_request = browser_request
         self.uid = None
         self.version = None
         self.user_context = {}
         self._fields = {}
 
     def _post(self, route, params, timeout=60):
-        body = json.dumps({"jsonrpc": "2.0", "method": "call", "params": params}).encode()
-        req = urllib.request.Request(self.url + route, data=body, headers={"Content-Type": "application/json"})
+        body = json.dumps({"jsonrpc": "2.0", "method": "call", "params": params}, default=_json_value).encode()
+        headers = {"Content-Type": "application/json"}
         try:
-            with self.opener.open(req, timeout=timeout) as resp:
-                answer = json.loads(resp.read().decode("utf-8"))
+            if self.browser_request is not None:
+                resp = self.browser_request.post(self.url + route, data=body, headers=headers, timeout=timeout * 1000)
+                try:
+                    answer = resp.json()
+                finally:
+                    resp.dispose()
+            else:
+                req = urllib.request.Request(self.url + route, data=body, headers=headers)
+                with self.opener.open(req, timeout=timeout) as resp:
+                    answer = json.loads(resp.read().decode("utf-8"))
         except urllib.error.URLError as e:
             raise RpcError(f"Odoo at {self.url} does not answer ({e.reason if hasattr(e, 'reason') else e}). Is it running?") from e
         if answer.get("error"):
@@ -64,9 +84,6 @@ class Odoo:
         self.server_version()
         return self
 
-    def session_cookie(self):
-        return [{"name": c.name, "value": c.value, "domain": c.domain, "path": c.path} for c in self.jar]
-
     def call(self, model, method, args=None, kwargs=None, write=False):
         if method not in READ_METHODS and not write:
             raise RpcError(f"{model}.{method} changes data: only setup code may call it (data.create / data.write / data.call).")
@@ -74,7 +91,6 @@ class Odoo:
         kwargs.setdefault("context", self.user_context)
         return self._post(f"/web/dataset/call_kw/{model}/{method}", {"model": model, "method": method, "args": args or [], "kwargs": kwargs})
 
-    # reading helpers -----------------------------------------------------
     def search_read(self, model, domain=None, fields=None, limit=80, order=None):
         kw = {"fields": fields or ["display_name"], "limit": limit}
         if order:
@@ -83,7 +99,7 @@ class Odoo:
 
     def fields(self, model):
         if model not in self._fields:
-            self._fields[model] = self.call(model, "fields_get", [], {"attributes": ["string", "type", "relation", "required", "readonly", "selection"]})
+            self._fields[model] = self.call(model, "fields_get", [], {"attributes": ["string", "type", "relation", "relation_field", "domain", "required", "readonly", "selection"]})
         return self._fields[model]
 
     def xmlid(self, xmlid):

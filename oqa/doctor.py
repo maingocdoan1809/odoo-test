@@ -1,10 +1,8 @@
 """Check the environment and fix what can be fixed. Every failure says the one command that fixes it."""
 import os
 import platform
-import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 from . import paths, workspace
 
@@ -70,18 +68,10 @@ def run(fix=False, ws=None):
 def _browser():
     try:
         from playwright.sync_api import sync_playwright
+        from .run.case import launch
         with sync_playwright() as pw:
-            for channel in (None, "msedge", "chrome"):
-                try:
-                    b = pw.chromium.launch(channel=channel) if channel else pw.chromium.launch()
-                    b.close()
-                    return channel or "chromium"
-                except Exception:
-                    continue
+            browser, channel = launch(pw, with_channel=True)
+            browser.close()
+            return channel
     except Exception:
         return None
-    return None
-
-
-def which(name):
-    return shutil.which(name)

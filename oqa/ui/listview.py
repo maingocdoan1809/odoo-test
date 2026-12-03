@@ -1,8 +1,10 @@
 """List and kanban screens: search through Odoo's own suggestions, ready filters, group-by, rows."""
 import re
-import time
 
-from .session import FIND_S, ToolError, norm
+from .. import OqaError
+from ..odoo import meta
+from .js import RECORDS
+from .session import ToolError, norm
 
 
 class ListView:
@@ -17,26 +19,30 @@ class ListView:
                 raise ToolError("No search box on this screen: open the list first.", self.o.diagnose())
 
     def _label(self, field):
-        if not self.o.model:
+        o = self.o
+        spec = o.screens.get(o.action_xmlid)
+        if spec is None and o.action_xmlid:
+            try:
+                spec = o.screens[o.action_xmlid] = meta.screen(o.rpc, o.action_xmlid)
+            except OqaError:
+                pass
+        search = (spec or {}).get("views", {}).get("search", {})
+        match = next((f for f in search.get("fields", []) if f["name"] == field), None)
+        if match:
+            return match["label"]
+        if not o.model:
             return field
-        info = self.o.rpc.fields(self.o.model).get(field)
+        info = o.rpc.fields(o.model).get(field)
         return info["string"] if info else field
 
-    def search(self, field, value, open_unique=False):
+    def search(self, field, value, open_unique=False, *, label=None):
         """Search `value` in `field` (technical name) by picking Odoo's own 'Search <label> for: <value>' suggestion."""
         o = self.o
         self._ensure_list()
-        label = self._label(field)
+        label = label or self._label(field)
         box = o.page.locator(".o_searchview_input").first
         box.fill(str(value))
-        items = []
-        end = time.time() + FIND_S
-        while time.time() < end:
-            loc = o.page.locator(".o_searchview_autocomplete li, .o_searchview_autocomplete .o-dropdown-item, .o_searchview_autocomplete a")
-            items = [loc.nth(i) for i in range(loc.count()) if loc.nth(i).is_visible()]
-            if items:
-                break
-            o.page.wait_for_timeout(100)
+        items = o.visible(".o_searchview_autocomplete li, .o_searchview_autocomplete .o-dropdown-item, .o_searchview_autocomplete a", o.page)
         texts = [norm(i.inner_text()) for i in items]
         pick = [i for i, t in zip(items, texts) if re.match(r"^(Search\s+)?" + re.escape(label) + r"\b", t, re.I) or t.lower().startswith(label.lower())]
         if not pick:
@@ -49,17 +55,52 @@ class ListView:
             return self.open_row(value)
 
     def rows(self):
-        return [norm(r.inner_text()) for r in self.o.visible(".o_data_row", self.o.page, timeout=1)]
+        return [norm(r.inner_text()) for r in self.o.visible(RECORDS, self.o.page, timeout=1)]
+
+    def import_file(self, filename):
+        """Open the list import screen and upload a file for preview."""
+        o = self.o
+        self._ensure_list()
+        o._open_actions()
+        menu = o.visible(".o_import_menu", o.page)
+        if len(menu) != 1:
+            raise ToolError("The list has no unique Import records action.", o.diagnose())
+        o._click_target(menu[0])
+        o.page.locator(".o_file_input:has(button.o_import_file) input[type=file]").set_input_files(str(filename), timeout=3000)
+        o._wait_view(".o_import_data_content")
+
+    def switch(self, mode):
+        """Switch to the named Odoo view type through the control panel."""
+        if not re.fullmatch(r"[a-z_]+", mode):
+            raise ToolError(f"Invalid Odoo view type {mode!r}.")
+        o = self.o
+        selector = f".o_{mode}_view"
+        if o.visible(selector, o.scope(), timeout=0):
+            return
+        buttons = o.visible(f".o_cp_switch_buttons button.o_{mode}", o.page)
+        if len(buttons) != 1:
+            raise ToolError(f"The control panel does not have a unique {mode!r} view button.", o.diagnose())
+        o.shot(f"Switch to {mode} view", buttons)
+        buttons[0].click()
+        o._wait_view(selector)
 
     def open_row(self, text):
         o = self.o
-        rows = o.visible(".o_data_row, .o_kanban_record:not(.o_kanban_ghost)", o.page)
+        rows = o.visible(RECORDS, o.page)
         hits = [r for r in rows if norm(text).lower() in norm(r.inner_text()).lower()]
         if len(hits) != 1:
             raise ToolError(f"{len(hits)} rows contain {text!r} (need exactly one). Rows: {[norm(r.inner_text())[:80] for r in rows[:8]]}", o.diagnose())
-        o.shot(f"Open {text}", hits)
-        cell = hits[0].locator("td.o_data_cell").first
-        (cell if cell.count() else hits[0]).click()
+        row = hits[0]
+        target = row
+        if "o_data_row" in (row.get_attribute("class") or "").split():
+            opener = row.locator(".o_list_record_open_form_view button:visible")
+            cells = row.locator("td.o_data_cell.o_field_cell:visible:not(:has(a, button, input, select, textarea, [role=button]))")
+            matching = cells.filter(has_text=re.compile(re.escape(norm(text)), re.I))
+            target = opener.first if opener.count() else (matching.first if matching.count() else cells.first)
+            if not target.count():
+                raise ToolError(f"The row containing {text!r} has no safe open control.", o.diagnose())
+        o.shot(f"Open {text}", [target])
+        o._click_target(target)
         o._wait_view(".o_form_view")
 
     def _menu_item(self, label, kind):

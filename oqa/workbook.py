@@ -6,13 +6,14 @@ from pathlib import Path
 from . import OqaError
 
 SYNONYMS = {
-    "id": ["id", "no", "no.", "case id", "testcase id", "tc id", "mã", "mã case", "stt", "項番", "no", "テストケースid", "ケースid", "番号"],
+    "id": ["id", "case id", "testcase id", "tc id", "mã testcase", "mã test case", "mã case", "mã", "no", "no.", "stt", "項番", "テストケースid", "ケースid", "番号"],
     "title": ["title", "name", "testcase", "test case", "summary", "tiêu đề", "tên", "tên testcase", "chức năng", "項目", "テスト項目", "タイトル", "概要"],
     "precondition": ["precondition", "pre-condition", "preconditions", "điều kiện", "tiền điều kiện", "điều kiện tiên quyết", "前提条件", "事前条件"],
-    "steps": ["steps", "step", "procedure", "test steps", "các bước", "bước", "thao tác", "bước thực hiện", "手順", "操作手順", "テスト手順"],
+    "steps": ["steps", "step", "procedure", "test steps", "các bước", "bước", "thao tác", "hành động", "bước thực hiện", "手順", "操作手順", "テスト手順"],
     "expected": ["expected", "expected result", "expected results", "kết quả mong đợi", "kết quả mong muốn", "kỳ vọng", "期待結果", "期待値", "確認内容"],
     "role": ["role", "profile", "user", "account", "vai trò", "tài khoản", "ロール", "ユーザー", "権限"],
     "data": ["data", "test data", "dữ liệu", "dữ liệu test", "テストデータ", "入力値"],
+    "result": ["result (oqa)", "test result", "result", "kết quả kiểm thử", "kết quả", "テスト結果", "結果"],
 }
 RESULT_HEADERS = ["Result (oqa)", "Note (oqa)", "Evidence (oqa)", "RPC setup (oqa)", "Tested at (oqa)"]
 
@@ -25,11 +26,13 @@ def _find_header(ws, max_rows=15):
     best = (0, None, None)
     for r in range(1, min(ws.max_row, max_rows) + 1):
         cols = {}
+        priority = {}
         for c in range(1, min(ws.max_column, 60) + 1):
             v = _norm(ws.cell(r, c).value)
             for key, words in SYNONYMS.items():
-                if key not in cols and v in words:
+                if v in words and (key not in cols or words.index(v) < priority[key]):
                     cols[key] = c
+                    priority[key] = words.index(v)
         score = len(cols) + (2 if "steps" in cols else 0) + (2 if "expected" in cols else 0)
         if score > best[0]:
             best = (score, r, cols)
@@ -70,7 +73,7 @@ def read(path, selection=None, sheets=None):
         merged = list(ws.merged_cells.ranges)
         current = None
         for r in range(hrow + 1, ws.max_row + 1):
-            get = {k: _merged_value(ws, r, c, merged) for k, c in cols.items()}
+            get = {k: _merged_value(ws, r, c, merged) for k, c in cols.items() if k != "result"}
             if not any(str(v or "").strip() for v in get.values()):
                 continue
             cid = str(get.get("id") or "").strip()
@@ -85,6 +88,8 @@ def read(path, selection=None, sheets=None):
                 cid = f"R{r}"
             current = {"id": cid, "sheet": ws.title, "row": r, "rows": [r], **{k: str(get.get(k) or "").strip() for k in
                        ("title", "precondition", "steps", "expected", "role", "data")}}
+            if "result" in cols:
+                current["result_cell"] = f"{ws.title}!{ws.cell(r, cols['result']).coordinate}"
             out.append(current)
     multi = len({c["sheet"] for c in out}) > 1
     for c in out:
@@ -163,7 +168,6 @@ def write_results(src, dst, results):
     return wb
 
 
-# --------------------------------------------------------------------------- any layout: the agent maps cells, code copies the text
 #
 # Header synonyms cover the common "one case per row" table. Real workbooks also have one sheet per case, key/value blocks,
 # steps in several rows, headers on two rows, other languages. Then the agent reads a dump of the cells and answers WHERE each
@@ -255,8 +259,8 @@ def read_any(path, selection=None, ask=None, log_dir=None):
     layout = host.extract_json(ask("analyze", LAYOUT_PROMPT + "\n\n" + dump(path), log_dir=log_dir))
     cases = read_by_layout(path, layout if isinstance(layout, list) else [layout])
     if selection:
-        wanted = {w.strip() for w in selection.split(",")}
-        cases = [c for c in cases if c["id"] in wanted or c["id"].split("!")[-1] in wanted] or cases
+        regions = _regions(selection)
+        cases = [c for c in cases if _selected(c, selection, regions)]
     if not cases:
-        raise OqaError(f"{Path(path).name}: the agent found no testcase in the workbook.")
+        raise OqaError(f"{Path(path).name}: the agent found no testcase" + (f" for {selection!r}." if selection else "."))
     return cases, "agent"
