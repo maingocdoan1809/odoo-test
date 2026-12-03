@@ -1,0 +1,106 @@
+"""JSON-RPC to Odoo with a session cookie, as one user (a profile). Used for metadata, setup data and lookups, never to judge a verdict."""
+import http.cookiejar
+import json
+import urllib.error
+import urllib.request
+
+from .. import OqaError
+
+READ_METHODS = {"search_read", "search_count", "read", "read_group", "fields_get", "name_search", "get_views", "check_access_rights",
+                "search", "default_get", "onchange"}
+
+
+class RpcError(OqaError):
+    pass
+
+
+class Odoo:
+    def __init__(self, url, db=""):
+        self.url, self.db = url.rstrip("/"), db
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        self.uid = None
+        self.version = None
+        self.user_context = {}
+        self._fields = {}
+
+    def _post(self, route, params, timeout=60):
+        body = json.dumps({"jsonrpc": "2.0", "method": "call", "params": params}).encode()
+        req = urllib.request.Request(self.url + route, data=body, headers={"Content-Type": "application/json"})
+        try:
+            with self.opener.open(req, timeout=timeout) as resp:
+                answer = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.URLError as e:
+            raise RpcError(f"Odoo at {self.url} does not answer ({e.reason if hasattr(e, 'reason') else e}). Is it running?") from e
+        if answer.get("error"):
+            err = answer["error"]
+            msg = (err.get("data") or {}).get("message") or err.get("message")
+            raise RpcError(f"Odoo refused {route}: {msg}")
+        return answer.get("result")
+
+    def server_version(self):
+        info = self._post("/web/webclient/version_info", {})
+        self.version = info.get("server_version_info") or [0]
+        return info.get("server_version", "")
+
+    @property
+    def major(self):
+        if self.version is None:
+            self.server_version()
+        v = self.version[0]
+        return int(str(v).replace("saas~", "").split(".")[0]) if v else 0
+
+    def login(self, login, password):
+        if not self.db:
+            dbs = self._post("/web/database/list", {}) or []
+            if len(dbs) != 1:
+                raise RpcError(f"Odoo at {self.url} has {len(dbs)} databases ({', '.join(dbs[:8])}): set db in the workspace environment.")
+            self.db = dbs[0]
+        info = self._post("/web/session/authenticate", {"db": self.db, "login": login, "password": password})
+        if not info or not info.get("uid"):
+            raise RpcError(f"Login {login} refused by {self.url} (db {self.db}): wrong password, or two-factor is on for this account.")
+        self.uid = info["uid"]
+        self.user_context = info.get("user_context") or {}
+        self.server_version()
+        return self
+
+    def session_cookie(self):
+        return [{"name": c.name, "value": c.value, "domain": c.domain, "path": c.path} for c in self.jar]
+
+    def call(self, model, method, args=None, kwargs=None, write=False):
+        if method not in READ_METHODS and not write:
+            raise RpcError(f"{model}.{method} changes data: only setup code may call it (data.create / data.write / data.call).")
+        kwargs = dict(kwargs or {})
+        kwargs.setdefault("context", self.user_context)
+        return self._post(f"/web/dataset/call_kw/{model}/{method}", {"model": model, "method": method, "args": args or [], "kwargs": kwargs})
+
+    # reading helpers -----------------------------------------------------
+    def search_read(self, model, domain=None, fields=None, limit=80, order=None):
+        kw = {"fields": fields or ["display_name"], "limit": limit}
+        if order:
+            kw["order"] = order
+        return self.call(model, "search_read", [domain or []], kw)
+
+    def fields(self, model):
+        if model not in self._fields:
+            self._fields[model] = self.call(model, "fields_get", [], {"attributes": ["string", "type", "relation", "required", "readonly", "selection"]})
+        return self._fields[model]
+
+    def xmlid(self, xmlid):
+        """(model, id) of an XML ID, read with the user's rights."""
+        module, _, name = xmlid.partition(".")
+        rows = self.search_read("ir.model.data", [["module", "=", module], ["name", "=", name]], ["model", "res_id"], limit=1)
+        if not rows:
+            raise RpcError(f"XML ID {xmlid} does not exist on {self.url} (db {self.db}).")
+        return rows[0]["model"], rows[0]["res_id"]
+
+    def action(self, xmlid):
+        model, rid = self.xmlid(xmlid)
+        rows = self.call(model, "read", [[rid]], {"fields": ["res_model", "name", "domain", "context", "view_mode", "type", "views", "view_id", "search_view_id"]})
+        if not rows:
+            raise RpcError(f"Action {xmlid} is not readable by this user.")
+        return {**rows[0], "id": rid}
+
+    def get_views(self, model, views):
+        """views: [(view_id_or_False, type)]. Works on 16+ (get_views)."""
+        return self.call(model, "get_views", [], {"views": [[v or False, t] for v, t in views], "options": {}})

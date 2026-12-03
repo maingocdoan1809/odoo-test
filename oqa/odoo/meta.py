@@ -1,0 +1,342 @@
+"""What a screen is made of, read from Odoo itself: fields (type, required, readonly, invisible), buttons, search fields and filters.
+The view's modifiers (`invisible="state != 'draft'"`, 17+; `attrs` domains, 16) are evaluated against the current values of the form,
+so the library can say WHY a field cannot be used instead of timing out on it."""
+import ast
+import re
+import xml.etree.ElementTree as ET
+
+MODIFIERS = ("invisible", "readonly", "required", "column_invisible")
+
+
+# --------------------------------------------------------------------------- expression evaluation
+
+class Unknown(Exception):
+    """The expression needs a value we do not have: the answer is unknown, not False."""
+
+
+def _val(v):
+    """Odoo client values: many2one [id, name] -> id; x2many list -> list of ids; False stays False."""
+    if isinstance(v, (list, tuple)) and len(v) == 2 and isinstance(v[0], int) and isinstance(v[1], str):
+        return v[0]
+    return v
+
+
+class _Eval(ast.NodeVisitor):
+    def __init__(self, values, context=None, parent=None):
+        self.values, self.context, self.parent = values, context or {}, parent or {}
+
+    def run(self, expr):
+        return self.visit(ast.parse(expr.strip(), mode="eval").body)
+
+    def generic_visit(self, node):
+        raise Unknown(type(node).__name__)
+
+    def visit_Constant(self, node):
+        return node.value
+
+    def visit_Name(self, node):
+        n = node.id
+        if n in ("True", "False", "None"):
+            return {"True": True, "False": False, "None": None}[n]
+        if n == "context":
+            return self.context
+        if n == "parent":
+            return self.parent
+        if n in self.values:
+            return _val(self.values[n])
+        raise Unknown(n)
+
+    def visit_Attribute(self, node):
+        base = self.visit(node.value)
+        if isinstance(base, dict):
+            if node.attr in base:
+                return _val(base[node.attr])
+            raise Unknown(node.attr)
+        raise Unknown(node.attr)
+
+    def visit_Call(self, node):
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "get":
+            base = self.visit(node.func.value)
+            args = [self.visit(a) for a in node.args]
+            if isinstance(base, dict):
+                return base.get(*args)
+        if isinstance(node.func, ast.Name) and node.func.id in ("bool", "len"):
+            arg = self.visit(node.args[0])
+            return bool(arg) if node.func.id == "bool" else len(arg or [])
+        raise Unknown("call")
+
+    def visit_List(self, node):
+        return [self.visit(e) for e in node.elts]
+
+    visit_Tuple = visit_List
+
+    def visit_UnaryOp(self, node):
+        v = self.visit(node.operand)
+        if isinstance(node.op, ast.Not):
+            return not v
+        if isinstance(node.op, ast.USub):
+            return -v
+        raise Unknown("unary")
+
+    def visit_BoolOp(self, node):
+        unknown = False
+        for e in node.values:
+            try:
+                v = self.visit(e)
+            except Unknown:
+                unknown = True
+                continue
+            if isinstance(node.op, ast.And) and not v:
+                return False
+            if isinstance(node.op, ast.Or) and v:
+                return True
+        if unknown:
+            raise Unknown("boolop")
+        return isinstance(node.op, ast.And)
+
+    def visit_Compare(self, node):
+        left = self.visit(node.left)
+        for op, comp in zip(node.ops, node.comparators):
+            right = self.visit(comp)
+            ok = {ast.Eq: lambda a, b: a == b, ast.NotEq: lambda a, b: a != b, ast.Lt: lambda a, b: a < b,
+                  ast.LtE: lambda a, b: a <= b, ast.Gt: lambda a, b: a > b, ast.GtE: lambda a, b: a >= b,
+                  ast.In: lambda a, b: a in (b or []), ast.NotIn: lambda a, b: a not in (b or []),
+                  ast.Is: lambda a, b: a is b, ast.IsNot: lambda a, b: a is not b}[type(op)](left, right)
+            if not ok:
+                return False
+            left = right
+        return True
+
+    def visit_IfExp(self, node):
+        return self.visit(node.body) if self.visit(node.test) else self.visit(node.orelse)
+
+
+def _domain_eval(domain, values):
+    """Odoo <=16 `attrs` domains: [('state','=','draft'), '|', ...] in prefix notation."""
+    def term(t):
+        f, op, v = t
+        x = _val(values[f]) if f in values else (_ for _ in ()).throw(Unknown(f))
+        return {"=": x == v, "!=": x != v, "in": x in (v or []), "not in": x not in (v or []), ">": x > v, "<": x < v,
+                ">=": x >= v, "<=": x <= v}.get(op, None)
+
+    stack = []
+    for item in reversed(domain):
+        if item in ("&", "|"):
+            a, b = stack.pop(), stack.pop()
+            stack.append((a and b) if item == "&" else (a or b))
+        elif item == "!":
+            stack.append(not stack.pop())
+        else:
+            stack.append(term(item))
+    return all(stack)
+
+
+def evaluate(expr, values, context=None, parent=None):
+    """True / False, or None when the expression depends on something unknown. Accepts 17+ expressions and <=16 domains."""
+    if expr is None or expr == "":
+        return False
+    if isinstance(expr, bool):
+        return expr
+    text = str(expr).strip()
+    if text in ("1", "True", "true"):
+        return True
+    if text in ("0", "False", "false"):
+        return False
+    try:
+        if text.startswith("["):
+            return bool(_domain_eval(ast.literal_eval(text), values))
+        return bool(_Eval(values, context, parent).run(text))
+    except (Unknown, KeyError, TypeError, SyntaxError, ValueError, IndexError):
+        return None
+
+
+def why(field, values, context=None):
+    """Plain sentence: is this field usable now, and if not, which expression and which values stop it."""
+    out = []
+    for mod in ("invisible", "readonly"):
+        expr = field.get(mod)
+        state = evaluate(expr, values, context)
+        if state is None and expr not in (None, False, "", "0", "False"):
+            out.append(f"{field['name']} is {mod} when `{expr}` (could not evaluate it from the screen)")
+        elif state:
+            used = sorted(set(re.findall(r"[A-Za-z_]\w*", str(expr))) & set(values))
+            vals = ", ".join(f"{k}={_val(values[k])!r}" for k in used)
+            out.append(f"{field['name']} is {mod} because `{expr}`" + (f" ({vals})" if vals else ""))
+    return "; ".join(out)
+
+
+# --------------------------------------------------------------------------- arch parsing
+
+def _legacy_attrs(el):
+    raw = el.get("attrs")
+    if not raw:
+        return {}
+    try:
+        data = ast.literal_eval(raw)
+        return {k: str(v) for k, v in data.items() if k in MODIFIERS}
+    except (ValueError, SyntaxError):
+        return {}
+
+
+def _true(v):
+    return v in (True, "1", "True", "true")
+
+
+def _all(a, b):
+    """Condition true only when both are true (a field shown in two places is hidden when both copies are)."""
+    fa, fb = a in (False, None, "", "0", "False", "false"), b in (False, None, "", "0", "False", "false")
+    if fa or fb:
+        return False
+    if _true(a):
+        return b
+    if _true(b):
+        return a
+    return a if a == b else f"({a}) and ({b})"
+
+
+def _rank(f):
+    """Lower is more usable: visible before conditional before hidden; then editable first."""
+    inv = 2 if _true(f.get("invisible")) else (1 if f.get("invisible") not in (False, None, "", "0", "False") else 0)
+    ro = 2 if _true(f.get("readonly")) else (1 if f.get("readonly") not in (False, None, "", "0", "False") else 0)
+    return (inv, ro)
+
+
+def parse_arch(arch, fields_info=None, view_type="form"):
+    """{fields: [{name, label, type, required, readonly, invisible, widget, relation, selection}], buttons: [...], filters: [...]}"""
+    fields_info = fields_info or {}
+    root = ET.fromstring(arch)
+    fields, buttons, filters, seen = [], [], [], {}
+
+    def inside_x2many(el, parents):
+        return any(p.tag == "field" for p in parents)
+
+    def hidden_by(parents):
+        """Invisible conditions of the enclosing group/page/div: a field inside a hidden group is hidden too."""
+        out = []
+        for p in parents:
+            if p.tag in ("field", "form", "list", "tree", "search", "kanban"):
+                continue
+            inv = p.get("invisible") or _legacy_attrs(p).get("invisible")
+            if inv and inv not in ("0", "False", "false"):
+                out.append(inv)
+        return out
+
+    def combine(own, outer):
+        exprs = [e for e in [own] + outer if e and e not in (False, "0", "False", "false")]
+        if not exprs:
+            return own
+        if any(e in (True, "1", "True", "true") for e in exprs):
+            return "1"
+        return exprs[0] if len(exprs) == 1 else " or ".join(f"({e})" for e in exprs)
+
+    def walk(el, parents):
+        if el.tag == "field" and not inside_x2many(el, parents):
+            name = el.get("name")
+            info = fields_info.get(name, {})
+            mods = _legacy_attrs(el)
+            item = {"name": name, "label": el.get("string") or info.get("string") or name, "type": info.get("type", ""),
+                    "relation": info.get("relation", ""), "widget": el.get("widget", ""), "domain": el.get("domain", ""),
+                    "required": el.get("required", mods.get("required", info.get("required", False))),
+                    "readonly": el.get("readonly", mods.get("readonly", info.get("readonly", False))),
+                    "invisible": combine(el.get("invisible", mods.get("invisible", el.get("column_invisible", False))), hidden_by(parents))}
+            if info.get("selection"):
+                item["selection"] = info["selection"]
+            if name not in seen:
+                fields.append(item)
+                seen[name] = len(fields) - 1
+            else:                                   # rendered several times: hidden only when every copy is hidden
+                old = fields[seen[name]]
+                merged = dict(old)
+                merged["invisible"] = _all(old["invisible"], item["invisible"])
+                merged["readonly"] = _all(old["readonly"], item["readonly"])
+                merged["required"] = old["required"] if _true(old["required"]) else item["required"] if _true(item["required"]) else (old["required"] or item["required"])
+                fields[seen[name]] = merged
+        elif el.tag == "button":
+            buttons.append({"name": el.get("name", ""), "type": el.get("type", ""), "label": el.get("string") or el.get("title") or "",
+                            "invisible": combine(el.get("invisible", _legacy_attrs(el).get("invisible", False)), hidden_by(parents))})
+        elif el.tag == "filter":
+            filters.append({"name": el.get("name", ""), "label": el.get("string", ""), "group_by": "group_by" in (el.get("context") or "")})
+        for child in el:
+            walk(child, parents + [el])
+
+    walk(root, [])
+    return {"type": view_type, "fields": fields, "buttons": buttons, "filters": filters}
+
+
+def screen(odoo, action_xmlid):
+    """Everything about one window action: model, its form/list/search views parsed."""
+    action = odoo.action(action_xmlid)
+    model = action.get("res_model")
+    if not model:
+        return {"xmlid": action_xmlid, "name": action.get("name"), "model": None, "views": {}}
+    modes = [m for m in (action.get("view_mode") or "list,form").split(",") if m]
+    modes = ["list" if m == "tree" else m for m in modes]
+    wanted = [m for m in ("list", "form", "kanban") if m in modes] + ["search"]
+    own = {("list" if t == "tree" else t): vid for vid, t in (action.get("views") or [])}     # the action's own views, not the model default
+    if action.get("search_view_id"):
+        own["search"] = action["search_view_id"][0] if isinstance(action["search_view_id"], list) else action["search_view_id"]
+    old = bool(odoo.major and odoo.major < 17)
+    pairs = [(own.get(m) or False, "tree" if old and m == "list" else m) for m in wanted]
+    answer = odoo.get_views(model, pairs)
+    info = odoo.fields(model)
+    views = {}
+    for vtype, view in (answer.get("views") or {}).items():
+        try:
+            views["list" if vtype == "tree" else vtype] = parse_arch(view["arch"], info, vtype)
+        except ET.ParseError:
+            continue
+    new_visible = []
+    form = views.get("form")
+    if form:
+        try:
+            defaults = odoo.call(model, "default_get", [[f["name"] for f in form["fields"]]])
+        except Exception:
+            defaults = {}
+        values = {f["name"]: defaults.get(f["name"], False) for f in form["fields"]}
+        values["id"] = False
+        new_visible = [f["name"] for f in form["fields"] if evaluate(f["invisible"], values) is False]
+    return {"xmlid": action_xmlid, "name": action.get("name"), "model": model, "action_id": action["id"], "views": views,
+            "new_visible": new_visible}
+
+
+def describe(scr, mention=()):
+    """Compact text for an agent's context: only fields named in the steps, required ones, conditional ones, and buttons."""
+    lines = [f"## Screen {scr['name']} (action {scr['xmlid']}, model {scr['model']})"]
+    form = scr["views"].get("form")
+    if form and scr.get("new_visible") is not None:
+        lab = {f["name"]: f["label"] for f in form["fields"]}
+        shown = [n for n in scr["new_visible"] if n != "id"]
+        lines.append("Visible right after New (with default values; other fields appear when these are set): "
+                     + ", ".join(f"{n} \"{lab.get(n, n)}\"" for n in shown[:40]))
+    if form:
+        lines.append("Form fields (name | label | type | flags):")
+        for f in form["fields"]:
+            flags = []
+            for mod in ("required", "readonly", "invisible"):
+                v = f.get(mod)
+                if v in (True, "1", "True"):
+                    flags.append(mod)
+                elif v and v not in (False, "0", "False"):
+                    flags.append(f"{mod} if `{v}`")
+            hit = f["name"] in mention or f["label"].lower() in {m.lower() for m in mention}
+            if hit or flags:
+                sel = ""
+                if f.get("selection"):
+                    sel = " options: " + ", ".join(f"{k}={v}" for k, v in f["selection"][:12])
+                rel = f" -> {f['relation']}" if f.get("relation") else ""
+                if f.get("domain") and f["domain"] not in ("[]", ""):
+                    rel += f" (choices limited by `{f['domain'][:160]}`)"
+                lines.append(f"- {f['name']} | {f['label']} | {f['type']}{rel} | {'; '.join(flags) or '-'}{sel}")
+        btns = [b for b in form["buttons"] if b["name"]]
+        if btns:
+            lines.append("Form buttons: " + ", ".join(f"{b['name']} \"{b['label']}\"" + (f" (hidden if `{b['invisible']}`)" if b["invisible"] not in (False, "0") else "") for b in btns))
+    lst = scr["views"].get("list")
+    if lst:
+        lines.append("List columns: " + ", ".join(f"{f['name']} \"{f['label']}\"" for f in lst["fields"][:25]))
+    search = scr["views"].get("search")
+    if search:
+        lines.append("Search fields: " + ", ".join(f"{f['name']} \"{f['label']}\"" for f in search["fields"][:20]))
+        flt = [f for f in search["filters"] if f["label"]]
+        if flt:
+            lines.append("Filters: " + ", ".join(("group by " if f["group_by"] else "") + f"\"{f['label']}\"" for f in flt[:25]))
+    return "\n".join(lines)

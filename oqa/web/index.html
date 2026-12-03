@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>oqa v2</title>
+<style>
+:root{--b:#d0d7de;--bg:#f6f8fa;--pass:#1a7f37;--fail:#cf222e;--blk:#9a6700;--ink:#1f2328;--mut:#656d76;--acc:#0969da}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,Segoe UI,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+header{display:flex;gap:12px;align-items:center;padding:10px 16px;background:#fff;border-bottom:1px solid var(--b);position:sticky;top:0;z-index:2}
+header h1{font-size:16px;margin:0}select,input,textarea,button{font:inherit}
+nav button{border:0;background:none;padding:6px 10px;border-radius:6px;cursor:pointer;color:var(--mut)}nav button.on{background:var(--bg);color:var(--ink);font-weight:600}
+main{padding:16px;max-width:1500px;margin:auto}.card{background:#fff;border:1px solid var(--b);border-radius:8px;padding:12px;margin-bottom:12px}
+table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--b);padding:6px 8px;text-align:left;vertical-align:top}th{background:var(--bg);font-weight:600}
+.v{font-weight:700;padding:1px 8px;border-radius:10px;font-size:12px;white-space:nowrap}.PASS{background:#dafbe1;color:var(--pass)}.FAIL{background:#ffebe9;color:var(--fail)}
+.BLOCKED,.ERROR,.STOPPED{background:#fff8c5;color:var(--blk)}.RUNNING,.QUEUED{background:#ddf4ff;color:var(--acc)}.REVIEW,.NEW,.SKIPPED,.DONE{background:#eaeef2;color:var(--mut)}
+.btn{border:1px solid var(--b);background:#fff;border-radius:6px;padding:5px 12px;cursor:pointer}.btn.pri{background:var(--acc);color:#fff;border-color:var(--acc)}.btn.red{color:var(--fail)}
+.mut{color:var(--mut)}.small{font-size:12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}pre{white-space:pre-wrap;margin:0;font:12px/1.4 ui-monospace,Consolas,monospace}
+.shots{display:flex;flex-wrap:wrap;gap:8px}.shots figure{margin:0;width:300px}.shots img{width:100%;border:1px solid var(--b);border-radius:4px;cursor:zoom-in}.shots figcaption{font-size:12px}
+.warn{color:var(--fail)}#zoom{position:fixed;inset:0;background:#000c;display:none;align-items:center;justify-content:center;z-index:9}#zoom img{max-width:96vw;max-height:94vh}
+textarea{width:100%;min-height:220px;font:12px ui-monospace,Consolas,monospace}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<header>
+  <h1>oqa v2</h1>
+  <select id="ws"></select><select id="sess"></select>
+  <nav id="tabs"></nav>
+  <span id="phase" class="mut small"></span>
+</header>
+<main id="main"></main>
+<div id="zoom" onclick="this.style.display='none'"><img></div>
+<script>
+const TABS=[["review","Duyệt"],["progress","Tiến độ"],["scripts","Scripts"],["knowledge","Knowledge"],["workspace","Workspace"],["screens","Màn hình"]];
+let S={tab:new URLSearchParams(location.search).get("tab")||"review",ws:new URLSearchParams(location.search).get("ws")||"",sid:new URLSearchParams(location.search).get("session")||"",open:{}};
+const $=s=>document.querySelector(s), esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const api=async(p,b)=>{const r=await fetch(p,b?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}:{});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j};
+const badge=v=>v?`<span class="v ${esc(v)}">${esc(v)}</span>`:"";
+const img=p=>`/api/image?path=${encodeURIComponent(p)}`;
+function zoom(src){$("#zoom img").src=src;$("#zoom").style.display="flex"}
+async function boot(){
+  $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-t="${k}">${l}</button>`).join("");
+  $("#tabs").onclick=e=>{if(e.target.dataset.t){S.tab=e.target.dataset.t;render()}};
+  const wss=await api("/api/workspaces");S.ws=S.ws||(wss[0]||{}).name||"";
+  $("#ws").innerHTML=wss.map(w=>`<option ${w.name==S.ws?"selected":""}>${esc(w.name)}</option>`).join("")+`<option value="">+ workspace mới</option>`;
+  $("#ws").onchange=async e=>{S.ws=e.target.value;S.sid="";if(!S.ws)S.tab="workspace";await loadSessions();render()};
+  $("#sess").onchange=e=>{S.sid=e.target.value;render()};
+  await loadSessions();render();setInterval(()=>{if(["review","progress"].includes(S.tab)&&!document.activeElement.closest("textarea,input"))render(true)},2500);
+}
+async function loadSessions(){const ss=S.ws?await api("/api/sessions?ws="+S.ws):[];S.sid=S.sid||(ss[0]||{}).id||"";
+  $("#sess").innerHTML=ss.map(s=>`<option value="${s.id}" ${s.id==S.sid?"selected":""}>${s.id} · ${esc(s.workbook.split(/[\\/]/).pop())} · ${s.phase}</option>`).join("")}
+async function render(quiet){
+  [...$("#tabs").children].forEach(b=>b.classList.toggle("on",b.dataset.t==S.tab));
+  try{ await ({review,progress,scripts,knowledge,workspace:wsTab,screens})[S.tab]() }catch(e){ if(!quiet)$("#main").innerHTML=`<div class="card warn">${esc(e.message)}</div>` }
+}
+async function st(){ if(!S.sid) throw new Error("Chưa có phiên. Chạy: oqa run start --file <workbook> --ws "+S.ws); const s=await api("/api/state?session="+S.sid); $("#phase").textContent=s.session.phase; return s }
+
+async function review(){
+  const s=await st(), ph=s.session.phase;
+  let h=`<div class="card row"><b>${s.cases.length} case</b> <span class="mut">Phase ${ph}</span>`;
+  if(ph=="REVIEW") h+=` <button class="btn pri" onclick="confirmRun('${s.sha}')" ${s.blockers.length?"disabled":""}>Xác nhận và chạy</button>
+     ${s.blockers.length?`<span class="warn small">${s.blockers.map(esc).join("; ")}</span>`:""}`;
+  if(ph=="ANALYZE") h+=` <span class="mut">AI đang phân tích...</span>`;
+  h+=`</div>`;
+  for(const c of s.cases){ const a=c.analysis||{}, open=S.open[c.id];
+    h+=`<div class="card"><div class="row"><input type="checkbox" ${c.selected?"checked":""} ${ph!="REVIEW"?"disabled":""} onchange="sel('${c.id}',this.checked)">
+      <b>${esc(c.id)}</b> ${esc(c.raw.title)} ${badge(a.verdict)} <span class="mut small">rõ ràng ${a.clarity?.score??"-"}/5 · đủ thông tin ${a.sufficiency?.score??"-"}/5</span>
+      <button class="btn" onclick="S.open['${c.id}']=!S.open['${c.id}'];render()">${open?"Thu gọn":"Chi tiết"}</button></div>`;
+    if((a.problems||[]).length) h+=`<div class="warn small">Cần xem: ${a.problems.map(esc).join("; ")}</div>`;
+    if((a.questions||[]).length) h+=`<div class="small"><b>Câu hỏi:</b> ${a.questions.map(esc).join(" · ")}</div>`;
+    (a.conflicts||[]).forEach((cf,i)=>{const d=(a.decisions||{})[i]; h+=`<div class="small card">Mâu thuẫn bước ${cf.step}: testcase "${esc(cf.testcase)}" ↔ BD "${esc(cf.bd)}" (${esc(cf.ref)})
+       <button class="btn ${d=="bd"?"pri":""}" onclick="decide('${c.id}',${i},'bd')">Theo BD</button> <button class="btn ${d=="testcase"?"pri":""}" onclick="decide('${c.id}',${i},'testcase')">Theo testcase</button></div>`});
+    if(open){ h+=`<div class="grid"><div><h4>Bản gốc</h4><pre>${esc(c.raw.precondition?("Điều kiện: "+c.raw.precondition+"\n\n"):"")}${esc(c.raw.steps)}\n\n→ ${esc(c.raw.expected)}</pre>
+      ${(a.quality_notes||[]).length?`<h4>Chất lượng testcase</h4><ul>${a.quality_notes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul>`:""}</div>
+      <div><h4>Bước sau phân tích</h4><table><tr><th>#</th><th>Thao tác</th><th>Kỳ vọng</th><th>Căn cứ</th></tr>${(a.steps||[]).map(x=>`<tr><td>${x.n}</td><td>${esc(x.action)}</td><td>${esc(x.expected)}${x.database?`<div class="small">DB: ${esc(JSON.stringify(x.database))}</div>`:""}</td><td class="small">${esc(x.oracle?.source)} ${esc(x.oracle?.ref)}<br><i>"${esc(x.oracle?.quote)}"</i></td></tr>`).join("")}</table>
+      <div class="grid small"><div><h4>Phần testcase kiểm tra (làm trên giao diện)</h4>${(a.under_test||[]).map(t=>esc(t.join(" "))).join("<br>")||"-"}</div>
+      <div><h4>Chuẩn bị</h4>${(a.setup||[]).map(x=>`${x.via=="rpc"?"<b>RPC</b>":"UI"}: ${esc(x.op)} ${esc(x.model)} – ${esc(x.what)}`).join("<br>")||"-"}</div></div>
+      <div class="small mut">Màn hình: ${(a.screens||[]).map(esc).join(", ")} · Profile: ${esc(a.profile)}</div></div></div>`;
+      if(ph=="REVIEW") h+=`<details><summary class="small">Sửa JSON phân tích</summary><textarea id="ed-${c.id}">${esc(JSON.stringify(a,null,1))}</textarea><button class="btn" onclick="saveA('${c.id}')">Lưu</button></details>`;
+    }
+    h+=`</div>`}
+  $("#main").innerHTML=h;
+}
+async function sel(id,on){await api("/api/select",{session:S.sid,cases:{[id]:on}});render()}
+async function decide(id,i,f){await api("/api/review",{session:S.sid,case:id,decision:{index:i,follow:f}});render()}
+async function saveA(id){try{await api("/api/review",{session:S.sid,case:id,analysis:JSON.parse($("#ed-"+CSS.escape(id)).value)});render()}catch(e){alert(e.message)}}
+async function confirmRun(sha){if(!confirm("Xác nhận phân tích và bắt đầu chạy?"))return;try{await api("/api/confirm",{session:S.sid,sha});S.tab="progress";render()}catch(e){alert(e.message)}}
+
+async function progress(){
+  const s=await st(), c=s.counts, ph=s.session.phase;
+  let h=`<div class="card row">${Object.entries(c).map(([k,v])=>`${badge(k)} ${v}`).join(" &nbsp; ")}
+    ${ph=="RUN"?`<button class="btn red" onclick="post('/api/stop')">Dừng</button>`:""}${ph=="STOPPED"?`<button class="btn pri" onclick="post('/api/resume')">Chạy tiếp</button>`:""}
+    <button class="btn" onclick="post('/api/report').then(r=>alert('Đã ghi: '+r.path))">Xuất Excel</button>
+    ${s.session.data.report?`<span class="small mut">Báo cáo: ${esc(s.session.data.report)}</span>`:""}</div>`;
+  h+=`<div class="card"><table><tr><th>Case</th><th>Trạng thái</th><th>Thời gian</th><th>Sửa script</th><th>Chạy lại (dữ liệu mới)</th><th>Ghi chú</th><th></th></tr>`;
+  for(const x of s.cases.filter(x=>x.selected)){const r=x.result||{}, secs=x.finished&&x.started?Math.round(x.finished-x.started)+"s":(x.started?Math.round(Date.now()/1000-x.started)+"s…":"");
+    h+=`<tr><td><b>${esc(x.id)}</b><div class="small mut">${esc(x.raw.title)}</div></td><td>${badge(x.verdict||x.status)}</td><td>${secs}</td><td>${r.fixes??""}</td><td>${badge(x.replay?.status)}</td>
+      <td class="small">${esc((r.error||"").slice(0,240))}${r.agent_judgement?`<div>${esc(r.agent_judgement)}</div>`:""}</td>
+      <td><button class="btn" onclick="S.open['p'+'${x.id}']=!S.open['p'+'${x.id}'];render()">Ảnh</button> <button class="btn" onclick="rerun('${x.id}')">Chạy lại</button></td></tr>`;
+    if(S.open["p"+x.id]) h+=`<tr><td colspan="7">${(r.steps||[]).map(st=>`<div><b>Bước ${st.n}</b> ${badge(st.status)} ${esc(st.title)} <span class="small">${(st.checks||[]).map(c=>esc(c.detail)).join(" · ")}</span> <span class="warn small">${esc(st.error||"")}</span>
+      <div class="shots">${(st.evidence||[]).map(e=>`<figure><img src="${img(e.path)}" onclick="zoom(this.src)"><figcaption>${esc(e.caption)}</figcaption></figure>`).join("")}</div></div>`).join("")}
+      ${(r.rpc_writes||[]).length?`<div class="small">Chuẩn bị qua RPC: ${r.rpc_writes.map(w=>esc(w.op+" "+w.model)).join(", ")}</div>`:""}
+      ${x.script?`<div class="small"><a href="/api/file?path=${encodeURIComponent(x.script)}" target="_blank">Xem script</a></div>`:""}</td></tr>`;
+  }
+  h+=`</table></div><div class="card small"><b>Sự kiện</b><pre>${s.events.slice(-25).reverse().map(e=>`${new Date(e.at*1000).toLocaleTimeString()} ${e.case_id||""} ${e.kind} ${JSON.stringify(e.data).slice(0,160)}`).map(esc).join("\n")}</pre></div>`;
+  $("#main").innerHTML=h;
+}
+async function post(p){return api(p,{session:S.sid}).then(r=>{render();return r}).catch(e=>alert(e.message))}
+async function rerun(id){await api("/api/rerun",{session:S.sid,case:id});render()}
+
+async function scripts(){
+  const d=await api("/api/scripts?ws="+S.ws), envs=new Set(d.results.map(r=>r.env));
+  let h=`<div class="card row"><b>${d.scripts.length} script</b> Môi trường <input id="renv" value="main" size="8"> Song song <input id="rjobs" value="4" size="2">
+    <button class="btn pri" onclick="api('/api/regress',{ws:S.ws,env:$('#renv').value,jobs:$('#rjobs').value}).then(()=>alert('Đang chạy nền'))">Chạy regression</button></div>
+    <div class="card"><table><tr><th>Script</th><th>Case</th>${[...envs].map(e=>`<th>${esc(e)}</th>`).join("")}</tr>`;
+  for(const s of d.scripts){h+=`<tr><td><a href="/api/file?path=${encodeURIComponent(s.path)}" target="_blank">${esc(s.name)}</a></td><td>${esc(s.case)} <span class="small mut">${esc(s.title||"")}</span></td>
+    ${[...envs].map(e=>{const r=d.results.find(r=>r.script==s.name&&r.env==e);return `<td>${r?badge(r.status)+` <span class="small mut">${r.seconds}s</span>`:""}</td>`}).join("")}</tr>`}
+  $("#main").innerHTML=h+`</table></div>`;
+}
+async function knowledge(){
+  const ks=await api("/api/knowledge?ws="+S.ws);
+  let h=`<div class="card row"><input id="kt" placeholder="Điều cần nhớ cho dự án này" style="flex:1"><input id="km" placeholder="model" size="16"><button class="btn pri" onclick="api('/api/knowledge',{ws:S.ws,text:$('#kt').value,model:$('#km').value}).then(render)">Thêm</button></div><div class="card"><table><tr><th>Trạng thái</th><th>Model / màn hình</th><th>Nội dung</th><th></th></tr>`;
+  for(const k of ks) h+=`<tr><td>${badge(k.status=="approved"?"PASS":"REVIEW")} ${k.status=="approved"?"đã duyệt":"nháp"}</td><td class="small">${esc(k.model)} ${esc(k.screen)}</td><td>${esc(k.text)}<div class="small mut">${esc(k.evidence)}</div></td>
+    <td>${k.status!="approved"?`<button class="btn" onclick="api('/api/knowledge',{id:'${k.id}',status:'approved'}).then(render)">Duyệt</button>`:""} <button class="btn red" onclick="api('/api/knowledge',{id:'${k.id}',delete:1}).then(render)">Xóa</button></td></tr>`;
+  $("#main").innerHTML=h+`</table></div>`;
+}
+async function wsTab(){
+  const all=await api("/api/workspaces"), w=all.find(x=>x.name==S.ws)||{name:"",envs:{main:{url:"",db:""}},profiles:{admin:{login:"admin"}},test_prefix:"AUTO_TEST_",workers:4,pgadmin:{}};
+  $("#main").innerHTML=`<div class="card"><div class="row">Tên <input id="wn" value="${esc(w.name)}"></div>
+    <p class="small mut">Cấu hình JSON: envs (url, db), profiles (login), pgadmin theo môi trường {"main":{"url","login","server","database"}}, test_prefix, workers. Mật khẩu nhập bên dưới, không lưu trong JSON.</p>
+    <textarea id="wj">${esc(JSON.stringify({envs:w.envs,profiles:w.profiles,pgadmin:w.pgadmin,test_prefix:w.test_prefix,workers:w.workers},null,1))}</textarea>
+    <div class="row small">Mật khẩu: khóa <input id="pk" placeholder="main/admin hoặc main/pgadmin hoặc main/pgadmin-db" size="34"> <input id="pv" type="password"></div>
+    <button class="btn pri" onclick="saveWs()">Lưu</button></div>`;
+}
+async function saveWs(){try{const name=$("#wn").value.trim();const pw={};if($("#pk").value)pw[$("#pk").value]=$("#pv").value;
+  await api("/api/workspace",{name,data:JSON.parse($("#wj").value),passwords:pw});S.ws=name;location.search="?ws="+name+"&tab=workspace"}catch(e){alert(e.message)}}
+async function screens(){
+  $("#main").innerHTML=`<div class="card row"><input id="sq" placeholder="Tìm màn hình (tên, model, xmlid)" style="flex:1" onkeydown="if(event.key=='Enter')findS()"><button class="btn" onclick="findS()">Tìm</button></div><div id="sr" class="card"></div>`;findS()}
+async function findS(){const r=await api(`/api/screens?ws=${S.ws}&q=${encodeURIComponent(($("#sq")||{}).value||"")}`);
+  $("#sr").innerHTML=`<table><tr><th>XML ID</th><th>Menu</th><th>Model</th></tr>${r.map(a=>`<tr><td>${esc(a.xmlid)}</td><td>${esc(a.menu||a.name)}</td><td>${esc(a.model)}</td></tr>`).join("")}</table>`}
+boot();
+</script>
+</body>
+</html>

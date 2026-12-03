@@ -1,0 +1,108 @@
+"""The result workbook: a copy of the user's workbook with oqa columns in each case row, one evidence sheet per case
+(step, expected, basis, check, picture) and a summary sheet."""
+import time
+from pathlib import Path
+
+from . import paths, store, workbook
+
+IMG_W = 960                     # pictures scaled to half of the 1920 px viewport
+
+
+def _sheet_name(wb, cid):
+    base = "".join(ch for ch in cid if ch not in "[]:*?/\\")[:28] or "case"
+    name, i = base, 1
+    while name in wb.sheetnames:
+        i += 1
+        name = f"{base[:25]}~{i}"
+    return name
+
+
+def write(sid, out=None):
+    from openpyxl.drawing.image import Image
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    sess = store.session(sid)
+    cases = store.cases(sid)
+    results = {}
+    for c in cases:
+        if not c["selected"]:
+            continue
+        r = c["result"] or {}
+        note = r.get("error") or ""
+        if r.get("agent_judgement"):
+            note = (note + " | " + r["agent_judgement"]).strip(" |")
+        rpc = "; ".join(f"{w['op']} {w['model']}" + (f" x{w['count']}" if w.get("count") else "") for w in r.get("rpc_writes", []))
+        results[c["id"]] = {"sheet": c["raw"]["sheet"], "row": c["raw"].get("row"), "result_cell": c["raw"].get("result_cell"), "verdict": c["verdict"] or c["status"], "note": note[:1000],
+                            "evidence": f"sheet {c['id'][:28]}", "rpc": rpc, "at": time.strftime("%Y-%m-%d %H:%M")}
+    wb = workbook.write_results(sess["workbook"], None, results)
+    bold = Font(bold=True)
+    wrap = Alignment(wrap_text=True, vertical="top")
+    fills = {"PASS": "C6EFCE", "FAIL": "FFC7CE", "BLOCKED": "FFEB9C", "ERROR": "FFEB9C"}
+    summary = wb.create_sheet(_sheet_name(wb, "oqa summary"), 0)
+    summary.append(["Case", "Title", "Verdict", "Replay (new data)", "Seconds", "Fixes", "Note"])
+    for cell in summary[1]:
+        cell.font = bold
+    for c in cases:
+        if not c["selected"]:
+            continue
+        r = c["result"] or {}
+        secs = round((c["finished"] or 0) - (c["started"] or 0), 1) if c["finished"] and c["started"] else ""
+        summary.append([c["id"], c["raw"].get("title", ""), c["verdict"] or c["status"], (c["replay"] or {}).get("status", ""), secs,
+                        r.get("fixes", ""), (r.get("error") or "")[:300]])
+        v = c["verdict"]
+        if v in fills:
+            summary.cell(summary.max_row, 3).fill = PatternFill("solid", fgColor=fills[v])
+    summary.column_dimensions["B"].width = 50
+    summary.column_dimensions["G"].width = 80
+    for c in cases:
+        r = c["result"]
+        if not c["selected"] or not r:
+            continue
+        ws = wb.create_sheet(_sheet_name(wb, c["id"]))
+        ws.append([f"{c['id']} · {c['raw'].get('title', '')}"])
+        ws["A1"].font = Font(bold=True, size=13)
+        ws.append([f"Verdict: {c['verdict']}", f"Replay: {(c['replay'] or {}).get('status', '')}", r.get("error", "")[:500]])
+        ws.append([])
+        steps = {s["n"]: s for s in (c["analysis"] or {}).get("steps", [])}
+        row = 4
+        for s in r.get("steps", []):
+            plan = steps.get(s["n"], {})
+            o = plan.get("oracle") or {}
+            ws.cell(row, 1, f"Step {s['n']}").font = bold
+            ws.cell(row, 2, s["status"]).fill = PatternFill("solid", fgColor=fills.get(s["status"], "FFFFFF"))
+            ws.cell(row, 3, plan.get("action", s.get("title", ""))).alignment = wrap
+            row += 1
+            ws.cell(row, 2, "Expected").font = bold
+            ws.cell(row, 3, f"{plan.get('expected', '')}\nBasis: {o.get('source', '')} {o.get('ref', '')} \"{o.get('quote', '')}\"").alignment = wrap
+            row += 1
+            ws.cell(row, 2, "Checks").font = bold
+            ws.cell(row, 3, "\n".join(ch["detail"] for ch in s.get("checks", [])) + (f"\n{s.get('error')}" if s.get("error") else "")).alignment = wrap
+            row += 1
+            for ev in s.get("evidence", []):
+                p = Path(ev["path"])
+                if not p.is_file():
+                    continue
+                ws.cell(row, 3, ev["caption"])
+                img = Image(str(p))
+                ratio = IMG_W / img.width
+                img.width, img.height = IMG_W, int(img.height * ratio)
+                ws.add_image(img, f"C{row + 1}")
+                row += int(img.height / 20) + 3
+            row += 1
+        ws.column_dimensions["A"].width = 10
+        ws.column_dimensions["B"].width = 12
+        ws.column_dimensions["C"].width = 140
+    out = Path(out or Path(sess["workbook"]).with_name(f"{Path(sess['workbook']).stem}.result-{sid}.xlsx"))
+    wb.save(out)
+    store.update_session_data(sid, report=str(out))
+    store.event(sid, "report", data={"path": str(out)})
+    return out
+
+
+def write_scripts_zip(ws, out):
+    import zipfile
+    lib = paths.ws_dir(ws) / "scripts"
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(lib.glob("*.py")):
+            z.write(f, f"scripts/{f.name}")
+    return out
