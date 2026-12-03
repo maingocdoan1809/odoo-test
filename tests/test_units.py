@@ -1,4 +1,11 @@
+import ast
+from types import SimpleNamespace
+
+import pytest
+
 from oqa.run import case
+from oqa.run.commands import command_counts, compile_unit, record_commands, summarize_commands
+from oqa.ui.errors import ExpectFailed, ToolError
 
 SRC = '''
 def test(o, data):
@@ -16,5 +23,68 @@ def test(o, data):
 def test_units_split_prelude_steps_and_in_between_statements():
     parts = case.units(SRC)
     assert [n for n, _ in parts] == [None, 1, 2]
-    assert len(parts[0][1]) == 2 and case._is_setup(parts[0][1][1])
+    assert len(parts[0][1]) == 2 and ast.unparse(parts[0][1][1]).startswith("with o.setup():")
     assert len(parts[2][1]) == 2                                   # `no = ...` belongs to step 2
+
+
+def test_units_loads_aliases_from_top_level_imports():
+    parts = case.units("from datetime import timedelta as duration\ndef test(o, data):\n    days = duration(days=7)")
+    namespace = {}
+    exec(compile_unit(parts[0][1], "testcase.py"), namespace)
+    assert namespace["days"].days == 7
+
+
+def test_units_loads_shared_helpers_before_test_steps():
+    parts = case.units("def helper(x):\n    return x + 1\ndef test(o, data):\n    value = helper(2)")
+    namespace = {}
+    exec(compile_unit(parts[0][1], "testcase.py"), namespace)
+    assert namespace["value"] == 3
+
+
+def test_resume_requires_a_read_only_failed_step_and_unchanged_preceding_code():
+    source = '''
+def test(o, data):
+    with o.step(1, "Open"):
+        o.open("m.a")
+        o.expect_form()
+    with o.step(2, "Check"):
+        o.expect_field("name", equals="old")
+'''
+    fixed = source.replace('equals="old"', 'equals="new"')
+    assert case.can_resume(source, fixed, 2)
+    assert not case.can_resume(source, fixed.replace("m.a", "m.other"), 2)
+    assert not case.can_resume(source, fixed, 1)
+    mutated = source.replace('        o.expect_field', '        o.form.lines.add("line_ids")\n        o.expect_field')
+    assert not case.can_resume(mutated, fixed, 2)
+    indirect = source.replace('equals="old"', 'equals=o.form.save()')
+    assert not case.can_resume(indirect, fixed, 2)
+
+
+@pytest.mark.parametrize(("error", "expected_status"), [(ToolError, "error"), (ExpectFailed, "expectation_failed")])
+def test_command_metric_records_the_invocation_result_without_counting_helpers(error, expected_status):
+    def check(**fields):
+        assert fields == {"quantity": 2}
+        raise error("unexpected")
+
+    commands = []
+    ns = {"_oqa_command": record_commands(commands),
+          "o": SimpleNamespace(expect_line=check),
+          "data": SimpleNamespace(pick=lambda model: 2)}
+    unit = ast.parse('o.expect_line(quantity=data.pick("x"))')
+    with pytest.raises(error):
+        exec(compile_unit(unit.body, "testcase.py"), ns)
+    assert [command["name"] for command in commands] == ["data.pick", "o.expect_line"]
+    assert command_counts({"commands": commands}) == {"ok": 1, expected_status: 1}
+
+
+def test_p2_counts_live_retries_separately_from_replay_and_unmeasured_failures():
+    result = summarize_commands([
+        {"kind": "run", "data": {"verdict": "ERROR", "commands": {"ok": 4, "error": 1}}},
+        {"kind": "run", "data": {"verdict": "ERROR", "commands": {"ok": 5}}},
+        {"kind": "run", "data": {"verdict": "PASS", "commands": {"ok": 15}}},
+        {"kind": "run", "data": {"verdict": "PASS"}},
+        {"kind": "replay", "data": {"status": "FAIL", "commands": {"ok": 4, "expectation_failed": 1}}},
+    ])
+    assert result["run"] == {"ok": 24, "error": 1, "execution_errors": 1, "unmeasured_attempts": 1,
+                             "total": 25, "error_pct": 4.0}
+    assert result["replay"] == {"ok": 4, "expectation_failed": 1, "total": 5, "error_pct": 0.0}

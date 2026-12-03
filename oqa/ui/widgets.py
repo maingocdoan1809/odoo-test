@@ -3,12 +3,12 @@ import datetime as dt
 import re
 import time
 
+from .. import OqaError
 from ..odoo import meta
 from . import js
+from .errors import FixtureNeeded
 from .session import FIND_S, ToolError, norm
 
-TEXT_TYPES = {"char", "text", "integer", "float", "monetary", ""}
-# suggestion lists of many2one (17+: o-autocomplete; 16: ui-autocomplete) and of the select menus Odoo 18-19 draws for selections
 OPTIONS = (".o-autocomplete--dropdown-menu .o-autocomplete--dropdown-item, .ui-autocomplete li, .o-autocomplete .dropdown-menu li, "
            ".o-overlay-container .o_popover [role=menuitem], .o-overlay-container [role=option], .o_select_menu_menu .o_select_menu_item, "
            ".o-dropdown--menu .o_select_menu_item")
@@ -17,8 +17,10 @@ OPTIONS = (".o-autocomplete--dropdown-menu .o-autocomplete--dropdown-item, .ui-a
 class Form:
     def __init__(self, o):
         self.o = o
+        self.row = None                 # the table row being edited (set by lines.add): fields are looked up inside it
+        from .lines import Lines
+        self.lines = Lines(self)
 
-    # ------------------------------------------------------------------ locating
     def values(self):
         try:
             raw = self.o.page.evaluate(js.FORM_VALUES)
@@ -41,9 +43,9 @@ class Form:
 
     def widget(self, name, for_read=False):
         """The one visible widget of field `name` (in the top dialog if any). A field rendered twice: the visible, editable one."""
-        root = self.o.scope()
+        root = self.row or self.o.scope()
         found = self.o.visible(f".o_field_widget[name='{name}']", root)
-        if not found and root is not self.o.page:
+        if not found and root is not self.o.page and not self.row:
             found = self.o.visible(f".o_field_widget[name='{name}']", self.o.page, timeout=0.5)
         if not found:
             raise ToolError(f"Field {name!r} is not visible on this screen.{self._why(name, 'invisible')}", self.o.diagnose())
@@ -62,25 +64,37 @@ class Form:
         except Exception:
             return ""
 
-    # ------------------------------------------------------------------ reading
     def read(self, name, w=None):
         w = w or self.widget(name, for_read=True)
+        classes = (w.get_attribute("class") or "").split()
+        table = w.locator(".o_list_view.o_field_x2many:visible")
+        if "o_field_x2many" in classes or table.count():
+            from .lines import row_values
+            return "\n".join(" ".join(row) for row in row_values(w))
+        if "o_field_statusbar" in classes:
+            current = w.locator(".o_arrow_button_current:visible, [aria-current=step]:visible")
+            if current.count():
+                return current.first.inner_text()
         cb = w.locator("input[type=checkbox]")
         if cb.count():
             return "True" if cb.first.is_checked() else "False"
         sel = w.locator("select")
         if sel.count():
             return sel.first.evaluate("s => s.options[s.selectedIndex] && s.value !== '__None__' && s.value !== 'false' ? s.options[s.selectedIndex].text : ''")
+        badge = w.locator(".o_tag, .badge")
+        if badge.count():
+            return ", ".join(norm(text) for text in badge.all_inner_texts())
+        radio = w.locator("input[type=radio]:checked")
+        if radio.count():
+            return norm(radio.first.locator("xpath=..").inner_text())
         inp = w.locator("input:not([type=hidden]), textarea")
         if inp.count() and inp.first.is_visible():
             v = inp.first.input_value()
             return "" if v in ("__None__", "false") else v
-        radio = w.locator("input[type=radio]:checked")
-        if radio.count():
-            return norm(radio.first.locator("xpath=..").inner_text())
-        badge = w.locator(".o_tag, .badge")
-        if badge.count():
-            return ", ".join(norm(badge.nth(i).inner_text()) for i in range(badge.count()))
+        if {"o_field_date", "o_field_datetime"} & set(classes):
+            date = w.locator("[data-tooltip]:visible").first
+            if date.count():
+                return date.get_attribute("data-tooltip") or date.inner_text()
         return w.inner_text()
 
     def value(self, name):
@@ -88,7 +102,6 @@ class Form:
         self.o.log["observed"].append(v)
         return v
 
-    # ------------------------------------------------------------------ writing
     def set(self, **values):
         """Fill fields in the order given (put a field before the ones it controls: record type before category)."""
         for name, value in values.items():
@@ -100,7 +113,7 @@ class Form:
         if not isinstance(value, (list, tuple)):
             try:
                 current = norm(self.read(name, self.widget(name, for_read=True)))
-                wanted = norm(value if not hasattr(value, "strftime") else "")
+                wanted = norm(o.data.format_date(value) if type(value) is dt.date and hasattr(o, "data") else value)
                 if wanted and current == wanted:
                     return
             except ToolError:
@@ -110,7 +123,7 @@ class Form:
         cls = w.get_attribute("class") or ""
         if w.locator("select").count():                    # many2one/selection drawn as a <select> (e.g. widget="selection")
             return self._select(w, name, value)
-        if ftype in ("many2one",) or "o_field_many2one" in cls:
+        if ftype == "many2one" or "o_field_many2one" in cls:
             return self._pick(w, name, value)
         if ftype in ("many2many",) or "o_field_many2many_tags" in cls:
             for v in (value if isinstance(value, (list, tuple)) else [value]):
@@ -141,6 +154,16 @@ class Form:
         inp.fill(str(value))
         inp.press("Tab")
 
+    def _options(self):
+        entries = self.o.page.locator(OPTIONS).evaluate_all(
+            "els => els.filter(e => (e.offsetWidth || e.offsetHeight) && !e.querySelector('.o_loading')).map(e => [(e.innerText || '').trim().replace(/\\s+/g, ' '), e.className])")
+        return [text for text, cls in entries if text and text != "__None__" and "o_m2o_dropdown_option" not in cls
+                and not re.match(r"^(Search More|Create|Start typing|Tìm thêm|Tạo|もっと検索|作成)", text, re.I)]
+
+    def _click_option(self, text):
+        pattern = r"\s+".join(re.escape(word) for word in text.split())
+        self.o.page.locator(OPTIONS).filter(has_text=re.compile(r"^\s*" + pattern + r"\s*$")).first.click(timeout=3000)
+
     def _pick(self, w, name, value):
         """Type, then choose Odoo's own suggestion: the exact text, or the only one that contains it. The list re-renders while
         Odoo searches, so it is read in one go and clicked by text."""
@@ -150,18 +173,19 @@ class Form:
         inp.fill(str(value))
         want = norm(value)
         end = time.time() + FIND_S
-        texts = []
+        real = []
         while time.time() < end:
             o.settle(1)
-            texts = o.page.locator(OPTIONS).evaluate_all(
-                "els => els.filter(e => e.offsetWidth || e.offsetHeight).map(e => [(e.innerText || '').trim().replace(/\\s+/g, ' '), e.className])")
-            real = [t for t, cls in texts if t and "o_m2o_dropdown_option" not in cls
-                    and not re.match(r"^(Search More|Create|Start typing|Tìm thêm|Tạo|もっと検索|作成)", t, re.I)]
-            choice = next((t for t in real if t == want), None)
+            real = self._options()
+            exact = [t for t in real if t == want] or [t for t in real if norm(t.replace(",", " ")) == norm(want.replace(",", " "))]
+            if len(exact) > 1:
+                inp.press("Escape")
+                raise ToolError(f"{name}: {len(exact)} options have the same label {want!r}. Use a unique reference.", o.diagnose())
+            choice = exact[0] if exact else None
             if choice is None and len(real) == 1 and want.lower() in real[0].lower():
                 choice = real[0]
             if choice is not None:
-                o.page.locator(OPTIONS).filter(has_text=re.compile(r"^\s*" + re.escape(choice) + r"\s*$")).first.click(timeout=3000)
+                self._click_option(choice)
                 self._confirm_choice(name, choice)
                 return
             if len(real) > 1 and time.time() > end - 1:
@@ -169,19 +193,20 @@ class Form:
                 raise ToolError(f"{name}: {len(real)} choices match {value!r}: {real[:8]}. Give the exact text.", o.diagnose())
             o.page.wait_for_timeout(150)
         inp.press("Escape")
-        raise ToolError(f"{name}: no choice matches {value!r} (offered: {[t for t, _ in texts][:8]}).", o.diagnose())
+        raise ToolError(f"{name}: no choice matches {value!r} (offered: {real[:8]}).", o.diagnose())
 
     def _confirm_choice(self, name, choice):
         """Read the field back after choosing (onchanges may re-render it). A choice that did not take is reported now."""
         end = time.time() + FIND_S
-        got = ""
+        got, wanted = "", norm(choice.replace(",", " "))
         while time.time() < end:
             self.o.settle(1)
             try:
                 got = norm(self.read(name, self.widget(name, for_read=True)))
             except ToolError:
                 return                                       # the field disappeared after the onchange: nothing to compare
-            if got and (got == norm(choice) or norm(choice) in got or got in norm(choice)):
+            actual = norm(got.replace(",", " "))
+            if actual and (wanted in actual or actual in wanted):
                 return
             self.o.page.wait_for_timeout(150)
         raise ToolError(f"{name}: chose {choice!r} but the field shows {got!r} afterwards.", self.o.diagnose())
@@ -212,43 +237,38 @@ class Form:
         end = time.time() + FIND_S
         while time.time() < end:
             o.settle(1)
-            texts = o.page.locator(OPTIONS).evaluate_all(
-                "els => els.filter(e => e.offsetWidth || e.offsetHeight).map(e => [(e.innerText || '').trim().replace(/\\s+/g, ' '), e.className])")
-            real = [t for t, cls in texts if t and t != "__None__" and "o_m2o_dropdown_option" not in cls
-                    and not re.match(r"^(Search More|Create|Start typing|Tìm thêm|Tạo|もっと検索|作成)", t, re.I)]
+            real = self._options()
             if real:
-                o.page.locator(OPTIONS).filter(has_text=re.compile(r"^\s*" + re.escape(real[0]) + r"\s*$")).first.click(timeout=3000)
+                self._click_option(real[0])
                 self._confirm_choice(name, real[0])
                 return real[0]
             o.page.wait_for_timeout(150)
         inp.press("Escape")
-        # Some many2one widgets suggest nothing until something is typed. Look up the first allowed record (read only, with the
-        # field's static domain from the view) and type its name, so the choice is still made on the screen.
-        name_hint, domain = self._lookup_first(name)
+        name_hint, reason = self._lookup_first(name)
         if name_hint:
             self._pick(w, name, name_hint)
             return name_hint
-        raise ToolError(f"{name}: the form offers no choice" + (f" (its choices are limited by `{domain}`: set those fields first)" if domain else "") + ".",
-                        o.diagnose())
+        raise ToolError(f"{name}: no selectable option with the current form values. {reason}", o.diagnose())
 
     def _lookup_first(self, name):
-        """(display name of the first record the field may take, domain text). Only for a domain without field references."""
-        import ast as _ast
-        form = self.o._form_meta() or {"fields": []}
-        f = next((f for f in form["fields"] if f["name"] == name), {})
-        domain = f.get("domain") or ""
-        rel = f.get("relation") or (self.o.rpc.fields(self.o.model).get(name, {}).get("relation") if self.o.model else "")
-        if not rel:
-            return None, domain
+        """Find a typing hint for static domains, or explain dependent choices."""
+        o = self.o
+        form = (o._form_meta() or {}).get("fields", [])
         try:
-            dom = _ast.literal_eval(domain) if domain.strip() else []
-        except (ValueError, SyntaxError):
-            return None, domain                                 # depends on other fields of the form
-        try:
-            rows = self.o.rpc.call(rel, "name_search", [], {"name": "", "domain": dom, "limit": 1})
-        except Exception:
-            return None, domain
-        return (rows[0][1] if rows else None), domain
+            info = o.rpc.fields(o.model).get(name, {}) if o.model else {}
+            field = next((f for f in form if f["name"] == name), info)
+            domain, rel = field.get("domain") or info.get("domain") or [], field.get("relation") or info.get("relation")
+            if not rel:
+                return None, "Check the fields that control this widget."
+            lookup = meta.literal_domain(domain)
+            if lookup is None:
+                return None, meta.domain_hint(domain, self.values(), form)
+            rows = o.rpc.search_read(rel, lookup, ["display_name"], limit=1)
+        except OqaError as e:
+            return None, f"Read-only lookup did not complete: {e}"
+        if not rows:
+            raise FixtureNeeded(o, rel, lookup, field=name)
+        return rows[0]["display_name"], ""
 
     def _select(self, w, name, value):
         sel = w.locator("select")
@@ -262,18 +282,27 @@ class Form:
             raise ToolError(f"{name}: no option {value!r}. Options: {[t for _, t in opts if t]}", self.o.diagnose())
         if w.locator("input:not([type=radio]):not([type=checkbox])").count():      # Odoo 18-19 select menu
             return self._pick(w, name, value)
-        radios = w.locator("label, .o_selection_badge, button")
-        for i in range(radios.count()):
-            if norm(radios.nth(i).inner_text()) == norm(value):
-                radios.nth(i).click()
+        radios = [(item, norm(item.inner_text())) for item in w.locator(":is(label, .o_selection_badge, button):visible").all()]
+        for item, label in radios:
+            if label == norm(value):
+                self.o._click_target(item)
                 return
-        raise ToolError(f"{name}: no choice {value!r}.", self.o.diagnose())
+        raise ToolError(f"{name}: no choice {value!r}. Options: {[label for _, label in radios if label]}", self.o.diagnose())
 
     def _date(self, w, value, ftype):
-        if isinstance(value, (dt.date, dt.datetime)):
-            value = self.o.data.format_date(value, with_time=(ftype == "datetime")) if hasattr(self.o, "data") else value.isoformat()
-        inp = w.locator("input").first
-        inp.click()
+        if isinstance(value, (str, dt.date)) and hasattr(self.o, "data"):
+            try:
+                value = self.o.data.format_date(value, with_time=(ftype == "datetime"))
+            except ValueError:
+                pass  # The date picker also accepts localized shorthand and tests may check invalid input.
+        elif isinstance(value, dt.date):
+            value = value.isoformat()
+        inp = w.locator("input:visible").first
+        if not inp.count():
+            button = w.locator("button[data-field]:visible").first
+            if button.count():
+                self.o._click_target(button)
+        inp.click(timeout=3000)
         inp.fill(str(value))
         inp.press("Enter")
         self.o.page.keyboard.press("Escape")
@@ -323,6 +352,7 @@ class Form:
             if expect_error:
                 raise ToolError("No Save button: the form has no unsaved change.", o.diagnose())
             return                                           # nothing to save
+        fixture = o.form_fixture()
         o.shot("Save", btn[:1])
         try:
             btn[0].click(timeout=3000)
@@ -346,12 +376,12 @@ class Form:
                     return text
                 raise ToolError(f"Save was refused: {norm(text)[:300]}", o.diagnose())
             if saved:
+                o.remember_saved_fixture(fixture)
                 if expect_error:
                     raise ToolError("Save succeeded but the step expects it to be refused.", o.diagnose())
                 return None
             o.page.wait_for_timeout(150)
-        if expect_error:
-            raise ToolError("Save neither succeeded nor showed a message.", o.diagnose())
+        raise ToolError("Save neither succeeded nor showed a message.", o.diagnose())
 
     def discard(self):
         btn = self.o.visible(".o_form_button_cancel", self.o.page, timeout=1)

@@ -21,3 +21,9 @@ Design: [PLAN.md](PLAN.md). What v1 taught: [LESSONS.md](LESSONS.md).
 ## Develop
 
 `~/.odoo-test/venv/bin/python -m pytest` (or any Python with playwright + openpyxl). Real-Odoo checks: `oqa script <file> --ws <ws>`.
+
+## Package the skill
+
+Run `python bin/package_skill.py`. Extract `temp/dist/odoo-test-skill.zip` into your CLI's skills directory. For Codex on Windows, the user-level file is `%USERPROFILE%\.agents\skills\odoo-test\SKILL.md`. Keep the entire folder with the launchers and runtime.
+
+On Windows, install and sign in to the AI CLI and make sure Python 3.10 or newer works from a new terminal. From the extracted skill folder run `.\bin\oqa.cmd doctor --fix`. The launcher creates oqa's own virtual environment and installs its Python packages and Chromium. Configure a workspace for an existing Odoo connection. Set `OQA_USE_SYSTEM_PYTHON=1` only when using a Python installation that already has the oqa dependencies.

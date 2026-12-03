@@ -1,12 +1,11 @@
-"""Test data of one run: unique keys, existing records picked by condition, setup records created over RPC (setup only), relative dates, files.
-Nothing here is ever a verdict: checks are `o.expect_*` on the screen."""
+"""Test data for one run. Read existing records and prepare approved fixtures here; check outcomes with o.expect_* on screen."""
 import datetime as dt
 import re
 import shutil
-import time
 from pathlib import Path
 
-from .session import Blocked, ToolError
+from .. import paths
+from .errors import FixtureNeeded, ToolError, _num
 
 
 def _slug(text):
@@ -16,29 +15,29 @@ def _slug(text):
 class Data:
     def __init__(self, o, *, prefix="AUTO_TEST_", case="", run_id=None, files_dir=None, work_dir=None):
         self.o, self.prefix, self.case = o, prefix, case
-        self.run_id = run_id or time.strftime("%m%d%H%M%S")
+        self.run_id = run_id or paths.run_id()
         self.files_dir = Path(files_dir) if files_dir else None
         self.work_dir = Path(work_dir) if work_dir else Path(".")
         self.refs = {}
+        self._created = {}
+        self._generated = {}
         self._keys = {}
         self._lang = None
         o.data = self
 
-    # ------------------------------------------------------------------ names
     def key(self, label):
         """A unique value for this run: AUTO_TEST_<label>_<case>_<run>. The same label gives the same value within the run."""
         if label not in self._keys:
             self._keys[label] = f"{self.prefix}{_slug(label)}_{_slug(self.case)}_{self.run_id}"
         return self._keys[label]
 
-    # ------------------------------------------------------------------ reading existing data (read only)
-    def pick(self, model, domain=None, field="display_name", index=0):
-        """Display text of an existing record that matches `domain` (the first by id). Blocked when none exists."""
+    def pick(self, model, domain=None, field="display_name", index=0, *, relation_id=False):
+        """Read a matching field. Many2one values return their display text unless relation_id=True."""
         rows = self.o.rpc.search_read(model, domain or [], [field], limit=index + 1, order="id")
         if len(rows) <= index:
-            raise Blocked(f"No {model} record matches {domain or []}: the case needs one to exist.")
+            raise FixtureNeeded(self.o, model, domain or [])
         val = rows[index][field]
-        return val[1] if isinstance(val, list) and len(val) == 2 else val
+        return val[0 if relation_id else 1] if isinstance(val, list) and len(val) == 2 and isinstance(val[1], str) else val
 
     def count(self, model, domain=None):
         return self.o.rpc.call(model, "search_count", [domain or []])
@@ -48,17 +47,47 @@ class Data:
             raise ToolError(f"No setup record {key!r}: create it in o.setup() with data.create(..., key={key!r}).")
         return self.refs[key]
 
-    # ------------------------------------------------------------------ setup writes
-    def _guard(self, model, op):
-        if not self.o.in_setup:
+    def generated(self, model, key, field):
+        """Allow UI edits of new records Odoo generated in a fixture's one2many."""
+        if not self.o.in_setup or self.o.current is not None:
+            raise ToolError("Register generated fixtures in o.setup() before editing them on the screen.")
+        parent = self.ref(key)
+        self.require_created(model, [parent])
+        rpc = self.o.rpc
+        info = rpc.fields(model).get(field, {})
+        child, inverse = info.get("relation"), info.get("relation_field")
+        if info.get("type") != "one2many" or not child or not inverse:
+            raise ToolError(f"{model}.{field} must be a one2many with a known inverse field.")
+        roots = rpc.call(model, "read", [[parent]], {"fields": ["create_date"]})
+        if not roots or not roots[0].get("create_date"):
+            raise ToolError(f"Cannot verify when the {model} fixture was created.")
+        domain = [(inverse, "=", parent), ("create_date", ">=", roots[0]["create_date"]), ("create_uid", "=", rpc.uid)]
+        rows = rpc.search_read(child, domain, ["id"], limit=0)
+        self._generated.setdefault(child, set()).update(row["id"] for row in rows)
+
+    def _guard(self, model, op, ids=None):
+        if not self.o.in_setup or self.o.current is not None:
             raise ToolError(f"data.{op} on {model} outside o.setup(): what the testcase checks must be done on the screen.")
         if (model, op) in self.o.under_test or (model, "*") in self.o.under_test:
             raise ToolError(f"{op} on {model} is what this testcase checks: do it on the screen, not over RPC.")
+        if self.o.setup_allowed is not None and (model, op) not in self.o.setup_allowed:
+            raise ToolError(f"RPC {op} on {model} was not approved as setup for this case.")
+        if ids is not None:
+            self.require_created(model, ids)
+
+    def require_created(self, model, ids, *, allow_generated=False):
+        owned = self._created.get(model, set()) | (self._generated.get(model, set()) if allow_generated else set())
+        if not owned.issuperset(ids):
+            raise ToolError(f"Records of {model} may only be changed if created in this run.")
+
+    def _remember_created(self, model, ids):
+        self._created.setdefault(model, set()).update(ids)
 
     def create(self, model, key=None, **vals):
         self._guard(model, "create")
         rid = self.o.rpc.call(model, "create", [vals], write=True)
         rid = rid[0] if isinstance(rid, list) else rid
+        self._remember_created(model, [rid])
         if key:
             self.refs[key] = rid
         self.o.log["rpc_writes"].append({"op": "create", "model": model, "id": rid, "vals": {k: str(v)[:80] for k, v in vals.items()}})
@@ -69,21 +98,23 @@ class Data:
         self._guard(model, "create")
         vals = [make(i) for i in range(n)]
         ids = self.o.rpc.call(model, "create", [vals], write=True)
+        self._remember_created(model, ids if isinstance(ids, list) else [ids])
         self.o.log["rpc_writes"].append({"op": "create", "model": model, "count": n})
         return ids
 
     def write(self, model, ids, **vals):
-        self._guard(model, "write")
-        self.o.rpc.call(model, "write", [ids if isinstance(ids, list) else [ids], vals], write=True)
+        records = ids if isinstance(ids, list) else [ids]
+        self._guard(model, "write", records)
+        self.o.rpc.call(model, "write", [records, vals], write=True)
         self.o.log["rpc_writes"].append({"op": "write", "model": model, "ids": ids, "vals": {k: str(v)[:80] for k, v in vals.items()}})
 
     def call(self, model, method, ids, *args):
-        self._guard(model, method)
-        out = self.o.rpc.call(model, method, [ids if isinstance(ids, list) else [ids], *args], write=True)
+        records = ids if isinstance(ids, list) else [ids]
+        self._guard(model, method, records)
+        out = self.o.rpc.call(model, method, [records, *args], write=True)
         self.o.log["rpc_writes"].append({"op": method, "model": model, "ids": ids})
         return out
 
-    # ------------------------------------------------------------------ dates
     def date(self, days=0, hours=None):
         """Today + days (in the user's timezone). With hours: a datetime at that hour."""
         today = dt.date.today() + dt.timedelta(days=days)
@@ -92,25 +123,55 @@ class Data:
     def _lang_formats(self):
         if self._lang is None:
             lang = (self.o.rpc.user_context or {}).get("lang") or "en_US"
-            rows = self.o.rpc.search_read("res.lang", [["code", "=", lang]], ["date_format", "time_format"], limit=1)
+            rows = self.o.rpc.search_read("res.lang", [["code", "=", lang]],
+                                          ["date_format", "time_format", "decimal_point", "thousands_sep"], limit=1)
             self._lang = rows[0] if rows else {"date_format": "%m/%d/%Y", "time_format": "%H:%M:%S"}
         return self._lang
 
-    def format_date(self, value, with_time=False):
+    def _parse_number(self, text):
         f = self._lang_formats()
-        fmt = f["date_format"] + (" " + f["time_format"] if with_time else "")
+        return _num(text, f.get("decimal_point", "."), f.get("thousands_sep", ","))
+
+    def _date_format(self, with_time):
+        f = self._lang_formats()
+        return f["date_format"] + (" " + f["time_format"] if with_time else "")
+
+    def parse_date(self, value, with_time=False):
+        """Normalize a date object, ISO value or localized value read on the Odoo screen."""
+        if isinstance(value, dt.date):
+            value = value.isoformat() if with_time else value.strftime("%Y-%m-%d")
+        try:
+            return dt.datetime.fromisoformat(value) if with_time else dt.date.fromisoformat(value)
+        except ValueError:
+            parsed = dt.datetime.strptime(value, self._date_format(with_time))
+            return parsed if with_time else parsed.date()
+
+    def format_date(self, value, with_time=False):
+        value = self.parse_date(value, with_time) if isinstance(value, str) else value
         if with_time and not isinstance(value, dt.datetime):
             value = dt.datetime.combine(value, dt.time(9, 0))
-        return value.strftime(fmt)
+        return value.strftime(self._date_format(with_time))
 
-    # ------------------------------------------------------------------ files
     def file(self, name, **replace):
-        """A copy of a case file with tokens replaced (e.g. code=data.key('code')), so each run imports its own data."""
-        if not self.files_dir or not (self.files_dir / name).is_file():
-            raise Blocked(f"Case file {name!r} is missing (looked in {self.files_dir}).")
-        src = self.files_dir / name
-        dst = self.work_dir / f"{self.run_id}_{name}"
-        if replace and src.suffix.lower() in (".csv", ".txt", ".json", ".xml"):
+        """Prepare a supplied file or bundled fixture with values for this run."""
+        src = self.files_dir / name if self.files_dir else None
+        if (not src or not src.is_file()) and name in {"fixture.docx", "fixture.csv"}:
+            src = Path(__file__).with_name("fixtures") / name
+        if not src or not src.is_file():
+            raise ToolError(f"Case file {name!r} is unavailable. Use a supplied case file or a bundled fixture (fixture.docx or fixture.csv).")
+        dst = self.work_dir / f"{paths.run_id() if name in {'fixture.docx', 'fixture.csv'} else self.run_id}_{src.name}"
+        if replace and src.suffix.lower() == ".docx":
+            from xml.sax.saxutils import escape
+            from zipfile import ZipFile
+
+            with ZipFile(src) as template, ZipFile(dst, "w") as output:
+                for part in template.namelist():
+                    raw = template.read(part)
+                    if part == "word/document.xml":
+                        for key, value in replace.items():
+                            raw = raw.replace(("{" + key + "}").encode(), escape(str(value)).encode())
+                    output.writestr(part, raw)
+        elif replace and src.suffix.lower() in (".csv", ".txt", ".json", ".xml"):
             text = src.read_text(encoding="utf-8-sig")
             for k, v in replace.items():
                 text = text.replace("{" + k + "}", str(v))

@@ -37,6 +37,24 @@ def test_unapproved_setup_is_refused():
     assert any("not approved" in p for p in lint.check(GOOD, setup_allowed=set()))
 
 
+def test_direct_rpc_client_access_is_refused():
+    code = GOOD.replace("data.create(", "o.rpc.call(")
+    assert any("direct RPC" in p for p in lint.check(code))
+
+
+def test_numeric_substrings_cannot_prove_multiple_amounts_in_the_same_field():
+    code = '''
+def test(o, data):
+    with o.step(1, "Totals"):
+        o.expect_field("tax_totals", contains="200")
+        o.expect_field("tax_totals", contains="20")
+        o.expect_field("tax_totals", contains="220")
+'''
+    assert any("numeric contains checks" in p for p in lint.check(code))
+    precise = code.replace('contains="20"', 'matches=r"\\b20\\b"')
+    assert lint.check(precise) == []
+
+
 def test_step_without_check_ids_sleeps_and_css_are_refused():
     bad = GOOD.replace('o.expect_field("number", equals=no)', 'o.page.locator(".x").click()\n        import time\n        time.sleep(2)')
     bad += '\n# /odoo/action-221\nX = "/odoo/action-221"\n'

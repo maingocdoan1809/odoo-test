@@ -22,18 +22,26 @@ For each case return:
  "conflicts": [{"step": 1, "testcase": "...", "bd": "...", "ref": "..."}],
  "vague": ["wording that needs the user's decision"],
  "files": ["names of external files the case needs"],
- "questions": ["what the user must answer before it can run"]
+ "questions": [{"question": "business decision missing from the BD", "source": "bd"|"testcase", "ref": "where", "quote": "exact words identifying the gap"}]
 }
 
 Rules:
 - Split compound workbook steps into separate observable steps; keep the workbook's intent and order.
+- Keep implementation choices open when the workbook does not constrain them. For example, a test about invoice amounts can use any eligible product; it need not require a product-free line or a product without default taxes.
+- When only a business attribute is required, describe entering or verifying the attribute. Require selection from a reference model only when the source specifies that relationship.
 - Every step has an observable `expected` that the screen can show. A count, list or value check is done on screen, never through the database API.
-- `setup` may use "rpc" only for data the testcase does NOT check (preconditions). Creating/editing what the steps verify is "ui".
-- Records the case creates get unique run names (say "a record with this run's unique name"), never fixed names.
-- verdict "needs_info" when a person could not run it without guessing; put the reason in `questions`.
+- Treat the workbook's Precondition as the starting state. Use "rpc" for preparation of this state when it does not perform an operation under test. Keep the tested action and its checks on screen.
+- List every required RPC operation separately, using its exact model and method. A precondition of an already confirmed order needs both ["sale.order", "create"] and ["sale.order", "action_confirm"] as separate setup entries, if neither operation is under test. An entry for a transition never approves creating the record.
+- For each RPC setup entry, explain which precondition it prepares in `why`. Reuse existing records only as read-only reference data. If any step modifies a record, plan a fresh record for this run, created in setup or by an earlier testcase step. Any extra setup must be visible in the plan for approval.
+- If setup overlaps a tested operation, or the exact permitted RPC model and method are uncertain, use UI setup. Work out actions, fields, models and methods from Odoo metadata during execution. Never ask the user for technical implementation details.
+- Generate ordinary test fixtures, including source files, example records, sample values and distinct markers, when the BD and testcase leave those choices open. Use an exact source file only when required by the BD or testcase, and reference supplied files by their existing names.
+- Plan a fresh fixture for supporting relations when a reference record may be missing. Approve the exact supporting `create` operation for RPC setup when metadata identifies the model and the case tests a different operation. Use UI preparation when an operation cannot be approved over RPC.
+- Use unique data to identify created records when needed. Keep identifiers out of approved actions or expectations unless the BD or testcase requires them; an identifier can be a suitable reference or a value Odoo generates, with no extra input fields required.
+- Ask only about a missing BD business requirement that changes the expected outcome. Quote the relevant BD passage, or the testcase's explicit reference to a missing BD requirement. Record contradictions in `conflicts`. Sample data, file format choices left open by the source, RPC details and environment availability are not questions for the user.
 
 Workspace profiles: {profiles}
 Odoo version: {version}
+Available case files (use if suitable): {files}
 
 ## Action list (xmlid | menu | model)
 {actions}

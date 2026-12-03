@@ -1,6 +1,4 @@
-"""What a screen is made of, read from Odoo itself: fields (type, required, readonly, invisible), buttons, search fields and filters.
-The view's modifiers (`invisible="state != 'draft'"`, 17+; `attrs` domains, 16) are evaluated against the current values of the form,
-so the library can say WHY a field cannot be used instead of timing out on it."""
+"""Read Odoo view metadata and evaluate modifiers against current form values."""
 import ast
 import re
 import xml.etree.ElementTree as ET
@@ -10,7 +8,19 @@ from .rpc import RpcError
 MODIFIERS = ("invisible", "readonly", "required", "column_invisible")
 
 
-# --------------------------------------------------------------------------- expression evaluation
+def literal_domain(expr):
+    try:
+        return ast.literal_eval(expr.strip()) if isinstance(expr, str) else expr
+    except (SyntaxError, ValueError):
+        return None
+
+
+def domain_hint(expr, values, form):
+    fields = {f["name"] for f in form} | values.keys()
+    refs = re.findall(r"""(?<![\w'".])(?:parent\.)?[A-Za-z_]\w*(?![\w'"])""", str(expr))
+    missing = sorted({name for name in refs if name.startswith("parent.") or (name in fields and not values.get(name))})
+    return f"Check the fields referenced by the live domain: {', '.join(missing)}. Domain: {expr}." if missing else f"Odoo evaluates this domain with the current form and context: {expr}."
+
 
 class Unknown(Exception):
     """The expression needs a value we do not have: the answer is unknown, not False."""
@@ -167,17 +177,9 @@ def why(field, values, context=None):
     return "; ".join(out)
 
 
-# --------------------------------------------------------------------------- arch parsing
-
 def _legacy_attrs(el):
-    raw = el.get("attrs")
-    if not raw:
-        return {}
-    try:
-        data = ast.literal_eval(raw)
-        return {k: str(v) for k, v in data.items() if k in MODIFIERS}
-    except (ValueError, SyntaxError):
-        return {}
+    data = literal_domain(el.get("attrs") or "{}")
+    return {k: str(v) for k, v in data.items() if k in MODIFIERS} if isinstance(data, dict) else {}
 
 
 def _true(v):
@@ -196,21 +198,12 @@ def _all(a, b):
     return a if a == b else f"({a}) and ({b})"
 
 
-def _rank(f):
-    """Lower is more usable: visible before conditional before hidden; then editable first."""
-    inv = 2 if _true(f.get("invisible")) else (1 if f.get("invisible") not in (False, None, "", "0", "False") else 0)
-    ro = 2 if _true(f.get("readonly")) else (1 if f.get("readonly") not in (False, None, "", "0", "False") else 0)
-    return (inv, ro)
-
-
-def parse_arch(arch, fields_info=None, view_type="form"):
+def parse_arch(arch, fields_info=None, view_type="form", *, related_fields=None):
     """{fields: [{name, label, type, required, readonly, invisible, widget, relation, selection}], buttons: [...], filters: [...]}"""
     fields_info = fields_info or {}
-    root = ET.fromstring(arch)
+    root = ET.fromstring(arch) if isinstance(arch, str) else arch
+    related_fields = related_fields or (lambda model: {})
     fields, buttons, filters, seen = [], [], [], {}
-
-    def inside_x2many(el, parents):
-        return any(p.tag == "field" for p in parents)
 
     def hidden_by(parents):
         """Invisible conditions of the enclosing group/page/div: a field inside a hidden group is hidden too."""
@@ -232,23 +225,31 @@ def parse_arch(arch, fields_info=None, view_type="form"):
         return exprs[0] if len(exprs) == 1 else " or ".join(f"({e})" for e in exprs)
 
     def walk(el, parents):
-        if el.tag == "field" and not inside_x2many(el, parents):
+        if el.tag == "field":
             name = el.get("name")
             info = fields_info.get(name, {})
             mods = _legacy_attrs(el)
             item = {"name": name, "label": el.get("string") or info.get("string") or name, "type": info.get("type", ""),
-                    "relation": info.get("relation", ""), "widget": el.get("widget", ""), "domain": el.get("domain", ""),
+                    "relation": info.get("relation", ""), "widget": el.get("widget", ""), "domain": el.get("domain") or info.get("domain") or "",
                     "required": el.get("required", mods.get("required", info.get("required", False))),
                     "readonly": el.get("readonly", mods.get("readonly", info.get("readonly", False))),
                     "invisible": combine(el.get("invisible", mods.get("invisible", el.get("column_invisible", False))), hidden_by(parents))}
             if info.get("selection"):
                 item["selection"] = info["selection"]
+            if item["relation"] and item["type"] in ("one2many", "many2many"):
+                subviews = {("list" if sub.tag == "tree" else sub.tag):
+                            parse_arch(sub, related_fields(item["relation"]), sub.tag, related_fields=related_fields)
+                            for sub in el if sub.tag in ("tree", "list", "form", "kanban")}
+                if subviews:
+                    item["subviews"] = subviews
             if name not in seen:
                 fields.append(item)
                 seen[name] = len(fields) - 1
             else:                                   # rendered several times: hidden only when every copy is hidden
                 old = fields[seen[name]]
                 merged = dict(old)
+                if item.get("subviews"):
+                    merged["subviews"] = {**item["subviews"], **old.get("subviews", {})}
                 merged["invisible"] = _all(old["invisible"], item["invisible"])
                 merged["readonly"] = _all(old["readonly"], item["readonly"])
                 merged["required"] = old["required"] if _true(old["required"]) else item["required"] if _true(item["required"]) else (old["required"] or item["required"])
@@ -258,8 +259,9 @@ def parse_arch(arch, fields_info=None, view_type="form"):
                             "invisible": combine(el.get("invisible", _legacy_attrs(el).get("invisible", False)), hidden_by(parents))})
         elif el.tag == "filter":
             filters.append({"name": el.get("name", ""), "label": el.get("string", ""), "group_by": "group_by" in (el.get("context") or "")})
-        for child in el:
-            walk(child, parents + [el])
+        if el.tag != "field":
+            for child in el:
+                walk(child, parents + [el])
 
     walk(root, [])
     return {"type": view_type, "fields": fields, "buttons": buttons, "filters": filters}
@@ -291,10 +293,21 @@ def screen(odoo, action_xmlid, *, include_model_fields_on_error=False):
         return {"xmlid": action_xmlid, "name": action.get("name"), "model": model, "action_id": action["id"],
                 "views": {}, "view_error": str(error), "model_fields": fields}
     info = odoo.fields(model)
+    models = answer.get("models") or {}
+
+    def related_fields(name):
+        fields = models.get(name)
+        if fields:
+            return fields.get("fields", fields)
+        try:
+            return odoo.fields(name)
+        except RpcError:
+            return {}
+
     views = {}
     for vtype, view in (answer.get("views") or {}).items():
         try:
-            views["list" if vtype == "tree" else vtype] = parse_arch(view["arch"], info, vtype)
+            views["list" if vtype == "tree" else vtype] = parse_arch(view["arch"], info, vtype, related_fields=related_fields)
         except ET.ParseError:
             continue
     new_visible = []
@@ -311,6 +324,22 @@ def screen(odoo, action_xmlid, *, include_model_fields_on_error=False):
             "new_visible": new_visible}
 
 
+def _describe_field(f, name=None):
+    flags = []
+    for mod in ("required", "readonly", "invisible"):
+        value = f.get(mod)
+        if _true(value):
+            flags.append(mod)
+        elif value and value not in ("0", "False", "false"):
+            flags.append(f"{mod} if `{value}`")
+    relation = f" -> {f['relation']}" if f.get("relation") else ""
+    if f.get("domain") and f["domain"] != "[]":
+        relation += f" (choices limited by `{f['domain']}`)"
+    selection = ", ".join(f"{k}={v}" for k, v in f.get("selection", [])[:12])
+    return f"- {name or f['name']} | {f['label']} | {f['type']}{relation} | {'; '.join(flags) or '-'}" + (
+        f" options: {selection}" if selection else "")
+
+
 def describe(scr, mention=()):
     """Compact text for an agent's context: only fields named in the steps, required ones, conditional ones, and buttons."""
     lines = [f"## Screen {scr['name']} (action {scr['xmlid']}, model {scr['model']})"]
@@ -321,24 +350,21 @@ def describe(scr, mention=()):
         lines.append("Visible right after New (with default values; other fields appear when these are set): "
                      + ", ".join(f"{n} \"{lab.get(n, n)}\"" for n in shown[:40]))
     if form:
-        lines.append("Form fields (name | label | type | flags):")
+        related = []
         for f in form["fields"]:
-            flags = []
-            for mod in ("required", "readonly", "invisible"):
-                v = f.get(mod)
-                if v in (True, "1", "True"):
-                    flags.append(mod)
-                elif v and v not in (False, "0", "False"):
-                    flags.append(f"{mod} if `{v}`")
-            hit = f["name"] in mention or f["label"].lower() in {m.lower() for m in mention}
-            if hit or flags:
-                sel = ""
-                if f.get("selection"):
-                    sel = " options: " + ", ".join(f"{k}={v}" for k, v in f["selection"][:12])
-                rel = f" -> {f['relation']}" if f.get("relation") else ""
-                if f.get("domain") and f["domain"] not in ("[]", ""):
-                    rel += f" (choices limited by `{f['domain'][:160]}`)"
-                lines.append(f"- {f['name']} | {f['label']} | {f['type']}{rel} | {'; '.join(flags) or '-'}{sel}")
+            subviews = f.get("subviews", {})
+            view = subviews.get("list") or subviews.get("form") or subviews.get("kanban")
+            if view:
+                columns = [c for c in view["fields"] if not _true(c.get("invisible"))]
+                related.extend(_describe_field(c, f"{f['name']}.{c['name']}") for c in columns[:24])
+        if related:
+            lines.extend(["Embedded form fields (table.field | label | type | flags):", *related])
+        lines.append("Form fields (name | label | type | flags):")
+        mentioned = {m.casefold() for m in mention}
+        for f in form["fields"]:
+            if ({f["name"].casefold(), f["label"].casefold()} & mentioned or
+                    any(f.get(mod) not in (None, False, "", "0", "False", "false") for mod in MODIFIERS)):
+                lines.append(_describe_field(f))
         btns = [b for b in form["buttons"] if b["name"]]
         if btns:
             lines.append("Form buttons: " + ", ".join(f"{b['name']} \"{b['label']}\"" + (f" (hidden if `{b['invisible']}`)" if b["invisible"] not in (False, "0") else "") for b in btns))

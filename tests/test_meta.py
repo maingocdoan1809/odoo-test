@@ -51,6 +51,17 @@ def test_parse_arch_keeps_usable_duplicate_and_skips_x2many_columns():
     assert old["invisible"] == "[('state', '=', 'done')]"
 
 
+def test_relational_field_uses_the_model_domain_unless_the_view_supplies_one():
+    domain = [["active", "=", True]]
+    info = {"record_id": {"type": "many2one", "relation": "x.record", "domain": domain}}
+    arch = '<form><field name="record_id"/></form>'
+    field, = meta.parse_arch(arch, info)["fields"]
+    assert field["relation"] == "x.record"
+    assert field["domain"] == domain
+    overridden, = meta.parse_arch('<form><field name="record_id" domain="[]"/></form>', info)["fields"]
+    assert overridden["domain"] == "[]"
+
+
 def test_describe_is_compact():
     info = {"name": {"string": "Name", "type": "char"}}
     scr = {"name": "Orders", "xmlid": "m.a", "model": "x.y", "views": {"form": meta.parse_arch(ARCH, info)}}
@@ -82,6 +93,23 @@ def test_field_domain_is_shown_to_the_agent():
     info = {"partner_id": {"string": "Contact", "type": "many2one", "relation": "res.partner"}}
     scr = {"name": "T", "xmlid": "m.a", "model": "x", "views": {"form": meta.parse_arch(arch, info)}}
     assert "choices limited by `[('company_id', '=', company_id)]`" in meta.describe(scr, {"partner_id"})
+
+
+def test_embedded_views_use_the_related_models_own_fields_and_domain():
+    arch = """<form><field name="line_ids"><list>
+        <field name="tax_ids" domain="[('company_id', '=', parent.company_id)]"/>
+        <field name="price_unit"/>
+    </list></field></form>"""
+    parent = {"line_ids": {"type": "one2many", "relation": "invoice.line"}}
+    child = {"tax_ids": {"string": "Taxes", "type": "many2many", "relation": "account.tax"},
+             "price_unit": {"string": "Price", "type": "float"}}
+    form = meta.parse_arch(arch, parent, related_fields={"invoice.line": child}.__getitem__)
+    line, = form["fields"]
+    tax, price = line["subviews"]["list"]["fields"]
+    assert tax["relation"] == "account.tax" and tax["domain"] == "[('company_id', '=', parent.company_id)]"
+    assert price["type"] == "float"
+    screen = {"name": "Invoices", "xmlid": "m.a", "model": "invoice", "views": {"form": form}}
+    assert "line_ids.tax_ids | Taxes | many2many -> account.tax" in meta.describe(screen)
 
 
 def test_sitemap_can_show_model_fields_when_odoo_cannot_build_view():

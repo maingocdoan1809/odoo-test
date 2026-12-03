@@ -1,5 +1,7 @@
 """JavaScript run in the page. Kept in one place."""
 
+RECORDS = ".o_data_row, .o_kanban_record:not(.o_kanban_ghost)"
+
 # Count in-flight requests (fetch + XHR) so settle() waits on Odoo itself, not on a fixed delay.
 PENDING_HOOK = """
 (() => {
@@ -49,3 +51,14 @@ FORM_VALUES = """() => {
   }
   return out;
 }"""
+
+CELL_VALUE = """cell => {
+        const text = cell.innerText.trim();
+        const values = [...cell.querySelectorAll('input, textarea, select')]
+            .filter(input => input.getClientRects().length && !['checkbox', 'radio', 'hidden'].includes(input.type))
+            .map(input => input.tagName === 'SELECT' ? input.selectedOptions[0]?.text : input.value)
+            .filter(value => value && !['false', '__None__', text].includes(value));
+        return [text, ...values].filter(Boolean).join(' ');
+    }"""
+
+ROW_CELLS = f"rows => rows.map(row => [...row.cells].filter(cell => cell.getClientRects().length).map({CELL_VALUE}))"

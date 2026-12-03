@@ -13,19 +13,33 @@ def test(o, data):
 Navigation: `o.open("module.action_xmlid")`, `o.open("module.action_xmlid", record=data.ref("k"))`, `o.menu("App / Menu / Item")` (only when the
 testcase checks the menu path), `o.back()` (breadcrumb), `o.new()`.
 Buttons: `o.click(name="action_confirm")` (technical name, preferred) or `o.click(label="Confirm")`; `confirm=True|False` answers the dialog that follows;
-`o.action_menu("Archive")` (gear menu).
+`o.action_menu("Archive", confirm=True)` (gear menu; answers the confirmation dialog if one appears). Leave out `confirm` when the test needs to inspect the dialog. Use `o.list.switch("list")` when the testcase requires a specific view type; basic search and row checks also work on kanban.
+Notebook tabs also accept `o.click(name="technical_tab_name")` or `o.click(label="Visible Tab Label")`.
+`o.action_menu("Duplicate")` registers the new copy as a fixture when Odoo confirms it was just created by the current profile.
 Form: `o.form.set(field=value, ...)` in dependency order (a field that controls others first); many2one/many2many take the display text;
 selection takes the label; date takes `data.date(days)`; `o.form.first_choice("field")` picks the first option the form offers (use it when the testcase accepts any valid value: it respects the field's domain, unlike data.pick); `o.form.fill_required(data)` fills remaining required fields; `o.form.save()`;
+If a relation offers no options, check the form domain and fill the controlling fields required by the testcase before retrying. A read-only lookup with no accessible records may indicate missing fixture data. An empty dropdown while preparing a form is a recoverable tool outcome, unless the approved testcase specifically checks for that empty choice.
 `msg = o.form.save(expect_error=True)` when the save must be refused; `o.form.discard()`; `x = o.form.value("field")`; `o.form.upload("field", path)`;
 `o.form.record_id()`.
+Tables inside a form: `o.form.lines.add("order_line", product_template_id=product, product_uom_qty=2)` adds a row and fills its cells by technical name (this example is Odoo 19 Sales). Invoice lines use `invoice_line_ids`: to apply exactly one tax, pass `replace_tags={"tax_ids": [tax]}` to `lines.add` alongside the product, quantity and price. It applies the tax after the product's default taxes are cleared. `o.form.lines.rows("order_line")` returns lists of cell texts, `o.form.lines.count("order_line")` counts visible rows, `o.form.lines.remove("order_line", "text of the row")` removes a row, and `o.expect_field("order_line", contains=product)` checks visible row text. Never click "Add a line" by label.
+Edit an existing inline row with `o.form.lines.set("order_line", price_unit=120)`; pass a zero-based `row` when multiple rows are visible. `replace_tags` is also available when editing.
 List: `o.list.search("field", value, open_unique=True)`; `o.list.filter("Ready filter label")`; `o.list.group("Group label")`; `o.list.clear()`;
-`o.list.open_row(text)`; `o.list.rows()`; `o.list.select_row(text)`; `o.list.select_all()`.
+`o.list.open_row(text)`; `o.list.rows()`; `o.list.select_row(text)`; `o.list.select_all()`. `o.list.import_file(path)` opens Odoo's import screen and uploads a file for preview. Use the screen's Test button when the case calls for validation without importing.
+For a custom action opened by a screen button, pass `label=` to `o.list.search` when the visible search suggestion uses a different label.
 Checks (all read the screen, each takes the evidence picture): `o.expect_field("field", equals=|contains=|matches=|empty=)`,
 `o.expect_notification("text")` (right after the action: Odoo hides it after 2-3 s), `o.expect_text("text", within="dialog")`,
 `o.expect_count(n)` (pager total), `o.expect_rows(contains=[...], absent=[...])`, `o.expect_absent(button=|field=|text=)`,
 `o.expect_visible(button=|field=)`, `o.pgadmin.check("SELECT ... WHERE name = '%s'" % data.key("x"), expect=[{"col": "value"}])`.
+`o.expect_line("table_field", row=0, quantity=2, price_unit=100)` checks named columns in one visible inline row. Supply the zero-based `row` index whenever the table has multiple visible rows.
 Data: `data.key("label")` unique per run; `data.pick("model", domain)` display text of an existing record (read only);
-`data.count("model", domain)`; `data.ref("k")` id of a setup record; `data.date(days)`; `data.format_date(d, with_time=False)` (the user's date format, for checks: never strftime with a fixed format); `data.file("name.csv", code=data.key("c"))`.
+`data.count("model", domain)`; `data.ref("k")` id of a setup record; `data.date(days)`; `data.parse_date(text, with_time=False)` for a date read on screen; `data.format_date(d, with_time=False)` for a date comparison in the profile's format; `data.file("name.csv", code=data.key("c"))`.
+For cases that allow synthetic source files, `data.file("fixture.docx", text=data.key("revision-a"))` prepares a DOCX with the given text. `data.file("fixture.csv", text="Name,Email\n...")` makes a CSV from the supplied content. Each call gives a separate file. Build distinct values for each fixture and keep them in variables for later checks.
+RPC preparation: `data.pick("model", domain, field="id")` can supply an ID at runtime. Inside approved `o.setup()`, `data.call("model", "method", data.ref("k"))` executes the model and method listed in the plan.
+For a many2one field selected by `data.pick`, use `relation_id=True` when setup needs the linked record ID. The default returns its display text.
+When Odoo itself generates child records for a fresh fixture during setup, call
+`data.generated("parent.model", "parent_key", "child_ids")` in setup after the generating operation.
+Use an actual one2many field of the saved parent. This authorizes editing those new children through the UI.
+Use `data.pick` with a domain scoped to `data.ref("parent_key")` to find the children for navigation.
 
 When a field is hidden or read-only, the error says which condition hides it: set the controlling field first.
 
@@ -35,4 +49,7 @@ Rules (checked by code, a script breaking one is refused):
 - Never put a value the app produced (a sequence number, a date it computed) as a literal: read it in the step that creates it
   (`no = o.form.value("name")`) and compare later steps with that variable.
 - Expected values come from the approved steps (testcase or BD), from data.key/data.pick, or from values read earlier.
+- A field or relation that identifies which on-screen row satisfies an expected result is itself part of the check. Match it using visible UI evidence. Report BLOCKED when the profile cannot show it. RPC may supply fixture inputs and a record to navigate to, including its ID.
+- Use `o.expect_line("order_line", product_uom_qty=2, price_unit=100)` to verify named columns of a single visible row. Pass `row=0` for the first row when order matters. For amounts within a multi-value field, match the amount or its label and complete number; `contains="20"` also matches 200 or 220.
 - data.create/write/call only inside `o.setup()` and only for the approved setup; what the testcase checks is done on the screen.
+- Treat existing records as read-only references. Any record the test changes in setup or on screen must be created for this run.

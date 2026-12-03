@@ -1,6 +1,4 @@
-"""Database evidence through PgAdmin (kept from v1, LESSONS.md §9): one read-only statement in a fresh Query Tool,
-the grid compared cell by cell with the approved expected rows, the PgAdmin screen kept as the step's picture.
-Ported from v1 oqa/pgadmin.py; the PgAdmin UI driver is unchanged."""
+"""Check approved read-only queries through the PgAdmin grid and record screen evidence."""
 import json
 import re
 from urllib.parse import urljoin

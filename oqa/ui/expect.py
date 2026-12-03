@@ -1,0 +1,154 @@
+"""expect_*: every check reads the screen and takes the evidence picture (PLAN.md §4b: no check ever reads RPC)."""
+import re
+import time
+
+from .errors import ExpectFailed, ToolError, _num, norm
+from .js import CELL_VALUE, RECORDS
+
+FIND_S = 3.0            # max wait for an element that should be there (same value as session.FIND_S)
+
+
+class Expects:
+    """Mixin of Odoo: needs self.form, self.page, self.shot, self._check, self.visible, self.settle and self.model."""
+
+    def _field(self, name):
+        return self.form.widget(name, for_read=True)
+
+    def expect_field(self, name, equals=None, contains=None, matches=None, empty=None):
+        w = self._field(name)
+        actual = norm(self.form.read(name, w))
+        self.log["observed"].append(actual)
+        ok, want = True, ""
+        if equals is not None:
+            want = f"= {equals!r}"
+            ok = actual == norm(equals) or (_num(actual) is not None and _num(actual) == _num(equals))
+        elif contains is not None:
+            want = f"contains {contains!r}"
+            ok = norm(contains).lower() in actual.lower()
+        elif matches is not None:
+            want = f"matches /{matches}/"
+            ok = re.search(matches, actual) is not None
+        elif empty is not None:
+            want = "empty" if empty else "not empty"
+            ok = (actual == "") == bool(empty)
+        if not ok:
+            self.shot(f"{name}: expected {want}, got {actual!r}", [w], ok=False)
+            raise ExpectFailed(f"Field {name}: expected {want}, got {actual!r}", want, actual)
+        self._check("field", f"{name} {want or '= ' + repr(actual)} ✓ ({actual})", [w])
+        return actual
+
+    def expect_text(self, text, within=None):
+        """Visible text somewhere on the page (or inside the dialog when within='dialog')."""
+        root = self.page.locator(".modal .modal-content").last if within == "dialog" else self.scope()
+        end = time.time() + FIND_S
+        while time.time() < end:
+            loc = root.get_by_text(text, exact=False)
+            vis = [loc.nth(i) for i in range(min(loc.count(), 10)) if loc.nth(i).is_visible()]
+            if vis:
+                self._check("text", f"shows {text!r}", vis[:1])
+                return
+            self.page.wait_for_timeout(100)
+        raise ExpectFailed(f"Text {text!r} is not visible", text, self.diagnose())
+
+    def expect_notification(self, contains):
+        """A toast, warning dialog or validation message. Odoo hides some after 2-3 s: check right after the action."""
+        end = time.time() + FIND_S
+        seen = []
+        while time.time() < end:
+            for sel in (".o_notification", ".modal .modal-content", ".o_form_view .alert, .o_field_invalid"):
+                for el in self.visible(sel, self.page, timeout=0):
+                    t = norm(el.inner_text())
+                    seen.append(t)
+                    if norm(contains).lower() in t.lower():
+                        self._check("notification", f"message {contains!r} ✓", [el])
+                        return t
+            self.page.wait_for_timeout(100)
+        raise ExpectFailed(f"No message containing {contains!r}. Visible messages: {seen[-3:] or 'none'}", contains, seen[-3:])
+
+    def expect_count(self, n):
+        """Number of records the current list/kanban shows in total (pager), or rows when there is no pager."""
+        self.settle()
+        pager = self.visible(".o_pager_counter, .o_pager_value", self.page, timeout=1)
+        total = None
+        if pager:
+            text = norm(pager[0].locator("xpath=..").inner_text())
+            m = re.search(r"/\s*([\d,.\s]+)", text) or re.search(r"([\d,.]+)\s*$", text)
+            total = int(re.sub(r"\D", "", m.group(1))) if m else None
+        if total is None:
+            total = len(self.visible(RECORDS, self.page, timeout=1))
+        target = pager[:1] or self.visible(".o_list_view, .o_kanban_view", self.page, timeout=0)[:1]
+        if total != int(n):
+            self.shot(f"count: expected {n}, got {total}", target, ok=False)
+            raise ExpectFailed(f"Expected {n} records, the screen shows {total}", n, total)
+        self._check("count", f"{n} records ✓", target)
+        return total
+
+    def expect_rows(self, contains=(), absent=()):
+        rows = self.visible(RECORDS, self.page, timeout=FIND_S if contains else 0.5)
+        texts = [norm(r.inner_text()) for r in rows]
+        hits = []
+        for c in contains:
+            idx = [i for i, t in enumerate(texts) if norm(c).lower() in t.lower()]
+            if not idx:
+                raise ExpectFailed(f"No row contains {c!r}. Rows: {texts[:8]}", c, texts[:8])
+            hits += [rows[i] for i in idx]
+        for a in absent:
+            if any(norm(a).lower() in t.lower() for t in texts):
+                bad = [rows[i] for i, t in enumerate(texts) if norm(a).lower() in t.lower()]
+                self.shot(f"row {a!r} should be absent", bad, ok=False)
+                raise ExpectFailed(f"A row contains {a!r}, which should be absent", "absent", a)
+        self._check("rows", "rows " + ", ".join([f"has {c!r}" for c in contains] + [f"no {a!r}" for a in absent]) + " ✓",
+                    hits[:5] or self.visible(".o_list_view, .o_kanban_view", self.page, timeout=0)[:1])
+        return texts
+
+    def expect_line(self, table, *, row=None, **fields):
+        """Check the visible values of technical columns in one embedded list row."""
+        from .lines import ROWS
+        if not fields:
+            raise ToolError("expect_line needs at least one column and expected value.")
+        widget = self.form.lines._field(table)
+        rows = widget.locator(ROWS)
+        count = rows.count()
+        if (row is None and count != 1) or (row is not None and not 0 <= row < count):
+            wanted = "one row" if row is None else f"row index {row}"
+            self.shot(f"{table}: expected {wanted}, found {count} rows", [widget], ok=False)
+            raise ExpectFailed(f"{table}: expected {wanted}, found {count} rows", wanted, count)
+        line = rows.nth(0 if row is None else row)
+        parse_number = self.data._parse_number if hasattr(self, "data") else _num
+        observed, targets = {}, []
+        for field, expected in fields.items():
+            cell = line.locator(f"td[name='{field}']:visible")
+            if cell.count() != 1:
+                raise ToolError(f"Table {table!r} does not show a unique column {field!r}.", self.diagnose())
+            actual = norm(cell.evaluate(CELL_VALUE))
+            targets.append(cell)
+            observed[field] = actual
+            equal_number = type(expected) in (int, float) and parse_number(actual) == expected
+            if actual != norm(expected) and not equal_number:
+                self.shot(f"{table}.{field}: expected {expected!r}, got {actual!r}", [cell], ok=False)
+                raise ExpectFailed(f"{table}.{field}: expected {expected!r}, got {actual!r}", expected, actual)
+        self._check("line", f"{table}: {observed}", targets)
+        return observed
+
+    def expect_absent(self, button=None, text=None, field=None):
+        """A control or text that must not be visible (permissions, state). The frame is its parent area."""
+        if button:
+            found = self.visible(f"button[name='{button}']", self.page, timeout=0.5)
+        elif field:
+            found = self.visible(f".o_field_widget[name='{field}']", self.page, timeout=0.5)
+        else:
+            loc = self.page.get_by_text(text, exact=False)
+            found = [loc.nth(i) for i in range(min(loc.count(), 5)) if loc.nth(i).is_visible()]
+        what = button or field or text
+        if found:
+            self.shot(f"{what!r} is visible", found, ok=False)
+            raise ExpectFailed(f"{what!r} is visible but should not be", "absent", "visible")
+        area = self.visible(".o_form_statusbar, .o_control_panel, .o_form_view, .o_content", self.page, timeout=0)[:1]
+        self._check("absent", f"{what!r} not visible ✓", area)
+
+    def expect_visible(self, button=None, field=None):
+        sel = f"button[name='{button}']" if button else f".o_field_widget[name='{field}']"
+        found = self.visible(sel, self.page)
+        if not found:
+            raise ExpectFailed(f"{button or field!r} is not visible", "visible", "absent")
+        self._check("visible", f"{button or field!r} visible ✓", found[:1])
