@@ -58,15 +58,38 @@ class ListView:
         return [norm(r.inner_text()) for r in self.o.visible(RECORDS, self.o.page, timeout=1)]
 
     def import_file(self, filename):
-        """Open the list import screen and upload a file for preview."""
+        """Open Odoo's import screen from a toolbar button or Actions menu and upload a file."""
         o = self.o
-        self._ensure_list()
-        o._open_actions()
-        menu = o.visible(".o_import_menu", o.page)
-        if len(menu) != 1:
-            raise ToolError("The list has no unique Import records action.", o.diagnose())
-        o._click_target(menu[0])
+        if not o.visible(".o_import_data_content", o.page, timeout=0):
+            self.open_import()
         o.page.locator(".o_file_input:has(button.o_import_file) input[type=file]").set_input_files(str(filename), timeout=3000)
+        o._wait_view(".o_import_data_content")
+
+    def open_import(self):
+        """Open Import from the visible toolbar or the list's Actions/gear menu."""
+        o = self.o
+        if o.visible(".o_import_data_content", o.page, timeout=0):
+            return
+        self._ensure_list()
+        direct = [b for b in o.visible("button, a, [role=button]", o.page, timeout=0)
+                  if norm(b.inner_text() or b.get_attribute("aria-label") or b.get_attribute("title")).casefold()
+                  in {"import", "import records", "nhập", "nhập bản ghi", "インポート"}]
+        if len(direct) == 1:
+            o.shot("Import records", direct)
+            o._click_target(direct[0])
+        else:
+            o._open_actions()
+            menu = o.visible(".o_import_menu", o.page, timeout=0)
+            if len(menu) != 1:
+                menu = [item for item in o.visible(".o-dropdown--menu .dropdown-item, .dropdown-menu .dropdown-item", o.page)
+                        if norm(item.inner_text() or item.get_attribute("aria-label")).casefold()
+                        in {"import", "import records", "nhập", "nhập bản ghi", "インポート"}]
+            if len(menu) != 1:
+                raise ToolError(f"Could not find one Import action in the list toolbar or Actions menu. Visible candidates: "
+                                f"{[norm(x.inner_text()) for x in o.visible('.o-dropdown--menu .dropdown-item, .dropdown-menu .dropdown-item', o.page, timeout=0)[:20]]}",
+                                o.diagnose())
+            o.shot("Actions > Import", menu)
+            o._click_target(menu[0])
         o._wait_view(".o_import_data_content")
 
     def switch(self, mode):

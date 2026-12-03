@@ -112,6 +112,17 @@ def test_embedded_views_use_the_related_models_own_fields_and_domain():
     assert "line_ids.tax_ids | Taxes | many2many -> account.tax" in meta.describe(screen)
 
 
+def test_embedded_kanban_type_and_fields_are_explicit_in_sitemap_context():
+    parent = {"child_ids": {"type": "one2many", "relation": "res.partner"}}
+    child = {"name": {"type": "char", "string": "Name"}}
+    form = meta.parse_arch('<form><field name="child_ids"><kanban><field name="name"/></kanban></field></form>',
+                           parent, related_fields={"res.partner": child}.__getitem__)
+    scr = {"name": "Customers", "xmlid": "contacts.action", "model": "res.partner", "views": {"form": form}}
+    text = meta.describe(scr)
+    assert "child_ids is embedded as kanban" in text
+    assert "child_ids.name | Name | char" in text
+
+
 def test_sitemap_can_show_model_fields_when_odoo_cannot_build_view():
     class BrokenView:
         major = 19

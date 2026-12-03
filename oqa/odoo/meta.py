@@ -353,9 +353,9 @@ def describe(scr, mention=()):
         related = []
         for f in form["fields"]:
             subviews = f.get("subviews", {})
-            view = subviews.get("list") or subviews.get("form") or subviews.get("kanban")
-            if view:
+            for kind, view in subviews.items():
                 columns = [c for c in view["fields"] if not _true(c.get("invisible"))]
+                related.append(f"- {f['name']} is embedded as {kind}; its controls depend on that view type.")
                 related.extend(_describe_field(c, f"{f['name']}.{c['name']}") for c in columns[:24])
         if related:
             lines.extend(["Embedded form fields (table.field | label | type | flags):", *related])

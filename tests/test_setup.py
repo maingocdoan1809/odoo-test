@@ -3,6 +3,7 @@ import json
 from zipfile import ZipFile
 from xml.etree import ElementTree
 from unittest.mock import MagicMock
+from pathlib import Path
 
 import pytest
 
@@ -80,6 +81,22 @@ def test_generated_source_fixtures_have_independent_contents(tmp_path):
     assert csv.read_text(encoding="utf-8").startswith("Name,Email\nTest,")
 
 
+def test_missing_named_csv_is_generated_from_inline_approved_data(tmp_path):
+    data = Data(MagicMock(), case="QA-06", run_id="run-1", work_dir=tmp_path)
+    path = data.file("qa06_customers.csv", text="Name,Email\nAda,ada@example.invalid\n")
+    assert path.name == "run-1_qa06_customers.csv"
+    assert path.read_text(encoding="utf-8-sig") == "Name,Email\nAda,ada@example.invalid\n"
+
+
+def test_missing_named_file_without_content_requests_fixture_repair():
+    from oqa.ui.errors import FileNeeded
+
+    data = Data(MagicMock(), case="QA-06", work_dir=Path("."))
+    with pytest.raises(FileNeeded, match="Generate it from the approved testcase data") as err:
+        data.file("qa06_customers.csv")
+    assert err.value.diagnosis["file"] == "qa06_customers.csv"
+
+
 def test_pick_can_return_the_related_record_id_for_setup():
     o = MagicMock()
     o.rpc.search_read.return_value = [{"currency_id": [3, "USD"], "company_ids": [3, 4]}]
@@ -109,6 +126,43 @@ def test_pick_explains_how_to_recover_a_missing_fixture(tmp_path, approval, test
 def test_missing_source_file_gives_a_recoverable_fixture_hint(tmp_path):
     with pytest.raises(ToolError, match="fixture.docx"):
         Data(MagicMock(), work_dir=tmp_path).file("missing.docx")
+
+
+def test_click_import_delegates_to_the_list_menu_when_no_top_level_button_exists():
+    o = object.__new__(Odoo)
+    o.scope = MagicMock()
+    o.visible = MagicMock(return_value=[])
+    o.diagnose = MagicMock(return_value={})
+    o.list = MagicMock()
+    o.click(label="Import")
+    o.list.open_import.assert_called_once_with()
+
+
+def test_hidden_button_error_reports_live_condition_and_visible_alternative():
+    o = object.__new__(Odoo)
+    o.scope = MagicMock()
+    o.visible = MagicMock(return_value=[])
+    o.diagnose = MagicMock(return_value={"controls": [{"name": "action_create_invoice", "label": "Create Draft Invoice"}]})
+    o._form_meta = MagicMock(return_value={"buttons": [{"name": "action_view_invoice", "invisible": "invoice_count == 0"}]})
+    o.form = MagicMock()
+    o.form.values.return_value = {"invoice_count": 0}
+    with pytest.raises(ToolError) as err:
+        o.click(name="action_view_invoice")
+    assert "invoice_count=0" in str(err.value)
+    assert "action_create_invoice 'Create Draft Invoice'" in str(err.value)
+
+
+def test_browser_exploration_clicks_only_an_exact_visible_control():
+    o = object.__new__(Odoo)
+    control = MagicMock()
+    control.inner_text.return_value = "Import"
+    control.get_attribute.return_value = ""
+    o.scope, o.visible, o.shot, o._click_target, o.settle = (MagicMock() for _ in range(5))
+    o.visible.return_value = [control]
+    o.observe = MagicMock(return_value={"title": "Import"})
+    assert o.explore_click("Import") == {"title": "Import"}
+    o._click_target.assert_called_once_with(control)
+    o.observe.assert_called_once_with()
 
 
 def test_concurrent_runs_in_the_same_second_generate_different_data_keys(monkeypatch):

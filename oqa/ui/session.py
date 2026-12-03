@@ -90,6 +90,30 @@ class Odoo(Expects):
         except Exception as e:
             return {"error": str(e)}
 
+    def observe(self):
+        """Read the active browser page and its accessibility tree for a repair investigation."""
+        page = self.diagnose()
+        try:
+            page["accessibility"] = self.page.locator("body").aria_snapshot(timeout=1000)[:9000]
+        except Exception:
+            pass
+        self.log["observed"].append("LIVE_BROWSER " + str(page.get("url", "")) + " " + str(page.get("title", "")))
+        return page
+
+    def explore_click(self, label):
+        """Click one currently visible control by exact accessible label, then return the new live observation."""
+        want = norm(label).casefold()
+        controls = self.visible("button, a, [role=button], [role=tab], [role=menuitem]", self.scope(), timeout=0)
+        found = [c for c in controls if norm(c.get_attribute("aria-label") or c.get_attribute("title") or c.inner_text()).casefold() == want
+                 and c.get_attribute("aria-disabled") != "true"]
+        if len(found) != 1:
+            labels = [norm(c.get_attribute("aria-label") or c.get_attribute("title") or c.inner_text()) for c in controls[:30]]
+            raise ToolError(f"Browser exploration found {len(found)} visible controls named {label!r}. Available: {labels}", self.diagnose())
+        self.shot(f"Explore {label}", found)
+        self._click_target(found[0])
+        self.settle()
+        return self.observe()
+
     def scope(self):
         modal = self.page.locator(".modal:visible .modal-content")
         return modal.last if modal.count() else self.page
@@ -261,13 +285,22 @@ class Odoo(Expects):
             found = [b for b in self.visible("button, a.btn, .dropdown-item, [role=tab]", root)
                      if norm(b.inner_text() or b.get_attribute("aria-label")) == norm(label)]
         if not found:
+            if label and norm(label).casefold() in {"import", "import records", "nhập", "nhập bản ghi", "インポート"}:
+                self.list.open_import()
+                return
             hint = self.diagnose()
             reason = ""
             form = self._form_meta()
             if form and name:
                 b = next((b for b in form["buttons"] if b["name"] == name), None)
                 if b and b.get("invisible"):
-                    reason = f" It is hidden when `{b['invisible']}`."
+                    detail = meta.why({"name": name, "invisible": b["invisible"], "readonly": False}, self.form.values())
+                    condition = detail or f"{name} is hidden when `{b['invisible']}`"
+                    reason = f" Live view condition: {condition}."
+            shown = [x for x in (hint.get("controls") or []) if not x.get("disabled")]
+            if shown:
+                reason += " Currently visible controls: " + ", ".join(
+                    f"{x.get('name') or x.get('role') or x.get('tag')} {x.get('label')!r}" for x in shown[:20]) + "."
             raise ToolError(f"Button {name or label!r} is not visible here.{reason}", hint)
         if len(found) > 1:
             raise ToolError(f"{len(found)} visible buttons match {name or label!r}: scope the step (dialog, record) first.", self.diagnose())

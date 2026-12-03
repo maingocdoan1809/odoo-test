@@ -3,9 +3,9 @@ import ast
 import time
 from collections import Counter
 
-from ..ui.errors import Blocked, ExpectFailed, FixtureNeeded
+from ..ui.errors import Blocked, ExpectFailed, FileNeeded, FixtureNeeded
 
-_FAILURE_STATUS = {ExpectFailed: "expectation_failed", Blocked: "blocked", FixtureNeeded: "fixture_needed"}
+_FAILURE_STATUS = {ExpectFailed: "expectation_failed", Blocked: "blocked", FixtureNeeded: "fixture_needed", FileNeeded: "fixture_needed"}
 
 class _CommandCalls(ast.NodeTransformer):
     def visit_Call(self, node):
@@ -40,7 +40,11 @@ def record_commands(commands):
             status, error = _FAILURE_STATUS.get(type(exc), "error"), type(exc).__name__
             raise
         finally:
+            owner = getattr(method, "__self__", None)
+            session = getattr(owner, "o", owner)
+            current = getattr(session, "current", None)
             commands.append({"name": name, "status": status, "error_type": error,
+                             "step": (current or {}).get("n"),
                              "seconds": round(time.monotonic() - started, 3)})
     return call
 

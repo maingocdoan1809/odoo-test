@@ -13,7 +13,7 @@ from .agents import host
 from .odoo import meta, sitemap
 from .odoo.rpc import Odoo as Rpc
 from .run import lint
-from .run.case import can_resume
+from .run.case import _hidden_button_failure, _observe_in_step, can_resume
 from .run.commands import command_counts
 from .runner import LiveProc, _children, _run_subprocess, _stop, plan_of
 
@@ -71,6 +71,13 @@ def build_context(sid, c, rpc=None):
             lines += [f"\n## {title}", *[f"- {s.get('model', '')}.{s.get('op', '')}: {s.get('what')} ({s.get('why') or 'approved preparation'})" for s in setup]]
     if a.get("files"):
         lines.append("\n## Case files (data.file)\n" + "\n".join(f"- {f}" for f in a["files"]))
+        supplied_dir = sess["data"].get("files_dir")
+        supplied = {p.name.casefold() for p in Path(supplied_dir).iterdir() if p.is_file()} if supplied_dir and Path(supplied_dir).is_dir() else set()
+        missing = [f for f in a["files"] if Path(f).name.casefold() not in supplied]
+        if missing:
+            lines.append("\n## Missing input files (tool preflight)\n" + "\n".join(
+                f"- {name}: no attachment with this name was supplied. Generate a compatible fixture from the approved testcase "
+                f"before the first step with data.file({Path(name).name!r}, text=...) for CSV/TXT/JSON/XML; do not retry a missing path." for name in missing))
     mention = set()
     for s in a.get("steps", []):
         mention |= set(w.strip("'\".,:;()") for w in (s.get("action", "") + " " + s.get("expected", "")).split())
@@ -108,6 +115,7 @@ def verified_reply(answer, observation):
     quotes = [quote.strip(), *re.findall(r"`([^`]+)`", quote)] if tag == "OBSERVED" else []
     seen = next((value for value in quotes if len(value) >= 4 and value.casefold() in observation.casefold()), "")
     return (rest.strip(), seen) if seen else (answer, "")
+
 
 def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
     sess = store.session(sid)
@@ -208,9 +216,31 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
             elif first.startswith("VERDICT "):
                 res["agent_judgement"] = first if res["verdict"] == "FAIL" else None
                 break
+            if observation and _hidden_button_failure(res):
+                try:
+                    candidate = host.extract_code(answer)
+                except host.HostError:
+                    candidate = ""
+                if not candidate or not _observe_in_step(candidate, step):
+                    store.event(sid, "browser_probe_required", cid, {"attempt": attempt, "step": step})
+                    answer, quote = verified_reply(ask_case(
+                        "fix", fix_prompt + "\nMANDATORY LIVE-BROWSER REPAIR: The named button lookup failed before clicking. "
+                        "Your corrected script must call `o.observe()` inside the failed step so it reads this same open page, then "
+                        "use visible controls and the correct approved workflow. Use `o.explore_click(label=...)` to open a visible menu/tab "
+                        "when needed. Do not retry the hidden control or infer from the sitemap alone."), observation)
+                    first = answer.strip().partition("\n")[0]
+                    try:
+                        candidate = host.extract_code(answer)
+                    except host.HostError:
+                        candidate = ""
+                    if not quote or not candidate or not _observe_in_step(candidate, step):
+                        res.update(verdict="ERROR", error="Browser repair rejected: the agent did not inspect the failed step's live browser.")
+                        store.event(sid, "browser_probe_rejected", cid, {"attempt": attempt, "step": step})
+                        break
+                    store.event(sid, "browser_probe_accepted", cid, {"attempt": attempt, "step": step})
             fixes += int(bool(observation))
             fixed = host.extract_code(answer)
-            if resume is not None and not can_resume(code, fixed, resume):
+            if resume is not None and not can_resume(code, fixed, resume, res):
                 resume = last_resumed = None
                 live.close(trace=True)
                 live = None
