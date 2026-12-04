@@ -6,18 +6,16 @@ from .. import OqaError
 from ..odoo import meta
 from . import js
 from .errors import FixtureNeeded
+from .lines import CARDS, Lines, row_values
 from .session import FIND_S, ToolError, norm
-
+from .special_fields import SpecialFields
 OPTIONS = (".o-autocomplete--dropdown-menu .o-autocomplete--dropdown-item, .ui-autocomplete li, .o-autocomplete .dropdown-menu li, "
            ".o-overlay-container .o_popover [role=menuitem], .o-overlay-container [role=option], .o_select_menu_menu .o_select_menu_item, "
            ".o-dropdown--menu .o_select_menu_item")
-
-
-class Form:
+class Form(SpecialFields):
     def __init__(self, o):
         self.o = o
         self.row = None                 # the table row being edited (set by lines.add): fields are looked up inside it
-        from .lines import Lines
         self.lines = Lines(self)
 
     def values(self):
@@ -72,11 +70,9 @@ class Form:
                 return value.first.inner_text()
         table = w.locator(".o_list_view.o_field_x2many:visible")
         if table.count():
-            from .lines import row_values
             return "\n".join(" ".join(row) for row in row_values(w))
         kanban = w.locator(".o_kanban_view.o_field_x2many:visible")
         if kanban.count():
-            from .lines import CARDS
             return "\n".join(norm(card.inner_text()) for card in w.locator(CARDS).all())
         if "o_field_statusbar" in classes:
             current = w.locator(".o_arrow_button_current:visible, [aria-current=step]:visible")
@@ -129,6 +125,8 @@ class Form:
         cls = w.get_attribute("class") or ""
         if w.locator("select").count():                    # many2one/selection drawn as a <select> (e.g. widget="selection")
             return self._select(w, name, value)
+        if "o_field_selection" in cls and self._select_menu_choice(w, name, value) is not None:
+            return
         if ftype == "many2one" or "o_field_many2one" in cls:
             return self._pick(w, name, value)
         if ftype in ("many2many",) or "o_field_many2many_tags" in cls:
@@ -170,7 +168,7 @@ class Form:
         pattern = r"\s+".join(re.escape(word) for word in text.split())
         self.o.page.locator(OPTIONS).filter(has_text=re.compile(r"^\s*" + pattern + r"\s*$")).first.click(timeout=3000)
 
-    def _pick(self, w, name, value):
+    def _pick(self, w, name, value, *, exact_only=False):
         """Type, then choose Odoo's own suggestion: the exact text, or the only one that contains it. The list re-renders while
         Odoo searches, so it is read in one go and clicked by text."""
         o = self.o
@@ -188,7 +186,7 @@ class Form:
                 inp.press("Escape")
                 raise ToolError(f"{name}: {len(exact)} options have the same label {want!r}. Use a unique reference.", o.diagnose())
             choice = exact[0] if exact else None
-            if choice is None and len(real) == 1 and want.lower() in real[0].lower():
+            if choice is None and not exact_only and len(real) == 1 and want.lower() in real[0].lower():
                 choice = real[0]
             if choice is not None:
                 self._click_option(choice)
@@ -223,6 +221,10 @@ class Form:
         current = norm(self.read(name, w))
         if current:                                         # a default is already a valid choice; re-clicking it can clear it (Odoo 19)
             return current
+        if "o_field_selection" in (w.get_attribute("class") or ""):
+            label = self._select_menu_choice(w, name)
+            if label is not None:
+                return label
         sel = w.locator("select")
         if sel.count():
             opts = sel.first.evaluate("s => [...s.options].map(o => [o.value, o.text.trim()])")
@@ -310,11 +312,6 @@ class Form:
         inp.fill(str(value))
         inp.press("Enter")
         self.o.page.keyboard.press("Escape")
-
-    def upload(self, name, file_path):
-        w = self.widget(name)
-        w.locator("input[type=file]").first.set_input_files(str(file_path))
-        self.o.settle()
 
     def fill_required(self, data, skip=()):
         """Fill every visible required field still empty with a valid value: first choice, or a run key for text. Returns what it set."""

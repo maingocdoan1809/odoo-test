@@ -3,14 +3,14 @@ import json
 import mimetypes
 import threading
 import urllib.parse
-from collections import Counter
+from collections import Counter, defaultdict, deque
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from select import select
 
 from .. import OqaError, analyze, flow, paths, store, workspace
-from ..odoo import meta, sitemap
+from ..odoo import catalog, sitemap
 from ..run import regress
 
 HERE = Path(__file__).parent
@@ -22,9 +22,15 @@ def state(sid):
         raise OqaError(f"No session {sid}")
     cases = store.cases(sid)
     counts = Counter(c["verdict"] or c["status"] for c in cases)
+    events = store.events(sid)
+    activity = defaultdict(lambda: deque(maxlen=25))
+    for event in events:
+        if event["case_id"]:
+            activity[event["case_id"]].append(event)
     return {"session": sess, "cases": cases, "counts": counts, "sha": analyze.strategy_hash(sid),
             "blockers": analyze.ready_to_confirm(sid) if sess["phase"] == "REVIEW" else [],
-            "events": store.events(sid)[-80:]}
+            "events": events[-80:], "case_activity": {cid: list(items) for cid, items in activity.items()},
+            "hints": store.case_hints(sid)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -63,6 +69,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if route in ("/", "/index.html"):
                 return self._send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+            if route == "/case-timeline.js":
+                return self._send(200, (HERE / "case-timeline.js").read_bytes(), "text/javascript; charset=utf-8")
+            if route == "/api/case-activity":
+                return self._send(200, store.events(q["session"], int(q.get("after", 0)), q["case"]))
             if route == "/api/sessions":
                 return self._send(200, store.sessions(q.get("ws")))
             if route == "/api/state":
@@ -85,19 +95,30 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/screens":
                 data = sitemap.load(q["ws"], q.get("profile", "admin")) or {"actions": []}
                 return self._send(200, sitemap.find(data, q.get("q", ""), limit=None))
+            if route == "/api/sitemap-catalog":
+                kind = q["kind"]
+                status = q.get("status", "all")
+                if kind not in {"menus", "views"} or status not in {"all", "active", "inactive"}:
+                    raise OqaError("Danh mục hoặc trạng thái không hợp lệ.")
+                data = sitemap.load(q["ws"], q.get("profile", "admin")) or {}
+                return self._send(200, catalog.entries(data, kind, q.get("q", ""), status, q.get("entry", "all")))
+            if route == "/api/sitemap-view":
+                ws, profile = q["ws"], q.get("profile", "admin")
+                data = sitemap.load(ws, profile) or {}
+                return self._send(200, sitemap.standalone_view(flow._rpc(workspace.load(ws), "main", profile), data, int(q["id"])))
             if route == "/api/screen":
                 ws, profile, xmlid = q["ws"], q.get("profile", "admin"), q["xmlid"]
                 data = sitemap.load(ws, profile) or {}
                 action = next((a for a in data.get("actions", []) if a["xmlid"] == xmlid), None)
                 if action is None:
                     return self._send(404, {"error": "Không tìm thấy action trong sitemap của workspace."})
-                screen = data.get("screens", {}).get(xmlid)
-                if not screen or screen.get("schema") != sitemap.SCREEN_SCHEMA:
-                    screen = meta.screen(flow._rpc(workspace.load(ws), "main", profile), xmlid,
-                                         include_model_fields_on_error=True)
+                screen = data.get("screens", {}).get(xmlid) or {}
+                if screen.get("schema") != sitemap.SCREEN_SCHEMA:
+                    screen = sitemap.screen(flow._rpc(workspace.load(ws), "main", profile), ws, profile, xmlid,
+                                            include_model_fields_on_error=True)
                 return self._send(200, {**screen, "menu": action["menu"], "view_mode": action["view_mode"]})
             return self._send(404, {"error": "unknown route"})
-        except (OqaError, KeyError) as e:
+        except (OqaError, KeyError, ValueError) as e:
             return self._send(400, {"error": str(e)})
 
     def do_POST(self):
@@ -120,6 +141,12 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/stop":
                 flow.stop(sid)
                 return self._send(200, {"ok": True})
+            if route == "/api/hint":
+                analyze.require_confirmed(sid)
+                result = store.submit_case_hint(sid, body["case"], body["text"])
+                if result["start"]:
+                    threading.Thread(target=flow.run_session, args=(sid,), daemon=True).start()
+                return self._send(200, result)
             if route in ("/api/resume", "/api/rerun"):
                 sess = analyze.require_confirmed(sid)
                 phases = ("STOPPED",) if route == "/api/resume" else ("DONE", "STOPPED")
@@ -150,6 +177,11 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/regress":
                 threading.Thread(target=regress.run, args=(body["ws"], body.get("env", "main"), int(body.get("jobs", 4))), daemon=True).start()
                 return self._send(200, {"ok": True})
+            if route == "/api/sitemap-refresh":
+                ws, profile = body["ws"], body.get("profile", "admin")
+                data = sitemap.build(flow._rpc(workspace.load(ws), "main", profile), ws, profile)
+                return self._send(200, {"actions": len(data["actions"]), "menus": len(data["catalog"]["menus"]),
+                                        "views": len(data["catalog"]["views"]), "notes": data["catalog"]["notes"]})
             if route == "/api/report":
                 from .. import report
                 return self._send(200, {"path": str(report.write(sid))})

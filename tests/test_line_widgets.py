@@ -39,9 +39,9 @@ def test_kanban_x2many_add_uses_the_visible_new_card_control():
     button.get_attribute.return_value = "o-kanban-button-new"
     button.inner_text.return_value = "New"
     modal, save = MagicMock(), MagicMock()
-    o.visible.side_effect = [[button], [modal], [], [save], []]
+    o.visible.side_effect = [[button], [modal], [], [modal], [save]]
     o.model = "parent.model"
-    o._form_meta.return_value = {"fields": [{"name": "child_ids", "relation": "child.model"}]}
+    o.rpc.fields.return_value = {"child_ids": {"relation": "child.model"}}
     def set_values(**_values):
         assert o.model == "child.model"
     form.set = MagicMock(side_effect=set_values)
@@ -63,17 +63,26 @@ def test_kanban_many2many_add_presses_new_in_the_select_dialog_then_saves_the_fo
     button.get_attribute.return_value = "o-kanban-button-new"
     button.inner_text.return_value = "Add a line"
     select, new, form_dialog, save = (MagicMock() for _ in range(4))
-    o.visible.side_effect = [[button], [select], [new], [select, form_dialog], [save], []]
+    o.visible.side_effect = [[button], [select], [new], [form_dialog], [save]]
     o.model = "parent.model"
-    o._form_meta.return_value = {"fields": [{"name": "member_ids", "relation": "res.users"}]}
-    form.set = MagicMock()
+    o.rpc.fields.return_value = {"member_ids": {"relation": "res.users"}}
+
+    def set_values(**_values):
+        assert o.model == "res.users"
+        assert form.row is form_dialog
+
+    form.set = MagicMock(side_effect=set_values)
     form.lines._field = MagicMock(return_value=widget)
 
-    form.lines.add("member_ids", name="Ada")
+    form.lines._replace_tags = MagicMock()
+    form.lines.add("member_ids", name="Ada", replace_tags={"tag_ids": ["Tag A"]})
 
     assert o._click_target.call_args_list == [call(button), call(new), call(save)]
     form.set.assert_called_once_with(name="Ada")
+    form.lines._replace_tags.assert_called_once_with("tag_ids", ["Tag A"])
     assert o.model == "parent.model"
+    assert form.row is None
+    form_dialog.element_handle.return_value.wait_for_element_state.assert_called_once_with("hidden", timeout=5000)
 
 
 def test_kanban_many2many_add_without_values_explains_what_is_missing():
@@ -86,6 +95,7 @@ def test_kanban_many2many_add_without_values_explains_what_is_missing():
     button.inner_text.return_value = "Add a line"
     o.visible.side_effect = [[button], [select], [new]]
     o.model = "parent.model"
+    o.rpc.fields.return_value = {"member_ids": {"relation": "res.users"}}
     form.lines._field = MagicMock(return_value=widget)
     with pytest.raises(ToolError, match="pass its field values"):
         form.lines.add("member_ids")
@@ -112,6 +122,17 @@ def test_kanban_cards_are_not_editable_in_place():
     form.lines._field = MagicMock(return_value=widget)
     with pytest.raises(ToolError, match="open a card on the live page"):
         form.lines.set("child_ids", name="Contact A")
+
+
+def test_expect_line_reports_plain_kanban_text_as_an_unsupported_field():
+    o, card = MagicMock(), MagicMock()
+    widget = o.form.lines._field.return_value
+    o.form.lines._kind.return_value = "kanban"
+    widget.locator.return_value.count.return_value = 1
+    widget.locator.return_value.nth.return_value = card
+    card.locator.return_value.count.return_value = 0
+    with pytest.raises(ToolError, match="does not render 'name' as a named field"):
+        Expects.expect_line(o, "child_ids", name="Example")
 
 
 def test_kanban_x2many_exposes_card_text_and_count():

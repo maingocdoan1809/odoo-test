@@ -1,16 +1,22 @@
 """Child processes that run scripts (one Chromium per process): a one-shot run and the live process that keeps its browser open."""
 import json
 import os
+import re
+import sqlite3
 import subprocess
 import sys
 import threading
+from contextlib import suppress
 from pathlib import Path
 
-from . import OqaError, paths
+from . import OqaError, paths, store
 
 def plan_of(c):
     a = c["analysis"] or {}
-    return {"steps": [s["n"] for s in a.get("steps", [])], "screens": a.get("screens", []),
+    steps = a.get("steps", [])
+    pgadmin_step = next((s["n"] for s in steps if s.get("database") is not None
+                         or re.search(r"\bpgadmin\b", s.get("action") or "", re.I)), None)
+    return {"steps": [s["n"] for s in steps], **({"pgadmin_step": pgadmin_step} if pgadmin_step else {}), "screens": a.get("screens", []),
             "under_test": [list(t) for t in a.get("under_test", []) if len(t) == 2],
             "setup_allowed": [[s["model"], s["op"]] for s in a.get("setup", []) if s.get("via") == "rpc"]}
 
@@ -51,16 +57,28 @@ _stop = threading.Event()
 class LiveProc:
     def __init__(self, sess, c, out, run_id, env_name="main", headless=True):
         self.out = out
+        self.session, self.case = sess["id"], c["id"]
+        self.execution = None
         self.proc = _launch_case(sess, c, out, run_id, env_name, headless, "--serve", stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         _children.add(self.proc)
         self.ready = None
 
+    def _activity(self, kind, **data):
+        with suppress(sqlite3.Error, OSError):
+            store.event(self.session, kind, self.case, {"execution": self.execution, **data})
+
     def _line(self):
-        line = self.proc.stdout.readline()
-        if not line:
-            raise OqaError("the case browser stopped")
-        return json.loads(line)
+        while True:
+            line = self.proc.stdout.readline()
+            if not line:
+                raise OqaError("the case browser stopped")
+            message = json.loads(line)
+            if "progress" not in message:
+                return message
+            record = message["progress"]
+            kind = "step_started" if record["status"] == "RUNNING" else "step_finished"
+            self._activity(kind, step=record["n"], **record)
 
     def _request(self, op, **data):
         self.proc.stdin.write(json.dumps({"op": op, **data}) + "\n")
@@ -73,15 +91,27 @@ class LiveProc:
         except (OqaError, ValueError, OSError) as err:
             return {"unavailable": str(err)}
 
+    def probe(self, command, sequence):
+        try:
+            return self._request("probe", command=command, sequence=sequence)
+        except (OqaError, ValueError, OSError) as err:
+            return {"changed": True, "edited": True, "error": str(err)}
+
     def run(self, script, start=None):
         try:
             if self.ready is None:
                 self.ready = self._line()
                 if not self.ready.get("ready"):
                     return {**self.ready, "verdict": self.ready.get("verdict", "BLOCKED")}
-            return self._request("run", script=str(script), **{"from": start})
+            self.execution = paths.run_id()
+            self._activity("execution_started", resumed_from=start)
+            result = self._request("run", script=str(script), **{"from": start})
         except (OqaError, ValueError, OSError) as e:
-            return {"verdict": "ERROR", "error": f"runner: {e}", "steps": []}
+            result = {"verdict": "ERROR", "error": f"runner: {e}", "steps": []}
+        if self.execution is not None:
+            self._activity("execution_finished", verdict=result["verdict"], error=result.get("error", "")[:300])
+            self.execution = None
+        return result
 
     def close(self, trace=False):
         try:

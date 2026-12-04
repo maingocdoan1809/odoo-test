@@ -1,9 +1,14 @@
 """Browser expressions shared by the Odoo UI tools."""
 from pathlib import Path
 
-# Records of the screen's own list/kanban, never the rows or cards of an x2many embedded in a form.
-RECORDS = (".o_list_view:not(.o_field_x2many) .o_data_row, "
-           ".o_kanban_view:not(.o_field_x2many) .o_kanban_record:not(.o_kanban_ghost):not(.o-kanban-button-new)")
+LIST_ROWS = ".o_data_row"
+KANBAN_CARDS = ".o_kanban_record:not(.o-kanban-button-new):not(.o_kanban_ghost)"
+TOP_LEVEL = ":not(.o_form_view *, .o_field_x2many, .o_field_x2many *)"
+RECORD_VIEWS = f":is(.o_list_view, .o_kanban_view){TOP_LEVEL}"
+LIST_RECORDS = f".o_list_view{TOP_LEVEL} {LIST_ROWS}{TOP_LEVEL}"
+RECORDS = f"{LIST_RECORDS}, .o_kanban_view{TOP_LEVEL} {KANBAN_CARDS}{TOP_LEVEL}"
+IMPORT_READY = ".o_import_action, button.o_import_file"
+IMPORT_PREVIEW = ".o_import_data_content"
 SCREEN = Path(__file__).with_name("screen.js").read_text(encoding="utf-8").strip()
 PENDING_HOOK = f"{SCREEN}.pending()"
 QUIET = f"{SCREEN}.quiet"

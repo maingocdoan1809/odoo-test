@@ -76,11 +76,12 @@ def cmd_sitemap(a):
 
 def cmd_run_start(a):
     from .agents import host
+    from .odoo import catalog, sitemap
     from .web import server
     ws = workspace.load(a.ws)
-    if a.sitemap or not (paths.ws_dir(a.ws) / f"sitemap.{a.profile}.json").is_file():
-        from .odoo import sitemap
-        _print("Reading the Odoo map (menus, actions)...")
+    cached = sitemap.load(a.ws, a.profile) or {}
+    if a.sitemap or (cached.get("catalog") or {}).get("schema") != catalog.CATALOG_SCHEMA:
+        _print("Reading the Odoo map (menus, actions, views)...")
         sitemap.build(_rpc(a.ws, a.profile), a.ws, a.profile)
     sid = store.new_session(a.ws, str(Path(a.file).resolve()), {"profile": a.profile, "refs": [str(Path(r).resolve()) for r in a.refs or []],
                                                                "files_dir": str(Path(a.files).resolve()) if a.files else ""})
@@ -121,7 +122,7 @@ def status(sid):
            "commands": summarize_commands(store.events(sid)), "cases": {}}
     for c in cs:
         if c["selected"]:
-            out["cases"][c["id"]] = {"verdict": c["verdict"] or c["status"], "replay": (c["replay"] or {}).get("status"),
+            out["cases"][c["id"]] = {"verdict": c["verdict"], "status": c["status"], "replay": (c["replay"] or {}).get("status"),
                                      "seconds": round(c["finished"] - c["started"], 1) if c["finished"] and c["started"] else None,
                                      "note": ((c["result"] or {}).get("error") or "")[:160]}
     return out
@@ -143,11 +144,12 @@ def cmd_dashboard(a):
 
 
 def cmd_script(a):
-    from .run import case
+    from .run import case, repair
     out = Path(a.out) if a.out else paths.ws_dir(a.ws) / "manual" / paths.run_id()
     plan = json.loads(Path(a.plan).read_text(encoding="utf-8")) if a.plan else {}
     res = case.run(a.ws, a.env, a.profile, a.file, out, case=a.case or Path(a.file).stem, plan=plan, headless=not a.headed)
-    _print({"verdict": res["verdict"], "error": res["error"], "seconds": res.get("seconds"), "out": str(out),
+    verdict = res["verdict"] if res["verdict"] in repair.FINAL else "BLOCKED"
+    _print({"verdict": verdict, "error": res["error"], "seconds": res.get("seconds"), "out": str(out),
             "steps": [(s["n"], s["status"], s.get("error", "")[:120]) for s in res["steps"]]})
     return 0 if res["verdict"] == "PASS" else 1
 

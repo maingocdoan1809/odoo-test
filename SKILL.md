@@ -19,8 +19,7 @@ You do not drive the browser or write scripts yourself: `oqa` runs the whole pro
 
 ## Run a workbook
 
-1. Workspace (once per Odoo project): `oqa ws list`. A new one: `oqa ws add NAME --url URL --db DB --login LOGIN` (asks the password),
-   or the Workspace tab of the dashboard. Check: `oqa ws check NAME`.
+1. Run `oqa ws list` and use the workspace the user named. If the user has not named one and there is exactly one configured workspace, use it. Ask which workspace to use only when several match. For a new workspace, use `oqa ws add NAME --url URL --db DB --login LOGIN` (asks the password) or the Workspace tab of the dashboard. Check the connection with `oqa ws check NAME`.
 2. Start, in the background (it keeps running until the run ends):
    `oqa run start --file WORKBOOK --ws NAME [--cases AL01,AL03 | --cases 'Sheet!A5:R9'] [--refs BD files...] [--files folder of import files]`
    It prints the dashboard link. Give the link to the user.

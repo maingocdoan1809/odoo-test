@@ -1,5 +1,6 @@
 """Host adapters (command lines verified on 03/12/2026) and the orchestrator with a fake agent and a fake runner."""
 import json
+from queue import Queue
 from types import SimpleNamespace
 
 import openpyxl
@@ -225,7 +226,7 @@ def test_needs_info_answers_are_required_and_reach_the_runner(tmp_path):
         store.update_review_case(sid, "C1", answers={first: "Service request"})
 
 
-@pytest.mark.parametrize(("run_verdict", "expected"), [("FAIL", "FAIL"), ("ERROR", "NEEDS_FIX")])
+@pytest.mark.parametrize(("run_verdict", "expected"), [("FAIL", "FAIL"), ("ERROR", "BLOCKED")])
 def test_fail_judgement_requires_a_failed_screen_check(tmp_path, run_verdict, expected):
     sid = _session(tmp_path)
     store.update_case(sid, "C1", analysis={"steps": [{"n": 1}], "under_test": [], "setup": []}, status="QUEUED")
@@ -233,7 +234,8 @@ def test_fail_judgement_requires_a_failed_screen_check(tmp_path, run_verdict, ex
     answers = {"write": ["```python\n" + SCRIPT + "```"], "fix": [judgement, judgement]}
 
     def fake_runner(*a, **kw):
-        return {"verdict": run_verdict, "error": "UI did not reach expected state", "steps": [{"n": 1, "status": run_verdict, "checks": []}]}
+        return {"verdict": run_verdict, "error": "UI did not reach expected state",
+                "steps": [{"n": 1, "status": run_verdict, "error": "Wrong UI state", "checks": []}]}
 
     res = flow.run_case(sid, "C1", ask=lambda role, p, **kw: answers[role].pop(0), runner=fake_runner)
     assert res["verdict"] == expected
@@ -262,7 +264,7 @@ def test_runner_rejects_a_fixture_gap_as_a_terminal_verdict(tmp_path, repair_suc
         return {"verdict": "PASS", "steps": []}
 
     result = flow.run_case(sid, "C1", ask=ask, runner=run)
-    assert result["verdict"] == ("PASS" if repair_succeeds else "NEEDS_SETUP")
+    assert result["verdict"] == ("PASS" if repair_succeeds else "BLOCKED")
     assert result["fixes"] == 2
     assert len(runs) == (2 if repair_succeeds else 1)
     assert any(e["kind"] == "verdict_rejected" for e in store.events(sid))
@@ -283,8 +285,6 @@ def test_execution_requires_approval_of_the_current_plan(tmp_path):
 
 
 def test_resume_only_replays_a_passed_case_whose_replay_was_interrupted(tmp_path, monkeypatch):
-    from queue import Queue
-
     sid = _session(tmp_path)
     plan = {"verdict": "ready", "steps": [{"n": 1}]}
     store.update_case(sid, "C1", analysis=plan)
@@ -333,7 +333,9 @@ def test_repair_restarts_browser_when_failed_step_may_have_changed_form(tmp_path
             closed.append((self.name, trace))
 
     monkeypatch.setattr(flow, "LiveProc", FakeBrowser)
-    answers = iter([SCRIPT, "OBSERVED: Live records\n" + SCRIPT, "OBSERVED: Live records\nVERDICT BLOCKED: fixture unavailable"])
+    corrected = SCRIPT.replace('o.open("m.action")', 'o.open("m.other_action")')
+    assert corrected != SCRIPT
+    answers = iter([SCRIPT, corrected, "VERDICT BLOCKED [BLOCKER]: fixture unavailable"])
     flow.run_case(sid, "C1", ask=lambda *_a, **_kw: next(answers))
     assert seen == [("live1", None), ("live2", None)]
     assert closed[0] == ("live1", True)
@@ -351,6 +353,7 @@ def test(o, data):
     repaired = script.replace('        o.click(name="action_view_invoice")',
                               '        page = o.observe()\n        o.click(label="Create Draft Invoice")')
     seen = []
+    image = str(tmp_path / "current-browser.jpg")
 
     class FakeBrowser:
         def __init__(self, _session, _case, out, _run_id):
@@ -362,20 +365,21 @@ def test(o, data):
                 return {"verdict": "ERROR", "error": "ToolError: Button 'action_view_invoice' is not visible here. It is hidden when `invoice_count == 0`.",
                         "steps": [{"n": 1, "status": "ERROR"}],
                         "commands": [{"name": "o.click", "status": "error", "error_type": "ToolError", "step": 1}]}
-            return {"verdict": "PASS", "steps": [{"n": 1, "status": "PASS"}], "commands": []}
+            return {"verdict": "PASS", "steps": [{"n": 1, "status": "PASS", "checks": [{"detail": "Invoice form visible"}]}],
+                    "commands": []}
 
         def inspect(self):
-            return {"page": {"title": "Sales Order", "controls": [{"label": "Create Draft Invoice"}]}}
+            return {"page": {"title": "Sales Order", "controls": [{"label": "Create Draft Invoice"}]}, "image": image}
 
         def close(self, **_kwargs):
             pass
 
     monkeypatch.setattr(flow, "LiveProc", FakeBrowser)
-    answers = iter([script, "OBSERVED: Sales Order\n" + script, "OBSERVED: Sales Order\n" + repaired,
-                    "OBSERVED: Sales Order\nVERDICT PASS: approved screen checks passed"])
+    answers = iter([script, script, repaired, "VERDICT PASS [RUN]: approved screen checks passed"])
     prompts = []
 
-    def ask(role, prompt, **_kwargs):
+    def ask(role, prompt, **kwargs):
+        assert kwargs.get("image") == (None if role == "write" else image)
         prompts.append((role, prompt))
         return next(answers)
 
@@ -389,9 +393,10 @@ def test(o, data):
 @pytest.mark.parametrize(("candidate", "answer", "expected"), [
     ("PASS", "OBSERVED: Real Odoo view\nVERDICT PASS: checks match", "PASS"),
     ("PASS", "OBSERVED: `Real Odoo view`; visible in the snapshot.\n\nVERDICT PASS: checks match", "PASS"),
-    ("PASS", "VERDICT PASS: trust the script", "NEEDS_FIX"),
+    ("PASS", "VERDICT PASS [RUN]: checks match", "PASS"),
+    ("PASS", "VERDICT PASS [OTHER_RUN]: trust the script", "BLOCKED"),
     ("FAIL", "OBSERVED: Real Odoo view\nVERDICT FAIL: contradiction", "FAIL"),
-    ("FAIL", "OBSERVED: Invented browser text\nVERDICT FAIL: contradiction", "NEEDS_FIX"),
+    ("FAIL", "VERDICT FAIL [RUN]: wrong evidence kind", "BLOCKED"),
     ("BLOCKED", "OBSERVED: Real Odoo view\nVERDICT BLOCKED: access is denied", "BLOCKED"),
 ])
 def test_live_case_requires_an_agent_decision_tied_to_browser_evidence(tmp_path, monkeypatch, candidate, answer, expected):
@@ -404,7 +409,8 @@ def test_live_case_requires_an_agent_decision_tied_to_browser_evidence(tmp_path,
             pass
 
         def run(self, *_args):
-            return {"verdict": candidate, "steps": []}
+            step = {"n": 1, "status": candidate, "checks": [{"detail": "Checked the record"}], "error": "Unexpected value"}
+            return {"verdict": candidate, "steps": [step]}
 
         def inspect(self):
             inspected.append(True)
@@ -454,5 +460,50 @@ def test_failed_step_is_repaired_at_most_twice(tmp_path):
     def run(*args, **kwargs):
         return {"verdict": "ERROR", "error": "cannot open", "steps": [{"n": 1, "status": "ERROR"}]}
 
-    assert flow.run_case(sid, "C1", ask=ask, runner=run)["verdict"] == "NEEDS_FIX"
+    assert flow.run_case(sid, "C1", ask=ask, runner=run)["verdict"] == "BLOCKED"
     assert calls == ["write", "fix", "fix"]
+
+
+def test_operator_hint_changes_the_live_repair_instead_of_accepting_a_false_fail(tmp_path, monkeypatch):
+    sid = _session(tmp_path)
+    store.set_phase(sid, "RUN")
+    script = 'def test(o, data):\n    with o.step(1):\n        o.expect_visible(view="form")\n'
+    fixed = script.replace("form", "records")
+    calls = []
+    executions = []
+
+    class Browser:
+        def __init__(self, *_args):
+            pass
+
+        def run(self, path, start):
+            executions.append((path.read_text().strip(), start))
+            if len(executions) == 1:
+                return {"verdict": "ERROR", "error": "ToolError: wrong view control", "steps": [{"n": 1, "status": "ERROR"}]}
+            return {"verdict": "PASS", "steps": [{"n": 1, "status": "PASS", "checks": [{"detail": "Records visible"}]}]}
+
+        def inspect(self):
+            return {"page": {"title": "List of records"}}
+
+        def close(self, **_kwargs):
+            pass
+
+    def ask(role, prompt, **_kwargs):
+        calls.append(role)
+        if role == "write":
+            return script
+        if len(calls) == 2:
+            store.submit_case_hint(sid, "C1", "Check the list records view")
+            return "VERDICT FAIL: the tool could not find the form"
+        assert "Check the list records view" in prompt
+        if role == "fix":
+            return fixed
+        return "VERDICT PASS [RUN]: records are visible"
+
+    monkeypatch.setattr(flow, "LiveProc", Browser)
+    monkeypatch.setattr(flow, "_replay_queue", Queue())
+    result = flow.run_case(sid, "C1", ask=ask)
+    assert result["verdict"] == "PASS"
+    assert executions == [(script.strip(), None), (fixed.strip(), 1)]
+    events = store.events(sid, case_id="C1")
+    assert any(e["kind"] == "hint_read_by_agent" and e["data"]["role"] == "fix" for e in events)

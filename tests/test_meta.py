@@ -115,12 +115,14 @@ def test_embedded_views_use_the_related_models_own_fields_and_domain():
 def test_embedded_kanban_type_and_fields_are_explicit_in_sitemap_context():
     parent = {"child_ids": {"type": "one2many", "relation": "res.partner"}}
     child = {"name": {"type": "char", "string": "Name"}}
-    form = meta.parse_arch('<form><field name="child_ids"><kanban><field name="name"/></kanban></field></form>',
+    form = meta.parse_arch('<form><field name="child_ids" add-label="Add Contact">'
+                           '<kanban><field name="name"/></kanban><form><field name="name"/></form></field></form>',
                            parent, related_fields={"res.partner": child}.__getitem__)
     scr = {"name": "Customers", "xmlid": "contacts.action", "model": "res.partner", "views": {"form": form}}
     text = meta.describe(scr)
-    assert "child_ids is embedded as kanban" in text
-    assert "child_ids.name | Name | char" in text
+    assert 'child_ids is embedded as kanban, form. The "Add Contact" control' in text
+    assert text.count("child_ids.name | Name | char") == 1
+    assert "child_ids.name | Name | char | - | kanban, form" in text
 
 
 def test_sitemap_can_show_model_fields_when_odoo_cannot_build_view():
@@ -143,3 +145,24 @@ def test_sitemap_can_show_model_fields_when_odoo_cannot_build_view():
     assert screen["views"] == {}
     assert screen["view_error"] == "Odoo refused get_views: 74"
     assert screen["model_fields"] == [{"name": "name", "label": "Name", "string": "Name", "type": "char", "required": True}]
+
+
+def test_notebooks_keep_fields_under_each_tab_of_multiple_and_nested_notebooks():
+    form = meta.parse_arch("""<form><field name="outside"/>
+        <notebook name="first"><page name="summary" string="Details"><field name="shared"/>
+            <notebook name="nested"><page name="inner" string="Nested"><field name="inner_only"/></page></notebook>
+        </page><page name="other" string="Other"><field name="only_first"/></page></notebook>
+        <notebook name="second" invisible="state == 'done'">
+            <page name="details" string="Details"><group><field name="shared"/><field name="only_second"/></group></page>
+        </notebook>
+    </form>""")
+    first, second = form["notebooks"]
+    assert [first["name"], second["name"]] == ["first", "second"]
+    assert [f["name"] for f in first["pages"][0]["fields"]] == ["shared"]
+    assert [f["name"] for f in second["pages"][0]["fields"]] == ["shared", "only_second"]
+    nested, = first["pages"][0]["notebooks"]
+    assert nested["pages"][0]["fields"][0]["name"] == "inner_only"
+    assert second["pages"][0]["invisible"] == "state == 'done'"
+    assert [f["name"] for f in form["fields"]].count("shared") == 1
+    text = meta.describe({"name": "Orders", "xmlid": "x.action", "model": "x.order", "views": {"form": form}})
+    assert "Notebook 2 (second)" in text and 'Details" [details]' in text and "inner_only" in text

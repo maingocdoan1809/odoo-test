@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS regressions(ws TEXT, env TEXT, script TEXT, case_id T
 """
 
 PHASES = ("ANALYZE", "REVIEW", "RUN", "REPORT", "DONE", "STOPPED")
+_LEGACY_INTERRUPTED = {"ERROR", "NEEDS_FIX", "NEEDS_SETUP", "REFUSED"}
 
 
 def db_path():
@@ -56,6 +57,23 @@ def _row(row, json_cols=("raw", "analysis", "result", "replay", "data", "detail"
             except ValueError:
                 pass
     return out
+
+
+def _case_row(row):
+    case = _row(row)
+    if case is None:
+        return None
+    if case["verdict"] in _LEGACY_INTERRUPTED:
+        case["verdict"] = "BLOCKED"
+    if case["verdict"] in ("SKIPPED", "STOPPED"):
+        case["verdict"] = None
+    if (case.get("result") or {}).get("verdict") in _LEGACY_INTERRUPTED:
+        case["result"]["verdict"] = "BLOCKED"
+    replay = case.get("replay") or {}
+    if replay.get("status") in _LEGACY_INTERRUPTED:
+        replay["interrupted"] = replay["status"] == "ERROR"
+        replay["status"] = "BLOCKED"
+    return case
 
 
 def new_session(ws, workbook, data=None):
@@ -105,12 +123,12 @@ def add_cases(sid, raws):
 
 def cases(sid):
     with conn() as c:
-        return [_row(r) for r in c.execute("SELECT * FROM cases WHERE session=? ORDER BY seq", (sid,)).fetchall()]
+        return [_case_row(r) for r in c.execute("SELECT * FROM cases WHERE session=? ORDER BY seq", (sid,)).fetchall()]
 
 
 def case(sid, cid):
     with conn() as c:
-        return _row(c.execute("SELECT * FROM cases WHERE session=? AND id=?", (sid, cid)).fetchone())
+        return _case_row(c.execute("SELECT * FROM cases WHERE session=? AND id=?", (sid, cid)).fetchone())
 
 
 def update_case(sid, cid, **values):
@@ -177,8 +195,8 @@ def confirm_review(sid, sha, by, validate):
         validate(selected)
         for case in selected:
             skipped = (case["analysis"] or {}).get("verdict") == "skip"
-            c.execute("UPDATE cases SET status=?, verdict=? WHERE session=? AND id=?",
-                      ("SKIPPED" if skipped else "QUEUED", "SKIPPED" if skipped else None, sid, case["id"]))
+            c.execute("UPDATE cases SET status=?, verdict=NULL WHERE session=? AND id=?",
+                      ("SKIPPED" if skipped else "QUEUED", sid, case["id"]))
         data = session["data"]
         data.update(confirmed=sha, confirmed_by=by)
         c.execute("UPDATE sessions SET data=?, phase='RUN' WHERE id=?", (_j(data), sid))
@@ -197,6 +215,60 @@ def events(sid, after=0, case_id=None):
         q = "SELECT rowid, * FROM events WHERE session=? AND rowid>?" + (" AND case_id=?" if case_id else "") + " ORDER BY rowid"
         args = (sid, after, case_id) if case_id else (sid, after)
         return [_row(r) for r in c.execute(q, args).fetchall()]
+
+
+def case_hints(sid, cid=None):
+    with conn() as c:
+        sql = "SELECT rowid, at, case_id, data FROM events WHERE session=? AND kind='user_hint'"
+        args = (sid, cid) if cid else (sid,)
+        return [_row(row) for row in c.execute(sql + (" AND case_id=?" if cid else "") + " ORDER BY rowid", args)]
+
+
+def submit_case_hint(sid, cid, text):
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 3000:
+        raise OqaError("Gợi ý cần có từ 1 đến 3000 ký tự.")
+    with conn() as c:
+        c.execute("BEGIN IMMEDIATE")
+        sess = c.execute("SELECT phase FROM sessions WHERE id=?", (sid,)).fetchone()
+        case = _case_row(c.execute("SELECT * FROM cases WHERE session=? AND id=?", (sid, cid)).fetchone())
+        if (not sess or sess["phase"] not in ("RUN", "REPORT", "DONE", "STOPPED") or not case
+                or not case["selected"] or case["status"] == "SKIPPED" or case["verdict"] in ("PASS", "FAIL")):
+            raise OqaError("Case không nhận gợi ý ở trạng thái hiện tại.")
+        retry = case["status"] == "DONE" and case["verdict"] == "BLOCKED"
+        start = retry and sess["phase"] == "DONE"
+        if retry:
+            c.execute("UPDATE cases SET status='QUEUED', verdict=NULL WHERE session=? AND id=?", (sid, cid))
+        if start:
+            c.execute("UPDATE sessions SET phase='RUN' WHERE id=?", (sid,))
+        c.execute("INSERT INTO events(session,at,kind,case_id,data) VALUES(?,?,?,?,?)",
+                  (sid, time.time(), "user_hint", cid, _j({"text": text.strip(), "retry": retry})))
+        c.execute("COMMIT")
+    return {"queued": retry, "start": start, "paused": sess["phase"] == "STOPPED"}
+
+
+def finish_case(sid, cid, result, script, finished, last_hint):
+    with conn() as c:
+        c.execute("BEGIN IMMEDIATE")
+        retry = result["verdict"] == "BLOCKED" and c.execute(
+            "SELECT 1 FROM events JOIN sessions ON sessions.id=events.session "
+            "WHERE events.session=? AND events.case_id=? AND kind='user_hint' AND events.rowid>? AND phase='RUN'",
+            (sid, cid, last_hint)).fetchone()
+        c.execute("UPDATE cases SET status=?, verdict=?, result=?, script=?, finished=? WHERE session=? AND id=?",
+                  ("QUEUED" if retry else "DONE", None if retry else result["verdict"], _j(result),
+                   script, finished, sid, cid))
+        c.execute("COMMIT")
+    return bool(retry)
+
+
+def advance_if_idle(sid, current, next_phase):
+    with conn() as c:
+        changed = c.execute(
+            "UPDATE sessions SET phase=? WHERE id=? AND phase=? AND NOT EXISTS ("
+            "SELECT 1 FROM cases WHERE session=? AND selected=1 AND status IN ('QUEUED','STOPPED','RUNNING'))",
+            (next_phase, sid, current, sid)).rowcount
+    if changed:
+        event(sid, "phase", data={"phase": next_phase})
+    return bool(changed)
 
 
 def ask_agent(sid, ask, role, prompt, *, case_id=None, batch=None, **kwargs):
@@ -246,4 +318,8 @@ def record_regression(ws, env, script, case_id, status, detail, seconds):
 def regressions(ws):
     init()
     with conn() as c:
-        return [_row(r) for r in c.execute("SELECT * FROM regressions WHERE ws=? ORDER BY script, env", (ws,)).fetchall()]
+        rows = [_row(r) for r in c.execute("SELECT * FROM regressions WHERE ws=? ORDER BY script, env", (ws,)).fetchall()]
+        for row in rows:
+            if row["status"] in _LEGACY_INTERRUPTED:
+                row["status"] = "BLOCKED"
+        return rows

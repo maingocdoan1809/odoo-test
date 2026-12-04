@@ -53,6 +53,31 @@ def command_counts(result):
     return dict(Counter(x["status"] for x in result.get("commands", [])))
 
 
+def can_restart_lookup(old, new, calls):
+    """Reuse earlier steps when the failed prefix only navigated and the fix opens its view again."""
+    lookups = {"o.list.search", "o.list.open_row"}
+    checks = {"o.expect_rows", "o.expect_page", "o.expect_count"}
+    nav = {"o.open", "o.list.filter", "o.list.switch", "o.list.clear", "o.list.page"} | lookups | checks
+    if not calls or (calls[-1]["name"], calls[-1]["status"]) not in (
+            {(name, "error") for name in lookups} | {(name, "expectation_failed") for name in checks}):
+        return False
+
+    def direct(statement):
+        call = statement.value if isinstance(statement, ast.Expr) else None
+        if isinstance(call, ast.Call) and all(node is call or not isinstance(node, ast.Call) for node in ast.walk(call)):
+            return ast.unparse(call.func)
+        return None
+
+    if len(old) != 1 or len(new) != 1 or not isinstance(old[0], ast.With) or not isinstance(new[0], ast.With):
+        return False
+    if not new[0].body or direct(new[0].body[0]) != "o.open":
+        return False
+    names = [command["name"] for command in calls]
+    return (len(old[0].body) >= len(names) and set(names) <= nav
+            and names == [direct(stmt) for stmt in old[0].body[:len(names)]]
+            and all(command["status"] == "ok" for command in calls[:-1]))
+
+
 def summarize_commands(events):
     """Keep live and replay counts separate, including failures outside a recorded command."""
     counts = {"run": Counter(), "replay": Counter()}
@@ -64,7 +89,7 @@ def summarize_commands(events):
         counts[kind].update(measured)
         if not measured:
             counts[kind]["unmeasured_attempts"] += 1
-        if (data.get("verdict") or data.get("status")) == "ERROR" and not measured.get("error"):
+        if (data.get("attempt_status") or data.get("verdict") or data.get("status")) == "ERROR" and not measured.get("error"):
             counts[kind]["execution_errors"] += 1
     summary = {}
     for kind, count in counts.items():

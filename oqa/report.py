@@ -30,12 +30,12 @@ def write(sid, out=None):
         if r.get("agent_judgement"):
             note = (note + " | " + r["agent_judgement"]).strip(" |")
         rpc = "; ".join(f"{w['op']} {w['model']}" + (f" x{w['count']}" if w.get("count") else "") for w in r.get("rpc_writes", []))
-        results[c["id"]] = {"sheet": c["raw"]["sheet"], "row": c["raw"].get("row"), "result_cell": c["raw"].get("result_cell"), "verdict": c["verdict"] or c["status"], "note": note[:1000],
+        results[c["id"]] = {"sheet": c["raw"]["sheet"], "row": c["raw"].get("row"), "result_cell": c["raw"].get("result_cell"), "verdict": c["verdict"] or "", "note": note[:1000],
                             "evidence": f"sheet {c['id'][:28]}", "rpc": rpc, "at": time.strftime("%Y-%m-%d %H:%M")}
     wb = workbook.write_results(sess["workbook"], None, results)
     bold = Font(bold=True)
     wrap = Alignment(wrap_text=True, vertical="top")
-    fills = {"PASS": "C6EFCE", "FAIL": "FFC7CE", **dict.fromkeys(("BLOCKED", "ERROR", "NEEDS_SETUP", "NEEDS_FIX"), "FFEB9C")}
+    fills = {"PASS": "C6EFCE", "FAIL": "FFC7CE", "BLOCKED": "FFEB9C", "ERROR": "FFEB9C"}
     summary = wb.create_sheet(_sheet_name(wb, "oqa summary"), 0)
     summary.append(["Case", "Title", "Verdict", "Replay (new data)", "Seconds", "Fixes", "Note"])
     for cell in summary[1]:
@@ -43,8 +43,8 @@ def write(sid, out=None):
     for c in cases:
         r = c["result"] or {}
         secs = round((c["finished"] or 0) - (c["started"] or 0), 1) if c["finished"] and c["started"] else ""
-        summary.append([c["id"], c["raw"].get("title", ""), c["verdict"] or c["status"], (c["replay"] or {}).get("status", ""), secs,
-                        r.get("fixes", ""), (r.get("error") or "")[:300]])
+        summary.append([c["id"], c["raw"].get("title", ""), c["verdict"] or "", (c["replay"] or {}).get("status", ""), secs,
+                        r.get("fixes", ""), results[c["id"]]["note"][:300]])
         v = c["verdict"]
         if v in fills:
             summary.cell(summary.max_row, 3).fill = PatternFill("solid", fgColor=fills[v])

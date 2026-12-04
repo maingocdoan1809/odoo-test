@@ -92,7 +92,7 @@ def model_for(host, role):
     return custom.get(role, MODELS[host].get("fix" if role == "verify" else role))
 
 
-def command(host, model, prompt_file, out_file):
+def command(host, model, prompt_file, out_file, *, image=None):
     """The argv for one non-interactive call with no tools. The prompt is read from a file (long prompts, any characters)."""
     if host == "claude":
         cmd = ["claude", "-p", "--output-format", "text", "--disallowedTools", "Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Agent,Task"]
@@ -101,26 +101,30 @@ def command(host, model, prompt_file, out_file):
         return cmd, "stdin"
     if host == "codex":
         cmd = ["codex", "exec", "-s", "read-only", "--skip-git-repo-check", "-o", str(out_file)]
+        if image:
+            cmd += ["--image", str(image)]
         cmd += ["--disable", "shell_tool", "--disable", "skill_search", "-c", 'web_search="disabled"']
         if model:
             cmd += ["-m", model]
         return cmd + ["-"], "stdin"
     if host == "copilot":
         cmd = ["copilot", "-s", "--deny-tool", "shell", "--deny-tool", "write"]
+        if image:
+            cmd += ["--attachment", str(image)]
         if model:
             cmd += ["--model", model]
         return cmd + ["-p", "@PROMPT@"], "arg"
     raise HostError(host)
 
 
-def ask(role, prompt, *, host=None, timeout=600, log_dir=None):
+def ask(role, prompt, *, host=None, timeout=600, log_dir=None, image=None):
     """Send `prompt`, return the agent's final text. Retries once on a transient failure; an API refusal stops (raises)."""
     host = host or pick_host()
     model = model_for(host, role)
     with tempfile.TemporaryDirectory(prefix="oqa-ask-") as tmp:
         pf, of = Path(tmp) / "prompt.md", Path(tmp) / "out.txt"
         pf.write_text(prompt, encoding="utf-8")
-        cmd, mode = command(host, model, pf, of)
+        cmd, mode = command(host, model, pf, of, image=image) if image else command(host, model, pf, of)
         cmd[0] = shutil.which(cmd[0]) or cmd[0]      # Windows: npm CLIs are .cmd files that CreateProcess cannot find by bare name
         if mode == "arg":
             cmd = [prompt if c == "@PROMPT@" else c for c in cmd]

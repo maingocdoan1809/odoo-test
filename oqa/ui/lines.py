@@ -1,11 +1,13 @@
 """One2many / many2many tables inside a form (order lines, placeholders...). The row being edited is the scope of Form.set."""
 from .session import ToolError, norm
-from .js import ROW_CELLS
+from .js import KANBAN_CARDS, LIST_ROWS, ROW_CELLS
+from .dialog import MODAL
+from .errors import ExpectFailed
 
 ADD = ".o_field_x2many_list_row_add > a"
-ROWS = ".o_data_row:visible"
-# The "Add ..." control and the spacing ghosts are also .o_kanban_record in Odoo 19: they are not data cards.
-CARDS = ".o_kanban_record:not(.o-kanban-button-new):not(.o_kanban_ghost):visible"
+ROWS = f"{LIST_ROWS}:visible"
+CARDS = f"{KANBAN_CARDS}:visible"
+CARD_FORM = f"{MODAL}:is(.o_form_view, :has(.o_form_view))"
 SAVE_LABELS = {"Save", "Save & Close", "Lưu", "保存"}
 
 
@@ -21,17 +23,16 @@ class Lines:
         found = self.form.o.visible(f".o_field_widget[name='{field}']", self.form.o.scope())
         if not found:
             raise ToolError(f"Table {field!r} is not visible on this screen.{self.form._why(field, 'invisible')}", self.form.o.diagnose())
+        if len(found) != 1:
+            raise ToolError(f"Found {len(found)} visible versions of {field!r}. Open the intended tab or dialog.", self.form.o.diagnose())
         return found[0]
 
     def _relation(self, field):
-        spec = self.form.o._form_meta() or {}
-        relation = next((f.get("relation") for f in spec.get("fields", []) if f["name"] == field), None)
-        if relation:
-            return relation
-        try:
-            return self.form.o.rpc.fields(self.form.o.model).get(field, {}).get("relation")
-        except Exception:
-            return None
+        o = self.form.o
+        relation = o.rpc.fields(o.model).get(field, {}).get("relation")
+        if not relation:
+            raise ToolError(f"No related model is available for {o.model}.{field}.", o.diagnose())
+        return relation
 
     def add(self, field, *, replace_tags=None, **values):
         """Add an x2many record through its rendered list or kanban subview."""
@@ -65,6 +66,7 @@ class Lines:
 
     def _add_kanban(self, field, widget, values, replace_tags=None):
         o = self.form.o
+        relation = self._relation(field)
         choices = self._kanban_add_controls(field, widget)
         o.shot(f"Add a card to {field}", choices)
         o._click_target(choices[0])
@@ -73,7 +75,7 @@ class Lines:
         if not dialogs:
             raise ToolError(f"Adding to {field!r} opened no card dialog. This kanban card view has no inline editor: "
                             f"inspect the visible Add control and the screen it opens.", o.diagnose())
-        return self._fill_kanban_dialog(field, dialogs, values, replace_tags)
+        return self._fill_kanban_dialog(field, widget, dialogs[-1], relation, values, replace_tags)
 
     def _kanban_add_controls(self, field, widget):
         o = self.form.o
@@ -93,10 +95,12 @@ class Lines:
                             f"Visible controls: {visible}. Inspect the current card view and add through its on-screen control.", o.diagnose())
         return choices
 
-    def _fill_kanban_dialog(self, field, dialogs, values, replace_tags):
+    def _fill_kanban_dialog(self, field, widget, dialog, relation, values, replace_tags):
         """Fill the dialog a kanban Add opened: a record form (one2many) or a select-then-create dialog (many2many)."""
         o = self.form.o
-        create = o.visible(".o_create_button:visible", dialogs[-1], timeout=0)
+        create = o.visible(".o_create_button", dialog, timeout=0)
+        if len(create) > 1:
+            raise ToolError(f"The {field!r} card selection dialog has no unique New control.", o.diagnose())
         if create:
             if not values and not replace_tags:
                 raise ToolError(f"Adding to the many2many {field!r} asks for a new record: pass its field values to "
@@ -104,39 +108,127 @@ class Lines:
             o.shot(f"Create a new {field} record", create)
             o._click_target(create[0])
             o.settle()
-            dialogs = o.visible(".modal:visible .modal-content", o.page, timeout=2)
-            if len(dialogs) < 2:
-                raise ToolError(f"The New button of the {field!r} add dialog did not open a form to fill.", o.diagnose())
-        dialog = dialogs[-1]
-        parent_model = o.model
-        relation = self._relation(field)
-        if relation:
-            o.model = relation
+        forms = o.visible(CARD_FORM, o.page, timeout=2)
+        if not forms or forms[-1].evaluate("(form, addWidget) => form.contains(addWidget)", widget.element_handle()) is True:
+            raise ToolError(f"The {field!r} add dialog has no record form. Inspect its selection controls.", o.diagnose())
+        return self._edit_dialog(field, forms[-1], relation, values, replace_tags)
+
+    def _edit_dialog(self, field, dialog, relation, values, replace_tags=None, *, discard=False):
+        o = self.form.o
+        card_dialog = dialog.element_handle()
+        parent_model, parent_scope = o.model, self.form.row
+        o.model, self.form.row = relation, dialog
         try:
             self.form.set(**values)
             for name, choices in (replace_tags or {}).items():
                 self._replace_tags(name, choices)
-            saves = o.visible(".o_form_button_save", dialog, timeout=0)
-            if len(saves) != 1:
-                saves = [b for b in o.visible("button", dialog, timeout=0)
+            verb = "Discard" if discard else "Save"
+            buttons = o.visible(".o_form_button_cancel" if discard else ".o_form_button_save", dialog, timeout=0)
+            if not buttons and not discard:
+                buttons = [b for b in o.visible("button", dialog, timeout=0)
                          if norm(b.inner_text() or b.get_attribute("aria-label")) in SAVE_LABELS]
-            if len(saves) != 1:
-                raise ToolError(f"The new {field!r} card dialog has no unique Save control.", o.diagnose())
-            o.shot(f"Save {field} card", saves)
-            o._click_target(saves[0])
+            if len(buttons) != 1:
+                raise ToolError(f"The {field!r} card dialog has no unique {verb} control.", o.diagnose())
+            o.shot(f"{verb} {field} card", buttons)
+            o._click_target(buttons[0])
             o.settle()
             try:
-                dialog.wait_for(state="hidden", timeout=5000)
+                card_dialog.wait_for_element_state("hidden", timeout=5000)
             except Exception as e:
-                raise ToolError(f"The new {field!r} card did not close after Save.", o.diagnose()) from e
-            select = o.visible(".modal:visible .o_select_button:visible", o.page, timeout=0)
-            if select:
-                o.shot(f"Select the new {field} record", select)
-                o._click_target(select[0])
-                o.settle()
+                raise ToolError(f"The {field!r} card did not close after {verb}.", o.diagnose()) from e
         finally:
-            o.model = parent_model
+            o.model, self.form.row = parent_model, parent_scope
         return self
+
+    def _positioned_item(self, root, selector, text):
+        o = self.form.o
+        key = norm(text).casefold()
+        items = [(i, item) for i, item in enumerate(o.visible(selector, root, timeout=1))
+                 if key and key in norm(item.inner_text()).casefold()]
+        if len(items) != 1:
+            raise ToolError(f"Found {len(items)} records matching {text!r}; a unique visible match is required.", o.diagnose())
+        return items[0]
+
+    def _open_item(self, field, widget, text, *, row=None):
+        o = self.form.o
+        kanban = self._kind(widget) == "kanban"
+        position, item = self._positioned_item(widget, CARDS if kanban else ROWS, text)
+        kind = "card" if kanban else "row"
+        if row is not None and (type(row) is not int or row < 0):
+            raise ToolError("The embedded record position must be a nonnegative row index.")
+        if row is not None and position != row:
+            detail = f"{field}: {text!r} is in {kind} {position + 1}, expected {kind} {row + 1}"
+            o.shot(detail, [item], ok=False)
+            raise ExpectFailed(detail, row + 1, position + 1)
+        target = item
+        if not kanban:
+            opener = item.locator(".o_list_record_open_form_view button:visible")
+            cell = item.locator("td.o_data_cell:visible:not(:has(a, button, input, select, textarea))").first
+            target = opener.first if opener.count() == 1 else cell
+            if not target.count():
+                raise ToolError(f"{field!r} row {text!r} has no visible open control.", o.diagnose())
+        url, widget_node = o.page.url, widget.element_handle()
+        o.shot(f"Open {field} {kind} {position + 1}: {text}", [target])
+        o._click_target(target)
+        try:
+            o.page.wait_for_function(
+                """([url, widget, selector]) => location.href !== url ||
+                    [...document.querySelectorAll(selector)].some(form =>
+                        form.getClientRects().length && !form.contains(widget))""",
+                arg=[url, widget_node, CARD_FORM], timeout=3000)
+        except Exception as exc:
+            raise ToolError(f"Opening {text!r} in {field!r} did not show a record form.", o.diagnose()) from exc
+        o.settle()
+        if o.current is not None:
+            o.current.setdefault("embedded_opens", []).append(
+                {"field": field, "kind": kind, "position": position + 1, "record": text})
+        return [form for form in o.visible(CARD_FORM, o.page, timeout=0)
+                if not form.evaluate("(form, widget) => form.contains(widget)", widget_node)]
+
+    def open(self, field, contains, *, row=None):
+        """Open one embedded record by its visible text and optional zero-based position."""
+        if not self._open_item(field, self._field(field), contains, row=row):
+            self.form.o._wait_view(".o_form_view")
+
+    def edit_card(self, field, contains, *, discard=False, **values):
+        """Edit a single Kanban card in its own form dialog, then save or discard the change."""
+        widget = self._field(field)
+        o = self.form.o
+        if self._kind(widget) != "kanban":
+            raise ToolError(f"{field!r} does not render cards.", o.diagnose())
+        relation = self._relation(field)
+        dialogs = self._open_item(field, widget, contains)
+        if len(dialogs) != 1:
+            raise ToolError(f"{field!r} did not open one card form dialog.", o.diagnose())
+        return self._edit_dialog(field, dialogs[0], relation, values, discard=discard)
+
+    def link(self, field, contains, *, search_label=None):
+        """Link one existing record from an x2many Select dialog using its visible row text."""
+        o, widget = self.form.o, self._field(field)
+        if o.rpc.fields(o.model).get(field, {}).get("type") != "many2many":
+            raise ToolError(f"{field!r} is not a many2many field.", o.diagnose())
+        controls = self._kanban_add_controls(field, widget) if self._kind(widget) == "kanban" else o.visible(ADD, widget)
+        if len(controls) != 1:
+            raise ToolError(f"{field!r} has no unique Add control.", o.diagnose())
+        o.shot(f"Link an existing record to {field}", controls)
+        o._click_target(controls[0])
+        o.settle()
+        dialogs = o.visible(f"{MODAL}:has(.o_select_button)", o.page)
+        if len(dialogs) != 1:
+            raise ToolError(f"{field!r} did not open a record-selection dialog.", o.diagnose())
+        dialog = dialogs[0]
+        if search_label:
+            o.list._search(dialog, search_label, contains)
+        _, row = self._positioned_item(dialog, ROWS, contains)
+        o.list._select(".o_list_record_selector input[type=checkbox]", row, True)
+        buttons = o.visible(".o_select_button:enabled", dialog, timeout=0)
+        if len(buttons) != 1:
+            raise ToolError(f"Selecting {contains!r} did not enable a unique Select button.", o.diagnose())
+        o.shot(f"Select {contains}", buttons)
+        handle = dialog.element_handle()
+        o._click_target(buttons[0])
+        o.settle()
+        handle.wait_for_element_state("hidden", timeout=3000)
 
     def set(self, field, *, row=None, replace_tags=None, **values):
         """Edit an existing row by its visible index, or the only visible row."""

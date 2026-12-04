@@ -1,5 +1,10 @@
 from oqa.run import lint
 
+
+def test_database_action_id_is_rejected_as_a_positional_button_name():
+    script = 'def test(o, data):\n    with o.step(1):\n        o.click("346")\n        o.expect_visible(view="form")\n'
+    assert any("database-specific action id" in problem for problem in lint.check(script))
+
 GOOD = '''
 def test(o, data):
     with o.setup():

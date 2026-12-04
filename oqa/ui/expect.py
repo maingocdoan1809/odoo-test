@@ -3,11 +3,11 @@ import re
 import time
 
 from .errors import ExpectFailed, ToolError, _num, norm
-from .js import CELL_VALUE, RECORDS
+from .js import CELL_VALUE, IMPORT_PREVIEW, IMPORT_READY, RECORDS, RECORD_VIEWS, TOP_LEVEL
 
 FIND_S = 3.0
-VIEWS = {"form": ".o_form_view", "records": ".o_list_view:not(.o_form_view *), .o_kanban_view:not(.o_form_view *)",
-         "import": ".o_import_data_content"}
+VIEWS = {"form": ".o_form_view", "records": RECORD_VIEWS, "import_screen": IMPORT_READY, "import": IMPORT_PREVIEW}
+VIEWS.update({mode: f".o_{mode}_view{TOP_LEVEL}" for mode in ("list", "kanban", "calendar", "graph", "pivot", "activity")})
 
 
 class Expects:
@@ -68,23 +68,74 @@ class Expects:
     def expect_count(self, n):
         """Number of records the current list/kanban shows in total (pager), or rows when there is no pager."""
         self.settle()
-        pager = self.visible(".o_pager_counter, .o_pager_value", self.page, timeout=1)
+        root = self.scope()
+        pager = self.visible(".o_control_panel .o_pager_counter:not(.o_form_view *, .o_field_x2many *)", root, timeout=1)
         total = None
         if pager:
             text = norm(pager[0].locator("xpath=..").inner_text())
+            if re.search(r"/\s*[\d,.\s]+\+", text):
+                raise ToolError("The pager total is approximate. Call o.list.page_range(exact=True) before checking it.",
+                                self.diagnose())
             m = re.search(r"/\s*([\d,.\s]+)", text) or re.search(r"([\d,.]+)\s*$", text)
             total = int(re.sub(r"\D", "", m.group(1))) if m else None
         if total is None:
-            total = len(self.visible(RECORDS, self.page, timeout=1))
-        target = pager[:1] or self.visible(".o_list_view, .o_kanban_view", self.page, timeout=0)[:1]
+            total = len(self.visible(RECORDS, root, timeout=1))
+        target = pager[:1] or self.visible(RECORD_VIEWS, root, timeout=0)[:1]
+        if not target:
+            raise ToolError("No list or kanban view is open for a record count.", self.diagnose())
         if total != int(n):
             self.shot(f"count: expected {n}, got {total}", target, ok=False)
             raise ExpectFailed(f"Expected {n} records, the screen shows {total}", n, total)
         self._check("count", f"{n} records ✓", target)
         return total
 
+    def expect_page(self, first, last, total):
+        pager = self.list._pager()
+        actual = self.list._page_range(pager)
+        expected = (first, last, total)
+        if actual != expected:
+            self.shot(f"Pager: expected {expected}, got {actual}", [pager], ok=False)
+            raise ExpectFailed(f"Expected pager range {expected}, got {actual}", expected, actual)
+        self._check("page", f"Page {first}–{last} of {total}", [pager])
+        return actual
+
+    def expect_groups(self, counts):
+        groups = self.list._groups()
+        observed = [(name, count) for name, count, _ in groups]
+        if any(observed.count((name, count)) != 1 or sum(label == name for label, _ in observed) != 1
+               for name, count in counts.items()):
+            self.shot(f"Expected groups {counts}, got {observed}", [header for _, _, header in groups], ok=False)
+            raise ExpectFailed(f"Expected groups {counts}, got {observed}", counts, observed)
+        self._check("groups", f"Group counts {counts}", [header for name, _, header in groups if name in counts])
+        return observed
+
+    def expect_attachments(self, field, names):
+        widget, shown = self.form._attachments(field)
+        actual = [name for name, _ in shown]
+        wanted = sorted(names)
+        if sorted(actual) != wanted:
+            self.shot(f"{field}: expected attachments {wanted}, got {actual}", [widget], ok=False)
+            raise ExpectFailed(f"{field}: expected attachments {wanted}, got {actual}", wanted, actual)
+        self._check("attachments", f"{field}: {wanted}", [widget])
+        return actual
+
+    def expect_form(self, *, new=None):
+        forms = self.visible(VIEWS["form"], self.scope())
+        if not forms:
+            raise ExpectFailed("No form is visible.", "form", "absent")
+        if new is not None:
+            actual = self.form.record_id() is None
+            if actual != new:
+                self.shot("Wrong form record state", forms[:1], ok=False)
+                raise ExpectFailed(f"Expected {'a new' if new else 'an existing'} record form.", new, actual)
+        self._check("form", "Form visible" if new is None else ("New record form" if new else "Existing record form"), forms[:1])
+
     def expect_rows(self, contains=(), absent=()):
-        rows = self.visible(RECORDS, self.page, timeout=FIND_S if contains else 0.5)
+        root = self.scope()
+        rows = self.visible(RECORDS, root, timeout=FIND_S if contains else 0.5)
+        view = [] if rows else self.visible(RECORD_VIEWS, root, timeout=0)
+        if not rows and not view:
+            raise ToolError("No list or kanban view is open for a record check.", self.diagnose())
         texts = [norm(r.inner_text()) for r in rows]
         hits = []
         for c in contains:
@@ -98,7 +149,7 @@ class Expects:
                 self.shot(f"row {a!r} should be absent", bad, ok=False)
                 raise ExpectFailed(f"A row contains {a!r}, which should be absent", "absent", a)
         self._check("rows", "rows " + ", ".join([f"has {c!r}" for c in contains] + [f"no {a!r}" for a in absent]) + " ✓",
-                    hits[:5] or self.visible(".o_list_view, .o_kanban_view", self.page, timeout=0)[:1])
+                    hits[:5] or rows[:1] or view[:1])
         return texts
 
     def expect_line(self, table, *, row=None, **fields):
@@ -109,6 +160,8 @@ class Expects:
         kanban = self.form.lines._kind(widget) == "kanban"
         rows = widget.locator(CARDS if kanban else ROWS)
         count = rows.count()
+        if kanban and row is None and count > 1:
+            raise ToolError(f"{table!r} shows {count} cards. Specify the card index or check the visible card text.", self.diagnose())
         if (row is None and count != 1) or (row is not None and not 0 <= row < count):
             wanted = "one row" if row is None else f"row index {row}"
             self.shot(f"{table}: expected {wanted}, found {count} rows", [widget], ok=False)
@@ -130,15 +183,18 @@ class Expects:
             observed[field] = actual
             equal_number = type(expected) in (int, float) and self._number(actual) == expected
             if actual != norm(expected) and not equal_number:
-                self.shot(f"{table}.{field}: expected {expected!r}, got {actual!r}", [cell], ok=False)
-                raise ExpectFailed(f"{table}.{field}: expected {expected!r}, got {actual!r}", expected, actual)
-        self._check("line", f"{table}: {observed}", targets)
+                position = f" row {row + 1}" if row is not None else ""
+                detail = f"{table}{position}.{field}: expected {expected!r}, got {actual!r}"
+                self.shot(detail, [cell], ok=False)
+                raise ExpectFailed(detail, expected, actual)
+        position = f" row {row + 1}" if row is not None else ""
+        self._check("line", f"{table}{position}: {observed}", targets)
         return observed
 
     def expect_absent(self, button=None, text=None, field=None):
         """A control or text that must not be visible (permissions, state). The frame is its parent area."""
         if button:
-            found = self.visible(f"button[name='{button}']", self.page, timeout=0.5)
+            found = self.visible(self._button_selector(button), self.scope(), timeout=0.5)
         elif field:
             found = self.visible(f".o_field_widget[name='{field}']", self.page, timeout=0.5)
         else:
@@ -154,7 +210,7 @@ class Expects:
     def expect_visible(self, button=None, field=None, *, view=None):
         if view is not None and view not in VIEWS:
             raise ToolError(f"Unknown view {view!r}. Use one of {', '.join(VIEWS)}.")
-        sel = VIEWS[view] if view else f"button[name='{button}']" if button else f".o_field_widget[name='{field}']"
+        sel = VIEWS[view] if view else self._button_selector(button) if button else f".o_field_widget[name='{field}']"
         what = view or button or field
         found = self.visible(sel, self.scope())
         if not found:
