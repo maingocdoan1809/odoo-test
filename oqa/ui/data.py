@@ -165,10 +165,11 @@ class Data:
         name = Path(name).name
         suffix = Path(name).suffix.lower()
         if suffix == ".xlsx" and ("text" in replace or "rows" in replace):
-            return self._xlsx(name, replace.pop("text", None), replace.pop("rows", None))
+            return self._xlsx(name, replace.get("text"), replace.get("rows"))
         src = self.files_dir / name if self.files_dir else None
         if (not src or not src.is_file()) and name in {"fixture.docx", "fixture.csv"}:
             src = Path(__file__).with_name("fixtures") / name
+        generated_docx = False
         if not src or not src.is_file():
             text = replace.pop("text", None)
             if text is not None and Path(name).suffix.lower() in {".csv", ".txt", ".json", ".xml"}:
@@ -179,9 +180,14 @@ class Data:
             if text is not None and Path(name).suffix.lower() == ".docx":
                 src = Path(__file__).with_name("fixtures") / "fixture.docx"
                 replace["text"] = text
+                generated_docx = True
             else:
                 raise FileNeeded(name, (".csv", ".txt", ".json", ".xml", ".xlsx", "DOCX via fixture.docx"))
-        dst = self.work_dir / f"{paths.run_id() if name in {'fixture.docx', 'fixture.csv'} else self.run_id}_{src.name}"
+        if generated_docx:
+            dst = self.work_dir / "fixtures" / paths.run_id() / name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            dst = self.work_dir / f"{paths.run_id() if name in {'fixture.docx', 'fixture.csv'} else self.run_id}_{name}"
         if replace and src.suffix.lower() == ".docx":
             from xml.sax.saxutils import escape
             from zipfile import ZipFile
@@ -210,12 +216,13 @@ class Data:
         from openpyxl import Workbook
 
         if rows is None:
-            rows = [row for row in csv.reader(io.StringIO(str(text or "").lstrip("\ufeff"))) if row]
+            rows = [[_cell(value) for value in row]
+                    for row in csv.reader(io.StringIO(str(text or "").lstrip("\ufeff"))) if row]
         book = Workbook()
         sheet = book.active
         sheet.title = "Sheet1"
         for row in rows:
-            sheet.append([_cell(value) for value in row])
+            sheet.append(row)
         self.work_dir.mkdir(parents=True, exist_ok=True)
         dst = self.work_dir / f"{self.run_id}_{name}"
         book.save(dst)

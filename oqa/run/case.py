@@ -13,7 +13,10 @@ from pathlib import Path
 from .. import OqaError, paths, workspace
 from ..odoo import sitemap
 from ..odoo.rpc import Odoo as Rpc
-from ..ui.errors import FileNeeded
+from ..ui.errors import Blocked, FileNeeded
+from .inspection import capture
+from .commands import can_restart_lookup
+from .probe import apply as probe_browser
 
 VERDICT = {"ExpectFailed": "FAIL", "Blocked": "BLOCKED", "FixtureNeeded": "NEEDS_SETUP", "FileNeeded": "NEEDS_SETUP"}
 
@@ -100,7 +103,27 @@ def _step_block(source, step):
 
 def _observe_in_step(source, step):
     block = _step_block(source, step)
-    return bool(block) and any(isinstance(n, ast.Call) and ast.unparse(n.func) == "o.observe" for n in ast.walk(block))
+    return bool(block) and any(ast.unparse(call.func) == "o.observe" for call in _direct_calls(block.body))
+
+
+def _direct_calls(body):
+    for stmt in body:
+        if isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign)) and isinstance(stmt.value, ast.Call):
+            yield stmt.value
+
+
+def _click_target(call):
+    method = ast.unparse(call.func)
+    if method not in {"o.click", "o.explore_click"}:
+        return None, None
+    params = ("name", "label") if method == "o.click" else ("label",)
+    args = dict(zip(params, call.args))
+    args.update((kw.arg, kw.value) for kw in call.keywords)
+    for param in params:
+        value = getattr(args.get(param), "value", None)
+        if isinstance(value, str) and value:
+            return param, value
+    return None, None
 
 
 def _retries_hidden_control(source, step, name):
@@ -111,35 +134,53 @@ def _retries_hidden_control(source, step, name):
     for call in ast.walk(block):
         if not isinstance(call, ast.Call):
             continue
-        if ast.unparse(call.func) not in {"o.click", "o.explore_click", "o.expect_visible", "o.expect_absent"}:
-            continue
-        target = next((kw.value.value for kw in call.keywords
-                       if kw.arg in {"name", "label", "button"} and isinstance(kw.value, ast.Constant)), None)
+        _, target = _click_target(call)
         if target == name:
             return True
     return False
 
 
-def _generates_file(source, name=None):
-    """True when the script creates the missing input file itself (data.file(<name>, text=...))."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
+def _compatible_browser_repair(source, step, result):
+    if not _observe_in_step(source, step) or _retries_hidden_control(source, step, _hidden_button_name(result)):
         return False
-    for call in ast.walk(tree):
-        if not isinstance(call, ast.Call) or ast.unparse(call.func) != "data.file":
+    controls = (result.get("inspection", {}).get("page") or {}).get("controls")
+    observed = False
+    # Validate only a click on the observed screen. Navigation and other UI actions may reveal controls.
+    for call in _direct_calls(_step_block(source, step).body):
+        method = ast.unparse(call.func)
+        if method == "o.observe":
+            observed = True
+        elif method in {"o.click", "o.explore_click"}:
+            kind, target = _click_target(call)
+            return observed and (not controls or not target or kind == "name" and "." in target or any(
+                str(c.get(kind, "")).casefold() == target.casefold() and not c.get("disabled") for c in controls))
+        elif method.startswith("o.") and not method.startswith("o.expect_"):
+            return True
+    return True
+
+
+def _generates_file(source, name):
+    """Check the fixture is generated in test() before the steps start."""
+    try:
+        preparation = units(source)[0][1]
+    except (OqaError, SyntaxError):
+        return False
+    for call in _direct_calls(preparation):
+        if ast.unparse(call.func) != "data.file":
             continue
-        if not any(kw.arg == "text" for kw in call.keywords):
+        kwargs = {kw.arg: kw.value for kw in call.keywords}
+        filename = getattr(call.args[0] if call.args else kwargs.get("name"), "value", None)
+        if not isinstance(filename, str) or Path(filename).name != Path(name).name:
             continue
-        if name and call.args and isinstance(call.args[0], ast.Constant):
-            if Path(str(call.args[0].value)).name != Path(name).name:
-                continue
-        return True
+        content = kwargs.get("rows") if Path(name).suffix.lower() == ".xlsx" and "rows" in kwargs else kwargs.get("text")
+        if content is not None and getattr(content, "value", True) is not None:
+            return True
     return False
 
 
 READ_ONLY_CHECKS = {"expect_field", "expect_text", "expect_notification", "expect_count",
-                    "expect_rows", "expect_line", "expect_absent", "expect_visible", "expect_form"}
+                    "expect_rows", "expect_line", "expect_absent", "expect_visible", "expect_form",
+                    "expect_page", "expect_groups", "expect_attachments"}
 
 
 def can_resume(previous, fixed, step, result=None):
@@ -154,20 +195,23 @@ def can_resume(previous, fixed, step, result=None):
     def prefix(parts):
         return [(n, ast.dump(ast.Module(body=body, type_ignores=[]))) for n, body in parts[:index]]
 
-    if prefix(old) != prefix(new):
+    if prefix(old) != prefix(new) or (result or {}).get("probe_edit"):
         return False
     # A technical button lookup that fails because the button is hidden has made no click.
     # Let the repair inspect and continue on that exact page when the failed step had no earlier write/action.
     calls = [c for c in (result or {}).get("commands", []) if c.get("step") == step]
+    if can_restart_lookup(old[index][1], new[index][1], calls):
+        return True
+    if (result or {}).get("probe_navigation"):
+        return False
     hidden_noop = (step > 0 and "Button " in (result or {}).get("error", "")
                    and "not visible here" in (result or {}).get("error", "") and calls
                    and calls[-1].get("name") == "o.click" and calls[-1].get("status") == "error")
     safe = {"o.observe", "o.open", "o.goto_record", "o.back", "o.menu", "o.expect_visible", "o.expect_field",
             "o.expect_text", "o.expect_form", "o.list.search", "o.list.filter", "o.list.group", "o.list.clear",
-            "o.form.value", "o.form.record_id", "o.form.set"}
+            "o.form.value", "o.form.record_id"}
     if hidden_noop and all(c.get("name") in safe and c.get("status") == "ok" for c in calls[:-1]):
-        hidden = _hidden_button_name(result)
-        if _observe_in_step(fixed, step) and not _retries_hidden_control(fixed, step, hidden):
+        if _compatible_browser_repair(fixed, step, result):
             return True
     statements = old[index][1]
     if len(statements) != 1 or not isinstance(statements[0], ast.With) or len(statements[0].items) != 1:
@@ -240,6 +284,8 @@ class Live:
         self.ns["_oqa_command"] = record_commands(commands)
         try:
             parts = units(source)
+            if start is None and self.plan.get("pgadmin_step"):
+                self.o.pgadmin.preflight()
             if start is not None:
                 self.o.log["steps"] = [s for s in self.o.log["steps"] if s["n"] < start]
             for n, stmts in parts:
@@ -255,6 +301,9 @@ class Live:
             kind = type(err).__name__
             result["verdict"] = VERDICT.get(kind, "ERROR")
             result["error"] = f"{kind}: {err}"
+            if isinstance(err, Blocked) and err.dependency:
+                step = next((s["n"] for s in reversed(self.o.log["steps"]) if s["status"] == "BLOCKED"), self.plan.get("pgadmin_step"))
+                result.update(dependency=err.dependency, blocked_step=step)
             if result["verdict"] in ("ERROR", "NEEDS_SETUP"):
                 tb = [f for f in traceback.extract_tb(err.__traceback__) if f.filename == script]
                 if tb:
@@ -297,7 +346,6 @@ def run(ws, env_name, profile, script, out, *, case="", plan=None, headless=True
         paths.write_json(out / "result.json", result)
     return result
 
-
 def serve(a, plan):
     try:
         live = Live(a.ws, a.env, a.profile, a.out, case=a.case, plan=plan, headless=not a.headed, run_id=a.run_id, files_dir=a.files)
@@ -305,25 +353,23 @@ def serve(a, plan):
         verdict = "BLOCKED" if isinstance(err, OqaError) else "ERROR"
         print(json.dumps({"verdict": verdict, "error": str(err), "steps": []}, ensure_ascii=False), flush=True)
         return
-    print(json.dumps({"ready": True}), flush=True)
+    def send(message):
+        print(json.dumps(message, ensure_ascii=False, default=str), flush=True)
+
+    live.o.step_progress = lambda record: send({"progress": record})
+    send({"ready": True})
     for line in sys.stdin:
         cmd = json.loads(line)
         if cmd.get("op") == "close":
             live.close(keep_trace=bool(cmd.get("trace")))
-            print(json.dumps({"closed": True}), flush=True)
+            send({"closed": True})
             return
-        if cmd.get("op") == "inspect":
-            snapshot = live.o.diagnose()
-            try:
-                snapshot["accessibility"] = live.page.locator("body").aria_snapshot(timeout=1000)[:9000]
-            except Exception:
-                pass
-            res = {"page": snapshot} if set(snapshot) != {"error"} else {"unavailable": snapshot["error"]}
+        if cmd.get("op") == "probe":
+            res = probe_browser(live, cmd["command"], int(cmd["sequence"]))
         else:
-            res = live.run(cmd["script"], cmd.get("from"))
-        print(json.dumps(res, ensure_ascii=False, default=str), flush=True)
+            res = capture(live) if cmd.get("op") == "inspect" else live.run(cmd["script"], cmd.get("from"))
+        send(res)
     live.close()
-
 
 def main(argv=None):
     paths.utf8_console()

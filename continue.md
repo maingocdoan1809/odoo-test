@@ -1,3 +1,13 @@
+# Trạng thái tiếp tục
+
+Các mục P0 và P1 bên dưới đã có phần xử lý trong mã. Đã kiểm tra trên Windows bằng pytest và dùng Edge với DOM mô phỏng để kiểm tra màn Import, preview CSV, thẻ Kanban nhúng và phạm vi đếm bản ghi.
+
+Trên máy này, người dùng chọn workspace `astralink_local` đã dùng từ v1 để kiểm tra trên Odoo thật. Dùng Python và trình duyệt Windows với Odoo của workspace tại cổng 8081. Xem [HANDOFF.md](HANDOFF.md).
+
+Lượt kiểm tra nhanh Import trên Contacts đã PASS cả ba bước trên Odoo thật. Cần workbook gốc để chạy và kết luận riêng cho Case 06.
+
+## Ghi chép lúc phát hiện lỗi
+
 Lỗi đã xác nhận trên Odoo 19 (ưu tiên sửa trước)
 P0.1 — open_import() luôn fail, nên Case 06 vẫn không chạy được
 

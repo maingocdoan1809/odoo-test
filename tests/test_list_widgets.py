@@ -1,7 +1,10 @@
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
+import pytest
+
+from oqa.ui.errors import ExpectFailed, ToolError
 from oqa.ui.expect import Expects
-from oqa.ui.js import RECORDS
+from oqa.ui.js import IMPORT_PREVIEW, IMPORT_READY, RECORDS, RECORD_VIEWS, TOP_LEVEL
 from oqa.ui.listview import ListView
 from oqa.ui.session import Odoo
 
@@ -31,6 +34,7 @@ def test_expect_rows_checks_visible_kanban_records():
     card.inner_text.return_value = "Consulting"
     expectations.visible = MagicMock(return_value=[card])
     expectations.page = MagicMock()
+    expectations.scope = MagicMock(return_value=expectations.page)
     expectations._check = MagicMock()
 
     assert expectations.expect_rows(contains=["Consulting"]) == ["Consulting"]
@@ -61,17 +65,84 @@ def test_click_can_activate_a_notebook_tab_by_its_accessible_label():
     o._click_target.assert_called_once_with(tab)
 
 
-def test_import_file_opens_the_preview_through_the_control_panel_upload():
+def test_import_file_opens_the_preview_through_the_control_panel_upload(tmp_path):
     o, menu = MagicMock(), MagicMock()
+    fixture = tmp_path / "products.csv"
+    fixture.write_text("Name\nSample\n", encoding="utf-8")
     menu.inner_text.return_value = "Import"
     o.visible.side_effect = [[], [MagicMock()], [], [], [menu]]
-    ListView(o).import_file("products.csv")
+    ListView(o).import_file(fixture)
     o._open_actions.assert_called_once()
     o._click_target.assert_called_once_with(menu)
     assert "button.o_import_file" in o.page.locator.call_args.args[0]
-    o.page.locator.return_value.first.set_input_files.assert_called_once_with("products.csv", timeout=3000)
-    assert o._wait_view.call_count == 2
-    o._wait_view.assert_called_with(".o_import_data_content")
+    o.page.locator.return_value.first.set_input_files.assert_called_once_with(str(fixture), timeout=3000)
+    assert o._wait_view.call_args_list == [call(IMPORT_READY), call(IMPORT_PREVIEW)]
+
+
+def test_open_import_is_a_noop_on_the_upload_screen():
+    o = MagicMock()
+    o.visible.return_value = [MagicMock()]
+    ListView(o).open_import()
+    assert IMPORT_READY in o.visible.call_args.args[0]
+    o._wait_view.assert_not_called()
+    o._click_target.assert_not_called()
+
+
+def test_record_count_uses_the_records_view_in_the_current_scope():
+    o, view = MagicMock(), MagicMock()
+    o.visible.side_effect = [[], [], [view]]
+    assert Expects.expect_count(o, 0) == 0
+    assert o.visible.call_args_list[1:] == [
+        call(RECORDS, o.scope.return_value, timeout=1),
+        call(RECORD_VIEWS, o.scope.return_value, timeout=0),
+    ]
+
+
+def test_pager_uses_the_current_control_panel_and_checks_exact_range():
+    o, pager, button = MagicMock(), MagicMock(), MagicMock()
+    o.visible.side_effect = [[pager], [button], [pager]]
+    pager.locator.side_effect = {
+        ".o_pager_value": MagicMock(inner_text=lambda **_: "81-81"),
+        ".o_pager_limit": MagicMock(inner_text=lambda **_: "81"),
+    }.__getitem__
+    o.list = ListView(o)
+    o.list.page("next")
+    o._click_target.assert_called_once_with(button)
+    assert ".o_control_panel .o_pager" in o.visible.call_args_list[0].args[0]
+    assert Expects.expect_page(o, 81, 81, 81) == (81, 81, 81)
+
+
+def test_pager_does_not_treat_a_lower_bound_as_the_total():
+    o, pager = MagicMock(), MagicMock()
+    o.visible.return_value = [pager]
+    pager.locator.side_effect = {
+        ".o_pager_value": MagicMock(inner_text=lambda **_: "1-80"),
+        ".o_pager_limit": MagicMock(inner_text=lambda **_: "80+"),
+    }.__getitem__
+    with pytest.raises(ToolError, match="approximate total"):
+        ListView(o).page_range()
+
+
+def test_group_counts_and_expand_use_the_header_and_ignore_its_internal_pager():
+    o, header = MagicMock(), MagicMock()
+    o.visible.return_value = [header]
+    header.locator.return_value.evaluate.return_value = "Japan (41)"
+    header.get_attribute.return_value = "o_group_header"
+    o.list = ListView(o)
+    o.list.expand_group("Japan")
+    header.locator.assert_called_with(".o_group_name")
+    assert Expects.expect_groups(o, {"Japan": 41}) == [("Japan", 41)]
+    with pytest.raises(ExpectFailed):
+        Expects.expect_groups(o, {"Japan": 4})
+
+
+def test_select_row_uses_the_record_selector_with_explicit_checked_state():
+    o, row, box = MagicMock(), MagicMock(), MagicMock()
+    o.visible.side_effect = [[row], [box]]
+    row.inner_text.return_value = "Case contact"
+    ListView(o).select_row("Case contact", selected=False)
+    box.set_checked.assert_called_once_with(False, timeout=3000)
+    assert o.visible.call_args.args[1] is row
 
 
 def test_view_switch_uses_the_technical_type():
@@ -80,7 +151,7 @@ def test_view_switch_uses_the_technical_type():
     ListView(o).switch("list")
     assert o.visible.call_args.args[0] == ".o_cp_switch_buttons button.o_list"
     button.click.assert_called_once()
-    o._wait_view.assert_called_once_with(".o_list_view")
+    o._wait_view.assert_called_once_with(f".o_list_view{TOP_LEVEL}")
 
 
 def test_open_row_prefers_the_cell_containing_the_record_without_an_embedded_control():

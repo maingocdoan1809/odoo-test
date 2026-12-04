@@ -34,7 +34,9 @@ class ExpectFailed(OqaError):
 
 
 class Blocked(OqaError):
-    pass
+    def __init__(self, message, *, dependency=None):
+        super().__init__(message)
+        self.dependency = dependency
 
 
 def norm(text):

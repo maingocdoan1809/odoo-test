@@ -88,6 +88,18 @@ def test_missing_named_csv_is_generated_from_inline_approved_data(tmp_path):
     assert path.read_text(encoding="utf-8-sig") == "Name,Email\nAda,ada@example.invalid\n"
 
 
+def test_missing_workbook_is_generated_with_explicit_cell_types(tmp_path):
+    from openpyxl import load_workbook
+
+    data = Data(MagicMock(), run_id="run-1", work_dir=tmp_path)
+    path = data.file("products.xlsx", rows=[["Code", "Price"], ["001", 12.5]])
+    book = load_workbook(path, read_only=True)
+    try:
+        assert list(book.active.values) == [("Code", "Price"), ("001", 12.5)]
+    finally:
+        book.close()
+
+
 def test_missing_named_file_without_content_requests_fixture_repair():
     from oqa.ui.errors import FileNeeded
 
@@ -145,11 +157,28 @@ def test_hidden_button_error_reports_live_condition_and_visible_alternative():
     o.diagnose = MagicMock(return_value={"controls": [{"name": "action_create_invoice", "label": "Create Draft Invoice"}]})
     o._form_meta = MagicMock(return_value={"buttons": [{"name": "action_view_invoice", "invisible": "invoice_count == 0"}]})
     o.form = MagicMock()
-    o.form.values.return_value = {"invoice_count": 0}
+    o.form.values.return_value = {}
+    o.form.record_id.return_value = 42
+    o.model = "sale.order"
+    o.rpc = MagicMock()
+    o.rpc.fields.return_value = {"invoice_count": {"type": "integer"}}
+    o.rpc.call.return_value = [{"invoice_count": 0}]
     with pytest.raises(ToolError) as err:
         o.click(name="action_view_invoice")
     assert "invoice_count=0" in str(err.value)
     assert "action_create_invoice 'Create Draft Invoice'" in str(err.value)
+    o.rpc.call.assert_called_once_with("sale.order", "read", [[42]], {"fields": ["invoice_count"]})
+
+
+def test_action_button_xmlid_is_resolved_at_runtime():
+    o = object.__new__(Odoo)
+    o.scope, o.visible, o.shot, o._click_target, o.settle, o.rpc = (MagicMock() for _ in range(6))
+    button = MagicMock()
+    o.rpc.xmlid.return_value = "ir.actions.server", 346
+    o.visible.return_value = [button]
+    o.click(name="sale.action_invoice")
+    o.visible.assert_called_once_with("button[name='346'], [role=tab][name='346']", o.scope.return_value)
+    o._click_target.assert_called_once_with(button)
 
 
 def test_browser_exploration_clicks_only_an_exact_visible_control():
@@ -267,3 +296,14 @@ def test_runner_rpc_uses_the_browser_cookie_store_after_bootstrap():
     assert rpc.browser_request.post.call_args.args == ("http://odoo/web/dataset/call_kw/x/create",)
     reply.dispose.assert_called_once()
     rpc.opener.open.assert_not_called()
+
+
+def test_generated_docx_uses_the_requested_upload_name_for_each_document(tmp_path):
+    data = Data(MagicMock(), run_id="one-run", work_dir=tmp_path)
+    first = data.file("ticket-a.docx", text="First & original")
+    second = data.file("ticket-b.docx", text="Second <original>")
+    assert (first.name, second.name) == ("ticket-a.docx", "ticket-b.docx")
+    for path, text in ((first, "First & original"), (second, "Second <original>")):
+        with ZipFile(path) as document:
+            root = ElementTree.fromstring(document.read("word/document.xml"))
+            assert next(node.text for node in root.iter() if node.tag.endswith("}t")) == text

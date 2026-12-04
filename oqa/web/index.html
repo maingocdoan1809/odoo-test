@@ -38,6 +38,9 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 }
 [hidden] { display: none !important; }
 .app { display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100vh; }
+.app.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+.app.sidebar-collapsed .panel { margin-left: 14px; }
+.app.sidebar-collapsed main { max-width: none; }
 .sidebar { position: sticky; top: 0; height: 100vh; overflow: auto; padding: 22px 16px; }
 .brand { display: flex; align-items: center; gap: 12px; margin: 0 6px 26px; font-size: 1.2rem; font-weight: 650; }
 .brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: #254f93; color: white; font-size: 1.15rem; }
@@ -83,7 +86,7 @@ tr:last-child td { border-bottom: 0; }
 .v { display: inline-block; padding: 3px 10px; border-radius: 16px; white-space: nowrap; background: var(--badge-bg); color: var(--mut); font-size: .875rem; font-weight: 600; }
 .PASS { background: var(--pass-bg); color: var(--pass); }
 .FAIL { background: var(--fail-bg); color: var(--fail); }
-.BLOCKED, .ERROR, .STOPPED, .REFUSED, .ANALYSIS_MISSING, .NEEDS_SETUP, .NEEDS_FIX, .needs_info, .attention { background: var(--blk-bg); color: var(--blk); }
+.BLOCKED, .ERROR, .STOPPED, .ANALYSIS_MISSING, .needs_info, .attention { background: var(--blk-bg); color: var(--blk); }
 .RUNNING, .QUEUED, .ready, .phase-active { background: var(--blue-bg); color: var(--blue); }
 .btn { padding: 7px 13px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--blue); font-size: .875rem; font-weight: 600; }
 .btn:hover { background: var(--soft); }
@@ -161,7 +164,19 @@ textarea { width: 100%; min-height: 220px; font: .8125rem/1.5 ui-monospace, Cons
 .case-text { margin: 6px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .case-reader .card { overflow-x: visible; }
 .case-check { margin: 9px 0 0; padding: 8px 10px; background: var(--soft); border-radius: 7px; }
-.case-progress-counts { padding: 8px 11px; border-radius: 8px; background: var(--soft); margin-bottom: 12px; }
+.session-controls {
+  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 7px 12px;
+  padding: 8px 0; border-top: 1px solid var(--line);
+}
+.session-summary, .session-actions, .case-progress-counts {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px;
+}
+.session-summary { flex: 1 1 300px; }
+.session-actions { margin-left: auto; }
+.session-controls .v { font-size: .75rem; padding: 2px 7px; }
+.session-controls .btn { padding: 5px 8px; font-size: .8rem; white-space: nowrap; }
+.session-current { display: inline-flex; align-items: center; gap: 4px; }
+#fullscreen-session-controls .session-controls { border-top: 0; padding-top: 0; }
 .case-reader .review-blockers { margin: 0 0 12px; padding: 8px 11px; border-radius: 7px; background: var(--blk-bg); }
 .step { margin: 8px 0; padding: 3px 0 3px 12px; border-left: 2px solid var(--line); background: none; color: inherit; }
 .step.PASS { border-color: var(--pass); }.step.FAIL { border-color: var(--fail); }.step.ERROR, .step.BLOCKED { border-color: var(--blk); }
@@ -173,6 +188,15 @@ textarea { width: 100%; min-height: 220px; font: .8125rem/1.5 ui-monospace, Cons
 .map-browser { max-height: calc(100vh - 150px); overflow: auto; }
 .map-search { display: flex; gap: 6px; margin: 0 0 10px; }
 .map-search input { width: 100%; min-width: 0; }
+.map-catalog-controls { display: grid; gap: 8px; margin-bottom: 10px; }
+.map-catalog-tabs, .map-catalog-filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.map-catalog-tabs button, .map-catalog-filters select { padding: 4px 7px; font-size: .8rem; }
+.map-catalog-tabs button[aria-pressed="true"] { background: var(--blue-bg); border-color: var(--blue); }
+.map-catalog-filters select { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
+.map-catalog-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+.map-catalog-item > span:first-child { min-width: 0; }
+.map-catalog-item .v { font-size: .69rem; padding: 2px 5px; }
+.map-inactive { background: var(--badge-bg); color: var(--mut); }
 .map-tree { margin: 0; padding: 0; list-style: none; }
 .map-tree .map-tree { padding-left: 12px; border-left: 1px solid var(--line); }
 .map-tree summary { padding: 6px 2px; color: var(--ink); font-size: .875rem; }
@@ -207,7 +231,7 @@ a:hover { text-decoration: underline; }
   .mobile-context { display: block; margin-top: 9px; }
   .nav-list { display: flex; flex-wrap: wrap; }
   .nav-list button { width: auto; }
-  .panel { margin: 0 8px 8px; }
+  .panel, .app.sidebar-collapsed .panel { margin: 0 8px 8px; }
   .grid { grid-template-columns: minmax(0, 1fr); }
   .case-workspace { display: block; }
   .case-browser { position: static; margin-bottom: 14px; }
@@ -215,11 +239,190 @@ a:hover { text-decoration: underline; }
   .map-layout { grid-template-columns: minmax(0, 1fr); }
   .map-browser { max-height: 32vh; }
 }
+/* Workflow canvas */
+.case-timeline { padding: 16px; }
+.timeline-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.timeline-heading h3 { margin: 0; }
+.timeline-zoom { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.timeline-zoom .btn { height: 32px; min-width: 32px; padding: 4px 7px; display: grid; place-items: center; }
+.timeline-zoom .timeline-fit, .timeline-zoom .timeline-expand { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.timeline-zoom .btn:disabled { opacity: .4; }
+.timeline-zoom svg, .timeline-images h4 svg, .action-btn svg { width: 16px; height: 16px; flex: none; }
+.timeline-viewport {
+  --graph-bg: #111b27; --graph-surface: #1a2736; --graph-border: #35485e;
+  --graph-edge: #7890a6; --graph-ink: #eef4fa; --graph-muted: #b3c4d5;
+  min-height: 260px; max-height: 520px; color: var(--graph-ink); overflow: auto;
+  overscroll-behavior: contain; scrollbar-color: #597087 #172333;
+  border: 1px solid var(--graph-border); border-radius: 12px; cursor: grab;
+  background-color: var(--graph-bg);
+  background-image: radial-gradient(circle, #3b5066 1px, transparent 1.35px);
+  background-size: 18px 18px; background-position: 5px 5px;
+}
+#workflow-expanded {
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; background: var(--surface); color: var(--ink); overflow: hidden;
+}
+#workflow-expanded[open] .case-timeline {
+  display: grid; grid-template-rows: auto minmax(0, 1fr); width: 100%; height: 100%;
+  margin: 0; border: 0; border-radius: 0; padding: clamp(9px, 1.7vw, 24px);
+}
+#workflow-expanded .timeline-viewport { min-height: 0; max-height: none; }
+body:has(#workflow-expanded[open]) { overflow: hidden; }
+#workflow-expanded[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+#workflow-expanded .workflow-modes { display: none; }
+.fullscreen-cases { padding: 8px clamp(9px, 1.7vw, 24px) 0; border-bottom: 1px solid var(--line); }
+#fullscreen-tabs { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: thin; padding-bottom: 7px; }
+#fullscreen-tabs button { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+  border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); font-size: .8rem; font-weight: 600; }
+#fullscreen-tabs button[aria-selected="true"] { background: var(--blue-bg); border-color: var(--blue); color: var(--blue); }
+.fullscreen-case-dot { height: 7px; width: 7px; border-radius: 50%; background: var(--mut); }
+.fullscreen-case-dot.PASS { background: var(--pass); }
+.fullscreen-case-dot.FAIL { background: var(--fail); }
+.fullscreen-case-dot.RUNNING { background: var(--blue); }
+.fullscreen-case-dot.BLOCKED { background: var(--blk); }
+#fullscreen-canvas { min-width: 0; min-height: 0; }
+.workflow-toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+.workflow-modes { display: flex; gap: 3px; padding: 3px; border-radius: 9px; background: var(--soft); }
+.workflow-modes .btn { display: flex; align-items: center; gap: 5px; padding: 3px 8px; border-color: transparent; }
+.workflow-modes .btn[aria-pressed="true"] { background: var(--blue-bg); color: var(--blue); border-color: var(--blue); }
+.workflow-modes svg { width: 15px; height: 15px; }
+.timeline-viewport.is-panning { cursor: grabbing; user-select: none; }
+.timeline-track, .timeline-steps { display: flex; align-items: flex-start; gap: 36px; }
+.timeline-track { width: max-content; min-width: 100%; padding: 35px 28px 30px; }
+.timeline-steps, .timeline-branch { list-style: none; margin: 0; padding: 0; }
+.flow-column { position: relative; flex: none; width: 212px; }
+.timeline-case-events { width: 164px; }
+.timeline-stop.flow-expanded { width: 348px; }
+.flow-column .workflow-node { position: relative; min-height: 84px; width: 100%; padding: 12px;
+  color: var(--graph-ink); background: var(--graph-surface); border: 1px solid var(--node-border, var(--graph-border));
+  border-radius: 12px; display: grid; grid-template-columns: 33px minmax(0, 1fr); align-items: center; gap: 5px 10px;
+  text-align: left; box-shadow: 0 6px 14px #0003; }
+.workflow-node:hover, .workflow-node[aria-expanded="true"] { border-color: var(--node-ink, #8abce8); }
+.workflow-node:focus-visible, .timeline-viewport:focus-visible { outline-color: #8abce8; }
+.workflow-node::before, .workflow-node::after { content: ""; position: absolute; z-index: 1; top: 41px; width: 7px; height: 7px;
+  border-radius: 50%; background: var(--node-ink, var(--graph-edge)); transform: translate(0, -50%); }
+.workflow-node::before { left: -4px; }
+.workflow-node::after { right: -4px; }
+.timeline-case-events .workflow-node::before, .timeline-stop:last-child .workflow-node::after { display: none; }
+.timeline-stop::before { content: ""; position: absolute; top: 42px; left: -36px; width: 36px;
+  border-top: 1.5px solid var(--graph-edge); }
+.timeline-stop[data-status="PASS"] { --node-ink: #94e8c0; --node-bg: #20483f; --node-border: #438c70; }
+.timeline-stop[data-status="FAIL"], .timeline-stop[data-status="ERROR"] { --node-ink: #ffb2b9; --node-bg: #533040; --node-border: #a95867; }
+.timeline-stop[data-status="RUNNING"] { --node-ink: #91cfff; --node-bg: #243f60; --node-border: #558cbb; }
+.timeline-stop[data-status="BLOCKED"], .timeline-stop[data-status="STOPPED"] { --node-ink: #f8d895; --node-bg: #503d29; --node-border: #927052; }
+.timeline-indicator { grid-row: span 2; display: grid; place-items: center; width: 33px; height: 33px;
+  color: var(--node-ink, #c2d3e5); background: var(--node-bg, #304156); border-radius: 9px; }
+.timeline-indicator svg { width: 19px; height: 19px; }
+.timeline-spinner { width: 18px; height: 18px; border: 2px solid currentColor; border-right-color: transparent;
+  border-radius: 50%; animation: timeline-spin .75s linear infinite; }
+@keyframes timeline-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .timeline-spinner { animation: none; } }
+.timeline-title { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
+.timeline-title strong, .timeline-title span { display: block; }
+.timeline-title strong { font-size: .9rem; }
+.timeline-title span { margin-top: 4px; font-weight: 400; color: var(--graph-muted); font-size: .75rem;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.timeline-status { grid-column: 2; align-self: start; color: var(--node-ink, var(--graph-muted)); font-size: .73rem; font-weight: 650; }
+.workflow-branches { position: relative; margin-top: 17px; min-width: 0; }
+.workflow-branches:not(:has(.workflow-strip > :not([hidden]))) { display: none; }
+.workflow-branches::before { content: ""; position: absolute; pointer-events: none; left: 50%; top: -17px;
+  height: 17px; border-left: 1px dashed var(--graph-edge); }
+.workflow-strip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
+  max-width: 100%; padding: 2px 2px 6px; cursor: auto; }
+.timeline-activity h4, .timeline-images h4 { display: flex; align-items: center; gap: 5px; font-size: .75rem; margin: 0 0 6px; color: var(--graph-muted); }
+.timeline-branch { display: flex; flex-wrap: nowrap; align-items: center; justify-content: safe center;
+  gap: 12px; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: thin; padding: 2px 1px 6px; }
+.timeline-branch li { position: relative; flex: 0 0 clamp(148px, 19vw, 178px); }
+.timeline-branch li + li::before { content: ""; position: absolute; left: -12px; top: 21px; width: 12px; border-top: 1px dashed var(--graph-edge); }
+.timeline-event { display: grid; justify-items: center; align-content: center; gap: 3px;
+  border: 1px solid var(--graph-border); background: var(--graph-surface); border-radius: 9px;
+  min-height: 72px; max-height: 145px; overflow-y: auto; padding: 7px 8px;
+  text-align: center; font-size: .75rem; overflow-wrap: anywhere; cursor: auto; }
+.timeline-event-icon { display: grid; place-items: center; width: 19px; height: 19px;
+  background: #314458; color: #d6eaff; border-radius: 50%; }
+.timeline-event-icon svg { width: 13px; height: 13px; }
+.timeline-event-title { display: grid; justify-items: center; gap: 2px; }
+.timeline-event time, .timeline-event p, .timeline-body .mut { color: var(--graph-muted); }
+.timeline-event time { font-size: .69rem; white-space: nowrap; }
+.timeline-event p { margin: 4px 0 0; white-space: pre-wrap; }
+.timeline-event a { color: #a8d8ff; }
+.timeline-event-status { display: inline-block; border-radius: 4px; padding: 0 4px; margin-top: 2px; }
+.timeline-body { display: contents; font-size: .75rem; cursor: auto; overflow-wrap: anywhere; }
+.timeline-step-detail, .timeline-images, .timeline-activity { min-width: 0; border: 1px solid var(--graph-border);
+  background: var(--graph-surface); border-radius: 9px; padding: 8px 10px; }
+.timeline-step-detail { order: -1; }
+.timeline-images, .timeline-activity { width: 100%; }
+.timeline-body .case-text { margin-top: 0; }
+.timeline-body .warn { color: #ffb2b9; }
+.timeline-checks { margin: 5px 0 10px; padding-left: 15px; }
+.timeline-images .shots { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 8px; margin: 0; overflow-x: auto;
+  overscroll-behavior-inline: contain; scrollbar-width: thin; padding: 2px 2px 6px; }
+.timeline-images .shots figure { flex: 0 0 var(--evidence-width, 160px); width: var(--evidence-width, 160px); margin: 0; }
+.timeline-images .shots img { aspect-ratio: 16 / 10; object-fit: contain; background: var(--soft); }
+.timeline-images .shots figcaption { padding: 6px 8px; color: var(--graph-muted); font-size: .78rem;
+  line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.timeline-action-description, .timeline-expectation { margin: 0 0 8px; white-space: pre-wrap; }
+.timeline-check-details { margin: 6px 0 0; }
+.timeline-check-details summary { font-weight: 600; }
+.timeline-check-details .timeline-checks { max-height: 150px; overflow-y: auto; scrollbar-width: thin; }
+/* Timeline presentation shares the step, activity and evidence nodes. */
+.case-timeline[data-mode="timeline"] .timeline-viewport {
+  --graph-surface: var(--surface); --graph-border: var(--line); --graph-edge: var(--line);
+  --graph-ink: var(--ink); --graph-muted: var(--mut);
+  min-height: 0; max-height: none; overflow: visible; border: 0; background: none; cursor: auto;
+}
+[data-mode="timeline"] .timeline-track { display: block; width: 100%; padding: 2px 0 0 10px; zoom: 1 !important; }
+[data-mode="timeline"] .timeline-steps { display: block; }
+[data-mode="timeline"] .flow-column { width: 100%; border-left: 2px solid var(--line); padding: 0 0 14px 18px; }
+[data-mode="timeline"] .timeline-stop:last-child { padding-bottom: 0; }
+[data-mode="timeline"] .workflow-node {
+  min-height: 54px; box-shadow: none; grid-template-columns: 32px minmax(0, 1fr) auto;
+  gap: 8px; background: var(--node-bg, var(--soft));
+}
+[data-mode="timeline"] .timeline-indicator { grid-row: auto; background: var(--surface); color: var(--node-ink, var(--mut)); }
+[data-mode="timeline"] .timeline-title span { display: block; }
+[data-mode="timeline"] .timeline-status { grid-column: auto; align-self: center; text-align: right; }
+[data-mode="timeline"] .workflow-node::after,
+[data-mode="timeline"] .workflow-node::before { display: none; }
+[data-mode="timeline"] .flow-column::before { display: block; content: ""; position: absolute;
+  left: -6px; top: 23px; width: 9px; height: 9px; border: 0; border-radius: 50%; background: var(--node-ink, var(--line)); }
+[data-mode="timeline"] .timeline-stop[data-status="PASS"] { --node-ink: var(--pass); --node-bg: var(--pass-bg); --node-border: var(--line); }
+[data-mode="timeline"] .timeline-stop[data-status="FAIL"], [data-mode="timeline"] .timeline-stop[data-status="ERROR"] {
+  --node-ink: var(--fail); --node-bg: var(--fail-bg); --node-border: var(--line); }
+[data-mode="timeline"] .timeline-stop[data-status="RUNNING"] { --node-ink: var(--blue); --node-bg: var(--blue-bg); --node-border: var(--line); }
+[data-mode="timeline"] .timeline-stop[data-status="BLOCKED"], [data-mode="timeline"] .timeline-stop[data-status="STOPPED"] {
+  --node-ink: var(--blk); --node-bg: var(--blk-bg); --node-border: var(--line); }
+[data-mode="timeline"] .timeline-stop .workflow-node { background: color-mix(in srgb, var(--node-bg, var(--soft)) 54%, var(--surface)); }
+[data-mode="timeline"] .timeline-stop .timeline-status { background: var(--node-bg, var(--soft)); border-radius: 20px; padding: 3px 8px; }
+[data-mode="timeline"] .timeline-stop.flow-expanded .workflow-branches { margin-top: 9px; }
+[data-mode="timeline"] .timeline-stop .workflow-branches::before { left: 17px; top: -9px; height: 9px; }
+[data-mode="timeline"] .workflow-strip { scrollbar-gutter: auto; gap: 12px; padding: 2px 2px 6px; }
+[data-mode="timeline"] .timeline-action-description { display: none; }
+[data-mode="timeline"] .timeline-step-detail { display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start; gap: 4px 10px; }
+[data-mode="timeline"] .timeline-step-detail h4, [data-mode="timeline"] .timeline-expectation,
+[data-mode="timeline"] .timeline-check-details { margin: 0; }
+[data-mode="timeline"] .timeline-step-detail .warn, [data-mode="timeline"] .timeline-step-detail > .small { grid-column: 1 / -1; }
+[data-mode="timeline"] .timeline-images { --evidence-width: clamp(164px, 16vw, 184px); }
+[data-mode="timeline"] .timeline-activity .timeline-branch li { flex-basis: 156px; }
+@media (max-width: 600px) {
+  [data-mode="timeline"] .timeline-step-detail { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
+[data-mode="timeline"] .timeline-stop:not(.flow-expanded) .workflow-branches { display: none; }
+[data-mode="timeline"] .timeline-event-icon { background: var(--soft); color: var(--blue); }
+[data-mode="timeline"] .timeline-event a { color: var(--blue); }
+[data-mode="timeline"] .timeline-body .warn { color: var(--fail); }
+.action-btn { display: inline-flex; gap: 7px; align-items: center; justify-content: center; }
+@media (max-width: 560px) {
+  .case-timeline { padding: 10px; }
+  .timeline-viewport { max-height: 460px; }
+  .timeline-track { padding: 25px 18px; }
+}
 </style>
 </head>
 <body>
 <div class="app">
-  <aside class="sidebar" aria-label="Điều hướng">
+  <aside id="sidebar" class="sidebar" aria-label="Điều hướng">
     <div class="brand"><span class="brand-mark" aria-hidden="true">✓</span>Odoo Test</div>
     <label class="nav-label" for="ws">Workspace</label>
     <select id="ws"></select>
@@ -240,13 +443,23 @@ a:hover { text-decoration: underline; }
     <header class="panel-header">
       <div class="panel-title">
         <div><h1 id="view-title">Phiên kiểm thử</h1><p id="view-context" hidden></p></div>
-        <div class="header-actions"><span id="phase" class="v" hidden></span><button class="btn" id="theme" type="button">Giao diện tối</button></div>
+        <div class="header-actions"><span id="phase" class="v" hidden></span>
+          <button class="btn action-btn" id="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true">Thu gọn sidebar</button>
+          <button class="btn" id="theme" type="button">Giao diện tối</button></div>
       </div>
       <nav id="workflow" class="workflow" aria-label="Luồng kiểm thử"></nav>
+      <div id="session-controls-home"><section id="session-controls" class="session-controls" aria-label="Điều khiển phiên" hidden></section></div>
     </header>
     <main id="main"></main>
   </div>
 </div>
+<dialog id="workflow-expanded" aria-label="Luồng testcase toàn màn hình">
+  <header class="fullscreen-cases">
+    <div id="fullscreen-session-controls"></div>
+    <nav id="fullscreen-tabs" role="tablist" aria-label="Testcase trong phiên"></nav>
+  </header>
+  <div id="fullscreen-canvas" role="tabpanel"></div>
+</dialog>
 <dialog id="zoom" aria-label="Ảnh bằng chứng">
   <div class="zoom-toolbar">
     <span id="zoom-count" class="small mut"></span>
@@ -257,6 +470,7 @@ a:hover { text-decoration: underline; }
     <figcaption aria-live="polite"></figcaption>
   </figure>
 </dialog>
+<script src="/case-timeline.js"></script>
 <script>
 const WORKFLOW = {cases: "Duyệt và tiến độ"};
 const TOOLS = {scripts: "Scripts", knowledge: "Knowledge", workspace: "Cấu hình workspace", screens: "Sitemap Odoo"};
@@ -264,8 +478,8 @@ const PHASES = {ANALYZE: "Đang phân tích", REVIEW: "Chờ duyệt", RUN: "Đa
 const params = new URLSearchParams(location.search);
 const initialTab = params.get("tab");
 const S = {tab: Object.hasOwn(TOOLS, initialTab) ? initialTab : "cases",
-  ws: params.get("ws") || "", sid: params.get("session") || "", sessions: [], content: "", answerDrafts: new Map()};
-const CASES = {id: params.get("case") || "", query: "", filter: "all", state: null};
+  ws: params.get("ws") || "", sid: params.get("session") || "", sessions: [], content: "", answerDrafts: new Map(), hintDrafts: new Map()};
+const CASES = {id: params.get("case") || "", query: "", filter: "all", state: null, activity: new Map()};
 const $=s=>document.querySelector(s), esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const api=async(p,b)=>{const r=await fetch(p,b?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}:{});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j};
 const arg=value=>esc(JSON.stringify(value));
@@ -281,12 +495,38 @@ const ICONS = {
   download: "M12 3v12m-4-4 4 4 4-4M5 16v5h14v-5", save: "M5 3h12l4 4v14H3V3h2m2 0v6h10V3M7 21v-7h10v7",
   check: "m5 12 4 4L19 6", add: "M12 5v14M5 12h14", remove: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm5 12 5 5", book: "M12 6v14M4 5c4-1 6 0 8 2 2-2 4-3 8-2v13c-4-1-6 0-8 2-2-2-4-3-8-2z",
+  sidebar: "M3 5h18v14H3zM9 5v14m-1-9-2 2 2 2",
+  expand: "M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6",
+  shrink: "M3 9h6V3m12 6h-6V3M9 21v-6H3m12 6v-6h6",
+  canvas: "M3 5h5v5H3zM16 5h5v5h-5zM9 15h6v5H9zM8 7.5h8m-4 0V15",
+  fit: "M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",
+  minus: "M5 12h14",
+  image: "M4 4h16v16H4zM4 16l5-5 4 4 3-3 4 4M15 8h.01",
   list: "M9 6h10M9 12h10M9 18h10M5 6h.01M5 12h.01M5 18h.01",
   left: "M19 12H5m7-7-7 7 7 7", right: "M5 12h14m-7-7 7 7-7 7", close: "m6 6 12 12M18 6 6 18",
   moon: "M21 13a9 9 0 0 1-10-10 9 9 0 1 0 10 10z", sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[name]}"></path></svg>`;
 const iconButton = (name, label, attrs = "", css = "") => `<button ${attrs} class="btn icon-btn ${css}" title="${esc(label)}" aria-label="${esc(label)}">${icon(name)}</button>`;
+
+const labeledButton = (name, label, attrs = "", css = "") =>
+  `<button ${attrs} class="btn action-btn ${css}">${icon(name)}<span>${esc(label)}</span></button>`;
+
+function setSidebar(collapsed) {
+  $(".app").classList.toggle("sidebar-collapsed", collapsed);
+  $("#sidebar").hidden = collapsed;
+  const button = $("#sidebar-toggle");
+  button.setAttribute("aria-expanded", String(!collapsed));
+  button.innerHTML = `${icon("sidebar")}<span>${collapsed ? "Mở sidebar" : "Thu gọn sidebar"}</span>`;
+}
+const sidebarToggle = $("#sidebar-toggle");
+const sidebarPreference = localStorage.getItem("oqa-sidebar");
+setSidebar(sidebarPreference ? sidebarPreference === "collapsed" : Boolean(params.get("case")));
+sidebarToggle.addEventListener("click", () => {
+  const collapsed = sidebarToggle.getAttribute("aria-expanded") === "true";
+  localStorage.setItem("oqa-sidebar", collapsed ? "collapsed" : "open");
+  setSidebar(collapsed);
+});
 
 function setTheme(theme) {
   const dark = theme === "dark";
@@ -321,6 +561,19 @@ function openZoom(button) {
   showZoom(images.indexOf(button.querySelector("img")));
   zoomDialog.showModal();
 }
+
+document.addEventListener("wheel", event => {
+  if (event.ctrlKey || event.defaultPrevented || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+  const images = event.target.closest(".timeline-images");
+  const activities = event.target.closest(".timeline-activity, #timeline-case-activity");
+  const strips = images ? [images.querySelector(".shots")] : activities ?
+    [activities.querySelector(".timeline-branch"), activities.closest(".workflow-strip") || activities.querySelector(".workflow-strip")] : [];
+  const strip = strips.find(candidate => candidate && candidate.scrollWidth - candidate.clientWidth > 1);
+  if (!strip) return;
+  const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1;
+  event.preventDefault();
+  strip.scrollLeft += event.deltaY * scale;
+}, {passive: false});
 
 $("#zoom-prev").onclick = () => showZoom(zoomIndex - 1);
 $("#zoom-next").onclick = () => showZoom(zoomIndex + 1);
@@ -357,6 +610,7 @@ function showContext() {
   const active = S.sessions.find(s => s.id === S.sid);
   const inSession = sessionTab();
   $("#workflow").hidden = !inSession;
+  $("#session-controls").hidden = !inSession || CASES.state?.session.id !== S.sid;
   $("#view-title").textContent = inSession ? (active ? workbook(active) : "Phiên kiểm thử") : TOOLS[S.tab];
   const context = $("#view-context");
   context.textContent = [S.ws, inSession ? S.sid : ""].filter(Boolean).join(" · ");
@@ -377,6 +631,7 @@ function showContext() {
 }
 
 function openView(tab, sid = S.sid) {
+  CaseTimeline.close();
   if (sid !== S.sid) Object.assign(CASES, {id: "", query: "", filter: "all", state: null});
   S.tab = tab;
   S.sid = sid;
@@ -390,7 +645,7 @@ function openView(tab, sid = S.sid) {
 let updates, updatePending = false, updating = false;
 
 async function refreshUpdate() {
-  if (!updatePending || updating || !sessionTab() || $("#main textarea:focus, #main input:not([type=checkbox]):focus, #main select:focus, #main details[open] textarea")) return;
+  if (!updatePending || updating || !sessionTab() || $("#main textarea:focus, #main input:not([type=checkbox]):focus, #main select:focus")) return;
   updatePending = false;
   updating = true;
   try { await render(true); }
@@ -432,6 +687,7 @@ async function boot(){
   bindTabs("#workflow", WORKFLOW);
   bindTabs("#tools", TOOLS);
   const wss = await api("/api/workspaces");
+  S.workspaces = wss;
   if (!wss.some(w => w.name === S.ws)) S.ws = wss[0]?.name || "";
   $("#ws").innerHTML = wss.map(w => `<option value="${esc(w.name)}">${esc(w.name)}</option>`).join("") + '<option value="">+ workspace mới</option>';
   $("#ws").value = S.ws;
@@ -517,7 +773,7 @@ function answerChanges(form) {
 function updateAnswerControls() {
   let unsaved = sessionTab() && (CASES.state?.cases || []).some(c => c.selected &&
     (c.analysis?.questions || []).some(q => S.answerDrafts.has(answerKey(S.sid, c.id, q))));
-  for (const form of document.querySelectorAll("#main form.answers")) {
+  for (const form of document.querySelectorAll("#main form.answers[data-selected]")) {
     const changed = answerChanges(form).length > 0;
     form.querySelector("button").disabled = !changed || form.dataset.saving === "true";
     if ((changed || form.dataset.saving === "true") && form.dataset.selected === "true") unsaved = true;
@@ -560,7 +816,7 @@ async function saveAnswers(event) {
 
 const CASE_LABELS = {ready: "Sẵn sàng", needs_info: "Cần bổ sung", NEW: "Chờ phân tích", ANALYSIS_MISSING: "Thiếu phân tích",
   REVIEW: "Chờ duyệt", RUNNING: "Đang chạy", QUEUED: "Đang chờ", STOPPED: "Đã dừng", SKIPPED: "Bỏ qua", skip: "Bỏ qua", attention: "Cần xem",
-  NEEDS_SETUP: "Cần dữ liệu test", NEEDS_FIX: "Cần sửa tự động hóa"};
+  ERROR: "Lỗi khi thực thi"};
 const caseBadge = status => `<span class="v ${esc(status)}">${esc(CASE_LABELS[status] || status)}</span>`;
 const caseKey = value => String(value ?? "").toLocaleLowerCase("vi").normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/đ/g, "d");
 
@@ -577,7 +833,8 @@ function updateCaseColumns() {
   const query = caseKey(CASES.query);
   const cases = s.cases.filter(c => caseKey(`${c.id} ${c.raw.title || ""}`).includes(query) &&
     (CASES.filter !== "selected" || c.selected) &&
-    (CASES.filter !== "attention" || ["attention", "needs_info", "ANALYSIS_MISSING", "FAIL", "BLOCKED", "ERROR", "REFUSED", "NEEDS_SETUP", "NEEDS_FIX"].includes(caseStatus(c, reviewing)) || c.replay?.status === "ERROR"));
+    (CASES.filter !== "attention" || ["attention", "needs_info", "ANALYSIS_MISSING", "FAIL", "BLOCKED"].includes(caseStatus(c, reviewing))
+      || ["BLOCKED", "FAIL"].includes(c.replay?.status)));
   const current = cases.find(c => c.id === CASES.id) || cases[0];
   if (current) CASES.id = current.id;
   const scroll = list.scrollTop;
@@ -590,8 +847,39 @@ function updateCaseColumns() {
   list.scrollTop = scroll;
   if (focused) list.querySelector(`[data-case-pick="${CSS.escape(focused)}"]`)?.focus({preventScroll: true});
   $("#case-count").textContent = `${cases.length}/${s.cases.length}`;
-  reader.innerHTML = sessionActions(s) + (current ? caseTitle(current, reviewing) +
+  const key = JSON.stringify([s.session.id, current?.id]);
+  const board = reader.dataset.caseKey === key ? reader.querySelector(".case-timeline") : null;
+  renderSessionControls(s, current, reviewing);
+  const html = sessionNotes(s) + (current ? caseTitle(current) +
     (reviewing ? reviewDetail(s, current) + progressDetail(s, current) : progressDetail(s, current) + reviewDetail(s, current)) : '<p class="mut">Chọn một testcase để xem chi tiết.</p>');
+  if (reader._html !== html || reader.dataset.caseKey !== key) {
+    const sameCase = reader.dataset.caseKey === key;
+    const top = window.scrollY;
+    const viewport = board?.querySelector(".timeline-viewport");
+    const graphScroll = viewport ? [viewport.scrollLeft, viewport.scrollTop] : null;
+    const open = new Set(sameCase ? [...reader.querySelectorAll("details[data-disclosure][open]")].map(el => el.dataset.disclosure) : []);
+    const focus = sameCase && document.activeElement;
+    const disclosure = focus && focus.closest("details[data-disclosure]")?.dataset.disclosure;
+    const drafts = new Map(sameCase ? [...reader.querySelectorAll("details[data-disclosure] textarea[id]")]
+      .filter(field => field.value !== field.defaultValue).map(field => [field.id, field.value]) : []);
+    reader.innerHTML = html;
+    reader._html = html;
+    reader.dataset.caseKey = key;
+    reader.querySelectorAll("details[data-disclosure]").forEach(el => { el.open = open.has(el.dataset.disclosure); });
+    for (const [id, value] of drafts) {
+      const field = reader.querySelector(`#${CSS.escape(id)}`);
+      if (field) field.value = value;
+    }
+    if (board) {
+      reader.querySelector("[data-timeline-slot]")?.append(board);
+      if (graphScroll) viewport.scrollTo(...graphScroll);
+    }
+    if (focus && board?.contains(focus)) focus.focus({preventScroll: true});
+    else if (focus?.id) reader.querySelector(`#${CSS.escape(focus.id)}`)?.focus({preventScroll: true});
+    else if (disclosure) reader.querySelector(`[data-disclosure="${CSS.escape(disclosure)}"] summary`)?.focus({preventScroll: true});
+    if (sameCase && top !== window.scrollY) window.scrollTo(0, top);
+  }
+  if (current) renderCaseTimeline(s, current);
   updateAnswerControls();
 }
 
@@ -599,28 +887,123 @@ async function caseView(key) {
   const s = await st(key);
   if (!s) return;
   CASES.state = s;
-  showContent(`<div class="case-workspace"><section class="case-browser" aria-label="Danh sách testcase">
-    <div class="case-browser-head"><div class="row"><h2>Testcase</h2><span id="case-count" class="mut small"></span></div>
-      <input id="case-search" type="search" placeholder="Tìm tên hoặc mã case" aria-label="Tìm testcase" value="${esc(CASES.query)}">
-      <select id="case-filter" aria-label="Lọc testcase"><option value="all">Tất cả</option><option value="selected">Đã chọn chạy</option><option value="attention">Cần xử lý</option></select>
-    </div><div id="case-list" class="case-list"></div></section>
-    <section id="case-reader" class="case-reader" aria-label="Chi tiết testcase"></section></div>`);
-  $("#case-search").oninput = e => { CASES.query = e.target.value; updateCaseColumns(); };
-  $("#case-filter").value = CASES.filter;
-  $("#case-filter").onchange = e => { CASES.filter = e.target.value; updateCaseColumns(); };
-  $("#case-list").onclick = e => {
-    const button = e.target.closest("[data-case-pick]");
-    if (!button || button.dataset.casePick === CASES.id) return;
-    CASES.id = button.dataset.casePick;
-    history.replaceState(null, "", locationFor(S.sid, S.tab));
-    updateCaseColumns();
-    $(`[data-case-pick="${CSS.escape(CASES.id)}"]`)?.focus({preventScroll: true});
-  };
+  if (!$("#case-reader")) {
+    showContent(`<div class="case-workspace"><section class="case-browser" aria-label="Danh sách testcase">
+      <div class="case-browser-head"><div class="row"><h2>Testcase</h2><span id="case-count" class="mut small"></span></div>
+        <input id="case-search" type="search" placeholder="Tìm tên hoặc mã case" aria-label="Tìm testcase" value="${esc(CASES.query)}">
+        <select id="case-filter" aria-label="Lọc testcase"><option value="all">Tất cả</option><option value="selected">Đã chọn chạy</option><option value="attention">Cần xử lý</option></select>
+      </div><div id="case-list" class="case-list"></div></section>
+      <section id="case-reader" class="case-reader" aria-label="Chi tiết testcase"></section></div>`);
+    $("#case-search").oninput = e => { CASES.query = e.target.value; updateCaseColumns(); loadCaseActivity(); };
+    $("#case-filter").value = CASES.filter;
+    $("#case-filter").onchange = e => { CASES.filter = e.target.value; updateCaseColumns(); loadCaseActivity(); };
+    $("#case-list").onclick = e => {
+      const button = e.target.closest("[data-case-pick]");
+      if (!button || button.dataset.casePick === CASES.id) return;
+      selectDashboardCase(button.dataset.casePick);
+      $(`[data-case-pick="${CSS.escape(CASES.id)}"]`)?.focus({preventScroll: true});
+    };
+  }
   updateCaseColumns();
+  loadCaseActivity();
 }
 
-function caseTitle(c, reviewing) {
-  return `<header class="case-title"><div class="row"><code class="mut">${esc(c.id)}</code>${caseBadge(caseStatus(c, reviewing))}</div><h2>${esc(c.raw.title || c.id)}</h2></header>`;
+function selectDashboardCase(id) {
+  if (!id || id === CASES.id || !CASES.state?.cases.some(c => c.id === id)) return;
+  CASES.id = id;
+  if (!$(`[data-case-pick="${CSS.escape(id)}"]`)) {
+    CASES.query = $("#case-search").value = "";
+    CASES.filter = $("#case-filter").value = "all";
+  }
+  history.replaceState(null, "", locationFor(S.sid, S.tab));
+  updateCaseColumns();
+  loadCaseActivity();
+}
+
+const fullscreenTabs = $("#fullscreen-tabs");
+function renderFullscreenTabs(s, current) {
+  if (!s) return;
+  const focused = fullscreenTabs.contains(document.activeElement) && document.activeElement.dataset.fullscreenCase;
+  const html = s.cases.map(c => {
+    const active = c.id === current;
+    const status = caseStatus(c, false);
+    return `<button type="button" role="tab" id="workflow-tab-${esc(encodeURIComponent(c.id))}" data-fullscreen-case="${esc(c.id)}"
+      aria-controls="fullscreen-canvas" aria-selected="${active}" tabindex="${active ? 0 : -1}" title="${esc(c.raw.title || c.id)}">
+      <span aria-hidden="true" class="fullscreen-case-dot ${esc(status)}"></span>${esc(c.id)}</button>`;
+  }).join("");
+  if (fullscreenTabs._html !== html) {
+    fullscreenTabs.innerHTML = html;
+    fullscreenTabs._html = html;
+    if (focused) fullscreenTabs.querySelector(`[data-fullscreen-case="${CSS.escape(focused)}"]`)?.focus({preventScroll: true});
+  }
+  const selected = fullscreenTabs.querySelector('[aria-selected="true"]');
+  if (selected) {
+    $("#fullscreen-canvas").setAttribute("aria-labelledby", selected.id);
+    if (fullscreenTabs.dataset.current !== current) selected.scrollIntoView({block: "nearest", inline: "nearest"});
+  }
+  fullscreenTabs.dataset.current = current;
+}
+
+fullscreenTabs.addEventListener("click", event => {
+  selectDashboardCase(event.target.closest("[data-fullscreen-case]")?.dataset.fullscreenCase);
+});
+fullscreenTabs.addEventListener("keydown", event => {
+  const tabs = [...fullscreenTabs.querySelectorAll("[data-fullscreen-case]")];
+  const index = tabs.indexOf(event.target);
+  const offset = {ArrowLeft: -1, ArrowRight: 1}[event.key];
+  if (index < 0 || (!offset && !["Home", "End"].includes(event.key))) return;
+  event.preventDefault();
+  const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + offset + tabs.length) % tabs.length;
+  const id = tabs[next].dataset.fullscreenCase;
+  selectDashboardCase(id);
+  fullscreenTabs.querySelector(`[data-fullscreen-case="${CSS.escape(id)}"]`)?.focus({preventScroll: true});
+});
+
+function renderCaseTimeline(s, current) {
+  const slot = $("[data-timeline-slot]");
+  if (!slot) return;
+  const key = JSON.stringify([s.session.id, current.id]);
+  const board = CaseTimeline.dock(slot, key);
+  if (CaseTimeline.isExpanded()) renderFullscreenTabs(s, current.id);
+  const history = CASES.activity.get(key);
+  const events = new Map((s.case_activity?.[current.id] || []).map(event => [event.rowid, event]));
+  history?.events.forEach(event => events.set(event.rowid, event));
+  CaseTimeline.render(board, current, [...events.values()].sort((a,b) => a.rowid - b.rowid));
+}
+
+async function loadCaseActivity() {
+  const session = S.sid, id = CASES.id;
+  if (!id || !$("#case-reader")) return;
+  const key = JSON.stringify([session, id]);
+  if (!CASES.activity.has(key)) CASES.activity.set(key, {events: [], after: 0, loading: false, pending: false});
+  const history = CASES.activity.get(key);
+  if (history.loading) {
+    history.pending = true;
+    return;
+  }
+  history.loading = true;
+  try {
+    const query = new URLSearchParams({session, case: id, after: history.after});
+    const events = await api("/api/case-activity?" + query);
+    history.events.push(...events);
+    if (events.length) history.after = events.at(-1).rowid;
+    if (session === S.sid && id === CASES.id && $("#case-reader")) {
+      const current = CASES.state?.cases.find(item => item.id === id);
+      if (current) renderCaseTimeline(CASES.state, current);
+    }
+  } catch {
+    // State already contains the most recent events. A later update can retrieve the history.
+  } finally {
+    history.loading = false;
+    if (history.pending) {
+      history.pending = false;
+      if (session === S.sid && id === CASES.id) loadCaseActivity();
+    }
+  }
+}
+
+function caseTitle(c) {
+  return `<header class="case-title"><code class="mut">${esc(c.id)}</code><h2>${esc(c.raw.title || c.id)}</h2></header>`;
 }
 
 function caseSource(c) {
@@ -628,20 +1011,36 @@ function caseSource(c) {
     .filter(([, value]) => value).map(([label, value]) => `<strong class="small">${label}</strong><p class="case-text">${esc(value)}</p>`).join("");
 }
 
-function sessionActions(s) {
+function renderSessionControls(s, current, reviewing) {
+  const controls = $("#session-controls");
   const phase = s.session.phase, editable = phase === "REVIEW";
   const selected = s.cases.filter(c => c.selected);
-  const counts = ["PASS", "FAIL", "BLOCKED", "NEEDS_SETUP", "NEEDS_FIX", "RUNNING", "QUEUED"].map(status =>
+  const counts = ["PASS", "FAIL", "BLOCKED", "RUNNING", "QUEUED"].map(status =>
     [status, selected.filter(c => (c.verdict || c.status) === status).length]);
-  return `<div class="toolbar"><span class="small mut">${selected.length}/${s.cases.length} case được chọn · ${s.session.data.confirmed ? "Đã xác nhận" : PHASES[phase]}</span>
-    <div class="row" aria-label="Thao tác phiên">
-    ${editable ? iconButton("play", "Xác nhận và chạy", `id="confirm-review" data-blocked="${!!s.blockers.length}" onclick="confirmRun('${s.sha}')"`, "pri") : ""}
-    ${phase === "RUN" ? iconButton("stop", "Dừng phiên", `onclick="post('/api/stop')"`, "red") : ""}
-    ${phase === "STOPPED" ? iconButton("play", "Chạy tiếp phiên", `onclick="post('/api/resume')"`, "pri") : ""}
-    ${s.session.data.confirmed ? iconButton("download", "Xuất Excel", 'onclick="exportReport()"') : ""}</div></div>
-    ${s.session.data.confirmed ? `<div class="case-progress-counts row" aria-label="Tổng quan kết quả">${counts.map(([status, count]) => `<span class="v ${status}">${CASE_LABELS[status] || status} ${count}</span>`).join("")}</div>` : ""}
-    ${s.session.data.report ? `<p class="attachment">Excel · ${esc(s.session.data.report)}</p>` : ""}
-    ${s.blockers.length ? `<details class="review-blockers small"><summary>${s.blockers.length} mục cần xử lý trước khi chạy</summary><ul>${s.blockers.map(b => `<li>${esc(b)}</li>`).join("")}</ul></details>` : ""}`;
+  const html = `<div class="session-summary">
+    <span class="small mut">${selected.length}/${s.cases.length} case được chọn</span>
+    ${s.session.data.confirmed ? `<div class="case-progress-counts" aria-label="Tổng quan kết quả">${counts.map(([status, count]) =>
+      `<span class="v ${status}">${CASE_LABELS[status] || status} ${count}</span>`).join("")}</div>` : ""}
+    ${current ? `<span class="session-current" aria-label="Testcase đang xem"><code>${esc(current.id)}</code>${caseBadge(caseStatus(current, reviewing))}</span>` : ""}
+    </div>
+    <div class="session-actions" aria-label="Thao tác phiên">
+      ${editable ? labeledButton("play", "Xác nhận và chạy", `id="confirm-review" data-blocked="${!!s.blockers.length}" onclick="confirmRun('${s.sha}')"`, "pri") : ""}
+      ${phase === "RUN" ? labeledButton("stop", "Dừng phiên", `id="stop-session" onclick="post('/api/stop')"`, "red") : ""}
+      ${phase === "STOPPED" ? labeledButton("play", "Chạy tiếp phiên", `id="resume-session" onclick="post('/api/resume')"`, "pri") : ""}
+      ${s.session.data.confirmed ? labeledButton("download", "Xuất Excel", 'id="export-session" onclick="exportReport()"') : ""}
+    </div>`;
+  controls.hidden = false;
+  if (controls._html !== html) {
+    const focused = controls.contains(document.activeElement) && document.activeElement.id;
+    controls.innerHTML = html;
+    controls._html = html;
+    if (focused) controls.querySelector(`#${CSS.escape(focused)}`)?.focus({preventScroll: true});
+  }
+}
+
+function sessionNotes(s) {
+  return `${s.session.data.report ? `<p class="attachment">Excel · ${esc(s.session.data.report)}</p>` : ""}
+    ${s.blockers.length ? `<details class="review-blockers small" data-disclosure="blockers"><summary>${s.blockers.length} mục cần xử lý trước khi chạy</summary><ul>${s.blockers.map(b => `<li>${esc(b)}</li>`).join("")}</ul></details>` : ""}`;
 }
 
 function reviewDetail(s, c) {
@@ -656,7 +1055,7 @@ function reviewDetail(s, c) {
   </article>`;
   h += `<section class="card"><h3>Testcase gốc</h3>
     ${caseSource(c)}
-    ${(a.quality_notes || []).length ? `<details><summary>Ghi chú về testcase</summary><ul>${a.quality_notes.map(note => `<li>${esc(note)}</li>`).join("")}</ul></details>` : ""}
+    ${(a.quality_notes || []).length ? `<details data-disclosure="notes"><summary>Ghi chú về testcase</summary><ul>${a.quality_notes.map(note => `<li>${esc(note)}</li>`).join("")}</ul></details>` : ""}
   </section>`;
   if (!c.analysis) return h;
   return h + `<section class="card"><h3>Kế hoạch thực thi</h3>
@@ -664,8 +1063,8 @@ function reviewDetail(s, c) {
     ${(a.steps || []).map(x => `<section class="step"><strong>Bước ${esc(x.n)}</strong><p class="case-text">${esc(x.action)}</p><div class="case-check"><strong>Kỳ vọng</strong> · ${esc(x.expected)}${x.database ? `<div class="small">DB: ${esc(JSON.stringify(x.database))}</div>` : ""}
       ${x.oracle?.quote ? `<div class="small mut">${esc(x.oracle.source)} ${esc(x.oracle.ref)} · ${esc(x.oracle.quote)}</div>` : ""}</div></section>`).join("")}
     ${(a.files || []).length ? `<p class="small">Tệp: ${a.files.map(esc).join(", ")}</p>` : ""}
-    ${(a.screens || []).length ? `<details><summary>Màn hình và thao tác được kiểm tra</summary><div class="small">${a.screens.map(esc).join(", ")}${(a.under_test || []).map(t => `<div>${esc(t.join(" "))}</div>`).join("")}</div></details>` : ""}
-    ${editable ? `<details><summary>Sửa phân tích nâng cao</summary><textarea id="ed-${esc(c.id)}" aria-label="JSON phân tích ${esc(c.id)}">${esc(JSON.stringify(a,null,1))}</textarea>${iconButton("save", "Lưu phân tích", `onclick="saveA(${id})"`)}</details>` : ""}
+    ${(a.screens || []).length ? `<details data-disclosure="screens"><summary>Màn hình và thao tác được kiểm tra</summary><div class="small">${a.screens.map(esc).join(", ")}${(a.under_test || []).map(t => `<div>${esc(t.join(" "))}</div>`).join("")}</div></details>` : ""}
+    ${editable ? `<details data-disclosure="editor"><summary>Sửa phân tích nâng cao</summary><textarea id="ed-${esc(c.id)}" aria-label="JSON phân tích ${esc(c.id)}">${esc(JSON.stringify(a,null,1))}</textarea>${iconButton("save", "Lưu phân tích", `onclick="saveA(${id})"`)}</details>` : ""}
   </section>`;
 }
 async function sel(id,on){await api("/api/select",{session:S.sid,cases:{[id]:on}});render()}
@@ -673,41 +1072,58 @@ async function decide(id,i,f){await api("/api/review",{session:S.sid,case:id,dec
 async function saveA(id){try{await api("/api/review",{session:S.sid,case:id,analysis:JSON.parse($("#ed-"+CSS.escape(id)).value)});render()}catch(e){alert(e.message)}}
 async function confirmRun(sha){if(!confirm("Xác nhận phân tích và bắt đầu chạy?"))return;try{await api("/api/confirm",{session:S.sid,sha});render()}catch(e){alert(e.message)}}
 
-const EVENT_LABELS = {
-  session_created: "Tạo phiên", analyzed: "Hoàn tất phân tích", analysis_error: "Lỗi phân tích",
-  reviewed: "Cập nhật nội dung duyệt", phase: "Đổi giai đoạn", run: "Chạy script", fix: "Sửa script",
-  case_done: "Kết thúc case", agent_error: "Lỗi agent", browser_verified: "Agent đối chiếu Playwright",
-  verdict_rejected: "Yêu cầu agent kiểm tra lại", replay: "Chạy lại với dữ liệu mới", report: "Xuất báo cáo"
-};
-
-function activity(events) {
-  const items = events.slice(-25).reverse();
-  if (!items.length) return '<p class="mut small">Chưa có hoạt động.</p>';
-  return `<ul class="events">${items.map(e => {
-    const data = e.data || {};
-    const detail = [e.case_id, data.error || data.verdict || data.status || PHASES[data.phase] || data.path, data.observed].filter(Boolean).join(" · ");
-    return `<li><time class="mut small">${new Date(e.at * 1000).toLocaleTimeString("vi-VN")}</time>
-      <div><strong>${esc(EVENT_LABELS[e.kind] || e.kind)}</strong>${detail ? `<div class="mut small">${esc(detail)}</div>` : ""}</div></li>`;
-  }).join("")}</ul>`;
-}
-
 function progressDetail(s, x) {
   const ph = s.session.phase;
   const r = x.result || {}, id = arg(x.id);
-  const seconds = x.started ? Math.round((x.finished || Date.now() / 1000) - x.started) + "s" : "—";
-  if (!x.result && !s.session.data.confirmed) return '<section class="card"><h3>Thực thi</h3><p class="mut">Chưa chạy testcase.</p></section>';
-  let h = `<article class="card"><div class="toolbar"><h3>Thực thi</h3><div class="row small mut">
+  const seconds = x.started && x.finished && x.status !== "RUNNING" ? Math.round(x.finished - x.started) + "s" :
+    x.status === "RUNNING" ? "Đang chạy" : "—";
+  return `<article class="card"><div class="toolbar"><h3>Thực thi</h3><div class="row small mut">
       <span>Thời gian ${seconds}</span><span>Sửa script ${r.fixes ?? "—"}</span><span>Replay ${x.replay?.status ? caseBadge(x.replay.status) : "—"}</span></div>
-      ${["DONE", "STOPPED"].includes(ph) && x.selected && x.status !== "SKIPPED" ? iconButton("reload", "Chạy lại testcase", `onclick="rerun(${id})"`) : ""}</div>
+      ${["DONE", "STOPPED"].includes(ph) && x.selected && x.status !== "SKIPPED" ? labeledButton("reload", "Chạy lại testcase", `onclick="rerun(${id})"`) : ""}</div>
       ${r.error ? `<p class="warn case-text">${esc(r.error)}</p>` : ""}${r.agent_judgement ? `<p class="mut small">${esc(r.agent_judgement)}</p>` : ""}
       ${x.script ? `<a class="small" href="/api/file?path=${encodeURIComponent(x.script)}" target="_blank">Xem script</a>` : ""}
-    </article><section class="card" data-evidence-gallery><h3>Bước thực thi và bằng chứng</h3>
-    ${(r.steps || []).map(st => `<div class="step ${esc(st.status)}"><strong>Bước ${esc(st.n)}</strong> ${caseBadge(st.status)} ${esc(st.title)}
-      ${(st.checks || []).length ? `<ul class="small">${st.checks.map(check => `<li>${esc(check.detail)}</li>`).join("")}</ul>` : ""}
-      ${st.error ? `<p class="warn small">${esc(st.error)}</p>` : ""}
-      ${(st.evidence || []).length ? `<div class="shots">${st.evidence.map(e => `<figure><button type="button" onclick="openZoom(this)"><img alt="${esc(e.caption || "Ảnh bằng chứng")}" src="${img(e.path)}"></button><figcaption>${esc(e.caption)}</figcaption></figure>`).join("")}</div>` : ""}</div>`).join("") || '<p class="mut">Chưa có bằng chứng thực thi.</p>'}
-    ${(r.rpc_writes || []).length ? `<div class="small">Chuẩn bị qua RPC: ${r.rpc_writes.map(w => esc(`${w.op} ${w.model}`)).join(", ")}</div>` : ""}</section>`;
-  return h + `<details class="card"><summary>Hoạt động của case</summary>${activity(s.events.filter(e => e.case_id === x.id))}</details>`;
+      ${r.inspection?.image ? `<a class="small" href="${img(r.inspection.image)}" target="_blank">Ảnh Odoo để AI đối chiếu</a>` : ""}
+      ${(r.rpc_writes || []).length ? `<div class="small">Chuẩn bị qua RPC: ${r.rpc_writes.map(w => esc(`${w.op} ${w.model}`)).join(", ")}</div>` : ""}
+    </article><div data-timeline-slot></div>${hintPanel(s, x)}`;
+}
+
+function hintPanel(s, c) {
+  const history = (s.hints || []).filter(hint => hint.case_id === c.id);
+  const allowed = s.session.data.confirmed && ["RUN", "REPORT", "DONE", "STOPPED"].includes(s.session.phase)
+    && c.selected && c.status !== "SKIPPED" && !["PASS", "FAIL"].includes(c.verdict);
+  if (!allowed && !history.length) return "";
+  const key = answerKey(s.session.id, c.id, "hint");
+  return `<section class="card"><h3>Gợi ý cho AI</h3>
+    ${history.length ? `<ul class="small">${history.map(hint => `<li class="case-text">${esc(hint.data.text)}</li>`).join("")}</ul>` : ""}
+    ${allowed ? `<form class="answers" data-case="${esc(c.id)}" oninput="editHint(event)" onsubmit="sendHint(event)">
+      <label><span>${c.verdict === "BLOCKED" ? "Gửi gợi ý để thử lại theo kế hoạch đã duyệt." : "Gợi ý sẽ được đưa vào lượt xử lý kế tiếp."}</span>
+      <textarea aria-label="Gợi ý cho AI" maxlength="3000" required rows="3" placeholder="Ví dụ: mở tab Chi tiết rồi chọn dòng có mã của lần chạy.">${esc(S.hintDrafts.get(key) || "")}</textarea></label>
+      ${labeledButton("save", c.verdict === "BLOCKED" ? "Gửi và thử lại" : "Gửi gợi ý", 'type="submit"')}
+    </form>` : ""}</section>`;
+}
+
+function editHint(event) {
+  S.hintDrafts.set(answerKey(S.sid, event.currentTarget.dataset.case, "hint"), event.target.value);
+}
+
+async function sendHint(event) {
+  event.preventDefault();
+  const form = event.currentTarget, session = S.sid, id = form.dataset.case;
+  const text = form.querySelector("textarea").value.trim();
+  const button = form.querySelector("button");
+  if (!text || button.disabled) return;
+  button.disabled = true;
+  try {
+    const result = await api("/api/hint", {session, case: id, text});
+    const key = answerKey(session, id, "hint");
+    if ((S.hintDrafts.get(key) || "").trim() === text) S.hintDrafts.delete(key);
+    if (result.paused) alert("Đã lưu gợi ý. AI sẽ dùng khi phiên chạy tiếp.");
+    if (S.sid === session) await render();
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    button.disabled = false;
+  }
 }
 async function post(p){return api(p,{session:S.sid}).then(r=>{render();return r}).catch(e=>alert(e.message))}
 async function exportReport(){
@@ -846,26 +1262,93 @@ async function saveWs(form, original) {
   }
 }
 const VIEW_LABELS = {form: "Form", list: "Danh sách", kanban: "Kanban", search: "Tìm kiếm"};
-const MAP = {xmlid: "", detail: null};
+const MAP = {xmlid: "", detail: null, kind: "actions", profile: "admin", items: [], request: 0};
+const MAP_KIND = {actions: "Action", menus: "Menu", views: "View"};
+const MAP_ENTRY = {
+  visible: "Hiện trong menu", hidden: "Ẩn theo profile", inactive: "Inactive",
+  inactive_parent: "Menu cha inactive", menu: "Có đường menu", no_menu: "Không thấy đường menu",
+  unverified: "Chưa xác minh đường vào", extension: "View kế thừa",
+};
+const mapActive = item => `<span class="v ${item.active ? "PASS" : "map-inactive"}">${item.active ? "Active" : "Inactive"}</span>`;
+const mapUrl = (route, filters = {}) => route + "?" + new URLSearchParams({ws: S.ws, profile: MAP.profile, ...filters});
 
 async function screens() {
   MAP.xmlid = "";
   MAP.detail = null;
+  const initial = new URLSearchParams(location.search);
+  MAP.kind = Object.hasOwn(MAP_KIND, initial.get("catalog")) ? initial.get("catalog") : "actions";
+  const profiles = Object.keys(S.workspaces?.find(w => w.name === S.ws)?.profiles || {});
+  MAP.profile = profiles.includes(initial.get("profile")) ? initial.get("profile") : profiles.includes("admin") ? "admin" : profiles[0] || "admin";
   showContent(`<div class="map-layout">
-    <section class="card map-browser" aria-label="Cây menu Odoo">
-      <form id="map-search" class="map-search" onsubmit="event.preventDefault();findS()">
-        <input id="sq" placeholder="Tên, model, XML ID" aria-label="Tìm màn hình Odoo">
-        ${iconButton("search", "Tìm màn hình Odoo", 'type="submit"')}
-      </form>
+    <section class="card map-browser" aria-label="Danh mục Odoo">
+      <div class="map-catalog-controls">
+        <div id="map-kind" class="map-catalog-tabs" aria-label="Danh mục">
+          ${Object.entries(MAP_KIND).map(([key, label]) => `<button type="button" class="btn" data-kind="${key}" aria-pressed="false">${label}</button>`).join("")}
+        </div>
+        <div class="map-catalog-filters">
+          <label class="small">Profile <select id="map-profile">${(profiles.length ? profiles : ["admin"]).map(profile =>
+            `<option ${profile === MAP.profile ? "selected" : ""} value="${esc(profile)}">${esc(profile)}</option>`).join("")}</select></label>
+          ${labeledButton("reload", "Cập nhật sitemap", 'id="map-refresh" type="button"')}
+        </div>
+        <form id="map-search" class="map-search" onsubmit="event.preventDefault();findS()">
+          <input id="sq" placeholder="Tên, model, XML ID" aria-label="Tìm trong sitemap">
+          ${iconButton("search", "Tìm trong sitemap", 'type="submit"')}
+        </form>
+        <div id="map-inventory-filters" class="map-catalog-filters">
+          <select id="map-active" aria-label="Trạng thái"><option value="all">Mọi trạng thái</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+          <select id="map-entry-filter" aria-label="Đường vào"></select>
+        </div>
+      </div>
       <div id="sr"></div>
     </section>
-    <section id="screen-detail" class="card map-detail" aria-label="Chi tiết màn hình">
-      <p class="mut">Chọn một action trong sitemap để xem trường, nút và bộ lọc.</p>
+    <section id="screen-detail" class="card map-detail" aria-label="Chi tiết sitemap">
+      <p class="mut">Chọn một mục trong sitemap để xem chi tiết.</p>
     </section>
   </div>`);
-  const initial = new URLSearchParams(location.search).get("screen");
+  $("#map-kind").onclick = event => {
+    const kind = event.target.closest("button[data-kind]")?.dataset.kind;
+    if (kind && kind !== MAP.kind) {
+      MAP.kind = kind;
+      updateMapFilters();
+      findS();
+    }
+  };
+  $("#map-profile").onchange = event => {
+    MAP.profile = event.target.value;
+    MAP.xmlid = "";
+    $("#screen-detail").textContent = "Chọn một mục trong sitemap để xem chi tiết.";
+    findS();
+  };
+  $("#map-active").onchange = $("#map-entry-filter").onchange = findS;
+  $("#map-refresh").onclick = refreshSitemap;
+  updateMapFilters();
   await findS();
-  if (initial && S.tab === "screens") await openScreen(initial);
+  if (initial.get("screen") && S.tab === "screens") await openScreen(initial.get("screen"));
+}
+
+function updateMapFilters() {
+  $("#map-kind").querySelectorAll("button").forEach(button =>
+    button.setAttribute("aria-pressed", String(button.dataset.kind === MAP.kind)));
+  $("#map-inventory-filters").hidden = MAP.kind === "actions";
+  const entries = MAP.kind === "menus" ? ["visible", "hidden", "inactive_parent", "unverified"] :
+    ["menu", "no_menu", "extension", "unverified"];
+  $("#map-entry-filter").innerHTML = '<option value="all">Mọi đường vào</option>' + entries.map(entry =>
+    `<option value="${entry}">${MAP_ENTRY[entry]}</option>`).join("");
+  $("#map-active").value = "all";
+}
+
+async function refreshSitemap(event) {
+  const button = event.currentTarget, ws = S.ws, profile = MAP.profile;
+  button.disabled = true;
+  $("#sr").innerHTML = '<p class="mut small">Đang cập nhật danh mục từ Odoo…</p>';
+  try {
+    await api("/api/sitemap-refresh", {ws, profile});
+    if (button.isConnected && S.ws === ws && MAP.profile === profile) await findS();
+  } catch (error) {
+    if (button.isConnected) $("#sr").innerHTML = `<p class="warn">${esc(error.message)}</p>`;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function actionButton(action, showMenu) {
@@ -896,21 +1379,93 @@ function menuTree(actions) {
 }
 
 async function findS() {
-  const view = $("#sr"), input = $("#sq"), query = input.value.trim();
-  view.innerHTML = '<p class="mut small">Đang đọc sitemap…</p>';
+  const browser = $("#sr"), kind = MAP.kind, query = $("#sq").value.trim(), request = ++MAP.request;
+  browser.innerHTML = '<p class="mut small">Đang đọc sitemap…</p>';
   try {
-    const r = await api(`/api/screens?ws=${encodeURIComponent(S.ws)}&q=${encodeURIComponent(query)}`);
-    if (view !== $("#sr") || query !== input.value.trim()) return;
-    view.innerHTML = r.length
-      ? `<p class="small mut">${r.length} action</p>${query ? `<ul class="map-tree">${r.map(a => actionButton(a, true)).join("")}</ul>` : menuTree(r)}`
-      : `<p class="mut small">${query ? "Không tìm thấy action phù hợp." : "Workspace chưa có sitemap. Tạo bằng lệnh oqa sitemap build."}</p>`;
-    view.onclick = e => {
-      const entry = e.target.closest("button[data-xmlid]");
-      if (entry) openScreen(entry.dataset.xmlid);
+    const r = kind === "actions" ? await api(mapUrl("/api/screens", {q: query})) :
+      await api(mapUrl("/api/sitemap-catalog", {kind, q: query, status: $("#map-active").value, entry: $("#map-entry-filter").value}));
+    if (browser !== $("#sr") || request !== MAP.request) return;
+    if (kind === "actions") {
+      browser.innerHTML = r.length
+        ? `<p class="small mut">${r.length} action</p>${query ? `<ul class="map-tree">${r.map(a => actionButton(a, true)).join("")}</ul>` : menuTree(r)}`
+        : '<p class="mut small">Không có action phù hợp. Dùng Cập nhật sitemap để đọc lại Odoo.</p>';
+    } else {
+      MAP.items = r.items;
+      renderMapInventory(browser, r, kind);
+    }
+    browser.onclick = event => {
+      const action = event.target.closest("[data-xmlid]");
+      const record = event.target.closest("[data-map-id]");
+      if (action) openScreen(action.dataset.xmlid);
+      if (record) openMapRecord(kind, Number(record.dataset.mapId));
     };
-  } catch (e) {
-    if (view === $("#sr")) view.innerHTML = `<p class="warn">${esc(e.message)}</p>`;
+  } catch (error) {
+    if (browser === $("#sr") && request === MAP.request) browser.innerHTML = `<p class="warn">${esc(error.message)}</p>`;
   }
+}
+
+function renderMapInventory(browser, data, kind) {
+  if (!data.built) {
+    browser.innerHTML = '<p class="mut small">Bấm Cập nhật sitemap để lấy danh mục active và inactive.</p>';
+    return;
+  }
+  browser.innerHTML = `<p class="mut small">${data.items.length}/${data.total} mục · ${esc(MAP.profile)}</p>
+    ${data.notes.map(note => `<p class="warn small">${esc(note)}</p>`).join("")}
+    <ul class="map-tree"></ul>${labeledButton("add", "Xem thêm", 'type="button" data-map-more hidden')}`;
+  const list = browser.querySelector("ul"), more = browser.querySelector("[data-map-more]");
+  let offset = 0;
+  const append = () => {
+    const page = data.items.slice(offset, offset + 60);
+    list.insertAdjacentHTML("beforeend", page.map(item => `<li><button class="map-entry map-catalog-item" type="button" data-map-id="${item.id}">
+      <span>${esc(item.path || item.name)}<small>${[item.model, item.type, item.xmlid].filter(Boolean).map(esc).join(" · ")}</small>
+      ${item.entry !== "inactive" ? `<small>${esc(MAP_ENTRY[item.entry])}</small>` : ""}</span>${mapActive(item)}</button></li>`).join(""));
+    offset += page.length;
+    more.hidden = offset >= data.items.length;
+  };
+  more.onclick = append;
+  append();
+}
+
+async function openMapRecord(kind, id) {
+  const item = MAP.items.find(row => row.id === id), panel = $("#screen-detail");
+  if (!item || !panel) return;
+  const selection = `record:${kind}:${id}`;
+  MAP.xmlid = selection;
+  MAP.detail = null;
+  const heading = `<h2>${esc(item.path || item.name)}</h2><div class="row small">${mapActive(item)}${esc(MAP_ENTRY[item.entry])}</div>
+    ${item.xmlid ? `<p class="map-identity small">XML ID <code>${esc(item.xmlid)}</code></p>` : ""}`;
+  if (kind === "menus") {
+    panel.innerHTML = heading + (item.action_xmlid ?
+      labeledButton("right", "Xem action", `onclick="openScreen(${arg(item.action_xmlid)})"`) :
+      item.action ? `<p class="small">Action ${esc(item.action.split(",")[0])}</p>` : "");
+    return;
+  }
+  panel.innerHTML = heading + '<p class="mut">Đang đọc khai báo view…</p>';
+  try {
+    const detail = await api(mapUrl("/api/sitemap-view", {id}));
+    if (panel !== $("#screen-detail") || MAP.xmlid !== selection) return;
+    MAP.detail = detail;
+    const links = item.actions.filter(action => action.xmlid);
+    panel.innerHTML = heading + `<p class="map-identity small">${esc(item.type)} · <code>${esc(item.model)}</code></p>
+      ${item.parent ? `<p class="small">View cha <code>${esc(item.parent_xmlid || item.parent)}</code></p>` : ""}
+      ${item.menu_paths.length ? `<ul class="small">${item.menu_paths.map(path => `<li>${esc(path)}</li>`).join("")}</ul>` : ""}
+      ${links.length ? `<div class="row">${links.map(action => labeledButton("right", action.name, `onclick="openScreen(${arg(action.xmlid)})"`)).join("")}</div>` : ""}
+      <p class="mut small">Khai báo XML gốc của view</p>` + mapViewControls(detail);
+    renderView();
+  } catch (error) {
+    if (panel === $("#screen-detail") && MAP.xmlid === selection) panel.innerHTML = heading + `<p class="warn">${esc(error.message)}</p>`;
+  }
+}
+
+function mapViewControls(detail) {
+  const views = Object.keys(detail.views || {});
+  return `<div class="row"><label for="map-view">View</label><select id="map-view" onchange="renderView()">
+    <option value="">Tất cả view</option>
+    ${views.map(v => `<option value="${esc(v)}">${esc(VIEW_LABELS[v] || v)}</option>`).join("")}
+  </select>
+  <input id="map-match" aria-label="Lọc trường, nút và bộ lọc" placeholder="Lọc theo nhãn hoặc tên kỹ thuật" oninput="renderView()">
+  <label class="small"><input id="map-required" type="checkbox" onchange="renderView()"> Trường bắt buộc</label></div>
+  <div id="map-view-data"></div>`;
 }
 
 async function openScreen(xmlid) {
@@ -922,23 +1477,19 @@ async function openScreen(xmlid) {
   }
   panel.innerHTML = '<p class="mut">Đang đọc chi tiết màn hình…</p>';
   try {
-    const r = await api(`/api/screen?ws=${encodeURIComponent(S.ws)}&xmlid=${encodeURIComponent(xmlid)}`);
+    const r = await api(mapUrl("/api/screen", {xmlid}));
     if (panel !== $("#screen-detail") || xmlid !== MAP.xmlid) return;
     MAP.detail = r;
     const query = new URLSearchParams(locationFor(S.sid, "screens"));
     query.set("screen", xmlid);
+    query.set("catalog", MAP.kind);
+    query.set("profile", MAP.profile);
     history.replaceState(null, "", "?" + query);
     const views = Object.keys(r.views || {});
     panel.innerHTML = `<h2>${esc(r.name || xmlid)}</h2>
       ${r.menu ? `<div class="mut small">${esc(r.menu)}</div>` : ""}
       <p class="map-identity small">XML ID <code>${esc(xmlid)}</code> · Model <code>${esc(r.model)}</code>${r.view_mode ? ` · ${esc(r.view_mode)}` : ""}</p>
-      ${views.length ? `<div class="row"><label for="map-view">View</label><select id="map-view" onchange="renderView()">
-        <option value="">Tất cả view</option>
-        ${views.map(v => `<option value="${esc(v)}">${esc(VIEW_LABELS[v] || v)}</option>`).join("")}
-      </select>
-      <input id="map-match" aria-label="Lọc trường, nút và bộ lọc" placeholder="Lọc theo nhãn hoặc tên kỹ thuật" oninput="renderView()">
-      <label class="small"><input id="map-required" type="checkbox" onchange="renderView()"> Trường bắt buộc</label></div>
-      <div id="map-view-data"></div>` : r.view_error ? `<p class="warn">Odoo gặp lỗi khi dựng view. Bảng bên dưới hiển thị các trường khai báo trên model.</p>
+      ${views.length ? mapViewControls(r) : r.view_error ? `<p class="warn">Odoo gặp lỗi khi dựng view. Bảng bên dưới hiển thị các trường khai báo trên model.</p>
       <details class="small"><summary>Chi tiết lỗi Odoo</summary><pre>${esc(r.view_error)}</pre></details>
       <div id="map-view-data"></div>` : '<p class="mut">Action này không có view được lập chỉ mục.</p>'}`;
     if (views.length || r.view_error) renderView();
@@ -982,6 +1533,24 @@ function viewFields(view, prefix = "") {
   });
 }
 
+function renderNotebooks(notebooks, fieldFilter, prefix = "") {
+  return notebooks.map((notebook, index) => {
+    const position = prefix + (index + 1);
+    const name = notebook.label || notebook.name;
+    return `<section class="map-notebook"><h4>Notebook ${esc(position)}${name ? ` · ${esc(name)}` : ""}</h4>
+      ${modifier("Ẩn", notebook.invisible)}
+      ${(notebook.pages || []).map((tab, tabIndex) => {
+        const fields = viewFields(tab);
+        return `<details class="map-tab">
+          <summary>${esc(tab.label || tab.name || `Tab ${tabIndex + 1}`)} ${tab.name ? `<code>${esc(tab.name)}</code>` : ""}</summary>
+          ${modifier("Ẩn", tab.invisible)}
+          ${mapTable("Trường trong tab", FIELD_HEADERS, fields.filter(fieldFilter).map(mapFieldRow), fields.length)}
+          ${renderNotebooks(tab.notebooks || [], fieldFilter, `${position}.${tabIndex + 1}.`)}
+        </details>`;
+      }).join("")}</section>`;
+  }).join("");
+}
+
 function renderView() {
   const screen = MAP.detail;
   if (screen.view_error) {
@@ -994,9 +1563,10 @@ function renderView() {
   const required = $("#map-required").checked;
   const matches = item => words.every(word => [item.name, item.label, item.type, item.relation, item.widget]
     .some(value => String(value || "").toLowerCase().includes(word)));
+  const fieldFilter = field => matches(field) && (!required || modifierSet(field.required));
   $("#map-view-data").innerHTML = Object.entries(screen.views).filter(([kind]) => !selected || selected === kind).map(([kind, view]) => {
     const allFields = viewFields(view);
-    const fields = allFields.filter(f => matches(f) && (!required || modifierSet(f.required))).map(mapFieldRow);
+    const fields = allFields.filter(fieldFilter).map(mapFieldRow);
     const buttons = (view.buttons || []).filter(matches).map(b => [
       esc(b.label || b.name), `<code>${esc(b.name)}</code>`, esc(b.type) || "—", modifier("Ẩn", b.invisible) || "—"
     ]);
@@ -1005,6 +1575,7 @@ function renderView() {
     ]);
     return `<section class="map-section" aria-label="${esc(VIEW_LABELS[kind] || kind)}">
       ${selected ? "" : `<h3>${esc(VIEW_LABELS[kind] || kind)}</h3>`}
+      ${renderNotebooks(view.notebooks || [], fieldFilter)}
       ${mapTable("Trường", FIELD_HEADERS, fields, allFields.length)}
       ${mapTable("Nút", ["Nhãn", "Tên kỹ thuật", "Kiểu", "Điều kiện"], buttons, view.buttons?.length || 0)}
       ${mapTable("Bộ lọc", ["Nhãn", "Tên kỹ thuật", "Kiểu"], filters, view.filters?.length || 0)}</section>`;

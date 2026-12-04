@@ -25,6 +25,26 @@ def _json_value(value):
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
+def resolve_action_buttons(odoo, buttons):
+    """Give `type="action"` buttons the XML ID of their action: the arch only carries the database-specific id."""
+    numeric = [b for b in buttons if b["type"] == "action" and b["name"].isdigit()]
+    ids = sorted({int(b["name"]) for b in numeric})
+    if not ids:
+        return
+    try:
+        rows = odoo.call("ir.model.data", "search_read",
+                         [[["model", "=like", "ir.actions.%"], ["res_id", "in", ids]]],
+                         {"fields": ["module", "name", "res_id"], "order": "module, name"})
+    except RpcError:
+        return
+    known = {}
+    for r in rows:
+        known.setdefault(r["res_id"], f"{r['module']}.{r['name']}")
+    for b in numeric:
+        if int(b["name"]) in known:
+            b["action"] = known[int(b["name"])]
+
+
 class Odoo:
     def __init__(self, url, db="", *, browser_request=None):
         self.url, self.db = url.rstrip("/"), db
@@ -85,7 +105,7 @@ class Odoo:
         return self
 
     def call(self, model, method, args=None, kwargs=None, write=False):
-        if method not in READ_METHODS and not write:
+        if method not in READ_METHODS and (model, method) != ("ir.ui.menu", "load_menus") and not write:
             raise RpcError(f"{model}.{method} changes data: only setup code may call it (data.create / data.write / data.call).")
         kwargs = dict(kwargs or {})
         kwargs.setdefault("context", self.user_context)

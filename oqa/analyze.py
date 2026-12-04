@@ -3,7 +3,7 @@ from pathlib import Path
 
 from . import OqaError, store, workspace
 from .agents import host
-from .odoo import sitemap
+from .odoo import catalog, sitemap
 
 PROMPTS = Path(__file__).parent / "agents" / "prompts"
 BATCH = 3
@@ -113,8 +113,10 @@ def run(sid, *, ask=host.ask, log_dir=None, only=None):
     def one(batch):
         fields = ("title", "role", "precondition", "steps", "expected", "data")
         cases_text = "\n\n".join("\n".join([f"### {c['id']}", *(f"{key.title()}: {c['raw'][key]}" for key in fields if c["raw"].get(key))]) for c in batch)
+        navigation = catalog.navigation_notes(smap, text=cases_text)
+        project_knowledge = "\n\n".join(part for part in (knowledge, navigation) if part)
         prompt = (template.replace("{profiles}", ", ".join(ws["profiles"])).replace("{version}", str(smap.get("version")))
-                  .replace("{actions}", sitemap.action_list(smap) or "(sitemap not built)").replace("{knowledge}", knowledge)
+                  .replace("{actions}", sitemap.action_list(smap) or "(sitemap not built)").replace("{knowledge}", project_knowledge)
                   .replace("{refs}", "\n\n".join(f"### {r['name']}\n{r['text'][:40000]}" for r in refs) or "(none registered)")
                   .replace("{cases}", cases_text).replace("{files}", ", ".join(files[:40]) or "(none supplied)"))
         try:

@@ -1,13 +1,39 @@
 """Check approved read-only queries through the PgAdmin grid and record screen evidence."""
 import json
 import re
-from urllib.parse import urljoin
+from contextlib import suppress
+from urllib.parse import urljoin, urlsplit
 
 from .session import Blocked, ExpectFailed, ToolError
 
 
 class GateError(ToolError):
     pass
+
+
+_UNREACHABLE = re.compile(r"\b(?:ERR_CONNECTION_REFUSED|ERR_CONNECTION_TIMED_OUT|ERR_NAME_NOT_RESOLVED|ERR_ADDRESS_UNREACHABLE|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH)\b")
+
+
+def _reachable(url, request):
+    """Classify transport failures at the PgAdmin boundary, leaving UI and query errors recoverable."""
+    from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
+
+    endpoint = urlsplit(url).netloc.rsplit("@", 1)[-1]
+    try:
+        response = request()
+    except BrowserTimeout as error:
+        raise Blocked(f"PgAdmin at {endpoint} did not respond in time.", dependency="pgadmin") from error
+    except BrowserError as error:
+        match = _UNREACHABLE.search(str(error))
+        if match:
+            raise Blocked(f"PgAdmin at {endpoint} is unreachable ({match[0]}).", dependency="pgadmin") from error
+        raise
+    if response in {502, 503, 504}:
+        raise Blocked(f"PgAdmin at {endpoint} returned HTTP {response}.", dependency="pgadmin")
+
+
+def _login_url(cfg):
+    return urljoin(cfg["url"].rstrip("/") + "/", "login")
 
 
 SLOW_MS = 60000
@@ -154,7 +180,13 @@ class PgAdmin:
 
     def login(self):
         page, cfg = self.page, self.cfg
-        page.goto(urljoin(cfg["url"].rstrip("/") + "/", "login"), wait_until="domcontentloaded")
+        url = _login_url(cfg)
+
+        def open_login():
+            response = page.goto(url, wait_until="domcontentloaded")
+            return response.status if response is not None else None
+
+        _reachable(url, open_login)
         page.wait_for_selector("input[name=email], .file-entry", timeout=SLOW_MS)
         if page.locator("input[name=email]").count():
             page.fill("input[name=email]", cfg["login"])
@@ -296,13 +328,34 @@ class PgAdminStep:
         self.o = o
         self._pg = None
 
-    def _session(self):
+    def _config(self):
         cfg = getattr(self.o, "pgadmin_config", None)
         if not cfg or not cfg.get("url"):
-            raise Blocked("This environment has no PgAdmin configured: the database step cannot run (it is not replaced by RPC).")
+            raise Blocked("PgAdmin is not configured for this environment.", dependency="pgadmin")
+        return cfg
+
+    def preflight(self):
+        url = _login_url(self._config())
+        request = self.o.page.context.request
+
+        def reach_login():
+            response = request.get(url, timeout=5000)
+            status = response.status
+            response.dispose()
+            return status
+
+        _reachable(url, reach_login)
+
+    def _session(self):
         if self._pg is None:
+            cfg = self._config()
             page = self.o.page.context.new_page()
-            self._pg = PgAdmin(page, cfg).login().select_database()
+            try:
+                self._pg = PgAdmin(page, cfg).login().select_database()
+            except Exception:
+                with suppress(Exception):
+                    page.close()
+                raise
         return self._pg
 
     def check(self, sql, expect):

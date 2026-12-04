@@ -68,6 +68,16 @@ Mỗi mục ghi: chuyện đã xảy ra, rồi v2 xử lý thế nào. Đây là
 - Filter Archived là `span[role=menuitemcheckbox]`, dễ bị bỏ sót khi liệt kê control.
 - List mặc định có filter ẩn bản ghi. Mỗi trang 80 dòng.
 - Delete trên Contacts thực chất là archive (`active = false`).
+- Import có hai trạng thái. Màn tải tệp hiện trước, vùng preview chỉ xuất hiện sau khi upload. Có thể mở lại Import khi đã ở màn tải tệp mà không kích hoạt menu lần nữa.
+- Kanban x2many có thẻ Add và thẻ đệm mang class của bản ghi. Loại cả hai khi đọc hoặc đếm thẻ. Các thẻ chỉ có text thì kiểm bằng nội dung hiển thị. Kanban many2many có thể thay hộp thoại chọn bản ghi bằng hộp thoại tạo mới.
+- Chỉ đọc hàng, thẻ và pager của view bản ghi đang mở khi kiểm tra list hoặc kanban. Dữ liệu x2many trong form có API kiểm tra riêng.
+- Nút `type="action"` có thể mang số action trong DOM. Sitemap cung cấp XML ID, thư viện tra lại số khi chạy trên từng database.
+- Pager trong control panel có phạm vi khác pager của từng nhóm hoặc x2many. Tổng có dấu `+` chỉ là cận dưới. Dùng control của Odoo để hiện tổng chính xác trước khi xác nhận.
+- Dòng tiêu đề nhóm tự hiển thị số bản ghi, kể cả khi nhóm đang gập. Chỉ đọc phần tên và số đếm của tiêu đề để tránh lấy nhầm số từ pager con.
+- Odoo có hộp thoại chọn bản ghi many2many và hộp thoại chỉnh bản ghi x2many. Chọn bản ghi hiện có qua Select, và định phạm vi chỉnh thẻ theo đúng form con. Bản ghi trong danh sách nhúng có thể mở trong hộp thoại hoặc qua action mới.
+- Trong Odoo 19, lớp `o_form_view` có thể nằm ngay trên phần nội dung hộp thoại. Dấu hiệu nhận form cần kiểm tra cả phần nội dung và các phần tử bên trong.
+- Menu của SelectMenu được render bên ngoài widget. Ghép menu với widget bằng mã liên kết trong DOM trước khi chọn để tránh lấy gợi ý của trường khác.
+- Tên tệp và nút gỡ thuộc từng thẻ trong widget Attachments. Đối chiếu tên đầy đủ và thao tác trong đúng thẻ để tránh gỡ nhầm tệp có tên gần giống.
 
 ### Ngôn ngữ
 - Nhãn hiển thị đổi theo ngôn ngữ người dùng (Nhật, Việt, Anh). Luôn bám theo tên kỹ thuật.
@@ -126,3 +136,9 @@ v2 chỉ làm lại khi có nhu cầu thật và có số đo.
 Phần nên giữ ý tưởng nhưng viết gọn lại: sitemap đã đọc menu, action, `get_views` qua RPC (`oqa/sitemap.py`, 787 dòng),
 `odoo_ui.py` đã có RPC chỉ đọc (`search_read`, `fields_get`, `get_views`), `replay_targets.py` tra action và bản ghi lúc chạy.
 Thiếu ở v1: chưa tính `invisible`/`readonly`/`required` theo giá trị hiện tại của form, và agent vẫn tự dò selector.
+
+## Phục hồi khi thao tác UI lỗi
+
+- AST09/AST12: nút có thể chỉ hiện tên ở `title` hoặc `aria-label`. Khi thử trên trình duyệt đang mở, xác định control trong form, thanh công cụ hoặc hộp thoại hiện hành. Cùng quy tắc tìm tên áp dụng khi replay.
+- AST14: lỗi gọi sai API và lỗi chọn SelectMenu ở cùng bước cần hai lượt chẩn đoán riêng. Khi giá trị gõ không khớp, đọc lựa chọn thực tế của widget rồi mới chọn. Khi kỳ vọng chỉ định vị trí trong bảng, bằng chứng phải ghi đúng vị trí và giá trị ở dòng đó.
+- Một form có thể có nhiều notebook và các notebook có thể dùng cùng nhãn tab. Sitemap giữ trường theo đúng tab, kể cả trường lặp ở nhiều tab. Probe gọi `tabs` để đọc nhóm đang hiện rồi mở tab theo tên kỹ thuật hoặc notebook đã xác định.

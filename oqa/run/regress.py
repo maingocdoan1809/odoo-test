@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .. import paths, store
+from .repair import FINAL
 
 
 def scripts(ws):
@@ -41,8 +42,9 @@ def run(ws, env="main", jobs=4, only=None, headless=True):
         subprocess.run(cmd, cwd=str(Path(__file__).parent.parent.parent), capture_output=True, text=True, encoding="utf-8", errors="replace")
         res = paths.read_json(out / "result.json") or {"verdict": "ERROR", "error": "runner crashed"}
         secs = round(time.time() - started, 1)
-        store.record_regression(ws, env, s["name"], s.get("case", ""), res["verdict"], {"error": res.get("error", ""), "out": str(out)}, secs)
-        return {"script": s["name"], "case": s.get("case"), "verdict": res["verdict"], "error": res.get("error", ""), "seconds": secs}
+        verdict = res["verdict"] if res["verdict"] in FINAL else "BLOCKED"
+        store.record_regression(ws, env, s["name"], s.get("case", ""), verdict, {"error": res.get("error", ""), "out": str(out)}, secs)
+        return {"script": s["name"], "case": s.get("case"), "verdict": verdict, "error": res.get("error", ""), "seconds": secs}
 
     started = time.time()
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:

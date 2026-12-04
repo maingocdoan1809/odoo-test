@@ -2,14 +2,18 @@
 import hashlib
 import re
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from .. import OqaError
 from ..odoo import meta
 from . import js
+from .diagnostics import expression_values
+from .controls import Controls, matches_label
+from .dialog import Dialog
 from .errors import Blocked, ExpectFailed, ToolError, _num, norm  # noqa: F401 - re-exported
 from .expect import Expects, FIND_S
+from .notebook import Notebook
 
 VIEWPORT = {"width": 1920, "height": 1080}
 SETTLE_S = 3.0          # max wait for Odoo to go quiet; then we act anyway and the next check decides
@@ -33,6 +37,9 @@ class Odoo(Expects):
         from .listview import ListView
         from .widgets import Form
         self.form, self.list = Form(self), ListView(self)
+        self.notebook = Notebook(self)
+        self.step_progress = None
+        self.dialog, self.control = Dialog(self), Controls(self)
         self._pg = None
         page.add_init_script(js.PENDING_HOOK)
         try:
@@ -51,11 +58,17 @@ class Odoo(Expects):
         finally:
             self.in_setup = False
 
+    def _publish_step(self, record):
+        if self.step_progress is not None:
+            with suppress(OSError):
+                self.step_progress({k: v for k, v in record.items() if k not in {"started", "diagnosis"}})
+
     @contextmanager
     def step(self, n, title=""):
         rec = {"n": n, "title": title, "status": "RUNNING", "evidence": [], "checks": [], "started": time.time()}
         self.log["steps"].append(rec)
         self.current = rec
+        self._publish_step(rec)
         try:
             yield rec
         except ExpectFailed as e:
@@ -77,6 +90,7 @@ class Odoo(Expects):
         finally:
             rec["seconds"] = round(time.time() - rec["started"], 2)
             self.current = None
+            self._publish_step(rec)
 
     def settle(self, timeout=SETTLE_S):
         try:
@@ -281,26 +295,22 @@ class Odoo(Expects):
         confirm=True accepts the confirmation dialog that follows, False cancels it."""
         root = self.scope()
         if name:
-            found = self.visible(f"button[name='{name}'], [role=tab][name='{name}']", root)
-            if not found and "." in name:
-                action_id = self._action_id(name)
-                if action_id:
-                    found = self.visible(f"button[name='{action_id}'], [role=tab][name='{action_id}']", root)
+            found = self.visible(self._button_selector(name, tabs=True), root)
         else:
             found = [b for b in self.visible("button, a.btn, .dropdown-item, [role=tab]", root)
-                     if norm(b.inner_text() or b.get_attribute("aria-label")) == norm(label)]
+                     if matches_label(b, norm(label).casefold())]
         if not found:
             if label and norm(label).casefold() in {"import", "import records", "nhập", "nhập bản ghi", "インポート"}:
                 self.list.open_import()
                 return
             hint = self.diagnose()
             reason = ""
-            form = self._form_meta()
-            if form and name:
+            form = self._form_meta() if name else None
+            if form:
                 b = next((b for b in form["buttons"] if b["name"] == name or b.get("action") == name), None)
                 if b and b.get("invisible"):
                     detail = meta.why({"name": name, "invisible": b["invisible"], "readonly": False},
-                                      self._expr_values(b["invisible"]))
+                                      expression_values(self, b["invisible"]))
                     condition = detail or f"{name} is hidden when `{b['invisible']}`"
                     reason = f" Live view condition: {condition}."
             shown = [x for x in (hint.get("controls") or []) if not x.get("disabled")]
@@ -316,12 +326,16 @@ class Odoo(Expects):
         if confirm is not None:
             self._answer_dialog(confirm)
 
-    def _action_id(self, xmlid):
-        """Database id of a window action XML ID, or None when the name is not an XML ID."""
-        try:
-            return self.rpc.action(xmlid)["id"]
-        except (OqaError, KeyError, TypeError):
-            return None
+    def _button_selector(self, name, tabs=False):
+        if "." in name:
+            try:
+                model, action_id = self.rpc.xmlid(name)
+                if model.startswith("ir.actions."):
+                    name = str(action_id)
+            except OqaError:
+                pass
+        selector = f"button[name='{name}']"
+        return f"{selector}, [role=tab][name='{name}']" if tabs else selector
 
     def _answer_dialog(self, confirm, *, required=True):
         dialogs = self.visible(".modal .modal-content", self.page, timeout=2)
@@ -338,10 +352,11 @@ class Odoo(Expects):
         self.settle()
 
     def _open_actions(self):
-        toggler = self.visible(".o_cp_action_menus button.dropdown-toggle, .o_cp_action_menus .dropdown-toggle", self.page)
-        if not toggler:
-            raise ToolError("No Actions menu on this screen (in a list, select rows first).", self.diagnose())
-        toggler[0].click()
+        toggler = self.visible(".o_cp_action_menus :is(button.dropdown-toggle, button:has(.fa-cog, .oi-cog))", self.scope())
+        if len(toggler) != 1:
+            raise ToolError("No unique Actions menu on this screen. Select rows first for batch actions.", self.diagnose())
+        if toggler[0].get_attribute("aria-expanded") != "true":
+            toggler[0].click()
 
     def action_menu(self, label, *, confirm=None):
         """Choose an Actions item. With confirm=True or False, answer a confirmation dialog if one appears."""
@@ -362,45 +377,15 @@ class Odoo(Expects):
     def _form_meta(self):
         """Parsed form view of the screen on display; loaded on demand when the plan did not list the screen."""
         spec = self.screens.get(self.action_xmlid) if self.action_xmlid else None
-        if spec and spec.get("model") == self.model and spec.get("views", {}).get("form"):
-            return spec["views"]["form"]
-        for scr in self.screens.values():
-            if scr.get("model") == self.model and scr.get("views", {}).get("form"):
-                return scr["views"]["form"]
-        if not self.action_xmlid or not self.model:
-            return None
-        try:
-            spec = meta.screen(self.rpc, self.action_xmlid)
-        except Exception:
-            return None
-        self.screens[self.action_xmlid] = spec
-        return spec["views"].get("form") if spec.get("model") == self.model else None
-
-    def _expr_values(self, expr):
-        """Form values plus the saved record's fields the expression needs (read-only, for diagnosis only)."""
-        try:
-            values = self.form.values()
-        except Exception:
-            values = {}
-        rpc = getattr(self, "rpc", None)
-        model = getattr(self, "model", None)
-        if not expr or rpc is None or not model:
-            return values
-        try:
-            info = rpc.fields(model)
-        except Exception:
-            return values
-        names = [n for n in dict.fromkeys(re.findall(r"[A-Za-z_]\w*", str(expr))) if n in info and n not in values]
-        record = self.form.record_id()
-        if not names or record is None:
-            return values
-        try:
-            rows = rpc.call(model, "read", [[record]], {"fields": names})
-        except Exception:
-            return values
-        if rows:
-            values = {**values, **{n: rows[0].get(n) for n in names}}
-        return values
+        if spec is None and self.action_xmlid and self.model:
+            try:
+                spec = self.screens[self.action_xmlid] = meta.screen(self.rpc, self.action_xmlid)
+            except OqaError:
+                return None
+        if spec is None and not self.action_xmlid:
+            matches = [scr for scr in self.screens.values() if scr.get("model") == self.model]
+            spec = matches[0] if len(matches) == 1 else None
+        return spec["views"].get("form") if spec and spec.get("model") == self.model else None
 
     @property
     def pgadmin(self):
