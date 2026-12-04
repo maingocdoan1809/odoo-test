@@ -64,12 +64,12 @@ def test_click_can_activate_a_notebook_tab_by_its_accessible_label():
 def test_import_file_opens_the_preview_through_the_control_panel_upload():
     o, menu = MagicMock(), MagicMock()
     menu.inner_text.return_value = "Import"
-    o.visible.side_effect = [[], [], [MagicMock()], [], [menu]]
+    o.visible.side_effect = [[], [MagicMock()], [], [], [menu]]
     ListView(o).import_file("products.csv")
     o._open_actions.assert_called_once()
     o._click_target.assert_called_once_with(menu)
     assert "button.o_import_file" in o.page.locator.call_args.args[0]
-    o.page.locator.return_value.set_input_files.assert_called_once_with("products.csv", timeout=3000)
+    o.page.locator.return_value.first.set_input_files.assert_called_once_with("products.csv", timeout=3000)
     assert o._wait_view.call_count == 2
     o._wait_view.assert_called_with(".o_import_data_content")
 

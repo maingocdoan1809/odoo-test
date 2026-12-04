@@ -313,6 +313,7 @@ def screen(odoo, action_xmlid, *, include_model_fields_on_error=False):
     new_visible = []
     form = views.get("form")
     if form:
+        _resolve_action_buttons(odoo, form)
         try:
             defaults = odoo.call(model, "default_get", [[f["name"] for f in form["fields"]]])
         except Exception:
@@ -340,6 +341,24 @@ def _describe_field(f, name=None):
         f" options: {selection}" if selection else "")
 
 
+def _resolve_action_buttons(odoo, form):
+    """Give `type="action"` buttons the XML ID of their action: the arch only carries the database-specific id."""
+    ids = sorted({int(b["name"]) for b in form.get("buttons", [])
+                  if b.get("type") == "action" and str(b.get("name", "")).isdigit()})
+    if not ids:
+        return
+    try:
+        rows = odoo.call("ir.model.data", "search_read",
+                         [[["model", "=", "ir.actions.act_window"], ["res_id", "in", ids]]],
+                         {"fields": ["module", "name", "res_id"], "limit": 0})
+    except RpcError:
+        return
+    known = {r["res_id"]: f"{r['module']}.{r['name']}" for r in rows}
+    for b in form.get("buttons", []):
+        if b.get("type") == "action" and str(b.get("name", "")).isdigit() and int(b["name"]) in known:
+            b["action"] = known[int(b["name"])]
+
+
 def describe(scr, mention=()):
     """Compact text for an agent's context: only fields named in the steps, required ones, conditional ones, and buttons."""
     lines = [f"## Screen {scr['name']} (action {scr['xmlid']}, model {scr['model']})"]
@@ -350,15 +369,28 @@ def describe(scr, mention=()):
         lines.append("Visible right after New (with default values; other fields appear when these are set): "
                      + ", ".join(f"{n} \"{lab.get(n, n)}\"" for n in shown[:40]))
     if form:
-        related = []
+        embedded, columns, seen = [], [], {}
         for f in form["fields"]:
-            subviews = f.get("subviews", {})
+            subviews = f.get("subviews") or {}
+            if not subviews:
+                continue
+            kinds = list(subviews)
+            hint = ""
+            if "kanban" in kinds:
+                hint = (f" Cards add through the on-screen Add card: o.form.lines.add({f['name']!r}, ...) fills its dialog; "
+                        f"o.form.lines.cards({f['name']!r}) reads cards; o.expect_line reads named card fields only.")
+            embedded.append(f"- {f['name']} is embedded as {', '.join(kinds)}.{hint}")
             for kind, view in subviews.items():
-                columns = [c for c in view["fields"] if not _true(c.get("invisible"))]
-                related.append(f"- {f['name']} is embedded as {kind}; its controls depend on that view type.")
-                related.extend(_describe_field(c, f"{f['name']}.{c['name']}") for c in columns[:24])
-        if related:
-            lines.extend(["Embedded form fields (table.field | label | type | flags):", *related])
+                for c in view["fields"]:
+                    if _true(c.get("invisible")):
+                        continue
+                    entry = seen.setdefault((f["name"], c["name"]), {"item": c, "kinds": []})
+                    if kind not in entry["kinds"]:
+                        entry["kinds"].append(kind)
+        for (fname, cname), entry in list(seen.items())[:60]:
+            columns.append(_describe_field(entry["item"], f"{fname}.{cname}") + f" | {', '.join(entry['kinds'])}")
+        if embedded:
+            lines.extend(["Embedded x2many fields (table.field | label | type | flags | subview):", *embedded, *columns])
         lines.append("Form fields (name | label | type | flags):")
         mentioned = {m.casefold() for m in mention}
         for f in form["fields"]:
@@ -367,7 +399,9 @@ def describe(scr, mention=()):
                 lines.append(_describe_field(f))
         btns = [b for b in form["buttons"] if b["name"]]
         if btns:
-            lines.append("Form buttons: " + ", ".join(f"{b['name']} \"{b['label']}\"" + (f" (hidden if `{b['invisible']}`)" if b["invisible"] not in (False, "0") else "") for b in btns))
+            lines.append("Form buttons: " + ", ".join(
+                f"{b.get('action') or b['name']} \"{b['label']}\"" + (f" (hidden if `{b['invisible']}`)" if b["invisible"] not in (False, "0") else "")
+                for b in btns))
     lst = scr["views"].get("list")
     if lst:
         lines.append("List columns: " + ", ".join(f"{f['name']} \"{f['label']}\"" for f in lst["fields"][:25]))

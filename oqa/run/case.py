@@ -75,19 +75,66 @@ def _hidden_button_failure(result):
     return "Button " in error and "not visible here" in error
 
 
+def _hidden_button_name(result):
+    match = re.search(r"Button '([^']+)' is not visible here", (result or {}).get("error", ""))
+    return match.group(1) if match else ""
+
+
+def _missing_file(result):
+    """Name of the input file a FileNeeded failure asked for."""
+    diagnosis = (result or {}).get("diagnosis") or {}
+    if diagnosis.get("file"):
+        return str(diagnosis["file"])
+    match = re.search(r"Input file '([^']+)' is missing", (result or {}).get("error", ""))
+    return match.group(1) if match else ""
+
+
+def _step_block(source, step):
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    return next((node for node in ast.walk(tree)
+                 if isinstance(node, ast.With) and _step_no(node) == step), None)
+
+
 def _observe_in_step(source, step):
+    block = _step_block(source, step)
+    return bool(block) and any(isinstance(n, ast.Call) and ast.unparse(n.func) == "o.observe" for n in ast.walk(block))
+
+
+def _retries_hidden_control(source, step, name):
+    """True when the repaired failed step still targets the control whose live condition hid it."""
+    block = _step_block(source, step) if name else None
+    if not block:
+        return False
+    for call in ast.walk(block):
+        if not isinstance(call, ast.Call):
+            continue
+        if ast.unparse(call.func) not in {"o.click", "o.explore_click", "o.expect_visible", "o.expect_absent"}:
+            continue
+        target = next((kw.value.value for kw in call.keywords
+                       if kw.arg in {"name", "label", "button"} and isinstance(kw.value, ast.Constant)), None)
+        if target == name:
+            return True
+    return False
+
+
+def _generates_file(source, name=None):
+    """True when the script creates the missing input file itself (data.file(<name>, text=...))."""
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return False
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.With):
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call) or ast.unparse(call.func) != "data.file":
             continue
-        call = node.items[0].context_expr
-        if not (isinstance(call, ast.Call) and ast.unparse(call.func) == "o.step" and call.args
-                and isinstance(call.args[0], ast.Constant) and call.args[0].value == step):
+        if not any(kw.arg == "text" for kw in call.keywords):
             continue
-        return any(isinstance(n, ast.Call) and ast.unparse(n.func) == "o.observe" for n in ast.walk(node))
+        if name and call.args and isinstance(call.args[0], ast.Constant):
+            if Path(str(call.args[0].value)).name != Path(name).name:
+                continue
+        return True
     return False
 
 
@@ -119,12 +166,9 @@ def can_resume(previous, fixed, step, result=None):
             "o.expect_text", "o.expect_form", "o.list.search", "o.list.filter", "o.list.group", "o.list.clear",
             "o.form.value", "o.form.record_id", "o.form.set"}
     if hidden_noop and all(c.get("name") in safe and c.get("status") == "ok" for c in calls[:-1]):
-        try:
-            block = next(node for node in ast.walk(ast.parse(fixed)) if isinstance(node, ast.With) and _step_no(node) == step)
-            if any(isinstance(n, ast.Call) and ast.unparse(n.func) == "o.observe" for n in ast.walk(block)):
-                return True
-        except (OqaError, SyntaxError, StopIteration):
-            pass
+        hidden = _hidden_button_name(result)
+        if _observe_in_step(fixed, step) and not _retries_hidden_control(fixed, step, hidden):
+            return True
     statements = old[index][1]
     if len(statements) != 1 or not isinstance(statements[0], ast.With) or len(statements[0].items) != 1:
         return False

@@ -277,10 +277,15 @@ class Odoo(Expects):
 
     def click(self, name=None, label=None, confirm=None):
         """A button or tab by its technical name (preferred) or its exact label. Exactly one visible match is required.
+        `name` also accepts the action XML ID shown by the sitemap for an `type="action"` button.
         confirm=True accepts the confirmation dialog that follows, False cancels it."""
         root = self.scope()
         if name:
             found = self.visible(f"button[name='{name}'], [role=tab][name='{name}']", root)
+            if not found and "." in name:
+                action_id = self._action_id(name)
+                if action_id:
+                    found = self.visible(f"button[name='{action_id}'], [role=tab][name='{action_id}']", root)
         else:
             found = [b for b in self.visible("button, a.btn, .dropdown-item, [role=tab]", root)
                      if norm(b.inner_text() or b.get_attribute("aria-label")) == norm(label)]
@@ -292,9 +297,10 @@ class Odoo(Expects):
             reason = ""
             form = self._form_meta()
             if form and name:
-                b = next((b for b in form["buttons"] if b["name"] == name), None)
+                b = next((b for b in form["buttons"] if b["name"] == name or b.get("action") == name), None)
                 if b and b.get("invisible"):
-                    detail = meta.why({"name": name, "invisible": b["invisible"], "readonly": False}, self.form.values())
+                    detail = meta.why({"name": name, "invisible": b["invisible"], "readonly": False},
+                                      self._expr_values(b["invisible"]))
                     condition = detail or f"{name} is hidden when `{b['invisible']}`"
                     reason = f" Live view condition: {condition}."
             shown = [x for x in (hint.get("controls") or []) if not x.get("disabled")]
@@ -309,6 +315,13 @@ class Odoo(Expects):
         self.settle()
         if confirm is not None:
             self._answer_dialog(confirm)
+
+    def _action_id(self, xmlid):
+        """Database id of a window action XML ID, or None when the name is not an XML ID."""
+        try:
+            return self.rpc.action(xmlid)["id"]
+        except (OqaError, KeyError, TypeError):
+            return None
 
     def _answer_dialog(self, confirm, *, required=True):
         dialogs = self.visible(".modal .modal-content", self.page, timeout=2)
@@ -347,10 +360,47 @@ class Odoo(Expects):
             self._answer_dialog(confirm, required=False)
 
     def _form_meta(self):
-        for scr in (self.screens.get(self.action_xmlid, {}), *self.screens.values()):
-            if scr.get("model") == self.model and scr["views"].get("form"):
+        """Parsed form view of the screen on display; loaded on demand when the plan did not list the screen."""
+        spec = self.screens.get(self.action_xmlid) if self.action_xmlid else None
+        if spec and spec.get("model") == self.model and spec.get("views", {}).get("form"):
+            return spec["views"]["form"]
+        for scr in self.screens.values():
+            if scr.get("model") == self.model and scr.get("views", {}).get("form"):
                 return scr["views"]["form"]
-        return None
+        if not self.action_xmlid or not self.model:
+            return None
+        try:
+            spec = meta.screen(self.rpc, self.action_xmlid)
+        except Exception:
+            return None
+        self.screens[self.action_xmlid] = spec
+        return spec["views"].get("form") if spec.get("model") == self.model else None
+
+    def _expr_values(self, expr):
+        """Form values plus the saved record's fields the expression needs (read-only, for diagnosis only)."""
+        try:
+            values = self.form.values()
+        except Exception:
+            values = {}
+        rpc = getattr(self, "rpc", None)
+        model = getattr(self, "model", None)
+        if not expr or rpc is None or not model:
+            return values
+        try:
+            info = rpc.fields(model)
+        except Exception:
+            return values
+        names = [n for n in dict.fromkeys(re.findall(r"[A-Za-z_]\w*", str(expr))) if n in info and n not in values]
+        record = self.form.record_id()
+        if not names or record is None:
+            return values
+        try:
+            rows = rpc.call(model, "read", [[record]], {"fields": names})
+        except Exception:
+            return values
+        if rows:
+            values = {**values, **{n: rows[0].get(n) for n in names}}
+        return values
 
     @property
     def pgadmin(self):

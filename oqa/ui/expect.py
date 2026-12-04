@@ -102,11 +102,12 @@ class Expects:
         return texts
 
     def expect_line(self, table, *, row=None, **fields):
-        from .lines import ROWS
+        from .lines import CARDS, ROWS
         if not fields:
             raise ToolError("expect_line needs at least one column and expected value.")
         widget = self.form.lines._field(table)
-        rows = widget.locator(ROWS)
+        kanban = self.form.lines._kind(widget) == "kanban"
+        rows = widget.locator(CARDS if kanban else ROWS)
         count = rows.count()
         if (row is None and count != 1) or (row is not None and not 0 <= row < count):
             wanted = "one row" if row is None else f"row index {row}"
@@ -115,8 +116,14 @@ class Expects:
         line = rows.nth(0 if row is None else row)
         observed, targets = {}, []
         for field, expected in fields.items():
-            cell = line.locator(f"td[name='{field}']:visible")
+            selector = (f".o_field_widget[name='{field}']:visible" if kanban
+                        else f"td[name='{field}']:visible")
+            cell = line.locator(selector)
             if cell.count() != 1:
+                if kanban:
+                    raise ToolError(f"The {table!r} kanban card does not render {field!r} as a named field: its template shows "
+                                    f"plain text. Check the card with o.form.lines.cards({table!r}) or "
+                                    f"o.expect_field({table!r}, contains=...).", self.diagnose())
                 raise ToolError(f"Table {table!r} does not show a unique column {field!r}.", self.diagnose())
             actual = norm(cell.evaluate(CELL_VALUE))
             targets.append(cell)
