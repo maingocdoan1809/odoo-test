@@ -63,6 +63,12 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
                     problems.append(f"Line {node.lineno}: {op} on {model} is what the testcase checks: do it on the screen, not over RPC.")
                 if setup_allowed is not None and model and (model, op) not in setup_allowed:
                     problems.append(f"Line {node.lineno}: RPC {op} on {model} was not approved as setup for this case.")
+            if text in {"o.click", "o.expect_visible", "o.expect_absent"}:
+                for kw in node.keywords:
+                    if (kw.arg in {"name", "button"} and isinstance(kw.value, ast.Constant)
+                            and isinstance(kw.value.value, str) and kw.value.value.isdigit()):
+                        problems.append(f"Line {node.lineno}: button name {kw.value.value!r} is a database-specific action id; "
+                                        "use the action XML ID the sitemap shows for that button.")
         if isinstance(node, ast.Attribute) and node.attr in {"rpc", "_created", "_generated", "_remember_created", "remember_saved_fixture"}:
             problems.append(f"Line {node.lineno}: direct RPC and fixture internals are not allowed; use the documented data methods.")
         if isinstance(node, ast.Constant) and isinstance(node.value, str):

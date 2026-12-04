@@ -71,13 +71,13 @@ class Form:
             if value.count():
                 return value.first.inner_text()
         table = w.locator(".o_list_view.o_field_x2many:visible")
-        if any(c.startswith("o_field_x2many") for c in classes) or table.count():
+        if table.count():
             from .lines import row_values
-            if table.count():
-                return "\n".join(" ".join(row) for row in row_values(w))
-            cards = w.locator(".o_kanban_view:visible .o_kanban_record:visible")
-            if cards.count():
-                return "\n".join(norm(card.inner_text()) for card in cards.all())
+            return "\n".join(" ".join(row) for row in row_values(w))
+        kanban = w.locator(".o_kanban_view.o_field_x2many:visible")
+        if kanban.count():
+            from .lines import CARDS
+            return "\n".join(norm(card.inner_text()) for card in w.locator(CARDS).all())
         if "o_field_statusbar" in classes:
             current = w.locator(".o_arrow_button_current:visible, [aria-current=step]:visible")
             if current.count():

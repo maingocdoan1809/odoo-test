@@ -5,7 +5,7 @@ import pytest
 from oqa.ui.errors import ExpectFailed, ToolError
 from oqa.ui.expect import Expects
 from oqa.ui.js import ROW_CELLS
-from oqa.ui.lines import ADD, ROWS
+from oqa.ui.lines import ADD, CARDS, ROWS
 from oqa.ui.widgets import Form
 
 
@@ -39,7 +39,7 @@ def test_kanban_x2many_add_uses_the_visible_new_card_control():
     button.get_attribute.return_value = "o-kanban-button-new"
     button.inner_text.return_value = "New"
     modal, save = MagicMock(), MagicMock()
-    o.visible.side_effect = [[button], [modal], [save]]
+    o.visible.side_effect = [[button], [modal], [], [save], []]
     o.model = "parent.model"
     o._form_meta.return_value = {"fields": [{"name": "child_ids", "relation": "child.model"}]}
     def set_values(**_values):
@@ -52,6 +52,66 @@ def test_kanban_x2many_add_uses_the_visible_new_card_control():
     assert o._click_target.call_args_list == [call(button), call(save)]
     form.set.assert_called_once_with(name="Contact A", email="a@example.invalid")
     assert o.model == "parent.model"
+
+
+def test_kanban_many2many_add_presses_new_in_the_select_dialog_then_saves_the_form():
+    o = MagicMock()
+    form = Form(o)
+    widget, button = MagicMock(), MagicMock()
+    widget.locator.side_effect = lambda selector: MagicMock(count=lambda: 1) if ".o_kanban_view" in selector else MagicMock(count=lambda: 0)
+    widget.get_attribute.return_value = "o_field_widget o_field_many2many"
+    button.get_attribute.return_value = "o-kanban-button-new"
+    button.inner_text.return_value = "Add a line"
+    select, new, form_dialog, save = (MagicMock() for _ in range(4))
+    o.visible.side_effect = [[button], [select], [new], [select, form_dialog], [save], []]
+    o.model = "parent.model"
+    o._form_meta.return_value = {"fields": [{"name": "member_ids", "relation": "res.users"}]}
+    form.set = MagicMock()
+    form.lines._field = MagicMock(return_value=widget)
+
+    form.lines.add("member_ids", name="Ada")
+
+    assert o._click_target.call_args_list == [call(button), call(new), call(save)]
+    form.set.assert_called_once_with(name="Ada")
+    assert o.model == "parent.model"
+
+
+def test_kanban_many2many_add_without_values_explains_what_is_missing():
+    o = MagicMock()
+    form = Form(o)
+    widget, button, select, new = (MagicMock() for _ in range(4))
+    widget.locator.side_effect = lambda selector: MagicMock(count=lambda: 1) if ".o_kanban_view" in selector else MagicMock(count=lambda: 0)
+    widget.get_attribute.return_value = "o_field_widget o_field_many2many"
+    button.get_attribute.return_value = "o-kanban-button-new"
+    button.inner_text.return_value = "Add a line"
+    o.visible.side_effect = [[button], [select], [new]]
+    o.model = "parent.model"
+    form.lines._field = MagicMock(return_value=widget)
+    with pytest.raises(ToolError, match="pass its field values"):
+        form.lines.add("member_ids")
+
+
+def test_kanban_cards_ignore_the_add_card_and_spacing_ghosts():
+    form = Form(MagicMock())
+    widget, card = MagicMock(), MagicMock()
+    widget.get_attribute.return_value = "o_field_widget o_field_one2many"
+    widget.locator.side_effect = lambda selector: (MagicMock(count=lambda: 1) if ".o_kanban_view" in selector
+                                                   else MagicMock(all=lambda: [card]))
+    card.inner_text.return_value = "Contact A a@example.invalid"
+    form.lines._field = MagicMock(return_value=widget)
+    assert form.lines.cards("child_ids") == ["Contact A a@example.invalid"]
+    selector = widget.locator.call_args.args[0]
+    assert ":not(.o-kanban-button-new)" in selector and ":not(.o_kanban_ghost)" in selector
+
+
+def test_kanban_cards_are_not_editable_in_place():
+    form = Form(MagicMock())
+    widget = MagicMock()
+    widget.locator.side_effect = lambda selector: MagicMock(count=lambda: 1) if ".o_kanban_view" in selector else MagicMock(count=lambda: 0)
+    widget.get_attribute.return_value = "o_field_widget o_field_one2many"
+    form.lines._field = MagicMock(return_value=widget)
+    with pytest.raises(ToolError, match="open a card on the live page"):
+        form.lines.set("child_ids", name="Contact A")
 
 
 def test_kanban_x2many_exposes_card_text_and_count():
@@ -86,7 +146,8 @@ def test_x2many_reads_visible_kanban_card_text():
     cards.all.return_value = [card, card]
     card.inner_text.return_value = "Contact A a@example.invalid"
     widget.locator.side_effect = {".o_list_view.o_field_x2many:visible": empty_list,
-                                  ".o_kanban_view:visible .o_kanban_record:visible": cards}.__getitem__
+                                  ".o_kanban_view.o_field_x2many:visible": cards,
+                                  CARDS: cards}.__getitem__
     assert Form(MagicMock()).read("child_ids", widget) == "Contact A a@example.invalid\nContact A a@example.invalid"
 
 
@@ -117,7 +178,9 @@ def test_edit_line_activates_the_named_cell_of_the_selected_row():
     form.set = MagicMock()
     table, rows, selected, clicked = (MagicMock() for _ in range(4))
     o.visible.return_value = [table]
-    table.locator.side_effect = {ROWS: rows, ".o_selected_row:visible": selected}.__getitem__
+    table.locator.side_effect = {ROWS: rows, ".o_selected_row:visible": selected,
+                                 ".o_kanban_view:visible": MagicMock(count=lambda: 0),
+                                 ".o_list_view:visible": MagicMock(count=lambda: 1)}.__getitem__
     rows.count.return_value = 2
     target = rows.nth.return_value
     target.and_.return_value.count.return_value = 0
@@ -155,6 +218,7 @@ def test_statusbar_value_is_the_current_status():
     current.count.return_value = 1
     current.first.inner_text.return_value = "Draft"
     widget.locator.side_effect = {".o_list_view.o_field_x2many:visible": table,
+                                  ".o_kanban_view.o_field_x2many:visible": table,
                                   ".o_arrow_button_current:visible, [aria-current=step]:visible": current}.__getitem__
     assert Form(MagicMock()).read("state", widget) == "Draft"
 
@@ -169,6 +233,7 @@ def test_many2many_returns_selected_tags_even_with_a_search_input():
     search.first.input_value.return_value = ""
     widget.locator.side_effect = {
         ".o_list_view.o_field_x2many:visible": empty,
+        ".o_kanban_view.o_field_x2many:visible": empty,
         "input[type=checkbox]": empty, "select": empty,
         ".o_tag, .badge": tags, "input[type=radio]:checked": empty, "input:not([type=hidden]), textarea": search,
     }.__getitem__
@@ -289,7 +354,8 @@ def test_read_date_uses_the_full_value_from_the_odoo_tooltip():
     empty.count.return_value = 0
     tooltip.first.get_attribute.return_value = "12/18/2026"
     widget.locator.side_effect = {
-        ".o_list_view.o_field_x2many:visible": empty, "input[type=checkbox]": empty,
+        ".o_list_view.o_field_x2many:visible": empty, ".o_kanban_view.o_field_x2many:visible": empty,
+        "input[type=checkbox]": empty,
         "select": empty, ".o_tag, .badge": empty, "input:not([type=hidden]), textarea": empty,
         "input[type=radio]:checked": empty, "[data-tooltip]:visible": tooltip,
     }.__getitem__

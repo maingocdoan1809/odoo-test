@@ -6,6 +6,12 @@ from ..odoo import meta
 from .js import RECORDS
 from .session import ToolError, norm
 
+IMPORT_READY = ".o_import_action, .o_import_file"
+IMPORT_PREVIEW = ".o_import_data_content"
+IMPORT_LABELS = {"import", "import records", "nhập", "nhập bản ghi", "インポート", "importer"}
+IMPORT_TEST_LABELS = {"test", "kiểm tra", "テスト", "tester", "tester l'importation"}
+IMPORT_APPLY_LABELS = {"import", "resume", "nhập", "インポート", "importer", "reprendre"}
+
 
 class ListView:
     def __init__(self, o):
@@ -60,20 +66,23 @@ class ListView:
     def import_file(self, filename):
         """Open Odoo's import screen from a toolbar button or Actions menu and upload a file."""
         o = self.o
-        if not o.visible(".o_import_data_content", o.page, timeout=0):
-            self.open_import()
-        o.page.locator(".o_file_input:has(button.o_import_file) input[type=file]").set_input_files(str(filename), timeout=3000)
-        o._wait_view(".o_import_data_content")
+        self.open_import()
+        upload = o.page.locator(".o_import_action .o_file_input input[type=file], "
+                                ".o_file_input:has(button.o_import_file) input[type=file]")
+        if not upload.count():
+            raise ToolError("The import screen has no file input: open it with o.list.open_import() and inspect the page.", o.diagnose())
+        upload.first.set_input_files(str(filename), timeout=3000)
+        o._wait_view(IMPORT_PREVIEW)
 
     def open_import(self):
-        """Open Import from the visible toolbar or the list's Actions/gear menu."""
+        """Open Import from the visible toolbar or the list's Actions/gear menu. Safe to call twice."""
         o = self.o
-        if o.visible(".o_import_data_content", o.page, timeout=0):
+        if o.visible(f"{IMPORT_PREVIEW}, {IMPORT_READY}", o.page, timeout=0):
             return
         self._ensure_list()
         direct = [b for b in o.visible("button, a, [role=button]", o.page, timeout=0)
                   if norm(b.inner_text() or b.get_attribute("aria-label") or b.get_attribute("title")).casefold()
-                  in {"import", "import records", "nhập", "nhập bản ghi", "インポート"}]
+                  in IMPORT_LABELS]
         if len(direct) == 1:
             o.shot("Import records", direct)
             o._click_target(direct[0])
@@ -82,15 +91,31 @@ class ListView:
             menu = o.visible(".o_import_menu", o.page, timeout=0)
             if len(menu) != 1:
                 menu = [item for item in o.visible(".o-dropdown--menu .dropdown-item, .dropdown-menu .dropdown-item", o.page)
-                        if norm(item.inner_text() or item.get_attribute("aria-label")).casefold()
-                        in {"import", "import records", "nhập", "nhập bản ghi", "インポート"}]
+                        if norm(item.inner_text() or item.get_attribute("aria-label")).casefold() in IMPORT_LABELS]
             if len(menu) != 1:
                 raise ToolError(f"Could not find one Import action in the list toolbar or Actions menu. Visible candidates: "
                                 f"{[norm(x.inner_text()) for x in o.visible('.o-dropdown--menu .dropdown-item, .dropdown-menu .dropdown-item', o.page, timeout=0)[:20]]}",
                                 o.diagnose())
             o.shot("Actions > Import", menu)
             o._click_target(menu[0])
-        o._wait_view(".o_import_data_content")
+        o._wait_view(IMPORT_READY)
+
+    def import_apply(self, *, test=False):
+        """Run the import screen's Test or Import/Resume button after o.list.import_file(path)."""
+        o = self.o
+        if not o.visible(IMPORT_PREVIEW, o.page, timeout=0):
+            raise ToolError("There is no import preview to apply: upload the file with o.list.import_file(path) first.", o.diagnose())
+        wanted = IMPORT_TEST_LABELS if test else IMPORT_APPLY_LABELS
+        buttons = [b for b in o.visible(".o_import_action button, .o_control_panel button", o.page, timeout=1)
+                   if norm(b.inner_text() or b.get_attribute("aria-label")).casefold() in wanted]
+        if len(buttons) != 1:
+            visible = [norm(b.inner_text()) for b in o.visible(".o_control_panel button, .o_import_action button", o.page, timeout=0)]
+            raise ToolError(f"The import screen has {len(buttons)} buttons for {'Test' if test else 'Import'}. "
+                            f"Visible: {visible}. Click the intended one with o.click(label=...).", o.diagnose())
+        o.shot("Test the import" if test else "Import the file", buttons)
+        o._click_target(buttons[0])
+        o.settle()
+        return self
 
     def switch(self, mode):
         """Switch to the named Odoo view type through the control panel."""

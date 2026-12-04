@@ -13,7 +13,8 @@ from .agents import host
 from .odoo import meta, sitemap
 from .odoo.rpc import Odoo as Rpc
 from .run import lint
-from .run.case import _hidden_button_failure, _observe_in_step, can_resume
+from .run.case import (_generates_file, _hidden_button_failure, _hidden_button_name, _missing_file,
+                       _observe_in_step, _retries_hidden_control, can_resume)
 from .run.commands import command_counts
 from .runner import LiveProc, _children, _run_subprocess, _stop, plan_of
 
@@ -117,6 +118,13 @@ def verified_reply(answer, observation):
     return (rest.strip(), seen) if seen else (answer, "")
 
 
+def _candidate(answer):
+    try:
+        return host.extract_code(answer)
+    except host.HostError:
+        return ""
+
+
 def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
     sess = store.session(sid)
     c = store.case(sid, cid)
@@ -217,11 +225,9 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
                 res["agent_judgement"] = first if res["verdict"] == "FAIL" else None
                 break
             if observation and _hidden_button_failure(res):
-                try:
-                    candidate = host.extract_code(answer)
-                except host.HostError:
-                    candidate = ""
-                if not candidate or not _observe_in_step(candidate, step):
+                hidden = _hidden_button_name(res)
+                candidate = _candidate(answer)
+                if not candidate or not _observe_in_step(candidate, step) or _retries_hidden_control(candidate, step, hidden):
                     store.event(sid, "browser_probe_required", cid, {"attempt": attempt, "step": step})
                     answer, quote = verified_reply(ask_case(
                         "fix", fix_prompt + "\nMANDATORY LIVE-BROWSER REPAIR: The named button lookup failed before clicking. "
@@ -229,15 +235,31 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
                         "use visible controls and the correct approved workflow. Use `o.explore_click(label=...)` to open a visible menu/tab "
                         "when needed. Do not retry the hidden control or infer from the sitemap alone."), observation)
                     first = answer.strip().partition("\n")[0]
-                    try:
-                        candidate = host.extract_code(answer)
-                    except host.HostError:
-                        candidate = ""
-                    if not quote or not candidate or not _observe_in_step(candidate, step):
-                        res.update(verdict="ERROR", error="Browser repair rejected: the agent did not inspect the failed step's live browser.")
+                    candidate = _candidate(answer)
+                    if (not quote or not candidate or not _observe_in_step(candidate, step)
+                            or _retries_hidden_control(candidate, step, hidden)):
+                        res.update(verdict="ERROR", error="Browser repair rejected: the agent did not inspect the failed step's live browser "
+                                                          "and choose a control that is actually visible.")
                         store.event(sid, "browser_probe_rejected", cid, {"attempt": attempt, "step": step})
                         break
                     store.event(sid, "browser_probe_accepted", cid, {"attempt": attempt, "step": step})
+            if observation and _missing_file(res):
+                missing = Path(_missing_file(res)).name
+                candidate = _candidate(answer)
+                if not candidate or not _generates_file(candidate, missing):
+                    store.event(sid, "file_fixture_required", cid, {"attempt": attempt, "file": missing})
+                    answer, quote = verified_reply(ask_case(
+                        "fix", fix_prompt + f"\nMANDATORY FIXTURE GENERATION: The approved input file {missing!r} was not supplied. "
+                        f"Your corrected script must create it before step 1 with data.file({missing!r}, text=...) "
+                        "(CSV, TXT, JSON, XML or XLSX; use data.file('fixture.docx', text=...) for DOCX) and use the returned path. "
+                        "Do not retry the missing path and do not skip the import."), observation)
+                    first = answer.strip().partition("\n")[0]
+                    candidate = _candidate(answer)
+                    if not quote or not candidate or not _generates_file(candidate, missing):
+                        res.update(verdict="ERROR", error="Fixture repair rejected: the agent did not generate the missing input file.")
+                        store.event(sid, "file_fixture_rejected", cid, {"attempt": attempt, "file": missing})
+                        break
+                    store.event(sid, "file_fixture_accepted", cid, {"attempt": attempt, "file": missing})
             fixes += int(bool(observation))
             fixed = host.extract_code(answer)
             if resume is not None and not can_resume(code, fixed, resume, res):

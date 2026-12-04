@@ -11,6 +11,18 @@ def _slug(text):
     return re.sub(r"[^A-Za-z0-9]+", "-", str(text)).strip("-")[:24] or "x"
 
 
+def _cell(value):
+    """CSV text into an Excel cell: keep real numbers numeric so Odoo imports them as numbers."""
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if re.fullmatch(r"[+-]?\d+", text):
+        return int(text)
+    if re.fullmatch(r"[+-]?\d*[.,]\d+", text) and text.count(",") + text.count(".") == 1:
+        return float(text.replace(",", "."))
+    return value
+
+
 class Data:
     def __init__(self, o, *, prefix="AUTO_TEST_", case="", run_id=None, files_dir=None, work_dir=None):
         self.o, self.prefix, self.case = o, prefix, case
@@ -151,6 +163,9 @@ class Data:
 
     def file(self, name, **replace):
         name = Path(name).name
+        suffix = Path(name).suffix.lower()
+        if suffix == ".xlsx" and ("text" in replace or "rows" in replace):
+            return self._xlsx(name, replace.pop("text", None), replace.pop("rows", None))
         src = self.files_dir / name if self.files_dir else None
         if (not src or not src.is_file()) and name in {"fixture.docx", "fixture.csv"}:
             src = Path(__file__).with_name("fixtures") / name
@@ -165,7 +180,7 @@ class Data:
                 src = Path(__file__).with_name("fixtures") / "fixture.docx"
                 replace["text"] = text
             else:
-                raise FileNeeded(name, (".csv", ".txt", ".json", ".xml", "DOCX via fixture.docx"))
+                raise FileNeeded(name, (".csv", ".txt", ".json", ".xml", ".xlsx", "DOCX via fixture.docx"))
         dst = self.work_dir / f"{paths.run_id() if name in {'fixture.docx', 'fixture.csv'} else self.run_id}_{src.name}"
         if replace and src.suffix.lower() == ".docx":
             from xml.sax.saxutils import escape
@@ -185,4 +200,23 @@ class Data:
             dst.write_text(text, encoding="utf-8")
         else:
             shutil.copyfile(src, dst)
+        return dst
+
+    def _xlsx(self, name, text, rows):
+        """Write a real workbook: `rows=[...]` wins, otherwise `text` is parsed as CSV."""
+        import csv
+        import io
+
+        from openpyxl import Workbook
+
+        if rows is None:
+            rows = [row for row in csv.reader(io.StringIO(str(text or "").lstrip("\ufeff"))) if row]
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "Sheet1"
+        for row in rows:
+            sheet.append([_cell(value) for value in row])
+        self.work_dir.mkdir(parents=True, exist_ok=True)
+        dst = self.work_dir / f"{self.run_id}_{name}"
+        book.save(dst)
         return dst
