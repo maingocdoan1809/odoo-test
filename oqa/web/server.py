@@ -10,7 +10,7 @@ from pathlib import Path
 from select import select
 from time import time
 
-from .. import OqaError, analyze, flow, paths, store, workspace
+from .. import OqaError, analyze, flow, paths, replay, store, workspace
 from ..odoo import catalog, sitemap
 from ..run import regress
 
@@ -58,7 +58,7 @@ def state(sid):
             "timing": _run_timing(sess, events, cases),
             "blockers": analyze.ready_to_confirm(sid) if sess["phase"] == "REVIEW" else [],
             "events": events[-80:], "case_activity": {cid: list(items) for cid, items in activity.items()},
-            "hints": store.case_hints(sid)}
+            "hints": store.case_hints(sid), "pending_replays": replay.pending(sid)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -175,17 +175,20 @@ class Handler(BaseHTTPRequestHandler):
                 if result["start"]:
                     threading.Thread(target=flow.run_session, args=(sid,), daemon=True).start()
                 return self._send(200, result)
+            if route == "/api/replay":
+                return self._send(202, {"queued": flow.replay_case(sid, body["case"])})
             if route in ("/api/resume", "/api/rerun"):
                 sess = analyze.require_confirmed(sid)
                 phases = ("STOPPED",) if route == "/api/resume" else ("DONE", "STOPPED")
                 if sess["phase"] not in phases:
                     raise OqaError("Chỉ chạy lại sau khi phiên đã hoàn tất hoặc dừng.")
-                if route == "/api/rerun":
-                    c = store.case(sid, body["case"])
-                    if not c or not c["selected"] or c["status"] == "SKIPPED":
-                        raise OqaError("Case chưa được chọn để chạy.")
-                    store.update_case(sid, c["id"], status="QUEUED", verdict=None)
-                threading.Thread(target=flow.run_session, args=(sid,), daemon=True).start()
+                with replay.idle_session(sid):
+                    if route == "/api/rerun":
+                        c = store.case(sid, body["case"])
+                        if not c or not c["selected"] or c["status"] == "SKIPPED":
+                            raise OqaError("Case chưa được chọn để chạy.")
+                        store.update_case(sid, c["id"], status="QUEUED", verdict=None)
+                    threading.Thread(target=flow.run_session, args=(sid,), daemon=True).start()
                 return self._send(200, {"ok": True})
             if route == "/api/workspace":
                 ws = body["name"]

@@ -272,15 +272,19 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
     if retry:
         store.event(sid, "hint_retry", cid)
     if verdict == "PASS":
-        _replay_queue.put((sid, cid))
+        _replay_queue.put((sid, cid, False))
     return res
 
 
 _replay_queue = queue.Queue()
 
 
-def _replayer():
-    replay.work(_replay_queue, lambda *args: _run_subprocess(*args))      # looked up late so tests can replace the runner
+def _run_replay(*args, **options):
+    return _run_subprocess(*args, **options)
+
+
+def replay_case(sid, cid):
+    return replay.request(sid, cid, _replay_queue, _run_replay)
 
 
 def run_session(sid, *, ask=host.ask, runner=_run_subprocess, workers=None):
@@ -288,11 +292,11 @@ def run_session(sid, *, ask=host.ask, runner=_run_subprocess, workers=None):
     ws = workspace.load(sess["ws"])
     workers = workers or int(ws.get("workers", 4))
     _stop.clear()
-    threading.Thread(target=_replayer, daemon=True).start()
+    replay.start(_replay_queue, _run_replay)
     for c in store.cases(sid) if sess["phase"] == "STOPPED" else []:
-        replay = c["replay"] or {}
-        if c["selected"] and c["verdict"] == "PASS" and c["script"] and (not replay or replay.get("interrupted")):
-            _replay_queue.put((sid, c["id"]))
+        previous_replay = c["replay"] or {}
+        if c["selected"] and c["verdict"] == "PASS" and c["script"] and (not previous_replay or previous_replay.get("interrupted")):
+            _replay_queue.put((sid, c["id"], False))
     rpc_cache = {}
 
     def one(cid):
