@@ -142,3 +142,101 @@ Thiếu ở v1: chưa tính `invisible`/`readonly`/`required` theo giá trị hi
 - AST09/AST12: nút có thể chỉ hiện tên ở `title` hoặc `aria-label`. Khi thử trên trình duyệt đang mở, xác định control trong form, thanh công cụ hoặc hộp thoại hiện hành. Cùng quy tắc tìm tên áp dụng khi replay.
 - AST14: lỗi gọi sai API và lỗi chọn SelectMenu ở cùng bước cần hai lượt chẩn đoán riêng. Khi giá trị gõ không khớp, đọc lựa chọn thực tế của widget rồi mới chọn. Khi kỳ vọng chỉ định vị trí trong bảng, bằng chứng phải ghi đúng vị trí và giá trị ở dòng đó.
 - Một form có thể có nhiều notebook và các notebook có thể dùng cùng nhãn tab. Sitemap giữ trường theo đúng tab, kể cả trường lặp ở nhiều tab. Probe gọi `tabs` để đọc nhóm đang hiện rồi mở tab theo tên kỹ thuật hoặc notebook đã xác định.
+- Trên Report Templates (Odoo 19), nút trạng thái có thể hiện nhưng bị khóa, còn File Format chỉ hiện trên bản ghi đã có tệp. Đọc trạng thái control và modifier trên form hoặc dialog đang mở. Mở đúng tab trước khi kiểm tra trường vắng mặt, và giữ trạng thái từng widget nếu cùng một field xuất hiện nhiều lần.
+- Bộ lọc có sẵn là nút bật/tắt. Đọc `aria-checked` trước khi áp dụng trạng thái yêu cầu. Với quy tắc tùy chỉnh, chọn field và operator ngay trong hộp thoại của Odoo. Cột tùy chọn dùng tên kỹ thuật trên checkbox, còn hướng sắp xếp có thể nằm ở icon của tiêu đề cột.
+- Client action có thể dùng nhãn cạnh ô nhập mà không có `name`, `for` hay `aria-label`. Ưu tiên liên kết nhãn chuẩn, rồi tìm ô duy nhất cạnh nhãn hiện trên màn hình. Giới hạn gợi ý autocomplete trong chính widget đó. Với nút tải file, đăng ký sự kiện download trước khi bấm và lưu bản trình duyệt nhận được cùng kết quả chạy.
+- Trên danh sách chuẩn, Print và Actions có thể dùng chung toolbar. Khi có nhiều dropdown, định vị nút Actions theo icon bánh răng. Checkbox tiêu đề chọn trang hiện hành; nút Select all records matching the search mở rộng lựa chọn sang các trang còn lại.
+- Search more của many2one mở danh sách riêng trong dialog đang hoạt động. Nhập vào thanh tìm kiếm của dialog, đọc gợi ý autocomplete có thể nằm ở overlay của trang, rồi chọn dòng trong dialog. Khi một field vắng mặt trong dialog, tìm field trên form phía sau có thể dẫn đến đọc hoặc ghi nhầm.
+- Nút nối điều kiện ở Custom Filter đổi trực tiếp giữa nhãn all và any. Kiểm tra nhãn hiển thị sau khi bấm và xác nhận New Rule đã thêm đúng một dòng trước khi điền điều kiện tiếp theo.
+- Trong Group By của Contacts, nút Properties và danh sách Custom Group dùng chung class. Chọn đúng phần tử select khi nhóm theo tên kỹ thuật của field.
+- Tooltip có thể xuất hiện sau khi kiểm tra trạng thái ban đầu và chặn cú bấm. Chỉ chờ nó biến mất rồi thử lại khi cú bấm trước chưa được gửi. Cố định dòng trên list bằng text định danh trước khi đọc cell để tránh nhầm khi Odoo vẽ lại kết quả tìm kiếm.
+- List editable có editor riêng, dùng nút Save/Discard của danh sách. Không điền widget ngoài dòng đang sửa. Pager của form, list và dialog chọn bản ghi có phạm vi riêng.
+- Chọn ngày trong dialog chỉ đóng date picker nếu picker còn mở. Escape gửi sau khi picker đã đóng có thể đóng cả wizard Activity. Kiểm tra trạng thái Chatter và Activity grid trên bản ghi đã lưu.
+- Odoo 19 quyết định cây menu debug theo chế độ của phiên web. Đọc cùng endpoint với web client sau khi chuyển chế độ, giữ riêng đường menu thường và debug, và gắn chưa xác minh nếu thiếu một cây. Cây menu vẫn cung cấp đường dẫn cho profile không đọc được danh mục kỹ thuật.
+- Kiểm tra menu và công ty từ navbar của profile đang chạy. Đóng popup chọn công ty sau khi đọc. Hộp thoại chọn nhiều bản ghi cần định vị duy nhất từng dòng trước khi đánh dấu và xác nhận.
+- SelectMenu Import cập nhật kết quả tìm kiếm sau khi nhập. Chờ đúng nhãn trường trong menu của cột đang sửa. Export dùng thứ tự field trong panel bên phải, bao gồm đường dẫn kỹ thuật của field lồng nếu có.
+- Calendar có nút kỳ và nút đổi tháng riêng ở sidebar. Pivot có header nhiều tầng nên xác định ô theo cả hàng, measure và đường dẫn cột. Graph dùng vị trí điểm trên canvas để hiện tooltip rồi đọc giá trị hiển thị.
+- Kanban quick create có thể dùng schema riêng, ví dụ ô Title mang technical name `display_name`. Đọc field trong editor của đúng nhóm. Nút Fold xuất hiện khi rê chuột lên header của nhóm.
+- Calendar có thể mở ô Title hoặc form từ cùng một ô ngày. Dùng nút Edit của hộp thoại nhanh để vào form khi cần nhập thêm field. Sau khi kéo một event, kiểm tra ngày trên lịch và ngày trên form của bản ghi.
+- Search panel có category chọn một mục và filter dùng checkbox. Lấy tên section từ nội dung gốc vì giao diện có thể hiển thị chữ in hoa. Kiểm tra trạng thái lựa chọn và kết quả trong view.
+- Trong Calendar Day/Week, đọc hàng giờ và cột ngày đã render để định vị khung 15 phút. Đo tọa độ sau khi chụp ảnh vì ảnh cuộn đến control. Kéo thân sự kiện để dời lịch và rê chuột lên sự kiện để hiện tay nắm đổi giờ kết thúc.
+- Calendar Month có hộp More riêng của từng ngày. Ưu tiên các phần tử trong hộp khi hộp đang mở để tránh đếm trùng sự kiện trên lịch. Calendar Year hiển thị danh sách sự kiện khi chọn một ô ngày có đánh dấu.
+- Bộ lọc sidebar Calendar đổi trạng thái checkbox trước, rồi mới tải lại sự kiện sau debounce. Chờ request tải do giao diện phát sinh, sau đó kiểm tra lịch hiển thị.
+- List multi-edit áp dụng vào các dòng được chọn trong trang hiện hành. Chọn từng dòng theo nội dung định danh, đọc bảng thay đổi trong dialog rồi mới xác nhận. Với phép tính tương đối, đối chiếu kết quả theo giá trị ban đầu của từng dòng.
+- Date range có thể mở một ô ban đầu và hiện ô thứ hai khi bật chế độ khoảng trong picker. Đọc ngày giờ đầy đủ từ tooltip của các nút endpoint, vì chữ trên nút có thể lược bỏ năm hoặc giây.
+- Status bar có nút điều hướng trạng thái riêng và một số bước nằm trong menu thu gọn. Chỉ chọn bước có thể bấm, rồi mở lại bản ghi để xác nhận thay đổi có thể đã tự lưu.
+- Chatter có editor riêng cho Log note và từng ghi chú đã đăng. Chọn Edit trong menu của đúng ghi chú, đợi composer đóng và xác nhận nội dung sau khi mở lại bản ghi. Xác định kết quả tìm kiếm trong panel kết quả, rồi dùng Jump để về hội thoại gốc.
+- Nút kẹp giấy của Chatter mở hộp chọn tệp khi chưa có tệp nào. Chờ dấu đếm xuất hiện nếu mong đợi tệp, mở danh sách rồi so đúng tên trên thẻ. Kiểm tra tên trong dialog xóa trước khi xác nhận.
+- Pivot có thể gộp Total với cột con khi chỉ còn một nhóm. Đọc đường dẫn từ các header đã render, tính cả ô gộp hàng/cột. Expand all dùng các nhóm còn cấu hình trên trục. Nếu gập làm mất một nhóm bổ sung riêng cho nhánh, dùng menu header để thêm lại.
+- Graph dùng nút toolbar cho kiểu biểu đồ, thứ tự và tích lũy. Legend được vẽ trên canvas, nên dùng vị trí hitbox đã render và nhấp thật. Đọc số lượng và tỷ lệ của Pie từ tooltip hiển thị, với hai giá trị kiểm tra riêng.
+- Many2one có hai luồng tạo riêng trong autocomplete. Create and Edit mở form của model liên kết trong dialog và chọn bản ghi sau khi lưu. Nút mở bản ghi liên kết có thể chỉ hiện khi rê chuột lên vùng chọn, và URL đích vẫn có thể giữ action cha.
+- Section và Note trong báo giá Odoo 19 có thể nhập mô tả `name` trong ô ghép của cột sản phẩm. Đọc giá trị từ input hoặc textarea đã render. Chọn đúng nút thêm, rồi kéo tay nắm sequence để đổi thứ tự và mở lại báo giá sau Save.
+- Phân trang bảng hoặc Kanban nhúng dùng pager bên trong field x2many. Kiểm tra cả dải trang lẫn bản ghi hiển thị sau khi chuyển.
+- Smart button trên form có thể nằm trong menu More. Đọc riêng nhãn, counter và trạng thái nút, rồi dùng breadcrumb đang hiển thị để trở về bản ghi cha. URL form lồng có thể chứa cả ID bản ghi cha và ID bản ghi đang mở.
+- Khi mở một window action, giữ tham số debug đang dùng. Có lần Odoo đưa trình duyệt về Discuss dù đã yêu cầu một action khác. Thử mở lại đúng URL một lần và báo lỗi điều hướng nếu vẫn về Discuss.
+- Kanban nhóm tải thêm từng cột qua nút Load more hiển thị. Đọc số thẻ đã render và số còn lại trên nút của đúng cột, rồi kiểm tra thẻ đích thực sự xuất hiện sau khi tải.
+- Chọn nhiều thẻ Kanban bằng Alt-click lên vùng trống của thẻ. Kiểm tra trạng thái trên mỗi thẻ và tổng số ở toolbar trước khi dùng Actions. Khi chuyển sang List để đối chiếu, mở nhóm đang gập để kiểm tra tên từng bản ghi.
+- Thanh tiến độ Kanban lọc thẻ riêng trong cột. Tên phân đoạn nằm trong tooltip cùng số lượng. Kiểm tra trạng thái phân đoạn và thẻ biến mất hoặc quay lại sau khi đổi bộ lọc.
+- Wizard tạo Activity của Odoo 19 dùng `activity_user_id` cho người được giao. Xác định widget trong wizard đang mở trước khi nhập; các form Activity cũ dùng `user_id`.
+- Autocomplete trong modal có thể render một dòng `li` chứa liên kết `role=option`. Tính một lựa chọn cho dòng đó và vẫn báo trùng nếu có hai dòng độc lập cùng nhãn.
+- Color Picker thu gọn hiển thị nút màu hiện tại. Palette mở đánh dấu màu đang chọn bằng lớp active. Đọc tên và giá trị từ chính các nút của field; kiểm tra lại màu sau Save.
+- Palette trong menu thẻ Kanban đánh dấu màu đã chọn trên nút màu và tự lưu khi bấm. Mở lại menu của đúng thẻ để kiểm tra.
+- Favorite là icon sao trong List và Kanban. Kiểm tra trạng thái icon và chỉ bấm khi cần đổi vì Odoo có thể tự lưu mỗi lần bấm.
+- Ảnh mặc định của widget Image vẫn có kích thước. Kiểm tra ảnh thay thế của Odoo trước khi kết luận có ảnh tải lên; xác nhận lại kích thước ảnh trình duyệt đọc được sau khi mở lại form.
+- Properties có nhãn động và nhập giá trị trong từng dòng của widget. Định nghĩa có thể dùng chung cho nhiều bản ghi, còn giá trị thuộc từng bản ghi. Dùng danh mục fixture riêng khi thêm, đổi tên hoặc xóa định nghĩa, rồi mở lại bản ghi để kiểm tra cả hai phạm vi.
+- Bộ lọc ngày và nhóm theo thời gian có nút mở riêng. Chọn phương án trong đúng mục cha, đọc trạng thái checkbox của phương án và kiểm tra tập bản ghi. Mỗi action có thể dùng một Search view khác nhau.
+- Khi chọn tháng, Odoo có thể tự thêm năm vào bộ lọc ngày. Tắt riêng tháng có thể giữ điều kiện năm. Dùng facet của điều kiện ngày đang hiển thị để xóa trọn bộ lọc và giữ các facet khác.
+- Favorite của thanh tìm kiếm lưu cấu hình truy vấn. Nút sửa hiện khi rê chuột lên đúng mục và mở form bộ lọc. Kiểm tra tên, trạng thái chọn và kết quả trên view sau khi mở lại.
+- Gợi ý tìm kiếm cho field liên kết có thể mở ra các bản ghi con. Chọn tên chính xác trong đúng danh sách con để tìm theo bản ghi đã chọn, rồi kiểm tra facet và các dòng hiển thị.
+- Đến ngày cụ thể trên Calendar bằng điều hướng tháng và bộ chọn ngày ở sidebar. Odoo tự đổi scale khi bấm ngày; đặt scale yêu cầu sau khi chọn và kiểm tra ngày trên đúng lưới vừa hiển thị.
+- Popover của sự kiện hiển thị các field và nút xóa riêng. Khi hủy, kiểm tra sự kiện còn trên lịch. Khi xác nhận, mở lại lịch để kiểm tra sự kiện đã biến mất.
+- Checkbox đầu nhóm lọc Calendar chỉ được đánh dấu khi tất cả giá trị đang bật. Nếu nhóm đang bật một phần, tắt từng giá trị đang chọn để tránh bật lại các giá trị đã tắt.
+- Kéo nhiều ô ngày trong Month tạo dải ngày có bao gồm ô cuối. Đọc ngày bắt đầu và ngày kết thúc trên form trước khi lưu và mở lại để xác nhận.
+- Trong Day hoặc Week, dùng tay nắm đầu sự kiện để chỉnh giờ bắt đầu và tay nắm cuối để chỉnh giờ kết thúc. Sau khi kéo, mở lại sự kiện và kiểm tra cả hai đầu mốc giờ.
+- Pager của Odoo cho phép bấm dải đang hiển thị rồi nhập vị trí hoặc dải bao gồm hai đầu. Đọc tổng chính xác để phát hiện dải vượt giới hạn trước khi nhập, và dùng pager của đúng view, dialog hoặc trường nhúng.
+- Trong hộp thoại chọn nhiều bản ghi, trạng thái dòng có thể đổi trước khi nút Select khả dụng. Chờ chính nút đó bật trong dialog đang mở rồi mới xác nhận.
+- Danh sách nhóm lồng nhau có thể dùng cùng nhãn con dưới các nhóm cha khác nhau. Dùng độ sâu do Odoo hiển thị để đọc đường dẫn và kiểm tra đúng nhánh trước khi gập hoặc mở.
+
+## Phiên `20261205-075825-bf27` (O19, Sales → Invoice)
+
+- O19-B01 bị FAIL sai: "Create Draft" của wizard hóa đơn mở thẳng hóa đơn (`create_invoices` trả `action_view_invoice`). Script bấm tiếp smart button "Sale Orders" trên hóa đơn, quay lại đơn bán, rồi so `state` của đơn bán với "Draft". v2: mỗi lệnh, kiểm tra và ảnh ghi màn hình đang ở (model, id, view, tiêu đề, dialog) từ action service của Odoo (`oqa/ui/location.py`). Kiểm tra selection với giá trị không phải lựa chọn của field trên model đang mở là lỗi script, không phải FAIL (`oqa/ui/field_reasons.py`). `smart_open(..., to=model)` báo lỗi khi nút mở model khác.
+- O19-B02 chạy 7 lần, hỏi AI 19 lần, mỗi lần tạo khách hàng và dịch vụ mới: cột `discount` có `groups="sale.group_discount_per_so_line"`, profile chưa bật Settings "Discounts" nên `get_views` bỏ cột. v2: như `Form` trong `odoo/tests/form.py`, kiểm tra field và cột của script với view của profile trước khi mở trình duyệt (`oqa/run/preflight.py`). Thiếu vì group thì case BLOCKED (ENV) với tên Settings, không chạy, không tạo dữ liệu. Khi chạy, field thiếu vì group cũng thành `SettingMissing` (`oqa/odoo/access.py`).
+- Lỗi được phân loại bằng code trước khi đưa cho AI: ENV, SCRIPT, SETUP, UI, PRODUCT (`oqa/run/taxonomy.py`). SCRIPT không mở probe trình duyệt.
+- Dữ liệu setup dùng lại giữa các lần sửa của cùng một lượt chạy case khi bản ghi chưa bị ghi sau lúc tạo (`oqa/ui/fixtures.py`). Khóa `data.key` dùng trong `o.setup()` giữ nguyên trong lượt chạy, khóa chỉ dùng trong bước đổi theo từng lần. Replay nền vẫn tạo dữ liệu mới.
+- Mỗi lượt chạy case có ngân sách: 3 lần mở trình duyệt mới và 12 lần gọi AI (`max_live_runs`, `max_agent_calls` trong `workspace.json`).
+- `o.expect_text("18")` khớp cả 180 và 198: lint từ chối số trần trong `expect_text`.
+- Hai action cùng form view (Quotations, Sales Orders) làm context dài gấp đôi: form chỉ mô tả một lần.
+
+## Phiên `20261205-085906-78b0` (O19, bản có preflight)
+
+- O19-B01: phần chuẩn bị được duyệt làm trên giao diện, nhưng script chọn khách hàng theo `data.key` chưa ai tạo, lặp 3 lần như lỗi UI. v2: many2one không có lựa chọn nào cho một khóa của lượt chạy thì báo SETUP, kèm cách tạo bằng `o.form.create_related` (`never_created`).
+- O19-B05: `data.pick(..., relation_id=True)` trả tên hiển thị (tên công ty) nên `partner_id` nhận chuỗi và Postgres báo lỗi. v2: `relation_id=True` không chỉ định field thì trả id. Giá trị setup được kiểm với `fields_get` trước khi gửi (`oqa/ui/setup_values.py`), Odoo từ chối giá trị setup là lỗi SCRIPT.
+- O19-B09: `detailed_type` là field của Odoo 17, Odoo 19 dùng `type`. Preflight kiểm tên field trong `data.create` và gợi ý field gần đúng.
+- O19-B03: `o.form.set(type="service")` với selection: form nhận cả mã lẫn nhãn.
+- O19-B06: kéo dòng lên rồi thả "sau" một dòng thì Odoo chèn trước dòng con trỏ đi vào. v2 nhắm dòng bên dưới khi kéo lên, dòng bên trên khi kéo xuống (`drop_row`), kiểm trên Odoo 19 cho cả ba chiều.
+- O19-B07/B08: form đơn bán Odoo 19 không có `amount_untaxed`/`amount_total`; tổng nằm trong widget `tax_totals`. `expect_field` đọc hai giá trị này từ widget, preflight chấp nhận chúng khi form có `tax_totals`.
+- O19-B11: `equals='posted'` so với nhãn `Posted` ra FAIL giả. Chỉ khác hoa thường so với nhãn là lỗi SCRIPT, có gợi ý nhãn đúng.
+- O19-B04: lần chạy PASS mà bên kiểm tra yêu cầu viết lại không tính vào ngân sách lần chạy (trần cứng gấp đôi). Lint từ chối số chứng từ của một lượt chạy như `S00176`.
+- Odoo hiện hộp lỗi "Oops! Something went wrong" khi mở action không mở được: thông báo của tool nêu nội dung hộp lỗi.
+
+## Một cuộc hội thoại cho mỗi lượt chạy case (05/12/2026)
+
+- Mỗi lần gọi `claude -p` / `codex exec` là một phiên mới, nên prompt sửa gửi lại toàn bộ API, context và ảnh trang: O19-B01 tốn 11 lần gọi, khoảng 1,09 triệu ký tự. v2: `host.Conversation` mở một phiên cho mỗi lượt chạy case (claude `--session-id` rồi `--resume`, codex `exec --json` lấy `thread_id` rồi `exec resume`, copilot `--session-id`). Lượt đầu gửi bản tóm tắt gồm write.md, API, context, `session.md`, luật sửa và danh sách PROBE; các lượt sau chỉ gửi kết quả mới (`oqa/run/prompts.py`). Mất phiên thì mở phiên mới với bản tóm tắt cộng lượt đó. Đã thử hai lượt thật với claude `sonnet` và codex `gpt-6.2-sol`.
+- Bước lỗi chưa lưu gì (chỉ mở, điền, đọc, kiểm tra, hoặc bấm một nút không tìm thấy) thì script sửa chạy tiếp ngay ở bước đó trên cùng trình duyệt: tool đóng dialog, bỏ thay đổi chưa lưu, quay về URL lúc bước bắt đầu (`oqa/ui/rewind.py`, `nothing_saved`). Không chạy lại setup, không tạo lại bản ghi của các bước trước. Đã thử trên Odoo 19 với form chưa lưu.
+- PROBE `sitemap(text)` và `screen(xmlid)` cho AI tra bản đồ Odoo thay vì đoán action và field.
+- Odoo chỉ render tab đang mở: `form.set` và `expect_field` tự mở đúng tab chứa field trên form chính (`Notebook.reveal`).
+- O19-B09 (05/12): khách hàng setup được dùng lại sau một lần chạy đã tạo hóa đơn, nên lần sau tìm theo tên khách ra hai dòng. v2 chỉ dùng lại bản ghi setup khi lần chạy trước chưa ghi gì trên màn hình (`wrote_on_screen`); nếu đã ghi thì trình duyệt mới nhận khóa setup mới.
+- O19-B05 (05/12): AI viết `CHECK 1 [..]:` rồi các dòng gạch đầu dòng và bị từ chối vì sai định dạng. Dạng khối này giờ được chấp nhận.
+
+## Rà log Windows `rtd` ngày 06/12/2026
+
+- O19-B21: xác nhận thẻ trên Kanban chính không cần tên cột. Chỉ truyền `group` khi kỳ vọng chỉ định cột. Nếu có nhiều thẻ khớp, yêu cầu định danh duy nhất.
+- O19-B18: xác nhận nhãn trong nhóm gợi ý tìm kiếm trước khi chọn. Sau khi chọn một gợi ý, Odoo đóng nhóm và lọc danh sách theo facet vừa thêm. Dùng `expect_search_suggestions` để chụp đúng trạng thái đã duyệt.
+- O19-B12: khi có wizard, thông tin đưa cho agent ưu tiên field, nút và cây trợ năng của dialog đang hoạt động. Metadata của form phía sau có thể mô tả một model khác.
+- O19-B32/B33: khi Odoo từ chối lưu, ghi tên kỹ thuật của các trường bị đánh dấu cùng thông báo trên màn hình. Bỏ các thông báo rỗng.
+- O19-B40: nếu JSON phân tích bị cắt, thử lại mỗi case trong nhóm một lần với riêng nội dung case đó.
+- Mỗi lần replay lưu kết quả và bằng chứng vào thư mục theo mã lượt chạy để tiến trình bị ngắt không thể đọc nhầm kết quả của replay cũ.
+- B13/B18 cho thấy một check sai trên UI chỉ cho biết lượt chạy cần được xem xét. Trước khi chốt FAIL, AI đối chiếu điều kiện đầu vào, đúng thao tác và thời điểm của check với kế hoạch đã duyệt. Nếu thiếu bằng chứng, AI điều tra và sửa script trong ngân sách chạy.
+- Lượt sửa mới cần nêu nguyên nhân quan sát được và đổi phần script chạy đến thao tác lỗi. Runner chặn bản sửa chỉ đổi phần sau lỗi hoặc quay lại chuỗi thao tác đã thử. Các giới hạn `max_live_runs` và `max_agent_calls` chỉ áp dụng khi workspace khai báo.
+- Nếu bước đầu bắt đầu ở trang chính Odoo, khi quay lại chờ thanh điều hướng hoặc màn hình ứng dụng. Trang này có thể chưa mở một form hay danh sách.
+- Quyền quản trị Invoicing trên Odoo chuẩn không đồng nghĩa với đầy đủ Accounting. Khi kiểm tra thấy profile thiếu nhóm Accounting và addon chuẩn `accountant` chưa được cài, ghi rõ thiếu module; nếu module đã cài thì đối chiếu nhóm thực tế của profile. Tùy chọn Discounts thuộc cấu hình Sales.

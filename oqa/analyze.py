@@ -110,7 +110,7 @@ def run(sid, *, ask=host.ask, log_dir=None, only=None):
     todo = [c for c in store.cases(sid) if c["selected"] and (only is None or c["id"] in only)]
     batches = [todo[i:i + BATCH] for i in range(0, len(todo), BATCH)]
 
-    def one(batch):
+    def one(batch, *, retry_json=True):
         fields = ("title", "role", "precondition", "steps", "expected", "data")
         cases_text = "\n\n".join("\n".join([f"### {c['id']}", *(f"{key.title()}: {c['raw'][key]}" for key in fields if c["raw"].get(key))]) for c in batch)
         navigation = catalog.navigation_notes(smap, text=cases_text)
@@ -119,12 +119,25 @@ def run(sid, *, ask=host.ask, log_dir=None, only=None):
                   .replace("{actions}", sitemap.action_list(smap) or "(sitemap not built)").replace("{knowledge}", project_knowledge)
                   .replace("{refs}", "\n\n".join(f"### {r['name']}\n{r['text'][:40000]}" for r in refs) or "(none registered)")
                   .replace("{cases}", cases_text).replace("{files}", ", ".join(files[:40]) or "(none supplied)"))
-        try:
-            answer = host.extract_json(store.ask_agent(sid, ask, "analyze", prompt, batch=[c["id"] for c in batch], log_dir=log_dir))
-        except host.HostError as e:                        # one failed batch does not stop the others
+        def mark_missing(error):
             for c in batch:
                 store.update_case(sid, c["id"], status="ANALYSIS_MISSING")
-                store.event(sid, "analysis_error", c["id"], {"error": str(e)[:300]})
+                store.event(sid, "analysis_error", c["id"], {"error": str(error)[:300]})
+
+        try:
+            response = store.ask_agent(sid, ask, "analyze", prompt, batch=[c["id"] for c in batch], log_dir=log_dir)
+        except host.HostError as e:                        # one failed batch does not stop the others
+            mark_missing(e)
+            return
+        try:
+            answer = host.extract_json(response)
+        except host.HostError as e:
+            if retry_json:
+                for c in batch:
+                    store.event(sid, "analysis_retry", c["id"], {"error": str(e)[:300]})
+                    one([c], retry_json=False)
+            else:
+                mark_missing(e)
             return
         if isinstance(answer, dict):
             answer = [answer]

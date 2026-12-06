@@ -334,10 +334,11 @@ def screen(odoo, action_xmlid, *, include_model_fields_on_error=False):
             "new_visible": new_visible}
 
 
-def describe(scr, mention=()):
+def describe(scr, mention=(), same_form_as=None):
     """Compact text for an agent's context: only fields named in the steps, required ones, conditional ones, and buttons."""
-    lines = [f"## Screen {scr['name']} (action {scr['xmlid']}, model {scr['model']})"]
-    form = scr["views"].get("form")
+    lines = [f"## Screen {scr['name']} (action {scr['xmlid']}, model {scr['model']})"
+             + (f": same form view as screen {same_form_as!r} above" if same_form_as else "")]
+    form = None if same_form_as else scr["views"].get("form")
     if form and scr.get("new_visible") is not None:
         lab = {f["name"]: f["label"] for f in form["fields"]}
         shown = [n for n in scr["new_visible"] if n != "id"]

@@ -63,6 +63,12 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
                     problems.append(f"Line {node.lineno}: {op} on {model} is what the testcase checks: do it on the screen, not over RPC.")
                 if setup_allowed is not None and model and (model, op) not in setup_allowed:
                     problems.append(f"Line {node.lineno}: RPC {op} on {model} was not approved as setup for this case.")
+            if text == "o.expect_text" and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, (int, float, str)):
+                shown = str(node.args[0].value)
+                if re.fullmatch(r"[\s$€£¥%+\-]*\d[\d\s.,]*[\s$€£¥%]*", shown):
+                    problems.append(f"Line {node.lineno}: o.expect_text({shown!r}) also matches any longer number that contains it "
+                                    "(180, 2018, a date). Check the amount on its field: o.expect_field(name, equals=...) or "
+                                    "o.expect_field(name, matches=r'(?<![\\d.,])18(?:\\.00)?(?![\\d.,])').")
             if text in {"o.click", "o.expect_visible", "o.expect_absent"}:
                 targets = node.args[:1] + [kw.value for kw in node.keywords if kw.arg in {"name", "button"}]
                 for target in targets:
@@ -83,6 +89,9 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
                 if k and len(str(k)) >= 4 and str(k) in v:
                     problems.append(f"Line {node.lineno}: {v!r} repeats a value the app showed during the run ({k}); "
                                     "read it in an earlier step (x = o.form.value(...)) and compare with that.")
+            if re.fullmatch(r"[A-Z]{1,6}\d{4,}|[A-Z]{2,6}/\d{4}/\d{2,}", v):
+                problems.append(f"Line {node.lineno}: {v!r} looks like a record number of one run; the next run gets another. "
+                                "Read it in an earlier step (x = o.form.value('name')) or use data.key for names.")
             if re.fullmatch(r"AUTO_TEST_\w+", v):
                 problems.append(f"Line {node.lineno}: fixed test name {v!r}; use data.key('label').")
     for node in steps:

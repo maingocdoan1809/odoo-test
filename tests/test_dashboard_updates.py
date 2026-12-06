@@ -6,6 +6,34 @@ from oqa import analyze, store
 from oqa.web import server
 
 
+def test_session_timing_pauses_and_includes_replay_and_report(tmp_path, monkeypatch):
+    clock = [100]
+    monkeypatch.setattr(store.time, "time", lambda: clock[0])
+    monkeypatch.setattr(server, "time", lambda: clock[0])
+    sid = store.new_session("test", "workbook.xlsx")
+    store.set_phase(sid, "REVIEW")
+    assert server.state(sid)["timing"] is None
+    clock[0] = 110
+    analyze.confirm(sid, analyze.strategy_hash(sid))
+    clock[0] = 111
+    store.set_phase(sid, "RUN")
+    clock[0] = 125
+    assert server.state(sid)["timing"] == {"seconds": 15, "active": True}
+    clock[0] = 130
+    store.set_phase(sid, "STOPPED")
+    clock[0] = 160
+    assert server.state(sid)["timing"] == {"seconds": 20, "active": False}
+    store.set_phase(sid, "RUN")
+    clock[0] = 170
+    store.set_phase(sid, "REPORT")
+    clock[0] = 175
+    assert server.state(sid)["timing"] == {"seconds": 35, "active": True}
+    clock[0] = 180
+    store.set_phase(sid, "DONE")
+    clock[0] = 200
+    assert server.state(sid)["timing"] == {"seconds": 40, "active": False}
+
+
 def test_post_hint_can_retry_a_blocked_case_without_changing_approval(tmp_path, monkeypatch):
     monkeypatch.setenv("OQA_HOME", str(tmp_path))
     sid = store.new_session("test", "workbook.xlsx")

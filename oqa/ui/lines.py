@@ -1,7 +1,9 @@
 """One2many / many2many tables inside a form (order lines, placeholders...). The row being edited is the scope of Form.set."""
 from .session import ToolError, norm
-from .js import KANBAN_CARDS, LIST_ROWS, ROW_CELLS
+from .js import CELL_VALUE, KANBAN_CARDS, LIST_ROWS, ROW_CELLS
+from .controls import matches_label
 from .dialog import MODAL
+from .embedded_controls import DESCRIPTION_ROW, LINE_DESCRIPTION, EmbeddedControls
 from .errors import ExpectFailed
 
 ADD = ".o_field_x2many_list_row_add > a"
@@ -15,7 +17,7 @@ def row_values(table):
     return table.locator(ROWS).evaluate_all(ROW_CELLS)
 
 
-class Lines:
+class Lines(EmbeddedControls):
     def __init__(self, form):
         self.form = form
 
@@ -34,14 +36,20 @@ class Lines:
             raise ToolError(f"No related model is available for {o.model}.{field}.", o.diagnose())
         return relation
 
-    def add(self, field, *, replace_tags=None, **values):
+    def add(self, field, *, replace_tags=None, control=None, **values):
         """Add an x2many record through its rendered list or kanban subview."""
         o = self.form.o
         table = self._field(field)
         if self._kind(table) == "kanban":
+            if control is not None:
+                raise ToolError("An explicit add control requires an embedded list.", o.diagnose())
             return self._add_kanban(field, table, values, replace_tags)
         self._show_optional(table, values.keys() | (replace_tags or {}).keys())
         links = o.visible(ADD, table)
+        if control is not None:
+            links = [link for link in links if matches_label(link, norm(control).casefold())]
+            if len(links) != 1:
+                raise ToolError(f"Table {field!r} has {len(links)} add controls labeled {control!r}.", o.diagnose())
         if not links:
             raise ToolError(f"Table {field!r} has no add-a-line link: it is read-only now or only opens a dialog.{self.form._why(field, 'readonly')}", o.diagnose())
         # Odoo renders regular line creation first, followed by section/note variants.
@@ -143,8 +151,15 @@ class Lines:
     def _positioned_item(self, root, selector, text):
         o = self.form.o
         key = norm(text).casefold()
-        items = [(i, item) for i, item in enumerate(o.visible(selector, root, timeout=1))
-                 if key and key in norm(item.inner_text()).casefold()]
+        items = []
+        for i, item in enumerate(o.visible(selector, root, timeout=1)):
+            rendered = norm(item.inner_text()).casefold()
+            if selector in {ROWS, LIST_ROWS} and key not in rendered:
+                description = item.locator(f"{LINE_DESCRIPTION}:visible")
+                if description.count() == 1:
+                    rendered += " " + norm(description.evaluate(CELL_VALUE)).casefold()
+            if key and key in rendered:
+                items.append((i, item))
         if len(items) != 1:
             raise ToolError(f"Found {len(items)} records matching {text!r}; a unique visible match is required.", o.diagnose())
         return items[0]
@@ -204,6 +219,13 @@ class Lines:
 
     def link(self, field, contains, *, search_label=None):
         """Link one existing record from an x2many Select dialog using its visible row text."""
+        self.link_many(field, [contains], search_label=search_label, search_value=contains)
+
+    def link_many(self, field, records, *, search_label=None, search_value=None):
+        """Link several matching rows visible together in a standard many2many picker."""
+        records = list(records)
+        if not records or any(not norm(text) for text in records) or (search_label and search_value is None):
+            raise ToolError("Provide record texts and a search value when a search label is supplied.")
         o, widget = self.form.o, self._field(field)
         if o.rpc.fields(o.model).get(field, {}).get("type") != "many2many":
             raise ToolError(f"{field!r} is not a many2many field.", o.diagnose())
@@ -218,17 +240,29 @@ class Lines:
             raise ToolError(f"{field!r} did not open a record-selection dialog.", o.diagnose())
         dialog = dialogs[0]
         if search_label:
-            o.list._search(dialog, search_label, contains)
-        _, row = self._positioned_item(dialog, ROWS, contains)
-        o.list._select(".o_list_record_selector input[type=checkbox]", row, True)
-        buttons = o.visible(".o_select_button:enabled", dialog, timeout=0)
-        if len(buttons) != 1:
-            raise ToolError(f"Selecting {contains!r} did not enable a unique Select button.", o.diagnose())
-        o.shot(f"Select {contains}", buttons)
-        handle = dialog.element_handle()
-        o._click_target(buttons[0])
+            o.list._search(dialog, search_label, search_value)
+        rows = [self._positioned_item(dialog, ROWS, text) for text in records]
+        if len({position for position, _ in rows}) != len(records):
+            raise ToolError("Multiple record texts refer to the same dialog row.", o.diagnose())
+        for _, row in rows:
+            o.list._select(".o_list_record_selector input[type=checkbox]", row, True)
+        o.dialog._confirm_records(dialog)
+
+    def click(self, field, record, *, name=None, label=None):
+        """Click a unique button inside one embedded row or card."""
+        if bool(name) == bool(label):
+            raise ToolError("Supply one technical name or visible button label.")
+        o, widget = self.form.o, self._field(field)
+        selector = CARDS if self._kind(widget) == "kanban" else ROWS
+        _, item = self._positioned_item(widget, selector, record)
+        buttons = o.visible("button, [role=button]", item, timeout=0)
+        matches = [button for button in buttons if o.control._enabled(button) and (
+            button.get_attribute("name") == name if name else matches_label(button, norm(label).casefold()))]
+        if len(matches) != 1:
+            raise ToolError(f"Found {len(matches)} enabled buttons for {name or label!r} in {record!r}.", o.diagnose())
+        o.shot(f"Click {name or label} in {record}", matches)
+        o._click_target(matches[0])
         o.settle()
-        handle.wait_for_element_state("hidden", timeout=3000)
 
     def set(self, field, *, row=None, replace_tags=None, **values):
         """Edit an existing row by its visible index, or the only visible row."""
@@ -271,13 +305,22 @@ class Lines:
             row.first.wait_for(state="visible", timeout=3000)
         except Exception as e:
             raise ToolError(f"No row opened for editing in table {field!r}.", o.diagnose()) from e
-        self.form.row = row.first
+        previous, self.form.row = self.form.row, row.first
+        previous_table, self.form.row_table = self.form.row_table, field
         try:
+            selected = row.first
+            if "name" in values and selected.evaluate("(row, selector) => row.matches(selector)", DESCRIPTION_ROW):
+                source = selected.locator(f"{LINE_DESCRIPTION} :is(input, textarea):visible")
+                if source.count() == 1 and source.is_editable():
+                    values = dict(values)
+                    source.fill(str(values.pop("name")), timeout=3000)
+                    source.blur(timeout=3000)
+                    o.settle()
             self.form.set(**values)
             for name, choices in (replace_tags or {}).items():
                 self._replace_tags(name, choices)
         finally:
-            self.form.row = None
+            self.form.row, self.form.row_table = previous, previous_table
         return self
 
     def _replace_tags(self, name, choices):

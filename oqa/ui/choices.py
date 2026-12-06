@@ -1,0 +1,174 @@
+import datetime as dt
+import re
+import time
+
+from .. import OqaError
+from ..odoo import meta
+from . import js
+from .errors import FixtureNeeded
+from .field_reasons import never_created, selection_label
+from .session import FIND_S, ToolError, norm
+
+
+class Choices:
+    """Form mixin: choosing options of many2one / selection fields and typing dates. Needs Form's widget, read, values."""
+
+    def _options(self):
+        entries = self.o.page.locator(js.FORM_OPTIONS).evaluate_all(
+            "els => els.filter(e => (e.offsetWidth || e.offsetHeight) && !e.querySelector('.o_loading')).map(e => [(e.innerText || '').trim().replace(/\\s+/g, ' '), e.className])")
+        return [text for text, cls in entries if text and text != "__None__" and "o_m2o_dropdown_option" not in cls
+                and not re.match(r"^(Search More|Create|Start typing|Tìm thêm|Tạo|もっと検索|作成)", text, re.I)]
+
+    def _click_option(self, text):
+        pattern = r"\s+".join(re.escape(word) for word in text.split())
+        options = self.o.page.locator(f":is({js.FORM_OPTIONS}):visible")
+        options.filter(has_text=re.compile(r"^\s*" + pattern + r"\s*$")).first.click(timeout=3000)
+
+    def _pick(self, w, name, value, *, exact_only=False):
+        """Type, then choose Odoo's own suggestion: the exact text, or the only one that contains it. The list re-renders while
+        Odoo searches, so it is read in one go and clicked by text."""
+        o = self.o
+        inp = w.locator("input").first
+        inp.click()
+        inp.fill(str(value))
+        want = norm(value)
+        end = time.time() + FIND_S
+        real = []
+        while time.time() < end:
+            o.settle(1)
+            real = self._options()
+            exact = [t for t in real if t == want] or [t for t in real if norm(t.replace(",", " ")) == norm(want.replace(",", " "))]
+            if len(exact) > 1:
+                inp.press("Escape")
+                raise ToolError(f"{name}: {len(exact)} options have the same label {want!r}. Use a unique reference.", o.diagnose())
+            choice = exact[0] if exact else None
+            if choice is None and not exact_only and len(real) == 1 and want.lower() in real[0].lower():
+                choice = real[0]
+            if choice is not None:
+                self._click_option(choice)
+                self._confirm_choice(name, choice)
+                return
+            if len(real) > 1 and time.time() > end - 1:
+                inp.press("Escape")
+                raise ToolError(f"{name}: {len(real)} choices match {value!r}: {real[:8]}. Give the exact text.", o.diagnose())
+            o.page.wait_for_timeout(150)
+        inp.press("Escape")
+        if not real:
+            never_created(self, name, value)
+        raise ToolError(f"{name}: no choice matches {value!r} (offered: {real[:8]}).", o.diagnose())
+
+    def _confirm_choice(self, name, choice):
+        end = time.time() + FIND_S
+        got, wanted = "", norm(choice.replace(",", " "))
+        while time.time() < end:
+            self.o.settle(1)
+            try:
+                got = norm(self.read(name, self.widget(name, for_read=True)))
+            except ToolError:
+                return                                       # the field disappeared after the onchange: nothing to compare
+            actual = norm(got.replace(",", " "))
+            if actual and (wanted in actual or actual in wanted):
+                return
+            self.o.page.wait_for_timeout(150)
+        raise ToolError(f"{name}: chose {choice!r} but the field shows {got!r} afterwards.", self.o.diagnose())
+
+    def first_choice(self, name, w=None):
+        """Choose the first real option the form offers for a many2one / selection (Odoo 16-19 widgets). Returns its text."""
+        o = self.o
+        w = w or self.widget(name)
+        current = norm(self.read(name, w))
+        if current:                                         # a default is already a valid choice; re-clicking it can clear it (Odoo 19)
+            return current
+        if "o_field_selection" in (w.get_attribute("class") or ""):
+            label = self._select_menu_choice(w, name)
+            if label is not None:
+                return label
+        sel = w.locator("select")
+        if sel.count():
+            opts = sel.first.evaluate("s => [...s.options].map(o => [o.value, o.text.trim()])")
+            opts = [(v, t) for v, t in opts if v not in ("__None__", "false", "") and t]
+            if not opts:
+                raise ToolError(f"{name}: the form offers no option.", o.diagnose())
+            sel.first.select_option(value=opts[0][0])
+            self._confirm_choice(name, opts[0][1])
+            return opts[0][1]
+        radio = w.locator("input[type=radio]")
+        if radio.count():
+            radio.first.check(force=True)
+            return norm(radio.first.locator("xpath=..").inner_text())
+        inp = w.locator("input").first
+        inp.click()
+        inp.fill("")
+        end = time.time() + FIND_S
+        while time.time() < end:
+            o.settle(1)
+            real = self._options()
+            if real:
+                self._click_option(real[0])
+                self._confirm_choice(name, real[0])
+                return real[0]
+            o.page.wait_for_timeout(150)
+        inp.press("Escape")
+        name_hint, reason = self._lookup_first(name)
+        if name_hint:
+            self._pick(w, name, name_hint)
+            return name_hint
+        raise ToolError(f"{name}: no selectable option with the current form values. {reason}", o.diagnose())
+
+    def _lookup_first(self, name):
+        o = self.o
+        form = (o._form_meta() or {}).get("fields", [])
+        try:
+            info = o.rpc.fields(o.model).get(name, {}) if o.model else {}
+            field = next((f for f in form if f["name"] == name), info)
+            domain, rel = field.get("domain") or info.get("domain") or [], field.get("relation") or info.get("relation")
+            if not rel:
+                return None, "Check the fields that control this widget."
+            lookup = meta.literal_domain(domain)
+            if lookup is None:
+                return None, meta.domain_hint(domain, self.values(), form)
+            rows = o.rpc.search_read(rel, lookup, ["display_name"], limit=1)
+        except OqaError as e:
+            return None, f"Read-only lookup did not complete: {e}"
+        if not rows:
+            raise FixtureNeeded(o, rel, lookup, field=name)
+        return rows[0]["display_name"], ""
+
+    def _select(self, w, name, value):
+        value = selection_label(self, name, value)
+        sel = w.locator("select")
+        if sel.count():
+            opts = sel.first.evaluate("s => [...s.options].map(o => [o.value, o.text.trim()])")
+            opts = [(v, t) for v, t in opts if v not in ("__None__", "false", "")]
+            for v, t in opts:
+                if norm(t) == norm(value) or v.strip('"') == str(value):
+                    sel.first.select_option(value=v)
+                    return
+            raise ToolError(f"{name}: no option {value!r}. Options: {[t for _, t in opts if t]}", self.o.diagnose())
+        if w.locator("input:not([type=radio]):not([type=checkbox])").count():      # Odoo 18-19 select menu
+            return self._pick(w, name, value)
+        radios = [(item, norm(item.inner_text())) for item in w.locator(":is(label, .o_selection_badge, button):visible").all()]
+        for item, label in radios:
+            if label == norm(value):
+                self.o._click_target(item)
+                return
+        raise ToolError(f"{name}: no choice {value!r}. Options: {[label for _, label in radios if label]}", self.o.diagnose())
+
+    def _date(self, w, value, ftype):
+        if isinstance(value, (str, dt.date)) and hasattr(self.o, "data"):
+            try:
+                value = self.o.data.format_date(value, with_time=(ftype == "datetime"))
+            except ValueError:
+                pass  # The date picker also accepts localized shorthand and tests may check invalid input.
+        elif isinstance(value, dt.date):
+            value = value.isoformat()
+        inp = w.locator("input:visible").first
+        if not inp.count():
+            button = w.locator("button[data-field]:visible").first
+            if button.count():
+                self.o._click_target(button)
+        inp.click(timeout=3000)
+        inp.fill(str(value))
+        inp.press("Enter")
+        if self.o.visible(".o_popover .o_datetime_picker, .o_datetime_picker_popover", self.o.page, timeout=0):
+            self.o.page.keyboard.press("Escape")

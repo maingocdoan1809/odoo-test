@@ -4,18 +4,27 @@ from pathlib import Path
 
 from .. import OqaError
 from ..odoo import meta
+from .calendar_view import CalendarView
 from .errors import FileNeeded
-from .js import IMPORT_PREVIEW, IMPORT_READY, LIST_RECORDS, RECORDS, TOP_LEVEL
+from .hierarchy import Hierarchy
+from .js import IMPORT_PREVIEW, IMPORT_READY, RECORDS, TOP_LEVEL
+from .inline_list import InlineList
+from .list_groups import ListGroups
+from .list_selection import ListSelection
+from .record_views import RecordViews
+from .reports import ReportViews
+from .search_rules import SearchRules
+from .transfers import ImportMapping
 from .session import ToolError, norm
 
 IMPORT_LABELS = {"import", "import records", "nhập", "nhập bản ghi", "インポート", "importer"}
 IMPORT_TEST_LABELS = {"test", "kiểm tra", "テスト", "tester", "tester l'importation"}
 IMPORT_APPLY_LABELS = {"import", "resume", "nhập", "インポート", "importer", "reprendre"}
 PAGER = f".o_control_panel .o_pager{TOP_LEVEL}"
-GROUP_HEADERS = f".o_list_view{TOP_LEVEL} .o_group_header{TOP_LEVEL}"
+LIST_HEADERS = f".o_list_view{TOP_LEVEL} thead th[data-name]{TOP_LEVEL}"
 
 
-class ListView:
+class ListView(SearchRules, ListGroups, ListSelection, ImportMapping, CalendarView, RecordViews, ReportViews, InlineList, Hierarchy):
     def __init__(self, o):
         self.o = o
 
@@ -54,7 +63,7 @@ class ListView:
         o = self.o
         box = root.locator(".o_searchview_input").first
         box.fill(str(value))
-        items = o.visible(".o_searchview_autocomplete li, .o_searchview_autocomplete .o-dropdown-item, .o_searchview_autocomplete a", root)
+        items = o.visible(".o_searchview_autocomplete li, .o_searchview_autocomplete .o-dropdown-item, .o_searchview_autocomplete a", o.page)
         texts = [norm(i.inner_text()) for i in items]
         pick = [i for i, t in zip(items, texts) if re.match(r"^(Search\s+)?" + re.escape(label) + r"\b", t, re.I) or t.lower().startswith(label.lower())]
         if not pick:
@@ -170,29 +179,78 @@ class ListView:
         o._click_target(target)
         o._wait_view(".o_form_view")
 
-    def _menu_item(self, label, kind):
+    def facets(self):
+        """Read visible search facets, preserving how Odoo groups their values."""
+        return [[norm(value) for value in facet.locator(".o_facet_value:visible").all_inner_texts()]
+                for facet in self.o.visible(".o_searchview_facet", self.o.scope(), timeout=0)]
+
+    def columns(self):
+        """Read the technical names of visible main-list columns."""
+        return [header.get_attribute("data-name")
+                for header in self.o.visible(LIST_HEADERS, self.o.scope(), timeout=0)]
+
+    def set_column(self, field, *, visible=True):
+        """Show or hide an optional column through Odoo's column picker."""
         o = self.o
-        tog = o.visible(".o_searchview_dropdown_toggler, .o_control_panel .o_dropdown_toggler_btn", o.page, timeout=1)
-        if tog:
-            tog[0].click()
-        sel = {"filter": ".o_filter_menu .o_menu_item, .o_filter_menu .dropdown-item, span[role=menuitemcheckbox]",
-               "group": ".o_group_by_menu .o_menu_item, .o_group_by_menu .dropdown-item"}[kind]
-        items = [i for i in o.visible(sel, o.page) if norm(i.inner_text()) == norm(label)]
-        if not items:
-            all_ = [norm(i.inner_text()) for i in o.visible(sel, o.page, timeout=0)]
-            raise ToolError(f"No ready {kind} {label!r}. Available: {all_[:20]}", o.diagnose())
-        o.shot(f"{kind} {label}", items[:1])
-        items[0].click()
-        o.settle()
-        o.page.keyboard.press("Escape")
+        if (field in self.columns()) == visible:
+            return
+        toggles = o.visible(f".o_list_view{TOP_LEVEL} .o_optional_columns_dropdown button", o.scope(), timeout=0)
+        if len(toggles) != 1:
+            raise ToolError("The main list has no unique optional column picker.", o.diagnose())
+        toggle = toggles[0]
+        if toggle.get_attribute("aria-expanded") != "true":
+            o._click_target(toggle)
+        try:
+            boxes = o.visible(".o-dropdown--menu input[type=checkbox][name], .dropdown-menu input[type=checkbox][name]",
+                              o.page, timeout=1)
+            matches = [box for box in boxes if box.get_attribute("name") == field]
+            if len(matches) != 1:
+                options = [box.get_attribute("name") for box in boxes]
+                raise ToolError(f"Expected one optional column {field!r}. Available: {options}", o.diagnose())
+            o.shot(f"{'Show' if visible else 'Hide'} column {field}", matches)
+            matches[0].set_checked(visible, timeout=3000)
+            o.settle()
+        finally:
+            if toggle.get_attribute("aria-expanded") == "true":
+                o._click_target(toggle)
+        if (field in self.columns()) != visible:
+            raise ToolError(f"Column {field!r} did not change visibility.", o.diagnose())
 
-    def filter(self, label):
-        self._ensure_list()
-        self._menu_item(label, "filter")
+    def _header(self, field):
+        o = self.o
+        headers = o.visible(LIST_HEADERS, o.scope(), timeout=0)
+        matches = [header for header in headers if header.get_attribute("data-name") == field]
+        if len(matches) != 1:
+            names = [header.get_attribute("data-name") for header in headers]
+            raise ToolError(f"Expected one visible column {field!r}. Visible columns: {names}", o.diagnose())
+        return matches[0]
 
-    def group(self, label):
-        self._ensure_list()
-        self._menu_item(label, "group")
+    @staticmethod
+    def _sort_direction(header):
+        aria = header.get_attribute("aria-sort")
+        if aria in {"ascending", "descending"}:
+            return aria
+        for direction, suffix in (("ascending", "asc"), ("descending", "desc")):
+            if header.locator(f".o_list_sortable_icon.fa-sort-{suffix}").count():
+                return direction
+        return None
+
+    def sort(self, field, direction="ascending"):
+        """Sort the main list by a technical column name and verify the visible sort marker."""
+        if direction not in {"ascending", "descending"}:
+            raise ToolError("Sort direction must be 'ascending' or 'descending'.")
+        o = self.o
+        for _ in range(2):
+            header = self._header(field)
+            if self._sort_direction(header) == direction:
+                return
+            if "o_column_sortable" not in (header.get_attribute("class") or "").split():
+                raise ToolError(f"Column {field!r} is not sortable.", o.diagnose())
+            o.shot(f"Sort {field} {direction}", [header])
+            o._click_target(header)
+            o.settle()
+        if self._sort_direction(self._header(field)) != direction:
+            raise ToolError(f"Column {field!r} did not sort {direction}.", o.diagnose())
 
     def clear(self):
         o = self.o
@@ -203,9 +261,9 @@ class ListView:
             x[0].click()
             o.settle()
 
-    def _pager(self):
+    def _pager(self, root=None):
         o = self.o
-        pagers = o.visible(PAGER, o.scope(), timeout=0)
+        pagers = o.visible(PAGER, root if root is not None else o.scope(), timeout=0)
         if len(pagers) != 1:
             raise ToolError("There is no unique pager in the current control panel.", o.diagnose())
         return pagers[0]
@@ -224,7 +282,9 @@ class ListView:
 
     def page_range(self, *, exact=False):
         """Read the visible inclusive page range and total. Resolve Odoo's lazy total when requested."""
-        pager = self._pager()
+        return self._read_page(self._pager(), exact)
+
+    def _read_page(self, pager, exact):
         lazy = self.o.visible(".o_pager_limit_fetch", pager, timeout=0)
         if exact and len(lazy) == 1:
             self.o._click_target(lazy[0])
@@ -233,56 +293,49 @@ class ListView:
 
     def page(self, direction):
         """Advance or move back one page using the main pager of the current screen."""
+        self._move_page(self._pager(), direction)
+
+    def page_to(self, first, last=None):
+        """Enter an inclusive range in the main records pager."""
+        o = self.o
+        if o.visible(".o_list_view .o_data_row.o_selected_row", o.scope(), timeout=0):
+            raise ToolError("Save or discard the edited list row before changing pages.", o.diagnose())
+        return self._jump_page(self._pager(), first, last)
+
+    def _jump_page(self, pager, first, last=None):
+        o = self.o
+        last = first if last is None else last
+        if type(first) is not int or type(last) is not int or not 1 <= first <= last:
+            raise ToolError("A pager range needs increasing positive whole-number positions.")
+        _, _, total = self._read_page(pager, True)
+        if last > total:
+            raise ToolError(f"Requested page {first}-{last} exceeds the displayed total {total}.", o.diagnose())
+        counters = o.visible("span.o_pager_value", pager, timeout=0)
+        if len(counters) != 1:
+            raise ToolError("The pager has no unique range control.", o.diagnose())
+        o.shot(f"Enter pager range {first}-{last}", counters)
+        o._click_target(counters[0])
+        inputs = o.visible("input.o_pager_value", pager, timeout=1)
+        if len(inputs) != 1 or not inputs[0].is_editable():
+            raise ToolError("This pager has no editable range input.", o.diagnose())
+        editor = inputs[0]
+        editor.fill(str(first) if first == last else f"{first}-{last}", timeout=3000)
+        editor.press("Enter", timeout=3000)
+        editor.wait_for(state="hidden", timeout=5000)
+        o.settle()
+        actual = self._read_page(pager, True)
+        if actual[:2] != (first, last):
+            raise ToolError(f"Pager did not apply range {first}-{last}; it shows {actual[0]}-{actual[1]}.",
+                            o.diagnose())
+        return actual
+
+    def _move_page(self, pager, direction):
         if direction not in {"next", "previous"}:
             raise ToolError("Page direction must be 'next' or 'previous'.")
         o = self.o
-        pager = self._pager()
         buttons = o.visible(f".o_pager_{direction}", pager, timeout=0)
         if len(buttons) != 1 or not buttons[0].is_enabled():
             raise ToolError(f"The current pager has no enabled {direction} button.", o.diagnose())
         o.shot(f"Page {direction}", buttons)
         o._click_target(buttons[0])
-        o.settle()
-
-    def _groups(self):
-        o = self.o
-        groups = []
-        for header in o.visible(GROUP_HEADERS, o.scope(), timeout=0):
-            label = header.locator(".o_group_name > div").evaluate(
-                "el => [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join(' ')")
-            match = re.fullmatch(r"(.*?)\s*\(([\d.,\s]+)\)", norm(label))
-            if match:
-                groups.append((match[1], int(re.sub(r"\D", "", match[2])), header))
-        if not groups:
-            raise ToolError("No visible grouped-list headers with counts were found.", o.diagnose())
-        return groups
-
-    def expand_group(self, label, *, expanded=True):
-        groups = [group for name, _, group in self._groups() if name == norm(label)]
-        o = self.o
-        if len(groups) != 1:
-            raise ToolError(f"Found {len(groups)} visible groups named {label!r}.", o.diagnose())
-        group = groups[0]
-        opened = "o_group_open" in (group.get_attribute("class") or "").split()
-        if opened != expanded:
-            o.shot(f"{'Expand' if expanded else 'Fold'} {label}", [group])
-            o._click_target(group.locator(".o_group_name"))
-            o.settle()
-
-    def select_all(self, *, selected=True):
-        selector = f".o_list_view{TOP_LEVEL} thead .o_list_record_selector input[type=checkbox]{TOP_LEVEL}"
-        self._select(selector, self.o.scope(), selected)
-
-    def select_row(self, text, *, selected=True):
-        rows = [r for r in self.o.visible(LIST_RECORDS, self.o.scope()) if norm(text).casefold() in norm(r.inner_text()).casefold()]
-        if len(rows) != 1:
-            raise ToolError(f"{len(rows)} rows contain {text!r} (need one).", self.o.diagnose())
-        self._select(".o_list_record_selector input[type=checkbox]", rows[0], selected)
-
-    def _select(self, selector, root, selected):
-        o = self.o
-        boxes = o.visible(selector, root, timeout=0)
-        if len(boxes) != 1:
-            raise ToolError("There is no unique record-selection checkbox in the requested scope.", o.diagnose())
-        boxes[0].set_checked(selected, timeout=3000)
         o.settle()

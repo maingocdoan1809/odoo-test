@@ -18,6 +18,21 @@ Design: [PLAN.md](PLAN.md). What v1 taught: [LESSONS.md](LESSONS.md).
 | `oqa/analyze.py`, `oqa/flow.py`, `oqa/report.py` | analysis, orchestration, Excel |
 | `oqa/web/` | dashboard |
 
+## Standard Odoo views
+
+The [script API](oqa/agents/prompts/api.md) documents the helpers and checks used by generated scripts. Available controls follow the loaded view and the signed-in profile.
+
+| View | UI coverage |
+| --- | --- |
+| Search | Exact related-record suggestions, individual facets, filter and group options, custom rules, saved search favorites and search panel |
+| List | Pager navigation and direct ranges, groups, selection, actions, optional columns, sorting, inline edits, bulk edit preview and confirmation, import and export |
+| Form | Fields, dynamic property values and definitions, color palettes, image upload and removal, date ranges, status bars, notebook tabs, smart buttons, breadcrumbs, Actions menu, relation creation and links, embedded pagination and resequencing, save and discard |
+| Kanban | Cards, favorite stars, color palettes, batch selection, grouped drag, group folding, per-column loading and progress filters, card menus and quick editors |
+| Calendar | Date and scale navigation, sidebar filters, event popovers and confirmed deletion, Month date ranges and overflow, Year daily records, and timed creation, move and resize in Day or Week |
+| Pivot and Graph | Measures, nested Pivot paths, axis controls, sorting, XLSX download, chart modes, legends, tooltip values and drill-down |
+| Activity and Chatter | Activity grid, scheduling, rescheduling, completion, internal notes, message search, record attachments and self-subscription |
+| Hierarchy | Visible nodes, expand and fold, reveal a parent and open a record |
+
 ## Develop
 
 `~/.odoo-test/venv/bin/python -m pytest` (or any Python with playwright + openpyxl). Real-Odoo checks: `oqa script <file> --ws <ws>`.

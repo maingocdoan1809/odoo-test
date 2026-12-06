@@ -2,15 +2,159 @@
 import re
 import time
 
+from .downloads import DownloadedFile
 from .errors import ExpectFailed, ToolError, _num, norm
-from .js import CELL_VALUE, IMPORT_PREVIEW, IMPORT_READY, RECORDS, RECORD_VIEWS, TOP_LEVEL
+from .field_reasons import impossible_value, missing_column
+from .js import CALENDAR_POPOVER, CELL_VALUE, IMPORT_PREVIEW, IMPORT_READY, RECORDS, RECORD_VIEWS, TOP_LEVEL
+from .view_checks import ViewChecks
 
 FIND_S = 3.0
-VIEWS = {"form": ".o_form_view", "records": RECORD_VIEWS, "import_screen": IMPORT_READY, "import": IMPORT_PREVIEW}
-VIEWS.update({mode: f".o_{mode}_view{TOP_LEVEL}" for mode in ("list", "kanban", "calendar", "graph", "pivot", "activity")})
+VIEWS = {"form": ".o_form_view", "records": RECORD_VIEWS, "import_screen": IMPORT_READY, "import": IMPORT_PREVIEW, "calendar_popover": CALENDAR_POPOVER}
+VIEWS.update({mode: f".o_{mode}_view{TOP_LEVEL}" for mode in ("list", "kanban", "calendar", "graph", "pivot", "activity", "hierarchy")})
 
 
-class Expects:
+class Expects(ViewChecks):
+    def expect_import_feedback(self, text, *, column=None):
+        """Check import preview/validation text, optionally in one mapping row."""
+        messages = self.list._import_feedback(column)
+        matches = [message for message in messages if norm(text).casefold() in norm(message.inner_text()).casefold()]
+        if not matches:
+            actual = [norm(message.inner_text()) for message in messages]
+            raise ExpectFailed(f"Import feedback did not show {text!r}.", text, actual)
+        self._check("import_feedback", f"Import feedback contains {text!r}", matches)
+
+    def expect_export_columns(self, fields):
+        """Verify the technical export field order shown in the active dialog."""
+        actual = self.dialog.export_columns()
+        expected = list(fields)
+        targets = self.visible(".o_right_field_panel", self.scope(), timeout=0)
+        if actual != expected:
+            detail = f"Export columns: expected {expected}, got {actual}"
+            self.shot(detail, targets, ok=False)
+            raise ExpectFailed(detail, expected, actual)
+        self._check("export_columns", f"Export columns: {actual}", targets)
+
+    def expect_menu(self, path, *, visible=True):
+        """Check a live Odoo menu path in the current profile and mode."""
+        matches = self.control._menu_path(path)
+        actual = bool(matches)
+        targets = matches or self.visible(".o_main_navbar", self.page, timeout=0)[:1]
+        detail = f"Menu {path!r}: visible={actual}"
+        if actual != visible:
+            self.shot(detail, targets, ok=False)
+            raise ExpectFailed(detail, visible, actual)
+        self._check("menu", detail, targets)
+        return actual
+
+    def expect_company(self, name):
+        """Verify the active company shown by the navbar."""
+        actual = self.control.current_company()
+        target = self.control._company_button()
+        if actual != norm(name):
+            detail = f"Company: expected {name!r}, got {actual!r}"
+            self.shot(detail, [target], ok=False)
+            raise ExpectFailed(detail, name, actual)
+        self._check("company", f"Active company: {actual}", [target])
+        return actual
+
+    def expect_companies(self, names):
+        """Verify the set of companies enabled in the standard company selector."""
+        expected = sorted(norm(name) for name in names)
+        actual = sorted(item["name"] for item in self.control.companies() if item["selected"])
+        return self._expect_view_value("selected_companies", actual, expected, [self.control._company_button()])
+
+    def expect_selection(self, count):
+        """Check the count of selected records in the list or Kanban toolbar."""
+        self.settle()
+        actual = self.list.selection_count()
+        targets = self.visible(".o_control_panel", self.scope(), timeout=0)[:1]
+        detail = f"Selected records: expected {count}, got {actual}"
+        if actual != count:
+            self.shot(detail, targets, ok=False)
+            raise ExpectFailed(detail, count, actual)
+        self._check("selection", detail, targets)
+        return actual
+
+    def expect_input(self, label, *, equals, scope="active"):
+        """Verify and frame the displayed value of an input addressed by its label."""
+        self.settle()
+        control = self.control._labeled_input(label, scope)
+        actual = control.input_value(timeout=3000)
+        if actual != str(equals):
+            detail = f"Input {label!r}: expected {equals!r}, got {actual!r}"
+            self.shot(detail, [control], ok=False)
+            raise ExpectFailed(detail, equals, actual)
+        self._check("input", f"{label}: {actual!r}", [control])
+        return actual
+
+    def expect_download(self, download, *, filename=None, suffix=None):
+        """Verify a browser-delivered file is nonempty and matches the expected filename."""
+        if not isinstance(download, DownloadedFile):
+            raise ToolError("Pass the result of a browser download helper.")
+        actual = {"filename": download.filename, "bytes": download.size}
+        if (download.size <= 0 or (filename is not None and download.filename != filename)
+                or (suffix is not None and not download.filename.casefold().endswith(suffix.casefold()))):
+            wanted = {"filename": filename, "suffix": suffix, "bytes": "> 0"}
+            raise ExpectFailed(f"Download expected {wanted}, got {actual}", wanted, actual)
+        self._check("download", f"Browser downloaded {download.filename!r} ({download.size} bytes)")
+        return download.path
+
+    def expect_column(self, field, *, visible=True, sort=None):
+        """Check a main list column and optionally its visible sort direction."""
+        if sort is not None and (not visible or sort not in {"ascending", "descending"}):
+            raise ToolError("Sort checks require a visible column and an ascending or descending direction.")
+        self.settle()
+        root = self.scope()
+        views = self.visible(VIEWS["list"], root, timeout=0)
+        if len(views) != 1:
+            raise ToolError("Column checks require one active main list.", self.diagnose())
+        present = field in self.list.columns()
+        targets = [self.list._header(field)] if present else views
+        actual = self.list._sort_direction(targets[0]) if present and sort is not None else present
+        expected = sort if sort is not None else visible
+        detail = f"Column {field!r}: expected {expected!r}, got {actual!r}"
+        if actual != expected:
+            self.shot(detail, targets, ok=False)
+            raise ExpectFailed(detail, expected, actual)
+        self._check("column", f"Column {field!r}: {actual!r}", targets)
+
+    def expect_control_state(self, label, *, scope="active", role="button", visible=True, enabled=None):
+        """Check a control by its visible label, title, or accessible name."""
+        if not visible and enabled is not None:
+            raise ToolError("A hidden control has no visible enabled state.")
+        self.settle()
+        actual, targets = self.control._state(label, scope, role)
+        wanted = {"visible": visible}
+        if enabled is not None:
+            wanted["enabled"] = enabled
+        root = self.control._root(scope)
+        targets = targets or ([root] if root is not self.page else self.visible(".o_content, .o_control_panel", root, timeout=0)[:1])
+        if any(actual[key] != value for key, value in wanted.items()):
+            detail = f"{label} ({scope}): expected {wanted}, got {actual}"
+            self.shot(detail, targets, ok=False)
+            raise ExpectFailed(detail, wanted, actual)
+        self._check("control_state", f"{label} ({scope}): {wanted}", targets)
+        return actual
+
+    def expect_field_state(self, name, *, visible=True, readonly=None, required=None):
+        """Check visibility and Odoo modifiers in the active form."""
+        if not visible and (readonly is not None or required is not None):
+            raise ToolError("A hidden field has no visible readonly or required modifier.")
+        self.settle()
+        actual = self.form.field_state(name)
+        wanted = {"visible": visible}
+        modifiers = {key: value for key, value in (("readonly", readonly), ("required", required))
+                     if value is not None}
+        wanted.update(modifiers)
+        targets = self.form._state_widgets(name) or self.visible(".o_form_view", self.scope(), timeout=0)[:1]
+        if actual["visible"] != visible or any(
+                widget[key] != value for widget in actual["widgets"] for key, value in modifiers.items()):
+            detail = f"{name}: expected {wanted}, got {actual}"
+            self.shot(detail, targets, ok=False)
+            raise ExpectFailed(detail, wanted, actual)
+        self._check("field_state", f"{name}: {wanted}", targets)
+        return actual
+
     def _number(self, value):
         return self.data._parse_number(value) if hasattr(self, "data") else _num(value, monetary=True)
 
@@ -33,6 +177,7 @@ class Expects:
             want = "empty" if empty else "not empty"
             ok = (actual == "") == bool(empty)
         if not ok:
+            impossible_value(self, name, equals)
             self.shot(f"{name}: expected {want}, got {actual!r}", [w], ok=False)
             raise ExpectFailed(f"Field {name}: expected {want}, got {actual!r}", want, actual)
         self._check("field", f"{name} {want or '= ' + repr(actual)} ✓ ({actual})", [w])
@@ -172,11 +317,18 @@ class Expects:
             selector = (f".o_field_widget[name='{field}']:visible" if kanban
                         else f"td[name='{field}']:visible")
             cell = line.locator(selector)
+            if not kanban and field == "name" and cell.count() == 0:
+                from .embedded_controls import DESCRIPTION_ROW, LINE_DESCRIPTION
+
+                if line.evaluate("(row, selector) => row.matches(selector)", DESCRIPTION_ROW):
+                    cell = line.locator(f"{LINE_DESCRIPTION}:visible")
             if cell.count() != 1:
                 if kanban:
                     raise ToolError(f"The {table!r} kanban card does not render {field!r} as a named field: its template shows "
                                     f"plain text. Check the card with o.form.lines.cards({table!r}) or "
                                     f"o.expect_field({table!r}, contains=...).", self.diagnose())
+                if cell.count() == 0:
+                    missing_column(self, table, field)
                 raise ToolError(f"Table {table!r} does not show a unique column {field!r}.", self.diagnose())
             actual = norm(cell.evaluate(CELL_VALUE))
             targets.append(cell)

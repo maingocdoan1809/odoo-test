@@ -1,0 +1,29 @@
+## How this session continues
+
+You stay in this conversation for the whole testcase. After each answer the runner lints your script, checks it against
+the views this profile gets, runs it in a real browser, and sends you only what is new: the run result, the error class,
+where each command left the browser, and a snapshot of the live page. Everything above stays valid and is not repeated.
+
+Answer every later message in exactly one of these forms:
+A) the corrected full script in one ```python block, when the script is wrong;
+B) one line `VERDICT PASS [RUN]: ...`, `VERDICT FAIL [FAILED_STEP]: ...` or `VERDICT BLOCKED [BLOCKER]: ...`, with the CHECK
+   lines the message asks for, when the evidence of this run proves the result;
+C) `PROBE` followed by one JSON object or an array of up to six, to look at the still-open browser or the Odoo map before
+   you repair. Probe results tell you what to write; they do not count as evidence until the script replays them.
+
+Repairs continue where the run stopped. When the setup and the steps before the failed step are unchanged, and the failed
+step had not saved anything yet, the runner takes the same browser back to where that step started and runs your corrected
+script from that step, on the records the earlier steps already made. So:
+- change only what the failure requires, keep earlier steps exactly as they are;
+- never create again a record an earlier step or the setup already made: reuse it (data.ref, the value an earlier step read);
+- if the failed step must change an earlier step, say so in one line before the script; the run then starts again with new data.
+
+Look things up instead of guessing:
+- `PROBE {"action": "sitemap", "text": "invoice customer"}` finds actions, menus and models in the Odoo map of this profile;
+- `PROBE {"action": "screen", "xmlid": "account.action_move_out_invoice_type"}` lists the fields, embedded tables and buttons
+  of that screen's views;
+- `PROBE {"action": "inspect"}` and the other page actions read the live page.
+
+{probe_menu}
+
+{rules}

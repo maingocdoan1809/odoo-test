@@ -1,21 +1,20 @@
 import datetime as dt
-import re
 import time
-
-from .. import OqaError
-from ..odoo import meta
 from . import js
-from .errors import FixtureNeeded
+from .field_reasons import explain_absent, why_hidden
+from .totals import totals_cell
 from .lines import CARDS, Lines, row_values
-from .session import FIND_S, ToolError, norm
+from .navigation import active_record_id
+from .session import ToolError, norm
+from .choices import Choices
 from .special_fields import SpecialFields
-OPTIONS = (".o-autocomplete--dropdown-menu .o-autocomplete--dropdown-item, .ui-autocomplete li, .o-autocomplete .dropdown-menu li, "
-           ".o-overlay-container .o_popover [role=menuitem], .o-overlay-container [role=option], .o_select_menu_menu .o_select_menu_item, "
-           ".o-dropdown--menu .o_select_menu_item")
-class Form(SpecialFields):
+
+
+class Form(Choices, SpecialFields):
     def __init__(self, o):
         self.o = o
         self.row = None                 # the table row being edited (set by lines.add): fields are looked up inside it
+        self.row_table = None           # the x2many field of that row
         self.lines = Lines(self)
 
     def values(self):
@@ -26,25 +25,21 @@ class Form(SpecialFields):
         return {k: (False if v in ("", None) else v) for k, v in raw.items()}
 
     def _why(self, name, mod=None):
-        form = self.o._form_meta()
-        if not form:
-            return ""
-        f = next((f for f in form["fields"] if f["name"] == name), None)
-        if not f:
-            return f" The form view of {self.o.model} has no field {name!r}."
-        if mod == "readonly" and f.get("readonly") in (True, "1", "True"):
-            return " It is always read-only on this form (computed or locked): do not set it, only check it."
-        only = {k: (f.get(k) if k == mod or mod is None else False) for k in ("invisible", "readonly")}
-        reason = meta.why({**f, **only}, self.values())
-        return f" {reason}." if reason else ""
+        return why_hidden(self, name, mod)
 
     def widget(self, name, for_read=False):
         """The one visible widget of field `name` (in the top dialog if any). A field rendered twice: the visible, editable one."""
         root = self.row or self.o.scope()
         found = self.o.visible(f".o_field_widget[name='{name}']", root)
-        if not found and root is not self.o.page and not self.row:
-            found = self.o.visible(f".o_field_widget[name='{name}']", self.o.page, timeout=0.5)
+        if not found and self.row is None and root is self.o.page and self.o.notebook.reveal(name):   # on a closed tab
+            found = self.o.visible(f".o_field_widget[name='{name}']", root)
         if not found:
+            if self.row is None and root is not self.o.page:
+                raise ToolError(f"Field {name!r} is not visible in the active dialog.", self.o.diagnose())
+            total = totals_cell(self, name) if for_read and self.row is None else None
+            if total is not None:
+                return total
+            explain_absent(self, name)
             raise ToolError(f"Field {name!r} is not visible on this screen.{self._why(name, 'invisible')}", self.o.diagnose())
         if not for_read:
             editable = [w for w in found if "o_readonly_modifier" not in (w.get_attribute("class") or "")]
@@ -64,20 +59,15 @@ class Form(SpecialFields):
     def read(self, name, w=None):
         w = w or self.widget(name, for_read=True)
         classes = (w.get_attribute("class") or "").split()
-        if "o_field_statinfo" in classes:
-            value = w.locator(".o_stat_value:visible")
-            if value.count():
-                return value.first.inner_text()
+        visual = self._read_visual(name, w, classes)
+        if visual is not None:
+            return visual
         table = w.locator(".o_list_view.o_field_x2many:visible")
         if table.count():
             return "\n".join(" ".join(row) for row in row_values(w))
         kanban = w.locator(".o_kanban_view.o_field_x2many:visible")
         if kanban.count():
             return "\n".join(norm(card.inner_text()) for card in w.locator(CARDS).all())
-        if "o_field_statusbar" in classes:
-            current = w.locator(".o_arrow_button_current:visible, [aria-current=step]:visible")
-            if current.count():
-                return current.first.inner_text()
         cb = w.locator("input[type=checkbox]")
         if cb.count():
             return "True" if cb.first.is_checked() else "False"
@@ -123,6 +113,12 @@ class Form(SpecialFields):
         w = self.widget(name)
         ftype = self._type(name)
         cls = w.get_attribute("class") or ""
+        if "o_field_boolean_favorite" in cls.split():
+            return self._set_favorite(w, value)
+        if "o_field_color_picker" in cls.split():
+            return self._set_color(name, w, value)
+        if "o_field_selection_badge" in cls and o.control._choose_direct(w, name, value):
+            return
         if w.locator("select").count():                    # many2one/selection drawn as a <select> (e.g. widget="selection")
             return self._select(w, name, value)
         if "o_field_selection" in cls and self._select_menu_choice(w, name, value) is not None:
@@ -149,169 +145,13 @@ class Form(SpecialFields):
             o.page.keyboard.insert_text(str(value))
             return
         if "o_priority" in cls:
-            stars = w.locator(".o_priority_star")
-            stars.nth(int(value) - 1).click()
+            w.locator(".o_priority_star").nth(int(value) - 1).click()
             return
         inp = w.locator("input:not([type=hidden]), textarea").first
         if not inp.count():
             raise ToolError(f"Field {name!r} ({ftype or 'unknown type'}) has no input to type in.", o.diagnose())
         inp.fill(str(value))
         inp.press("Tab")
-
-    def _options(self):
-        entries = self.o.page.locator(OPTIONS).evaluate_all(
-            "els => els.filter(e => (e.offsetWidth || e.offsetHeight) && !e.querySelector('.o_loading')).map(e => [(e.innerText || '').trim().replace(/\\s+/g, ' '), e.className])")
-        return [text for text, cls in entries if text and text != "__None__" and "o_m2o_dropdown_option" not in cls
-                and not re.match(r"^(Search More|Create|Start typing|Tìm thêm|Tạo|もっと検索|作成)", text, re.I)]
-
-    def _click_option(self, text):
-        pattern = r"\s+".join(re.escape(word) for word in text.split())
-        self.o.page.locator(OPTIONS).filter(has_text=re.compile(r"^\s*" + pattern + r"\s*$")).first.click(timeout=3000)
-
-    def _pick(self, w, name, value, *, exact_only=False):
-        """Type, then choose Odoo's own suggestion: the exact text, or the only one that contains it. The list re-renders while
-        Odoo searches, so it is read in one go and clicked by text."""
-        o = self.o
-        inp = w.locator("input").first
-        inp.click()
-        inp.fill(str(value))
-        want = norm(value)
-        end = time.time() + FIND_S
-        real = []
-        while time.time() < end:
-            o.settle(1)
-            real = self._options()
-            exact = [t for t in real if t == want] or [t for t in real if norm(t.replace(",", " ")) == norm(want.replace(",", " "))]
-            if len(exact) > 1:
-                inp.press("Escape")
-                raise ToolError(f"{name}: {len(exact)} options have the same label {want!r}. Use a unique reference.", o.diagnose())
-            choice = exact[0] if exact else None
-            if choice is None and not exact_only and len(real) == 1 and want.lower() in real[0].lower():
-                choice = real[0]
-            if choice is not None:
-                self._click_option(choice)
-                self._confirm_choice(name, choice)
-                return
-            if len(real) > 1 and time.time() > end - 1:
-                inp.press("Escape")
-                raise ToolError(f"{name}: {len(real)} choices match {value!r}: {real[:8]}. Give the exact text.", o.diagnose())
-            o.page.wait_for_timeout(150)
-        inp.press("Escape")
-        raise ToolError(f"{name}: no choice matches {value!r} (offered: {real[:8]}).", o.diagnose())
-
-    def _confirm_choice(self, name, choice):
-        end = time.time() + FIND_S
-        got, wanted = "", norm(choice.replace(",", " "))
-        while time.time() < end:
-            self.o.settle(1)
-            try:
-                got = norm(self.read(name, self.widget(name, for_read=True)))
-            except ToolError:
-                return                                       # the field disappeared after the onchange: nothing to compare
-            actual = norm(got.replace(",", " "))
-            if actual and (wanted in actual or actual in wanted):
-                return
-            self.o.page.wait_for_timeout(150)
-        raise ToolError(f"{name}: chose {choice!r} but the field shows {got!r} afterwards.", self.o.diagnose())
-
-    def first_choice(self, name, w=None):
-        """Choose the first real option the form offers for a many2one / selection (Odoo 16-19 widgets). Returns its text."""
-        o = self.o
-        w = w or self.widget(name)
-        current = norm(self.read(name, w))
-        if current:                                         # a default is already a valid choice; re-clicking it can clear it (Odoo 19)
-            return current
-        if "o_field_selection" in (w.get_attribute("class") or ""):
-            label = self._select_menu_choice(w, name)
-            if label is not None:
-                return label
-        sel = w.locator("select")
-        if sel.count():
-            opts = sel.first.evaluate("s => [...s.options].map(o => [o.value, o.text.trim()])")
-            opts = [(v, t) for v, t in opts if v not in ("__None__", "false", "") and t]
-            if not opts:
-                raise ToolError(f"{name}: the form offers no option.", o.diagnose())
-            sel.first.select_option(value=opts[0][0])
-            self._confirm_choice(name, opts[0][1])
-            return opts[0][1]
-        radio = w.locator("input[type=radio]")
-        if radio.count():
-            radio.first.check(force=True)
-            return norm(radio.first.locator("xpath=..").inner_text())
-        inp = w.locator("input").first
-        inp.click()
-        inp.fill("")
-        end = time.time() + FIND_S
-        while time.time() < end:
-            o.settle(1)
-            real = self._options()
-            if real:
-                self._click_option(real[0])
-                self._confirm_choice(name, real[0])
-                return real[0]
-            o.page.wait_for_timeout(150)
-        inp.press("Escape")
-        name_hint, reason = self._lookup_first(name)
-        if name_hint:
-            self._pick(w, name, name_hint)
-            return name_hint
-        raise ToolError(f"{name}: no selectable option with the current form values. {reason}", o.diagnose())
-
-    def _lookup_first(self, name):
-        o = self.o
-        form = (o._form_meta() or {}).get("fields", [])
-        try:
-            info = o.rpc.fields(o.model).get(name, {}) if o.model else {}
-            field = next((f for f in form if f["name"] == name), info)
-            domain, rel = field.get("domain") or info.get("domain") or [], field.get("relation") or info.get("relation")
-            if not rel:
-                return None, "Check the fields that control this widget."
-            lookup = meta.literal_domain(domain)
-            if lookup is None:
-                return None, meta.domain_hint(domain, self.values(), form)
-            rows = o.rpc.search_read(rel, lookup, ["display_name"], limit=1)
-        except OqaError as e:
-            return None, f"Read-only lookup did not complete: {e}"
-        if not rows:
-            raise FixtureNeeded(o, rel, lookup, field=name)
-        return rows[0]["display_name"], ""
-
-    def _select(self, w, name, value):
-        sel = w.locator("select")
-        if sel.count():
-            opts = sel.first.evaluate("s => [...s.options].map(o => [o.value, o.text.trim()])")
-            opts = [(v, t) for v, t in opts if v not in ("__None__", "false", "")]
-            for v, t in opts:
-                if norm(t) == norm(value) or v.strip('"') == str(value):
-                    sel.first.select_option(value=v)
-                    return
-            raise ToolError(f"{name}: no option {value!r}. Options: {[t for _, t in opts if t]}", self.o.diagnose())
-        if w.locator("input:not([type=radio]):not([type=checkbox])").count():      # Odoo 18-19 select menu
-            return self._pick(w, name, value)
-        radios = [(item, norm(item.inner_text())) for item in w.locator(":is(label, .o_selection_badge, button):visible").all()]
-        for item, label in radios:
-            if label == norm(value):
-                self.o._click_target(item)
-                return
-        raise ToolError(f"{name}: no choice {value!r}. Options: {[label for _, label in radios if label]}", self.o.diagnose())
-
-    def _date(self, w, value, ftype):
-        if isinstance(value, (str, dt.date)) and hasattr(self.o, "data"):
-            try:
-                value = self.o.data.format_date(value, with_time=(ftype == "datetime"))
-            except ValueError:
-                pass  # The date picker also accepts localized shorthand and tests may check invalid input.
-        elif isinstance(value, dt.date):
-            value = value.isoformat()
-        inp = w.locator("input:visible").first
-        if not inp.count():
-            button = w.locator("button[data-field]:visible").first
-            if button.count():
-                self.o._click_target(button)
-        inp.click(timeout=3000)
-        inp.fill(str(value))
-        inp.press("Enter")
-        self.o.page.keyboard.press("Escape")
 
     def fill_required(self, data, skip=()):
         """Fill every visible required field still empty with a valid value: first choice, or a run key for text. Returns what it set."""
@@ -367,11 +207,16 @@ class Form(SpecialFields):
             problem = o.page.evaluate("""() => { const v = e => !!(e.offsetWidth || e.offsetHeight);
                 const n = [...document.querySelectorAll('.o_notification.border-danger, .o_notification_manager .bg-danger, .o_notification')].filter(v).map(e => e.innerText.trim());
                 const d = [...document.querySelectorAll('.modal .modal-content')].filter(v).map(e => e.innerText.trim());
-                const inv = [...document.querySelectorAll('.o_field_invalid')].map(e => e.getAttribute('name'));
+                const inv = [...document.querySelectorAll('.o_field_invalid')].filter(v)
+                    .map(e => e.closest('.o_field_widget[name]')?.getAttribute('name') || e.getAttribute('name'));
                 return {n, d, inv}; }""")
             saved = not o.visible(".o_form_button_save", o.page, timeout=0) and "/new" not in o.page.url
-            if problem["d"] or problem["inv"] or (problem["n"] and not saved):
-                text = " | ".join(problem["d"] + problem["n"]) or f"invalid fields: {problem['inv']}"
+            dialogs = list(filter(None, problem["d"]))
+            notifications = list(filter(None, problem["n"]))
+            if dialogs or problem["inv"] or (notifications and not saved):
+                fields = ", ".join(dict.fromkeys(filter(None, problem["inv"])))
+                invalid = [f"Invalid fields: {fields}" if fields else "Invalid fields are highlighted"] if problem["inv"] else []
+                text = " | ".join(dict.fromkeys(invalid + dialogs + notifications))
                 if expect_error:
                     o.shot(f"Save refused: {text[:100]}", o.visible(".modal .modal-content, .o_notification, .o_field_invalid", o.page, timeout=0)[:3])
                     return text
@@ -395,5 +240,4 @@ class Form(SpecialFields):
                 self.o.settle()
 
     def record_id(self):
-        m = re.search(r"/(\d+)(?:[/?#]|$)", self.o.page.url.split("#")[0]) or re.search(r"[#&]id=(\d+)", self.o.page.url)
-        return int(m.group(1)) if m else None
+        return active_record_id(self.o.page.url)

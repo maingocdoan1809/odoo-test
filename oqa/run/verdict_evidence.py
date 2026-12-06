@@ -63,13 +63,25 @@ def instructions(expectations, checks):
     return "\n".join(lines)
 
 
+def _joined_checks(answer):
+    """`CHECK 1 [S1.C1]:` followed by bullet or indented lines counts as one CHECK line."""
+    out = []
+    for line in answer.splitlines():
+        if (out and re.fullmatch(r"CHECK \d+ \[[^\]]+\]:.*", out[-1]) and line.strip()
+                and (line.lstrip().startswith(("-", "*", "•")) or line[:1].isspace())):
+            out[-1] = out[-1].rstrip() + " " + line.strip().lstrip("-*• ").strip()
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
 def validate(answer, status, expectations, checks):
     """Check coverage and citation ownership. The reviewing AI assesses semantic correspondence."""
     if not expectations or status == "BLOCKED":
         return {}, ""
     claims = {}
     fenced = False
-    for line in answer.splitlines():
+    for line in _joined_checks(answer).splitlines():
         if line.lstrip().startswith("```"):
             fenced = not fenced
         if fenced or not line.startswith("CHECK "):

@@ -117,6 +117,11 @@ class Odoo:
             kw["order"] = order
         return self.call(model, "search_read", [domain or []], kw)
 
+    def web_menu_trees(self):
+        from .web_menus import menu_trees
+
+        return menu_trees(self)
+
     def fields(self, model):
         if model not in self._fields:
             self._fields[model] = self.call(model, "fields_get", [], {"attributes": ["string", "type", "relation", "relation_field", "domain", "required", "readonly", "selection"]})

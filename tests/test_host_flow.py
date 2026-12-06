@@ -298,6 +298,7 @@ def test_resume_only_replays_a_passed_case_whose_replay_was_interrupted(tmp_path
     replays = []
 
     def replay(sess, case, source, out, run_id):
+        assert out.parent.name == "replay" and out.name == run_id
         replays.append((sess["id"], case["id"], source))
         return {"verdict": "PASS", "commands": []}
 
@@ -309,6 +310,16 @@ def test_resume_only_replays_a_passed_case_whose_replay_was_interrupted(tmp_path
     assert replays == [(sid, "C1", script)]
     assert store.case(sid, "C1")["replay"]["status"] == "PASS"
     assert store.session(sid)["phase"] == "DONE"
+
+
+def test_analysis_retries_truncated_json_once(tmp_path):
+    sid = _session(tmp_path)
+    responses = iter(['[{"id":"C1"', '[{"id":"C1","verdict":"skip"}]'])
+
+    analyze.run(sid, ask=lambda *_a, **_kw: next(responses))
+
+    assert store.case(sid, "C1")["status"] == "REVIEW"
+    assert [e["kind"] for e in store.events(sid) if e["case_id"] == "C1"] == ["analysis_retry", "analyzed"]
 
 
 def test_repair_restarts_browser_when_failed_step_may_have_changed_form(tmp_path, monkeypatch):
@@ -339,6 +350,8 @@ def test_repair_restarts_browser_when_failed_step_may_have_changed_form(tmp_path
     flow.run_case(sid, "C1", ask=lambda *_a, **_kw: next(answers))
     assert seen == [("live1", None), ("live2", None)]
     assert closed[0] == ("live1", True)
+    executions = [e["data"] for e in store.events(sid) if e["kind"] == "run"]
+    assert [e["verdict"] for e in executions] == ["ERROR", "BLOCKED"]
 
 
 def test_hidden_button_repair_must_observe_and_reuses_the_same_browser(tmp_path, monkeypatch):

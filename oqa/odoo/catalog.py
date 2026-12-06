@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from .rpc import RpcError
 
-CATALOG_SCHEMA = 1
+CATALOG_SCHEMA = 2
 MODELS = ("ir.ui.menu", "ir.actions.act_window", "ir.ui.view")
 
 
@@ -30,14 +30,13 @@ def _related_id(value):
     return value[0] if isinstance(value, (tuple, list)) and value else value or None
 
 
-def _visible_menus(odoo):
-    payload = odoo.call("ir.ui.menu", "load_menus", [False])
+def _menu_ids(payload):
     if not isinstance(payload, dict) or not isinstance(payload.get("root"), dict):
         return None
     return {value["id"] for value in payload.values() if isinstance(value, dict) and type(value.get("id")) is int}
 
 
-def _menu_entry(row, menus, visible):
+def _menu_entry(row, menus, visible, debug):
     if not row["active"]:
         return "inactive"
     parent, seen = _related_id(row.get("parent_id")), {row["id"]}
@@ -47,9 +46,11 @@ def _menu_entry(row, menus, visible):
             return "inactive_parent"
         seen.add(parent)
         parent = _related_id(ancestor.get("parent_id"))
-    if visible is None:
+    if visible is not None and row["id"] in visible:
+        return "visible"
+    if visible is None or debug is None:
         return "unverified"
-    return "visible" if row["id"] in visible else "hidden"
+    return "debug_only" if row["id"] in debug else "hidden"
 
 
 def _action_id(reference):
@@ -57,32 +58,71 @@ def _action_id(reference):
     return int(number) if prefix == "ir.actions.act_window" and number.isdecimal() else None
 
 
+def _web_menu_rows(*trees):
+    """Recover displayed names and paths even when catalog metadata is restricted."""
+    out = {}
+    for tree in (tree for tree in trees if _menu_ids(tree) is not None):
+        nodes = {item["id"]: item for item in tree.values()
+                 if isinstance(item, dict) and type(item.get("id")) is int}
+        queue = [(ident, None, "", set()) for ident in tree["root"].get("children", [])]
+        while queue:
+            ident, parent, prefix, ancestors = queue.pop()
+            if ident in ancestors or ident not in nodes:
+                continue
+            node = nodes[ident]
+            name = node.get("name")
+            if not name:
+                continue
+            path = f"{prefix}/{name}" if prefix else name
+            model = node.get("actionModel") or node.get("action_model")
+            action_id = node.get("actionID") or node.get("action_id")
+            action = f"{model},{action_id}" if model and action_id else ""
+            out.setdefault(ident, {"id": ident, "name": name, "complete_name": path, "active": True,
+                                   "parent_id": parent, "action": action, "xmlid": node.get("xmlid", "")})
+            queue.extend((child, ident, path, ancestors | {ident}) for child in node.get("children", []))
+    return out
+
+
 def collect(odoo):
-    xmlids = {}
-    for row in _read(odoo, "ir.model.data", ["module", "name", "model", "res_id"], [["model", "in", list(MODELS)]]):
-        xmlids.setdefault((row["model"], row["res_id"]), f"{row['module']}.{row['name']}")
-    menus = _read(odoo, "ir.ui.menu", ["name", "parent_id", "action", "complete_name", "active"])
-    actions = _read(odoo, "ir.actions.act_window", ["name", "res_model", "view_mode", "views", "search_view_id"])
     notes = []
+
+    def read(model, fields, domain=()):
+        try:
+            return _read(odoo, model, fields, domain)
+        except RpcError:
+            notes.append(f"Profile này chưa đọc được danh mục {model}.")
+            return []
+
+    xmlids = {}
+    for row in read("ir.model.data", ["module", "name", "model", "res_id"], [["model", "in", list(MODELS)]]):
+        xmlids.setdefault((row["model"], row["res_id"]), f"{row['module']}.{row['name']}")
+    menus = read("ir.ui.menu", ["name", "parent_id", "action", "complete_name", "active"])
+    actions = read("ir.actions.act_window", ["name", "res_model", "view_mode", "views", "search_view_id"])
     try:
-        visible = _visible_menus(odoo)
+        normal_tree, debug_tree = odoo.web_menu_trees()
     except RpcError:
-        visible = None
+        normal_tree = debug_tree = None
+    visible, debug = map(_menu_ids, (normal_tree, debug_tree))
+    if visible is None:
+        try:
+            normal_tree = odoo.call("ir.ui.menu", "load_menus", [False])
+            visible = _menu_ids(normal_tree)
+        except RpcError:
+            pass
     if visible is None:
         notes.append("Chưa xác minh được cây menu hiển thị của profile này trên Odoo.")
-    try:
-        views = _read(odoo, "ir.ui.view", ["name", "model", "type", "active", "inherit_id", "mode"])
-    except RpcError:
-        views = []
-        notes.append("Profile này chưa đọc được danh mục view.")
-
+    if debug is None:
+        notes.append("Chưa xác minh được cây menu khi bật debug. Menu vắng ở chế độ thường được đánh dấu chưa xác minh.")
+    views = read("ir.ui.view", ["name", "model", "type", "active", "inherit_id", "mode"])
     index = {row["id"]: row for row in menus}
+    for ident, row in _web_menu_rows(normal_tree, debug_tree).items():
+        index.setdefault(ident, row)
     menu_entries, action_menus = [], defaultdict(list)
-    for row in menus:
+    for row in index.values():
         action = _action_id(row.get("action"))
         entry = {"id": row["id"], "name": row["name"], "path": row["complete_name"] or row["name"],
-                 "xmlid": xmlids.get(("ir.ui.menu", row["id"]), ""), "active": bool(row["active"]),
-                 "entry": _menu_entry(row, index, visible), "action": row.get("action") or "",
+                 "xmlid": xmlids.get(("ir.ui.menu", row["id"]), row.get("xmlid", "")), "active": bool(row["active"]),
+                 "entry": _menu_entry(row, index, visible, debug), "action": row.get("action") or "",
                  "action_xmlid": xmlids.get(("ir.actions.act_window", action), "")}
         menu_entries.append(entry)
         if action is not None:
@@ -97,10 +137,12 @@ def collect(odoo):
             bindings.setdefault(mode, None)
         bindings["search"] = _related_id(row.get("search_view_id")) or bindings.get("search")
         paths = [menu["path"] for menu in links if menu["entry"] == "visible"]
+        debug_paths = [menu["path"] for menu in links if menu["entry"] == "debug_only"]
         fallback = [menu["path"] for menu in links if menu["entry"] == "unverified"]
         action_entries.append({"id": row["id"], "xmlid": xmlids.get(("ir.actions.act_window", row["id"]), ""),
                                "name": row["name"], "model": row["res_model"], "view_mode": row["view_mode"],
-                               "menu": (paths or fallback or [""])[0], "menu_paths": paths, "bindings": bindings,
+                               "menu": (paths or fallback or [""])[0], "menu_paths": paths,
+                               "debug_menu_paths": debug_paths, "bindings": bindings,
                                "menu_unverified": bool(fallback)})
     view_entries = []
     for row in views:
@@ -127,19 +169,22 @@ def view_routes(catalog, screens):
     for view in catalog["views"]:
         actions = list({a["id"]: a for a in bound[view["id"]]}.values())
         routes = sorted({path for action in actions for path in action["menu_paths"]})
+        debug_routes = sorted({path for action in actions for path in action.get("debug_menu_paths", [])})
         possible = defaults[view["model"], view["type"]]
         if not view["active"]:
             entry = "inactive"
         elif routes:
             entry = "menu"
+        elif debug_routes:
+            entry = "debug_only"
         elif view["mode"] == "extension":
             entry = "extension"
-        elif any(a["menu_paths"] or a["menu_unverified"] for a in possible) or any(a["menu_unverified"] for a in actions):
+        elif any(a["menu_paths"] or a.get("debug_menu_paths") or a["menu_unverified"] for a in possible) or any(a["menu_unverified"] for a in actions):
             entry = "unverified"
         else:
             entry = "no_menu"
         refs = [{"name": a["name"], "xmlid": a["xmlid"]} for a in actions]
-        rows.append({**view, "entry": entry, "menu_paths": routes, "actions": refs})
+        rows.append({**view, "entry": entry, "menu_paths": routes, "debug_menu_paths": debug_routes, "actions": refs})
     return rows
 
 
@@ -185,7 +230,9 @@ def navigation_notes(data, models=(), screens=(), text=""):
     lines = ["Sitemap navigation metadata for this profile. Use live UI evidence for testcase conclusions.",
              "An action without a verified menu path can have another entry point. Standalone view XML IDs are not actions."]
     for action in relevant[:10]:
-        route = "; ".join(action["menu_paths"][:3]) or "no verified menu path"
+        route = "; ".join(action["menu_paths"][:3]) or "no verified normal menu path"
+        if action.get("debug_menu_paths"):
+            route += "; enable developer mode for " + "; ".join(action["debug_menu_paths"][:3])
         lines.append(f"- Action {action['xmlid']} ({action['model']}): {route}.")
     hidden_menus = [m for m in inventory["menus"] if m["action_xmlid"] in by_xmlid
                     and m["entry"] in {"inactive", "inactive_parent", "hidden"}]

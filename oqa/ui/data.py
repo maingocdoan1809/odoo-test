@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .. import paths
 from .errors import FileNeeded, FixtureNeeded, ToolError, _num
+from .setup_values import check_values, refused
 
 
 def _slug(text):
@@ -24,9 +25,11 @@ def _cell(value):
 
 
 class Data:
-    def __init__(self, o, *, prefix="AUTO_TEST_", case="", run_id=None, files_dir=None, work_dir=None):
+    def __init__(self, o, *, prefix="AUTO_TEST_", case="", run_id=None, files_dir=None, work_dir=None, fixture_run=None, fixtures=None):
         self.o, self.prefix, self.case = o, prefix, case
         self.run_id = run_id or paths.run_id()
+        self.fixture_run, self.fixtures = fixture_run, fixtures    # setup values and records kept across repair attempts
+        self.stable = set()                                        # data.key labels that feed o.setup()
         self.files_dir = Path(files_dir) if files_dir else None
         self.work_dir = Path(work_dir) if work_dir else Path(".")
         self.refs = {}
@@ -39,14 +42,18 @@ class Data:
     def key(self, label):
         """A unique value for this run: AUTO_TEST_<label>_<case>_<run>. The same label gives the same value within the run."""
         if label not in self._keys:
-            self._keys[label] = f"{self.prefix}{_slug(label)}_{_slug(self.case)}_{self.run_id}"
+            run = self.fixture_run if self.fixture_run and label in self.stable else self.run_id
+            self._keys[label] = f"{self.prefix}{_slug(label)}_{_slug(self.case)}_{run}"
         return self._keys[label]
 
     def pick(self, model, domain=None, field="display_name", index=0, *, relation_id=False):
-        """Read a matching field. Many2one values return their display text unless relation_id=True."""
+        """Read a matching field. Many2one values return their display text unless relation_id=True.
+        relation_id=True without a field returns the matching record's id (for data.create values)."""
         rows = self.o.rpc.search_read(model, domain or [], [field], limit=index + 1, order="id")
         if len(rows) <= index:
             raise FixtureNeeded(self.o, model, domain or [])
+        if relation_id and field == "display_name":
+            return rows[index]["id"]
         val = rows[index][field]
         return val[0 if relation_id else 1] if isinstance(val, list) and len(val) == 2 and isinstance(val[1], str) else val
 
@@ -96,12 +103,18 @@ class Data:
 
     def create(self, model, key=None, **vals):
         self._guard(model, "create")
-        rid = self.o.rpc.call(model, "create", [vals], write=True)
-        rid = rid[0] if isinstance(rid, list) else rid
+        check_values(self.o.rpc, "create", model, vals)
+        rid = self.fixtures.find(model, vals) if self.fixtures else None
+        op = "reuse" if rid else "create"
+        if not rid:
+            rid = refused(lambda: self.o.rpc.call(model, "create", [vals], write=True), "create", model)
+            rid = rid[0] if isinstance(rid, list) else rid
+            if self.fixtures:
+                self.fixtures.remember(model, vals, rid)
         self._remember_created(model, [rid])
         if key:
             self.refs[key] = rid
-        self.o.log["rpc_writes"].append({"op": "create", "model": model, "id": rid, "vals": {k: str(v)[:80] for k, v in vals.items()}})
+        self.o.log["rpc_writes"].append({"op": op, "model": model, "id": rid, "vals": {k: str(v)[:80] for k, v in vals.items()}})
         return rid
 
     def create_many(self, model, n, make):
@@ -115,7 +128,8 @@ class Data:
     def write(self, model, ids, **vals):
         records = ids if isinstance(ids, list) else [ids]
         self._guard(model, "write", records)
-        self.o.rpc.call(model, "write", [records, vals], write=True)
+        check_values(self.o.rpc, "write", model, vals)
+        refused(lambda: self.o.rpc.call(model, "write", [records, vals], write=True), "write", model)
         self.o.log["rpc_writes"].append({"op": "write", "model": model, "ids": ids, "vals": {k: str(v)[:80] for k, v in vals.items()}})
 
     def call(self, model, method, ids, *args):
