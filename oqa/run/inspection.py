@@ -28,5 +28,15 @@ def text_for_agent(inspection, error):
         return inspection.get("unavailable") or error or "Playwright inspection unavailable"
     limits = {"dialogs": 2000, "notifications": 1200, "fields": 3300, "buttons": 2000,
               "controls": 3500, "accessibility": 4000}
+    if page.get("dialogs"):
+        keys = ("invalid", "notifications", "fields", "buttons", "accessibility", "controls", "rows", "pager")
+        lines = [
+            "Active dialog (fields, buttons and accessibility are scoped to it): " + page["dialogs"][-1],
+            *[f"{key}: {json.dumps(page[key], ensure_ascii=False, separators=(',', ':'))[:limits.get(key, 800)]}"
+              for key in keys if page.get(key)],
+        ]
+        if page.get("location"):
+            lines.append("Odoo screen location (the form model may be behind the dialog): " + page["location"][:800])
+        return "\n".join(lines)
     return "\n".join(f"{key}: {json.dumps(value, ensure_ascii=False)[:limits.get(key, 800)]}"
                      for key, value in page.items())

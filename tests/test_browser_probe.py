@@ -4,6 +4,34 @@ from unittest.mock import Mock
 
 from oqa.run import probe, repair
 from oqa.run.case import can_resume
+from oqa.run.inspection import text_for_agent
+
+
+def test_inspection_prioritizes_active_dialog_over_background_form():
+    snapshot = {"page": {
+        "location": "account.move form 'Invoice', dialog 'Register Payment' open",
+        "dialogs": ["Older wizard", "Register Payment"],
+        "fields": ["amount=80.00", "journal_id="],
+        "invalid": ["journal_id"],
+        "buttons": ['action_create_payments "Create Payment"'],
+        "accessibility": 'button "Create Payment"',
+    }}
+
+    lines = text_for_agent(snapshot, "").splitlines()
+
+    assert lines[0].endswith("Register Payment")
+    assert lines[1] == 'invalid: ["journal_id"]'
+    assert "amount=80.00" in lines[2]
+    assert "action_create_payments" in lines[3]
+    assert lines[4].startswith("accessibility: ")
+    assert "the form model may be behind the dialog" in lines[-1]
+    assert all("Older wizard" not in line for line in lines)
+
+
+def test_inspection_without_dialog_keeps_page_context():
+    snapshot = {"page": {"title": "Contacts", "dialogs": [], "breadcrumb": ["Contacts"]}}
+
+    assert text_for_agent(snapshot, "") == 'title: "Contacts"\ndialogs: []\nbreadcrumb: ["Contacts"]'
 
 
 def test_verdict_uses_current_run_evidence_instead_of_quote_matching():
