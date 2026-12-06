@@ -9,17 +9,20 @@ from .. import OqaError
 from ..odoo import meta
 from . import js
 from .diagnostics import expression_values
-from .controls import Controls, matches_label
+from .controls import Controls, click_target, matches_label
 from .dialog import Dialog
 from .errors import Blocked, ExpectFailed, ToolError, _num, norm  # noqa: F401 - re-exported
 from .expect import Expects, FIND_S
+from .form_memory import FormMemory
+from .location import describe, where as locate
 from .notebook import Notebook
+from .navigation import open_window_action
 
 VIEWPORT = {"width": 1920, "height": 1080}
 SETTLE_S = 3.0          # max wait for Odoo to go quiet; then we act anyway and the next check decides
 
 
-class Odoo(Expects):
+class Odoo(FormMemory, Expects):
     def __init__(self, page, rpc, *, evidence_dir, case="", under_test=(), setup_allowed=None, sitemap_screens=None):
         self.page, self.rpc = page, rpc
         self.evidence_dir = Path(evidence_dir)
@@ -65,21 +68,22 @@ class Odoo(Expects):
 
     @contextmanager
     def step(self, n, title=""):
-        rec = {"n": n, "title": title, "status": "RUNNING", "evidence": [], "checks": [], "started": time.time()}
+        rec = {"n": n, "title": title, "status": "RUNNING", "evidence": [], "checks": [], "started": time.time(), "start_url": self.page.url}
         self.log["steps"].append(rec)
         self.current = rec
         self._publish_step(rec)
         try:
             yield rec
         except ExpectFailed as e:
-            rec.update(status="FAIL", error=str(e))
+            rec.update(status="FAIL", error=str(e), at=describe(self.where()))
             self.shot("FAIL: " + str(e)[:120], ok=False)
             raise
         except Blocked as e:
             rec.update(status="BLOCKED", error=str(e))
             raise
         except Exception as e:
-            rec.update(status="ERROR", error=str(e), diagnosis=getattr(e, "diagnosis", None) or self.diagnose())
+            rec.update(status="ERROR", error=str(e), diagnosis=getattr(e, "diagnosis", None) or self.diagnose(),
+                       at=describe(self.where()))
             self.shot("ERROR: " + str(e)[:120], ok=False)
             raise
         else:
@@ -100,9 +104,14 @@ class Odoo(Expects):
 
     def diagnose(self):
         try:
-            return self.page.evaluate(js.SNAPSHOT)
+            snapshot = self.page.evaluate(js.SNAPSHOT)
         except Exception as e:
             return {"error": str(e)}
+        return {**snapshot, "location": describe(self.where())} if isinstance(snapshot, dict) else snapshot
+
+    def where(self):
+        """Model, record id, view, title and open dialog on screen: which record the next check reads."""
+        return locate(self)
 
     def observe(self):
         """Read the active browser page and its accessibility tree for a repair investigation."""
@@ -129,7 +138,7 @@ class Odoo(Expects):
         return self.observe()
 
     def scope(self):
-        modal = self.page.locator(".modal:visible .modal-content")
+        modal = self.page.locator(".modal:visible:not(.o_inactive_modal) .modal-content")
         return modal.last if modal.count() else self.page
 
     def visible(self, selector, root=None, timeout=FIND_S):
@@ -175,7 +184,7 @@ class Odoo(Expects):
         n = self.current["n"] if self.current else 0
         path = self.evidence_dir / f"s{n:02d}_{len(self._shot_hashes):03d}.png"
         path.write_bytes(data)
-        item = {"path": str(path), "caption": caption, "ok": ok, "framed": bool(handles)}
+        item = {"path": str(path), "caption": caption, "ok": ok, "framed": bool(handles), "at": describe(self.where())}
         if self.current is not None:
             self.current["evidence"].append(item)
         return item
@@ -183,7 +192,7 @@ class Odoo(Expects):
     def _check(self, kind, detail, targets=()):
         if self.current is None:
             raise ToolError("Checks belong inside a step: with o.step(n, title): ...")
-        self.current["checks"].append({"kind": kind, "detail": detail})
+        self.current["checks"].append({"kind": kind, "detail": detail, "at": describe(self.where())})
         self.shot(detail, targets)
 
     def _action_url(self, action_id, res_id=None):
@@ -197,17 +206,16 @@ class Odoo(Expects):
             action = self.rpc.action(xmlid)
         except OqaError as e:
             raise ToolError(str(e))
-        self.model = action.get("res_model")
-        self.action_xmlid = xmlid
-        self.page.goto(self.rpc.url + self._action_url(action["id"], record), wait_until="domcontentloaded")
-        self._wait_view()
+        open_window_action(self, xmlid, action, record)
         return self
 
-    def _wait_view(self, selector=".o_view_controller, .o_form_view, .o_list_view, .o_kanban_view, .o_action"):
+    def _wait_view(self, selector=".o_view_controller, .o_form_view, .o_list_view, .o_kanban_view, .o_calendar_view, .o_pivot_view, .o_graph_view, .o_activity_view, .o_hierarchy_view, .o_action"):
         try:
             self.page.wait_for_selector(selector, state="visible", timeout=20000)
         except Exception as e:
-            raise ToolError(f"The screen did not open ({selector}).", self.diagnose()) from e
+            hint = self.diagnose()
+            shown = (hint.get("dialogs") or [""])[0][:300]
+            raise ToolError(f"The screen did not open ({selector}).{' Odoo shows: ' + shown if shown else ''}", hint) from e
         self.settle()
         self._sync_model()
 
@@ -251,38 +259,14 @@ class Odoo(Expects):
             self.settle()
         self._wait_view()
 
-    def back(self):
-        crumbs = self.visible(".o_breadcrumb .breadcrumb-item a, .o_breadcrumb a", self.page, timeout=1)
-        if not crumbs:
-            raise ToolError("No breadcrumb to go back to.", self.diagnose())
-        self._click_target(crumbs[-1])
-        self._wait_view()
-
-    def form_fixture(self):
-        rid = self.form.record_id()
-        if self.setup_allowed is not None and self.model and rid is not None:
-            self.data.require_created(self.model, [rid], allow_generated=True)
-        return self.model, rid
-
-    def remember_saved_fixture(self, before, *, copied_since=None):
-        model, old_id = before
-        rid = self.form.record_id()
-        if self.setup_allowed is not None and model and rid is not None and self.model == model and rid != old_id:
-            if old_id is not None and (not copied_since or not self.rpc.search_read(model, [
-                ("id", "=", rid), ("create_uid", "=", self.rpc.uid), ("create_date", ">=", copied_since),
-            ], ["id"], limit=1)):
-                return
-            self.data._remember_created(model, [rid])
+    def back(self, label=None):
+        self.control.back(label)
 
     def _click_target(self, target):
-        tooltip = self.page.locator(".o-tooltip:visible")
-        if tooltip.count():
-            self.page.mouse.move(0, 0)
-            tooltip.first.wait_for(state="hidden", timeout=1500)
-        target.click(timeout=3000)
+        click_target(self.page, target)
 
     def new(self):
-        btn = self.visible(".o_list_button_add, .o-kanban-button-new, .o_form_button_create", self.page)
+        btn = self.visible(".o_list_button_add, .o-kanban-button-new, .o_form_button_create, .o_hierarchy_button_add", self.page)
         if not btn:
             raise ToolError("No New button on this screen.", self.diagnose())
         self.shot("New", btn[:1])
@@ -352,7 +336,7 @@ class Odoo(Expects):
         self.settle()
 
     def _open_actions(self):
-        toggler = self.visible(".o_cp_action_menus :is(button.dropdown-toggle, button:has(.fa-cog, .oi-cog))", self.scope())
+        toggler = self.visible(js.ACTIONS_TOGGLE, self.scope())
         if len(toggler) != 1:
             raise ToolError("No unique Actions menu on this screen. Select rows first for batch actions.", self.diagnose())
         if toggler[0].get_attribute("aria-expanded") != "true":
@@ -373,19 +357,6 @@ class Odoo(Expects):
             self.remember_saved_fixture(original, copied_since=copied_since)
         if confirm is not None:
             self._answer_dialog(confirm, required=False)
-
-    def _form_meta(self):
-        """Parsed form view of the screen on display; loaded on demand when the plan did not list the screen."""
-        spec = self.screens.get(self.action_xmlid) if self.action_xmlid else None
-        if spec is None and self.action_xmlid and self.model:
-            try:
-                spec = self.screens[self.action_xmlid] = meta.screen(self.rpc, self.action_xmlid)
-            except OqaError:
-                return None
-        if spec is None and not self.action_xmlid:
-            matches = [scr for scr in self.screens.values() if scr.get("model") == self.model]
-            spec = matches[0] if len(matches) == 1 else None
-        return spec["views"].get("form") if spec and spec.get("model") == self.model else None
 
     @property
     def pgadmin(self):

@@ -65,3 +65,24 @@ class Notebook:
             if not target.evaluate(_ACTIVE, timeout=1500):
                 raise ToolError(f'Tab {tab["label"]!r} did not become active in notebook {index}.', self.o.diagnose())
         return {k: v for k, v in {**tab, "notebook": index, "active": True}.items() if k != "index"}
+
+    def reveal(self, field):
+        """Open the one tab of the form on screen that holds `field` (Odoo renders only the active tab). True if opened."""
+        view = self.o._form_meta() or {}
+        pages = []
+
+        def walk(notebooks):
+            for notebook in notebooks:
+                for page in notebook["pages"]:
+                    if any(f["name"] == field for f in page["fields"]):
+                        pages.append(page)
+                    walk(page["notebooks"])
+
+        walk(view.get("notebooks") or [])
+        if len(pages) != 1:
+            return False
+        try:
+            self.open(**({"name": pages[0]["name"]} if pages[0]["name"] else {"label": pages[0]["label"]}))
+        except ToolError:
+            return False
+        return True

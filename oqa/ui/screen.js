@@ -17,22 +17,26 @@
   const out = {url: location.href, title: document.title};
   out.breadcrumb = [...document.querySelectorAll('.o_breadcrumb .breadcrumb-item, .o_breadcrumb .active, .o_last_breadcrumb_item')].filter(vis).map(txt);
   out.view = [...document.querySelectorAll('.o_action_manager .o_view_controller, .o_content > div')].filter(vis).map(e => e.className.split(' ').filter(c => /_view$|o_list|o_form|o_kanban/.test(c)).join(' ')).filter(Boolean).slice(0, 3);
-  out.dialogs = [...document.querySelectorAll('.modal .modal-content, .o_dialog .modal-content')].filter(vis).map(txt);
+  const dialogs = [...document.querySelectorAll('.modal:not(.o_inactive_modal) .modal-content')].filter(vis);
+  const scope = dialogs.at(-1) || document;
+  out.dialogs = dialogs.map(txt);
   out.notifications = [...document.querySelectorAll('.o_notification, .o_notification_manager .o_notification_content')].filter(vis).map(txt);
-  out.invalid = [...document.querySelectorAll('.o_field_invalid')].map(e => e.getAttribute('name') || txt(e));
-  out.fields = [...document.querySelectorAll('.o_form_view .o_field_widget[name], .modal .o_field_widget[name]')].filter(vis).slice(0, 80).map(e => {
+  out.invalid = [...scope.querySelectorAll('.o_field_invalid')].filter(vis)
+    .map(e => e.closest('.o_field_widget[name]')?.getAttribute('name') || e.getAttribute('name') || txt(e));
+  const fieldWidgets = scope === document ? '.o_form_view .o_field_widget[name]' : '.o_field_widget[name]';
+  out.fields = [...scope.querySelectorAll(fieldWidgets)].filter(vis).slice(0, 80).map(e => {
     const n = e.getAttribute('name'); const c = e.className;
     const v = e.querySelector('input,textarea,select'); const val = v ? (v.type === 'checkbox' ? v.checked : v.value) : txt(e);
     return n + (c.includes('o_readonly_modifier') ? '[ro]' : '') + (c.includes('o_required_modifier') ? '[req]' : '') + '=' + String(val).slice(0, 60);
   });
-  out.buttons = [...document.querySelectorAll('button')].filter(vis).slice(0, 60).map(b => (b.getAttribute('name') ? b.getAttribute('name') + ' ' : '') + '"' + txt(b).slice(0, 40) + '"');
-  out.controls = [...document.querySelectorAll('button, a, [role="button"], [role="tab"], [role="menuitem"]')].filter(vis).slice(0, 100).map(e => ({
+  out.buttons = [...scope.querySelectorAll('button')].filter(vis).slice(0, 60).map(b => (b.getAttribute('name') ? b.getAttribute('name') + ' ' : '') + '"' + txt(b).slice(0, 40) + '"');
+  out.controls = [...scope.querySelectorAll('button, a, [role="button"], [role="tab"], [role="menuitem"]')].filter(vis).slice(0, 100).map(e => ({
     tag: e.tagName.toLowerCase(), role: e.getAttribute('role') || '', name: e.getAttribute('name') || '',
     label: e.getAttribute('aria-label') || e.getAttribute('title') || txt(e).slice(0, 80),
     disabled: !!e.disabled || e.getAttribute('aria-disabled') === 'true'
   }));
-  out.rows = document.querySelectorAll('.o_data_row').length;
-  out.pager = (document.querySelector('.o_pager_value, .o_pager_counter') || {}).innerText || '';
+  out.rows = scope.querySelectorAll('.o_data_row').length;
+  out.pager = (scope.querySelector('.o_pager_value, .o_pager_counter') || {}).innerText || '';
   return out;
 },
 

@@ -147,6 +147,17 @@ def cmd_script(a):
     from .run import case, repair
     out = Path(a.out) if a.out else paths.ws_dir(a.ws) / "manual" / paths.run_id()
     plan = json.loads(Path(a.plan).read_text(encoding="utf-8")) if a.plan else {}
+    compare = list(dict.fromkeys([a.profile, *(getattr(a, "compare_profile", None) or [])]))
+    if len(compare) > 1:
+        results = []
+        for index, profile in enumerate(compare, 1):
+            target = out / f"profile-{index}"
+            res = case.run(a.ws, a.env, profile, a.file, target, case=a.case or Path(a.file).stem,
+                           plan=plan, headless=not a.headed)
+            results.append({"profile": profile, "verdict": res["verdict"], "error": res["error"], "out": str(target)})
+        paths.write_json(out / "profiles.json", {"results": results})
+        _print({"results": results, "out": str(out)})
+        return int(any(result["verdict"] != "PASS" for result in results))
     res = case.run(a.ws, a.env, a.profile, a.file, out, case=a.case or Path(a.file).stem, plan=plan, headless=not a.headed)
     verdict = res["verdict"] if res["verdict"] in repair.FINAL else "BLOCKED"
     _print({"verdict": verdict, "error": res["error"], "seconds": res.get("seconds"), "out": str(out),
@@ -256,6 +267,7 @@ def main(argv=None):
     p.add_argument("--ws", required=True)
     p.add_argument("--env", default="main")
     p.add_argument("--profile", default="admin")
+    p.add_argument("--compare-profile", action="append", help="Run this script in a separate browser for another profile.")
     p.add_argument("--case")
     p.add_argument("--plan")
     p.add_argument("--out")

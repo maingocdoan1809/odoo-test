@@ -47,7 +47,8 @@ def _run_subprocess(sess, c, script, out, run_id, env_name="main", headless=True
         err = "timeout"
     finally:
         _children.discard(proc)
-    return paths.read_json(out / "result.json") or {"verdict": "ERROR", "error": "runner crashed: " + paths.clean(err)[-800:], "steps": []}
+    detail = paths.clean(err)[-800:] or f"exit code {proc.returncode}; no result was produced"
+    return paths.read_json(out / "result.json") or {"verdict": "ERROR", "error": f"runner crashed: {detail}", "steps": []}
 
 
 _children = set()
@@ -56,10 +57,13 @@ _stop = threading.Event()
 
 class LiveProc:
     def __init__(self, sess, c, out, run_id, env_name="main", headless=True):
+        """c["fixture_run"]: setup records are reused across the attempts of this case run (fixtures.json beside the runs)."""
         self.out = out
         self.session, self.case = sess["id"], c["id"]
         self.execution = None
-        self.proc = _launch_case(sess, c, out, run_id, env_name, headless, "--serve", stdin=subprocess.PIPE,
+        reuse = (["--fixture-run", c["fixture_run"], "--fixtures", str(Path(out).parent / "fixtures.json")]
+                 if c.get("fixture_run") else [])
+        self.proc = _launch_case(sess, c, out, run_id, env_name, headless, "--serve", *reuse, stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         _children.add(self.proc)
         self.ready = None

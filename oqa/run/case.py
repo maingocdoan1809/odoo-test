@@ -1,6 +1,5 @@
 """Run a case in its own browser, with optional JSON-lines commands to resume a step."""
 import argparse
-import ast
 import datetime
 import json
 import os
@@ -15,10 +14,15 @@ from ..odoo import sitemap
 from ..odoo.rpc import Odoo as Rpc
 from ..ui.errors import Blocked, FileNeeded
 from .inspection import capture
-from .commands import can_restart_lookup
 from .probe import apply as probe_browser
+from ..ui.location import describe
+from .taxonomy import classify
+from .script_units import (READ_ONLY_CHECKS, _compatible_browser_repair, _direct_calls, _generates_file,  # noqa: F401
+                           _hidden_button_failure, _hidden_button_name, _missing_file, _observe_in_step, _step_block,
+                           _step_no, can_resume, units)
 
-VERDICT = {"ExpectFailed": "FAIL", "Blocked": "BLOCKED", "FixtureNeeded": "NEEDS_SETUP", "FileNeeded": "NEEDS_SETUP"}
+VERDICT = {"ExpectFailed": "FAIL", "Blocked": "BLOCKED", "SettingMissing": "BLOCKED", "FixtureNeeded": "NEEDS_SETUP",
+           "FileNeeded": "NEEDS_SETUP"}
 
 
 def launch(pw, headless=True, *, with_channel=False):
@@ -44,196 +48,9 @@ def pgadmin_config(ws_data, env_name):
     return pg
 
 
-def _step_no(stmt):
-    if isinstance(stmt, ast.With):
-        for item in stmt.items:
-            c = item.context_expr
-            if (isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and isinstance(c.func.value, ast.Name)
-                    and c.func.value.id == "o" and c.func.attr == "step" and c.args and isinstance(c.args[0], ast.Constant)):
-                return c.args[0].value
-    return None
-
-
-def units(source):
-    tree = ast.parse(source)
-    fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "test"), None)
-    if fn is None:
-        raise OqaError("The script has no `def test(o, data):`.")
-    declarations = [n for n in tree.body if n is not fn and isinstance(n, (ast.Import, ast.ImportFrom, ast.FunctionDef))]
-    out, pending = [(None, declarations)], []
-    for stmt in fn.body:
-        n = _step_no(stmt)
-        if n is None:
-            (out[0][1] if len(out) == 1 else pending).append(stmt)
-            continue
-        out.append((n, pending + [stmt]))
-        pending = []
-    if pending:
-        out[-1][1].extend(pending)
-    return out
-
-
-def _hidden_button_failure(result):
-    error = (result or {}).get("error", "")
-    return "Button " in error and "not visible here" in error
-
-
-def _hidden_button_name(result):
-    match = re.search(r"Button '([^']+)' is not visible here", (result or {}).get("error", ""))
-    return match.group(1) if match else ""
-
-
-def _missing_file(result):
-    """Name of the input file a FileNeeded failure asked for."""
-    diagnosis = (result or {}).get("diagnosis") or {}
-    if diagnosis.get("file"):
-        return str(diagnosis["file"])
-    match = re.search(r"Input file '([^']+)' is missing", (result or {}).get("error", ""))
-    return match.group(1) if match else ""
-
-
-def _step_block(source, step):
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return None
-    return next((node for node in ast.walk(tree)
-                 if isinstance(node, ast.With) and _step_no(node) == step), None)
-
-
-def _observe_in_step(source, step):
-    block = _step_block(source, step)
-    return bool(block) and any(ast.unparse(call.func) == "o.observe" for call in _direct_calls(block.body))
-
-
-def _direct_calls(body):
-    for stmt in body:
-        if isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign)) and isinstance(stmt.value, ast.Call):
-            yield stmt.value
-
-
-def _click_target(call):
-    method = ast.unparse(call.func)
-    if method not in {"o.click", "o.explore_click"}:
-        return None, None
-    params = ("name", "label") if method == "o.click" else ("label",)
-    args = dict(zip(params, call.args))
-    args.update((kw.arg, kw.value) for kw in call.keywords)
-    for param in params:
-        value = getattr(args.get(param), "value", None)
-        if isinstance(value, str) and value:
-            return param, value
-    return None, None
-
-
-def _retries_hidden_control(source, step, name):
-    """True when the repaired failed step still targets the control whose live condition hid it."""
-    block = _step_block(source, step) if name else None
-    if not block:
-        return False
-    for call in ast.walk(block):
-        if not isinstance(call, ast.Call):
-            continue
-        _, target = _click_target(call)
-        if target == name:
-            return True
-    return False
-
-
-def _compatible_browser_repair(source, step, result):
-    if not _observe_in_step(source, step) or _retries_hidden_control(source, step, _hidden_button_name(result)):
-        return False
-    controls = (result.get("inspection", {}).get("page") or {}).get("controls")
-    observed = False
-    # Validate only a click on the observed screen. Navigation and other UI actions may reveal controls.
-    for call in _direct_calls(_step_block(source, step).body):
-        method = ast.unparse(call.func)
-        if method == "o.observe":
-            observed = True
-        elif method in {"o.click", "o.explore_click"}:
-            kind, target = _click_target(call)
-            return observed and (not controls or not target or kind == "name" and "." in target or any(
-                str(c.get(kind, "")).casefold() == target.casefold() and not c.get("disabled") for c in controls))
-        elif method.startswith("o.") and not method.startswith("o.expect_"):
-            return True
-    return True
-
-
-def _generates_file(source, name):
-    """Check the fixture is generated in test() before the steps start."""
-    try:
-        preparation = units(source)[0][1]
-    except (OqaError, SyntaxError):
-        return False
-    for call in _direct_calls(preparation):
-        if ast.unparse(call.func) != "data.file":
-            continue
-        kwargs = {kw.arg: kw.value for kw in call.keywords}
-        filename = getattr(call.args[0] if call.args else kwargs.get("name"), "value", None)
-        if not isinstance(filename, str) or Path(filename).name != Path(name).name:
-            continue
-        content = kwargs.get("rows") if Path(name).suffix.lower() == ".xlsx" and "rows" in kwargs else kwargs.get("text")
-        if content is not None and getattr(content, "value", True) is not None:
-            return True
-    return False
-
-
-READ_ONLY_CHECKS = {"expect_field", "expect_text", "expect_notification", "expect_count",
-                    "expect_rows", "expect_line", "expect_absent", "expect_visible", "expect_form",
-                    "expect_page", "expect_groups", "expect_attachments"}
-
-
-def can_resume(previous, fixed, step, result=None):
-    """Reuse the page only when the failed unit performed checks and the fix preserves its inputs."""
-    try:
-        old, new = units(previous), units(fixed)
-        index = next(i for i, (n, _) in enumerate(old) if n == step)
-    except (OqaError, SyntaxError, StopIteration):
-        return False
-    if index == 0 or len(new) <= index or new[index][0] != step:
-        return False
-    def prefix(parts):
-        return [(n, ast.dump(ast.Module(body=body, type_ignores=[]))) for n, body in parts[:index]]
-
-    if prefix(old) != prefix(new) or (result or {}).get("probe_edit"):
-        return False
-    # A technical button lookup that fails because the button is hidden has made no click.
-    # Let the repair inspect and continue on that exact page when the failed step had no earlier write/action.
-    calls = [c for c in (result or {}).get("commands", []) if c.get("step") == step]
-    if can_restart_lookup(old[index][1], new[index][1], calls):
-        return True
-    if (result or {}).get("probe_navigation"):
-        return False
-    hidden_noop = (step > 0 and "Button " in (result or {}).get("error", "")
-                   and "not visible here" in (result or {}).get("error", "") and calls
-                   and calls[-1].get("name") == "o.click" and calls[-1].get("status") == "error")
-    safe = {"o.observe", "o.open", "o.goto_record", "o.back", "o.menu", "o.expect_visible", "o.expect_field",
-            "o.expect_text", "o.expect_form", "o.list.search", "o.list.filter", "o.list.group", "o.list.clear",
-            "o.form.value", "o.form.record_id"}
-    if hidden_noop and all(c.get("name") in safe and c.get("status") == "ok" for c in calls[:-1]):
-        if _compatible_browser_repair(fixed, step, result):
-            return True
-    statements = old[index][1]
-    if len(statements) != 1 or not isinstance(statements[0], ast.With) or len(statements[0].items) != 1:
-        return False
-    block = statements[0]
-    context = block.items[0].context_expr
-    if len(context.args) > 2 or context.keywords or any(not isinstance(arg, ast.Constant) for arg in context.args):
-        return False
-    for statement in block.body:
-        call = statement.value if isinstance(statement, ast.Expr) else None
-        if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
-            return False
-        owner = call.func.value
-        if not isinstance(owner, ast.Name) or owner.id != "o" or call.func.attr not in READ_ONLY_CHECKS:
-            return False
-        if any(isinstance(child, ast.Call) and child is not call for child in ast.walk(call)):
-            return False
-    return True
-
-
 class Live:
-    def __init__(self, ws, env_name, profile, out, *, case="", plan=None, headless=True, run_id=None, files_dir=None):
+    def __init__(self, ws, env_name, profile, out, *, case="", plan=None, headless=True, run_id=None, files_dir=None,
+                 fixture_run=None, fixtures=None):
         from playwright.sync_api import sync_playwright
 
         from ..ui.data import Data
@@ -266,8 +83,10 @@ class Live:
         self.o = Odoo(self.page, self.rpc, evidence_dir=self.out / "evidence", case=case,
                       under_test=self.plan.get("under_test", []), setup_allowed=self.plan.get("setup_allowed"),
                       sitemap_screens=screens)
-        self.o.pgadmin_config = pgadmin_config(ws_data, env_name)
-        self.data = Data(self.o, prefix=ws_data.get("test_prefix", "AUTO_TEST_"), case=case, run_id=run_id, files_dir=files_dir, work_dir=self.out)
+        self.o.profile, self.o.ws, self.o.pgadmin_config = profile, ws, pgadmin_config(ws_data, env_name)
+        from ..ui.fixtures import FixtureCache
+        self.data = Data(self.o, prefix=ws_data.get("test_prefix", "AUTO_TEST_"), case=case, run_id=run_id, files_dir=files_dir,
+                         work_dir=self.out, fixture_run=fixture_run, fixtures=FixtureCache(fixtures, self.rpc) if fixtures else None)
         self.ns = {"__name__": "oqa_case", "o": self.o, "data": self.data, "re": re, "datetime": datetime}
         self.page.goto(e["url"] + "/web", wait_until="domcontentloaded", timeout=45000)
         self.runs = 0
@@ -275,18 +94,23 @@ class Live:
     def run(self, script, start=None):
         script = str(script)
         source = Path(script).read_text(encoding="utf-8-sig")
+        from ..ui.fixtures import stable_labels
+        self.data.stable = stable_labels(source)
         self.runs += 1
         result = {"case": self.case, "script": script, "env": self.env_name, "profile": self.profile, "verdict": "ERROR", "error": "",
                   "resumed_from": start, "run": self.runs, "run_id": self.data.run_id}
         t0 = time.time()
         from .commands import compile_unit, record_commands
         commands = []
-        self.ns["_oqa_command"] = record_commands(commands)
+        self.ns["_oqa_command"] = record_commands(commands, self.o)
         try:
             parts = units(source)
             if start is None and self.plan.get("pgadmin_step"):
                 self.o.pgadmin.preflight()
             if start is not None:
+                from ..ui.rewind import rewind
+                origin = next((s.get("start_url") for s in self.o.log["steps"] if s["n"] == start), None)
+                result["rewound_to"] = describe(rewind(self.o, origin))
                 self.o.log["steps"] = [s for s in self.o.log["steps"] if s["n"] < start]
             for n, stmts in parts:
                 if start is not None and (n is None or n < start):
@@ -309,6 +133,7 @@ class Live:
                 if tb:
                     result["error"] += f" (script line {tb[-1].lineno}: {tb[-1].line})"
                 result["diagnosis"] = getattr(err, "diagnosis", None) or self.o.diagnose()
+        result["error_class"] = classify(result)
         steps = [{k: v for k, v in s.items() if k != "started"} for s in self.o.log["steps"]]
         result.update(steps=steps, commands=commands, rpc_writes=self.o.log["rpc_writes"], observed=sorted(set(self.o.log["observed"]))[:200],
                       run_keys=list(self.data._keys.values()), seconds=round(time.time() - t0, 1),
@@ -348,7 +173,8 @@ def run(ws, env_name, profile, script, out, *, case="", plan=None, headless=True
 
 def serve(a, plan):
     try:
-        live = Live(a.ws, a.env, a.profile, a.out, case=a.case, plan=plan, headless=not a.headed, run_id=a.run_id, files_dir=a.files)
+        live = Live(a.ws, a.env, a.profile, a.out, case=a.case, plan=plan, headless=not a.headed, run_id=a.run_id, files_dir=a.files,
+                    fixture_run=a.fixture_run, fixtures=a.fixtures)
     except Exception as err:
         verdict = "BLOCKED" if isinstance(err, OqaError) else "ERROR"
         print(json.dumps({"verdict": verdict, "error": str(err), "steps": []}, ensure_ascii=False), flush=True)
@@ -383,6 +209,8 @@ def main(argv=None):
     ap.add_argument("--plan")
     ap.add_argument("--run-id")
     ap.add_argument("--files")
+    ap.add_argument("--fixture-run")
+    ap.add_argument("--fixtures")
     ap.add_argument("--headed", action="store_true")
     ap.add_argument("--serve", action="store_true")
     a = ap.parse_args(argv)

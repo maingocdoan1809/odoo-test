@@ -17,7 +17,7 @@ def _file(ws, profile):
 
 def build(odoo, ws, profile):
     inventory = catalog.collect(odoo)
-    actions = [{k: a[k] for k in ("xmlid", "name", "model", "menu", "view_mode")}
+    actions = [{k: a[k] for k in ("xmlid", "name", "model", "menu", "view_mode", "debug_menu_paths")}
                for a in inventory["actions"] if a["xmlid"]]
     data = {"built": time.strftime("%Y-%m-%d %H:%M"), "version": odoo.server_version(), "profile": profile,
             "actions": sorted(actions, key=lambda a: (not a["menu"], a["menu"], a["name"])), "screens": {},
@@ -73,7 +73,7 @@ def standalone_view(odoo, data, view_id):
 
 def find(data, text, limit=20):
     words = [w for w in text.lower().split() if w]
-    hits = [a for a in data.get("actions", []) if all(w in f"{a['xmlid']} {a['name']} {a['model']} {a['menu']}".lower() for w in words)]
+    hits = [a for a in data.get("actions", []) if all(w in f"{a['xmlid']} {a['name']} {a['model']} {a['menu']} {' '.join(a.get('debug_menu_paths', []))}".lower() for w in words)]
     return hits[:limit]
 
 
@@ -82,5 +82,8 @@ def action_list(data, limit=400):
     actions = data.get("actions", [])
     rows = [a for a in actions if a["menu"]][:limit]
     pathless = [a for a in actions if not a["menu"]][:35]
-    return "\n".join(f"{a['xmlid']} | {a['menu'] or 'No verified menu: ' + a['name']} | {a['model']}"
-                     for a in rows + pathless)
+    def route(action):
+        debug = "; ".join(action.get("debug_menu_paths") or [])
+        return action["menu"] or (f"Developer mode: {debug}" if debug else f"No verified menu: {action['name']}")
+
+    return "\n".join(f"{a['xmlid']} | {route(a)} | {a['model']}" for a in rows + pathless)

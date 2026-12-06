@@ -3,10 +3,170 @@ from unittest.mock import MagicMock, call
 import pytest
 
 from oqa.ui.errors import ExpectFailed, ToolError
+from oqa.ui.controls import Controls
+from oqa.ui.downloads import capture_download
 from oqa.ui.expect import Expects
 from oqa.ui.js import IMPORT_PREVIEW, IMPORT_READY, RECORDS, RECORD_VIEWS, TOP_LEVEL
 from oqa.ui.listview import ListView
 from oqa.ui.session import Odoo
+from oqa.ui.widgets import Form
+
+
+def test_labeled_input_resolves_an_unassociated_label_and_blurs_after_fill():
+    o, caption, wrapper, textbox = (MagicMock() for _ in range(4))
+    o.scope.return_value = o.page
+    o.page.get_by_label.return_value.and_.return_value.all.return_value = []
+    o.page.locator.return_value.filter.return_value.all.return_value = [caption]
+    caption.locator.return_value = wrapper
+    wrapper.and_.return_value.all.return_value = []
+    wrapper.locator.return_value.all.return_value = [textbox]
+    textbox.evaluate.return_value = "INPUT"
+
+    Controls(o).label_fill("Order Reference", "Example")
+
+    o.page.get_by_label.assert_called_once_with("Order Reference", exact=True)
+    textbox.fill.assert_called_once_with("Example", timeout=3000)
+    textbox.blur.assert_called_once_with(timeout=3000)
+
+
+def test_click_download_is_saved_in_the_case_output_and_can_be_checked(tmp_path):
+    o, button = MagicMock(), MagicMock()
+    o.evidence_dir = tmp_path / "evidence"
+    event = o.page.expect_download.return_value.__enter__.return_value
+    event.value.suggested_filename = "../Report.XLSX"
+    event.value.save_as.side_effect = lambda path: path.write_bytes(b"Example")
+
+    download = capture_download(o, button, "Download report")
+
+    assert download.path.is_relative_to(tmp_path / "downloads")
+    assert download.path.read_bytes() == b"Example"
+    assert download.filename == "../Report.XLSX"
+    o._click_target.assert_called_once_with(button)
+    checks = Expects()
+    checks._check = MagicMock()
+    assert checks.expect_download(download, suffix=".xlsx") == download.path
+    with pytest.raises(ExpectFailed):
+        checks.expect_download(download, suffix=".pdf")
+
+
+def test_ready_filter_enabled_does_not_toggle_an_active_filter():
+    o, toggle, section, item = (MagicMock() for _ in range(4))
+    toggle.get_attribute.return_value = "true"
+    toggle.count.return_value = 1
+    item.get_attribute.side_effect = {"aria-checked": "true"}.get
+    item.inner_text.return_value = "Draft"
+    o.visible.side_effect = [[MagicMock()], [toggle], [section], [item]]
+
+    ListView(o).filter("Draft", enabled=True)
+
+    o._click_target.assert_called_once_with(toggle)
+
+
+def test_sort_clicks_until_the_visible_direction_matches():
+    o, header = MagicMock(), MagicMock()
+    o.visible.return_value = [header]
+    header.get_attribute.side_effect = lambda name: {
+        "data-name": "name", "class": "o_column_sortable", "aria-sort": None,
+    }[name]
+    header.locator.return_value.count.side_effect = [0, 0, 1, 0, 1]
+    ListView(o).sort("name", "descending")
+    assert o._click_target.call_args_list == [call(header), call(header)]
+
+
+def test_optional_column_toggle_rechecks_the_visible_list_header():
+    o, toggle, box = MagicMock(), MagicMock(), MagicMock()
+    toggle.get_attribute.side_effect = ["false", "true"]
+    box.get_attribute.return_value = "file_format"
+    o.visible.side_effect = [[toggle], [box]]
+    view = ListView(o)
+    view.columns = MagicMock(side_effect=[["name", "file_format"], ["name"]])
+
+    view.set_column("file_format", visible=False)
+
+    box.set_checked.assert_called_once_with(False, timeout=3000)
+    assert o._click_target.call_args_list == [call(toggle), call(toggle)]
+
+
+def test_custom_rule_uses_the_field_picker_and_native_operator_value():
+    o = MagicMock()
+    menu, dialog, rule, picker, field, operator, editor, apply = (MagicMock() for _ in range(8))
+    o.visible.side_effect = [[MagicMock()], [MagicMock()], [menu], [dialog], [rule], [picker],
+                             [field], [operator], [editor], [apply]]
+    operator.locator.return_value.evaluate_all.return_value = ['"ilike"']
+    dialog.is_visible.return_value = False
+
+    ListView(o).where("name", "ilike", "Report")
+
+    operator.select_option.assert_called_once_with(value='"ilike"', timeout=3000)
+    editor.fill.assert_called_once_with("Report", timeout=3000)
+    assert o._click_target.call_args_list[-4:] == [call(menu), call(picker), call(field), call(apply)]
+
+
+def test_custom_rules_switch_connector_and_edit_the_new_condition():
+    o, menu, dialog, first, connector, add, second, apply = (MagicMock() for _ in range(8))
+    o.visible.side_effect = [[MagicMock()], [MagicMock()], [menu], [dialog], [first], [connector], [add],
+                             [first, second], [apply]]
+    connector.inner_text.side_effect = ["any", "all"]
+    dialog.is_visible.return_value = False
+    view = ListView(o)
+    view._edit_rule = MagicMock()
+
+    view.where_rules([("name", "ilike", "Alpha"), ("name", "ilike", "Beta")])
+
+    assert view._edit_rule.call_args_list == [
+        call(first, "name", "ilike", "Alpha"), call(second, "name", "ilike", "Beta"),
+    ]
+    assert o._click_target.call_args_list[-4:] == [call(menu), call(connector), call(add), call(apply)]
+
+
+def test_custom_group_uses_the_select_when_properties_shares_its_class():
+    o, toggle, properties, select = (MagicMock() for _ in range(4))
+    view = ListView(o)
+    view._ensure_list = MagicMock()
+    view._open_search_menu = MagicMock(return_value=toggle)
+    o.visible.side_effect = lambda selector, *_args, **_kwargs: (
+        [select] if selector == "select.o_add_custom_group_menu" else [properties, select])
+    select.locator.return_value.evaluate_all.return_value = ["country_id"]
+
+    view.group_by("country_id")
+
+    select.select_option.assert_called_once_with(value="country_id", timeout=3000)
+    properties.select_option.assert_not_called()
+
+
+def test_search_more_uses_only_the_active_field_widget():
+    o, field, autocomplete, search_more = (MagicMock() for _ in range(4))
+    form = Form(o)
+    form._state_widgets = MagicMock(return_value=[field])
+    o.visible.side_effect = [[autocomplete], [search_more]]
+    autocomplete.get_attribute.return_value = "false"
+
+    form.open_search_more("partner_id")
+
+    assert all(request.args[1] is field for request in o.visible.call_args_list)
+    assert o._click_target.call_args_list == [call(autocomplete), call(search_more)]
+    o.dialog._record_list.assert_called_once()
+
+
+def test_field_state_exposes_conflicting_widget_modifiers_in_the_active_form():
+    o, readonly, editable = MagicMock(), MagicMock(), MagicMock()
+    o.scope.return_value = o.page.locator(".modal-content")
+    o.visible.side_effect = [[MagicMock()], [readonly, editable]]
+    readonly.get_attribute.side_effect = {"name": "name", "class": "o_readonly_modifier"}.get
+    editable.get_attribute.side_effect = {"name": "name", "class": "o_required_modifier"}.get
+    assert Form(o).field_state("name") == {"visible": True, "widgets": [
+        {"readonly": True, "required": False}, {"readonly": False, "required": True},
+    ]}
+    assert all(request.args[1] is o.scope.return_value for request in o.visible.call_args_list)
+
+
+def test_control_state_distinguishes_disabled_and_absent_controls():
+    o, button = MagicMock(), MagicMock()
+    o.visible.return_value = [button]
+    button.inner_text.return_value = "Generate"
+    button.get_attribute.side_effect = {"aria-disabled": "true"}.get
+    assert Controls(o).state("Generate") == {"visible": True, "enabled": False}
+    assert Controls(o).state("Publish") == {"visible": False, "enabled": None}
 
 
 def test_search_label_comes_from_the_active_actions_search_view():
@@ -54,6 +214,38 @@ def test_actions_menu_confirms_the_selected_item_when_requested():
     item.click.assert_called_once()
     assert o.visible.call_args.args[1] is dialog
     button.click.assert_called_once()
+
+
+def test_actions_menu_prefers_gear_when_print_shares_the_toolbar():
+    o, actions, printing = MagicMock(), MagicMock(), MagicMock()
+    o.visible.side_effect = lambda selector, *args, **kwargs: (
+        [actions] if ".o_cp_action_menus:not(:has(button .fa-cog" in selector else [actions, printing])
+    Odoo._open_actions(o)
+    actions.click.assert_called_once()
+    printing.click.assert_not_called()
+
+
+def test_select_all_matching_expands_page_selection_and_confirms_total():
+    o, button = MagicMock(), MagicMock()
+    o.visible.return_value = [button]
+    view = ListView(o)
+    view._select = MagicMock()
+    view.selection_count = MagicMock(return_value=204)
+    view.page_range = MagicMock(return_value=(1, 80, 204))
+    view.select_all(matching=True)
+    view._select.assert_called_once()
+    o._click_target.assert_called_once_with(button)
+    view.page_range.assert_called_once_with(exact=True)
+
+
+def test_field_lookup_in_dialog_never_reads_background_field():
+    o = MagicMock()
+    o.visible.side_effect = lambda selector, root, **kwargs: [MagicMock()] if root is o.page else []
+    form = Form(o)
+    form._why = MagicMock(return_value="")
+    with pytest.raises(ToolError, match="not visible"):
+        form.widget("name", for_read=True)
+    assert o.visible.call_count == 1
 
 
 def test_click_can_activate_a_notebook_tab_by_its_accessible_label():

@@ -86,9 +86,11 @@ def test_link_uses_existing_record_selection_and_refuses_ambiguous_rows():
 def test_capture_renders_the_same_open_page_for_the_repair_agent(tmp_path):
     live = MagicMock(out=tmp_path, runs=2)
     live.o.diagnose.return_value = {"title": "Contacts"}
-    live.page.locator.return_value.aria_snapshot.return_value = 'dialog "Create Contact"'
+    wizard = live.o.scope.return_value
+    wizard.aria_snapshot.return_value = 'dialog "Create Contact"'
     screenshot = tmp_path / "inspection-2.jpg"
     result = capture(live)
+    wizard.aria_snapshot.assert_called_once_with(timeout=1000)
     live.page.screenshot.assert_called_once_with(path=str(screenshot), type="jpeg", quality=80, timeout=3500)
     assert result == {"page": {"title": "Contacts", "accessibility": 'dialog "Create Contact"'},
                       "image": str(screenshot)}

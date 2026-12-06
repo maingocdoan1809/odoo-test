@@ -174,6 +174,7 @@ textarea { width: 100%; min-height: 220px; font: .8125rem/1.5 ui-monospace, Cons
 .session-summary { flex: 1 1 300px; }
 .session-actions { margin-left: auto; }
 .session-controls .v { font-size: .75rem; padding: 2px 7px; }
+.session-elapsed { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .session-controls .btn { padding: 5px 8px; font-size: .8rem; white-space: nowrap; }
 .session-current { display: inline-flex; align-items: center; gap: 4px; }
 #fullscreen-session-controls .session-controls { border-top: 0; padding-top: 0; }
@@ -247,7 +248,7 @@ a:hover { text-decoration: underline; }
 .timeline-zoom .btn { height: 32px; min-width: 32px; padding: 4px 7px; display: grid; place-items: center; }
 .timeline-zoom .timeline-fit, .timeline-zoom .timeline-expand { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
 .timeline-zoom .btn:disabled { opacity: .4; }
-.timeline-zoom svg, .timeline-images h4 svg, .action-btn svg { width: 16px; height: 16px; flex: none; }
+.timeline-zoom svg, .action-btn svg { width: 16px; height: 16px; flex: none; }
 .timeline-viewport {
   --graph-bg: #111b27; --graph-surface: #1a2736; --graph-border: #35485e;
   --graph-edge: #7890a6; --graph-ink: #eef4fa; --graph-muted: #b3c4d5;
@@ -291,7 +292,6 @@ body:has(#workflow-expanded[open]) { overflow: hidden; }
 .timeline-track { width: max-content; min-width: 100%; padding: 35px 28px 30px; }
 .timeline-steps, .timeline-branch { list-style: none; margin: 0; padding: 0; }
 .flow-column { position: relative; flex: none; width: 212px; }
-.timeline-case-events { width: 164px; }
 .timeline-stop.flow-expanded { width: 348px; }
 .flow-column .workflow-node { position: relative; min-height: 84px; width: 100%; padding: 12px;
   color: var(--graph-ink); background: var(--graph-surface); border: 1px solid var(--node-border, var(--graph-border));
@@ -303,9 +303,10 @@ body:has(#workflow-expanded[open]) { overflow: hidden; }
   border-radius: 50%; background: var(--node-ink, var(--graph-edge)); transform: translate(0, -50%); }
 .workflow-node::before { left: -4px; }
 .workflow-node::after { right: -4px; }
-.timeline-case-events .workflow-node::before, .timeline-stop:last-child .workflow-node::after { display: none; }
+.timeline-stop:first-child .workflow-node::before, .timeline-stop:last-child .workflow-node::after { display: none; }
 .timeline-stop::before { content: ""; position: absolute; top: 42px; left: -36px; width: 36px;
   border-top: 1.5px solid var(--graph-edge); }
+.timeline-stop:first-child::before { display: none; }
 .timeline-stop[data-status="PASS"] { --node-ink: #94e8c0; --node-bg: #20483f; --node-border: #438c70; }
 .timeline-stop[data-status="FAIL"], .timeline-stop[data-status="ERROR"] { --node-ink: #ffb2b9; --node-bg: #533040; --node-border: #a95867; }
 .timeline-stop[data-status="RUNNING"] { --node-ink: #91cfff; --node-bg: #243f60; --node-border: #558cbb; }
@@ -323,35 +324,32 @@ body:has(#workflow-expanded[open]) { overflow: hidden; }
 .timeline-title span { margin-top: 4px; font-weight: 400; color: var(--graph-muted); font-size: .75rem;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .timeline-status { grid-column: 2; align-self: start; color: var(--node-ink, var(--graph-muted)); font-size: .73rem; font-weight: 650; }
-.workflow-branches { position: relative; margin-top: 17px; min-width: 0; }
-.workflow-branches:not(:has(.workflow-strip > :not([hidden]))) { display: none; }
-.workflow-branches::before { content: ""; position: absolute; pointer-events: none; left: 50%; top: -17px;
-  height: 17px; border-left: 1px dashed var(--graph-edge); }
-.workflow-strip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
-  max-width: 100%; padding: 2px 2px 6px; cursor: auto; }
-.timeline-activity h4, .timeline-images h4 { display: flex; align-items: center; gap: 5px; font-size: .75rem; margin: 0 0 6px; color: var(--graph-muted); }
-.timeline-branch { display: flex; flex-wrap: nowrap; align-items: center; justify-content: safe center;
-  gap: 12px; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: thin; padding: 2px 1px 6px; }
-.timeline-branch li { position: relative; flex: 0 0 clamp(148px, 19vw, 178px); }
-.timeline-branch li + li::before { content: ""; position: absolute; left: -12px; top: 21px; width: 12px; border-top: 1px dashed var(--graph-edge); }
-.timeline-event { display: grid; justify-items: center; align-content: center; gap: 3px;
-  border: 1px solid var(--graph-border); background: var(--graph-surface); border-radius: 9px;
-  min-height: 72px; max-height: 145px; overflow-y: auto; padding: 7px 8px;
-  text-align: center; font-size: .75rem; overflow-wrap: anywhere; cursor: auto; }
+.timeline-latest { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px; padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--graph-border);
+  color: var(--graph-muted); font-size: .75rem; font-weight: 400; }
+.timeline-latest strong { color: var(--graph-ink); overflow-wrap: anywhere; }
+.timeline-latest time, .timeline-event time { white-space: nowrap; font-size: .69rem; font-variant-numeric: tabular-nums; }
+.timeline-latest-detail { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-strip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px;
+  padding-top: 6px; cursor: auto; }
+.timeline-branch { display: grid; gap: 6px; }
+.timeline-event { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 3px 8px;
+  border-top: 1px solid var(--graph-border); padding: 8px 0 2px;
+  color: var(--graph-ink); font-size: .75rem; overflow-wrap: anywhere; }
 .timeline-event-icon { display: grid; place-items: center; width: 19px; height: 19px;
   background: #314458; color: #d6eaff; border-radius: 50%; }
 .timeline-event-icon svg { width: 13px; height: 13px; }
-.timeline-event-title { display: grid; justify-items: center; gap: 2px; }
+.timeline-event-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; }
 .timeline-event time, .timeline-event p, .timeline-body .mut { color: var(--graph-muted); }
-.timeline-event time { font-size: .69rem; white-space: nowrap; }
-.timeline-event p { margin: 4px 0 0; white-space: pre-wrap; }
-.timeline-event a { color: #a8d8ff; }
-.timeline-event-status { display: inline-block; border-radius: 4px; padding: 0 4px; margin-top: 2px; }
-.timeline-body { display: contents; font-size: .75rem; cursor: auto; overflow-wrap: anywhere; }
+.timeline-event p { grid-column: 2; margin: 0; white-space: pre-wrap; }
+.timeline-event-status { grid-column: 2; justify-self: start; border-radius: 4px; padding: 0 4px; }
+.timeline-body { font-size: .75rem; color: var(--graph-ink); overflow-wrap: anywhere; }
 .timeline-step-detail, .timeline-images, .timeline-activity { min-width: 0; border: 1px solid var(--graph-border);
   background: var(--graph-surface); border-radius: 9px; padding: 8px 10px; }
-.timeline-step-detail { order: -1; }
-.timeline-images, .timeline-activity { width: 100%; }
+.timeline-activity summary, .timeline-images summary { color: var(--graph-ink); font-size: .75rem; font-weight: 600; cursor: pointer; }
+.timeline-activity[open] summary, .timeline-images[open] summary { margin-bottom: 8px; }
+.workflow-strip .mut { color: var(--graph-muted); }
+.timeline-empty { margin: 0; font-size: .75rem; }
 .timeline-body .case-text { margin-top: 0; }
 .timeline-body .warn { color: #ffb2b9; }
 .timeline-checks { margin: 5px 0 10px; padding-left: 15px; }
@@ -384,7 +382,7 @@ body:has(#workflow-expanded[open]) { overflow: hidden; }
 [data-mode="timeline"] .timeline-status { grid-column: auto; align-self: center; text-align: right; }
 [data-mode="timeline"] .workflow-node::after,
 [data-mode="timeline"] .workflow-node::before { display: none; }
-[data-mode="timeline"] .flow-column::before { display: block; content: ""; position: absolute;
+[data-mode="timeline"] .timeline-stop::before { display: block; content: ""; position: absolute;
   left: -6px; top: 23px; width: 9px; height: 9px; border: 0; border-radius: 50%; background: var(--node-ink, var(--line)); }
 [data-mode="timeline"] .timeline-stop[data-status="PASS"] { --node-ink: var(--pass); --node-bg: var(--pass-bg); --node-border: var(--line); }
 [data-mode="timeline"] .timeline-stop[data-status="FAIL"], [data-mode="timeline"] .timeline-stop[data-status="ERROR"] {
@@ -394,23 +392,17 @@ body:has(#workflow-expanded[open]) { overflow: hidden; }
   --node-ink: var(--blk); --node-bg: var(--blk-bg); --node-border: var(--line); }
 [data-mode="timeline"] .timeline-stop .workflow-node { background: color-mix(in srgb, var(--node-bg, var(--soft)) 54%, var(--surface)); }
 [data-mode="timeline"] .timeline-stop .timeline-status { background: var(--node-bg, var(--soft)); border-radius: 20px; padding: 3px 8px; }
-[data-mode="timeline"] .timeline-stop.flow-expanded .workflow-branches { margin-top: 9px; }
-[data-mode="timeline"] .timeline-stop .workflow-branches::before { left: 17px; top: -9px; height: 9px; }
-[data-mode="timeline"] .workflow-strip { scrollbar-gutter: auto; gap: 12px; padding: 2px 2px 6px; }
 [data-mode="timeline"] .timeline-action-description { display: none; }
 [data-mode="timeline"] .timeline-step-detail { display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: start; gap: 4px 10px; }
 [data-mode="timeline"] .timeline-step-detail h4, [data-mode="timeline"] .timeline-expectation,
 [data-mode="timeline"] .timeline-check-details { margin: 0; }
-[data-mode="timeline"] .timeline-step-detail .warn, [data-mode="timeline"] .timeline-step-detail > .small { grid-column: 1 / -1; }
+[data-mode="timeline"] .timeline-step-detail .warn { grid-column: 1 / -1; }
 [data-mode="timeline"] .timeline-images { --evidence-width: clamp(164px, 16vw, 184px); }
-[data-mode="timeline"] .timeline-activity .timeline-branch li { flex-basis: 156px; }
 @media (max-width: 600px) {
   [data-mode="timeline"] .timeline-step-detail { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
-[data-mode="timeline"] .timeline-stop:not(.flow-expanded) .workflow-branches { display: none; }
 [data-mode="timeline"] .timeline-event-icon { background: var(--soft); color: var(--blue); }
-[data-mode="timeline"] .timeline-event a { color: var(--blue); }
 [data-mode="timeline"] .timeline-body .warn { color: var(--fail); }
 .action-btn { display: inline-flex; gap: 7px; align-items: center; justify-content: center; }
 @media (max-width: 560px) {
@@ -561,19 +553,6 @@ function openZoom(button) {
   showZoom(images.indexOf(button.querySelector("img")));
   zoomDialog.showModal();
 }
-
-document.addEventListener("wheel", event => {
-  if (event.ctrlKey || event.defaultPrevented || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-  const images = event.target.closest(".timeline-images");
-  const activities = event.target.closest(".timeline-activity, #timeline-case-activity");
-  const strips = images ? [images.querySelector(".shots")] : activities ?
-    [activities.querySelector(".timeline-branch"), activities.closest(".workflow-strip") || activities.querySelector(".workflow-strip")] : [];
-  const strip = strips.find(candidate => candidate && candidate.scrollWidth - candidate.clientWidth > 1);
-  if (!strip) return;
-  const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1;
-  event.preventDefault();
-  strip.scrollLeft += event.deltaY * scale;
-}, {passive: false});
 
 $("#zoom-prev").onclick = () => showZoom(zoomIndex - 1);
 $("#zoom-next").onclick = () => showZoom(zoomIndex + 1);
@@ -744,6 +723,34 @@ async function st(key) {
   if (active) active.phase = s.session.phase;
   setPhase(s.session.phase);
   return s;
+}
+
+let sessionClock = null;
+
+function setSessionClock(state) {
+  let timing = state.timing;
+  if (timing === undefined && state.session.data.confirmed) {
+    // Dashboards already running can serve the new HTML before their API process is restarted.
+    const active = ["RUN", "REPORT"].includes(state.session.phase);
+    const starts = state.cases.map(c => c.started).filter(Number.isFinite);
+    const confirmed = state.events.find(event => event.kind === "confirmed");
+    const start = confirmed?.at ?? Math.min(...starts);
+    const terminal = state.events.findLast(event => event.kind === "phase" && event.data.phase === state.session.phase);
+    const end = active ? Date.now() / 1000 : terminal?.at ?? Math.max(start, ...state.cases.map(c => c.finished || 0));
+    if (Number.isFinite(start)) timing = {seconds: Math.max(0, end - start), active};
+  }
+  sessionClock = timing ? {...timing, sid: state.session.id, sampledAt: performance.now()} : null;
+}
+
+function drawSessionClock() {
+  const timer = $("#session-elapsed");
+  if (!timer || !sessionClock || sessionClock.sid !== S.sid || !sessionTab()) return;
+  const live = sessionClock.active ? (performance.now() - sessionClock.sampledAt) / 1000 : 0;
+  const seconds = Math.floor(sessionClock.seconds + live);
+  const duration = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(value => String(value).padStart(2, "0")).join(":");
+  const text = (sessionClock.active ? "Đã chạy " : "Thời gian chạy ") + duration;
+  if (timer.textContent !== text) timer.textContent = text;
 }
 
 const answerKey = (sid, id, question) => JSON.stringify([sid, id, question]);
@@ -1017,8 +1024,10 @@ function renderSessionControls(s, current, reviewing) {
   const selected = s.cases.filter(c => c.selected);
   const counts = ["PASS", "FAIL", "BLOCKED", "RUNNING", "QUEUED"].map(status =>
     [status, selected.filter(c => (c.verdict || c.status) === status).length]);
+  setSessionClock(s);
   const html = `<div class="session-summary">
     <span class="small mut">${selected.length}/${s.cases.length} case được chọn</span>
+    ${sessionClock ? '<span id="session-elapsed" class="small mut session-elapsed" role="timer" aria-label="Thời gian chạy phiên" title="Gồm chạy kiểm thử, replay và xuất báo cáo"></span>' : ""}
     ${s.session.data.confirmed ? `<div class="case-progress-counts" aria-label="Tổng quan kết quả">${counts.map(([status, count]) =>
       `<span class="v ${status}">${CASE_LABELS[status] || status} ${count}</span>`).join("")}</div>` : ""}
     ${current ? `<span class="session-current" aria-label="Testcase đang xem"><code>${esc(current.id)}</code>${caseBadge(caseStatus(current, reviewing))}</span>` : ""}
@@ -1036,6 +1045,7 @@ function renderSessionControls(s, current, reviewing) {
     controls._html = html;
     if (focused) controls.querySelector(`#${CSS.escape(focused)}`)?.focus({preventScroll: true});
   }
+  drawSessionClock();
 }
 
 function sessionNotes(s) {
@@ -1265,7 +1275,7 @@ const VIEW_LABELS = {form: "Form", list: "Danh sách", kanban: "Kanban", search:
 const MAP = {xmlid: "", detail: null, kind: "actions", profile: "admin", items: [], request: 0};
 const MAP_KIND = {actions: "Action", menus: "Menu", views: "View"};
 const MAP_ENTRY = {
-  visible: "Hiện trong menu", hidden: "Ẩn theo profile", inactive: "Inactive",
+  visible: "Hiện ở chế độ thường", debug_only: "Chỉ hiện khi bật debug", hidden: "Ẩn ở cả hai chế độ", inactive: "Inactive",
   inactive_parent: "Menu cha inactive", menu: "Có đường menu", no_menu: "Không thấy đường menu",
   unverified: "Chưa xác minh đường vào", extension: "View kế thừa",
 };
@@ -1322,6 +1332,8 @@ async function screens() {
   $("#map-active").onchange = $("#map-entry-filter").onchange = findS;
   $("#map-refresh").onclick = refreshSitemap;
   updateMapFilters();
+  const entry = initial.get("entry");
+  if ([...$("#map-entry-filter").options].some(option => option.value === entry)) $("#map-entry-filter").value = entry;
   await findS();
   if (initial.get("screen") && S.tab === "screens") await openScreen(initial.get("screen"));
 }
@@ -1330,8 +1342,8 @@ function updateMapFilters() {
   $("#map-kind").querySelectorAll("button").forEach(button =>
     button.setAttribute("aria-pressed", String(button.dataset.kind === MAP.kind)));
   $("#map-inventory-filters").hidden = MAP.kind === "actions";
-  const entries = MAP.kind === "menus" ? ["visible", "hidden", "inactive_parent", "unverified"] :
-    ["menu", "no_menu", "extension", "unverified"];
+  const entries = MAP.kind === "menus" ? ["visible", "debug_only", "hidden", "inactive", "inactive_parent", "unverified"] :
+    ["menu", "debug_only", "no_menu", "extension", "unverified"];
   $("#map-entry-filter").innerHTML = '<option value="all">Mọi đường vào</option>' + entries.map(entry =>
     `<option value="${entry}">${MAP_ENTRY[entry]}</option>`).join("");
   $("#map-active").value = "all";
@@ -1352,15 +1364,17 @@ async function refreshSitemap(event) {
 }
 
 function actionButton(action, showMenu) {
+  const entry = action.menu || (action.debug_menu_paths?.length ? "Debug · " + action.debug_menu_paths[0] : action.model);
   return `<li><button class="map-entry" type="button" data-xmlid="${esc(action.xmlid)}"
-    aria-current="${action.xmlid === MAP.xmlid}">${esc(action.name)}<small>${esc(showMenu ? action.menu || action.model : action.model)}</small></button></li>`;
+    aria-current="${action.xmlid === MAP.xmlid}">${esc(action.name)}<small>${esc(showMenu ? entry : action.model)}</small></button></li>`;
 }
 
 function menuTree(actions) {
   const tree = {children: new Map(), actions: []};
   const pathless = {children: new Map(), actions: []};
   for (const action of actions) {
-    const parts = (action.menu || "").split(/\s*\/\s*/).filter(Boolean);
+    const route = action.menu || (action.debug_menu_paths?.length ? "Chỉ hiện khi bật debug/" + action.debug_menu_paths[0] : "");
+    const parts = route.split(/\s*\/\s*/).filter(Boolean);
     let branch = parts.length ? tree : pathless;
     for (const part of parts) {
       if (!branch.children.has(part)) branch.children.set(part, {children: new Map(), actions: []});
@@ -1449,6 +1463,7 @@ async function openMapRecord(kind, id) {
     panel.innerHTML = heading + `<p class="map-identity small">${esc(item.type)} · <code>${esc(item.model)}</code></p>
       ${item.parent ? `<p class="small">View cha <code>${esc(item.parent_xmlid || item.parent)}</code></p>` : ""}
       ${item.menu_paths.length ? `<ul class="small">${item.menu_paths.map(path => `<li>${esc(path)}</li>`).join("")}</ul>` : ""}
+      ${item.debug_menu_paths?.length ? `<ul class="small">${item.debug_menu_paths.map(path => `<li>${esc(path)} · Debug</li>`).join("")}</ul>` : ""}
       ${links.length ? `<div class="row">${links.map(action => labeledButton("right", action.name, `onclick="openScreen(${arg(action.xmlid)})"`)).join("")}</div>` : ""}
       <p class="mut small">Khai báo XML gốc của view</p>` + mapViewControls(detail);
     renderView();
@@ -1581,6 +1596,7 @@ function renderView() {
       ${mapTable("Bộ lọc", ["Nhãn", "Tên kỹ thuật", "Kiểu"], filters, view.filters?.length || 0)}</section>`;
   }).join("");
 }
+setInterval(drawSessionClock, 1000);
 boot().catch(e => showContent(`<div class="card warn">${esc(e.message)}</div>`));
 </script>
 </body>

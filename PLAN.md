@@ -274,3 +274,4 @@ Ranh giới RPC (mục 4b) làm ở P1 cho thư viện và luật script, ở P3
 2. **Đã chốt (03/12/2026):** script, thư viện và RPC viết bằng Python với Playwright.
 3. **Đã chốt có điều kiện (03/12/2026):** được dùng RPC cho phần không thuộc nội dung testcase xác nhận. Điều kiện: phải bảo đảm được ranh giới ở mục 4b. Nếu test ở P1 chưa chứng minh được thì chưa áp dụng.
 4. **Đã chốt (03/12/2026):** giữ ảnh chụp PgAdmin (mục 4c).
+5. **Đã chốt (05/12/2026):** mỗi lượt chạy case giữ một cuộc hội thoại với CLI đang điều phối (resume phiên của claude, codex hoặc copilot, model trung bình: sonnet hoặc gpt-6.2-sol). Bản tóm tắt chỉ gửi một lần; các lần sửa chỉ gửi kết quả mới. Script sửa chạy tiếp ở bước lỗi khi bước đó chưa lưu gì. Không dùng sub-agent.

@@ -20,7 +20,7 @@ class _CommandCalls(ast.NodeTransformer):
         if name in {"o.step", "o.setup"}:
             return node
         return ast.copy_location(
-            ast.Call(ast.Name("_oqa_command", ast.Load()), [ast.Constant(name), node.func, *node.args], node.keywords),
+            ast.Call(ast.Name("_oqa_command", ast.Load()), [ast.Constant((name, node.lineno)), node.func, *node.args], node.keywords),
             node,
         )
 
@@ -30,8 +30,22 @@ def compile_unit(body, filename):
     return compile(ast.fix_missing_locations(module), filename, "exec")
 
 
-def record_commands(commands):
+def _locate(session, commands, name):
+    """Record where a screen-changing command left the browser, when that changed (Form.from_action in Odoo tests)."""
+    if session is None or not name.startswith("o.") or name.startswith(("o.expect_", "o.observe", "o.where")):
+        return None
+    try:
+        from ..ui.location import describe
+        here = describe(session.where())
+    except Exception:
+        return None
+    last = next((c["at"] for c in reversed(commands) if c.get("at")), None)
+    return here if here and here != last else None
+
+
+def record_commands(commands, screen=None):
     def call(name, method, /, *args, **kwargs):
+        name, line = name if isinstance(name, tuple) else (name, None)
         started = time.monotonic()
         status, error = "ok", ""
         try:
@@ -43,9 +57,15 @@ def record_commands(commands):
             owner = getattr(method, "__self__", None)
             session = getattr(owner, "o", owner)
             current = getattr(session, "current", None)
-            commands.append({"name": name, "status": status, "error_type": error,
-                             "step": (current or {}).get("n"),
-                             "seconds": round(time.monotonic() - started, 3)})
+            entry = {"name": name, "status": status, "error_type": error,
+                     "step": (current or {}).get("n"),
+                     "seconds": round(time.monotonic() - started, 3)}
+            if line is not None:
+                entry["line"] = line
+            at = _locate(screen, commands, name)
+            if at:
+                entry["at"] = at
+            commands.append(entry)
     return call
 
 

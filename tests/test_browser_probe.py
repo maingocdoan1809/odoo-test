@@ -75,8 +75,11 @@ def test(o, data):
         {"step": 2, "name": "o.list.search", "status": "error"},
     ]}
     assert can_resume(previous, fixed, 2, result)
-    assert not can_resume(previous, fixed.replace('        o.open("contacts.action_contacts")\n', ''), 2, result)
-    assert not can_resume(previous.replace('        o.list.search', '        o.form.save()\n        o.list.search'), fixed, 2, result)
+    # The runner rewinds to where step 2 started, so a repair that no longer reopens the list still runs from that page.
+    assert can_resume(previous, fixed.replace('        o.open("contacts.action_contacts")\n', ''), 2, result)
+    saved = {**result, "commands": [result["commands"][0], {"step": 2, "name": "o.form.save", "status": "ok"},
+                                    result["commands"][1]]}
+    assert not can_resume(previous.replace('        o.list.search', '        o.form.save()\n        o.list.search'), fixed, 2, saved)
 
 
 def test_probe_runs_an_ordered_batch_and_stops_after_first_error(tmp_path):
@@ -106,6 +109,35 @@ def test_probe_forwards_widget_choices_and_tracks_an_edit(tmp_path):
     assert outcome["actions"][0]["value"] == ["Normal", "High"]
     assert outcome["changed"] and outcome["edited"] and not outcome["error"]
     o.control.choose.assert_called_once_with("impact", "Normal")
+
+
+def test_probe_reads_field_state_without_marking_the_form_edited(tmp_path):
+    o = Mock()
+    live = SimpleNamespace(o=o, page=o.page, out=Path(tmp_path), runs=1)
+    o.diagnose.return_value = {"title": "Report Template"}
+    o.form.field_state.return_value = {"visible": False, "widgets": []}
+
+    outcome = probe.apply(live, {"action": "field_state", "field": "file_format"}, 1)
+
+    assert not outcome["error"] and not outcome["changed"] and not outcome["edited"]
+    assert outcome["actions"][0]["value"] == {"visible": False, "widgets": []}
+    o.form.field_state.assert_called_once_with("file_format")
+
+
+def test_probe_selects_a_labeled_input_and_records_the_edit(tmp_path):
+    o = Mock()
+    live = SimpleNamespace(o=o, page=o.page, out=Path(tmp_path), runs=1)
+    o.diagnose.return_value = {"title": "Preview"}
+    o.control.label_options.return_value = ["Sample Record"]
+
+    outcome = probe.apply(live, [
+        {"action": "label_options", "label": "Record", "scope": "active"},
+        {"action": "label_choose", "label": "Record", "option": "Sample Record", "scope": "active"},
+    ], 1)
+
+    assert not outcome["error"] and outcome["changed"] and outcome["edited"]
+    assert outcome["actions"][0]["value"] == ["Sample Record"]
+    o.control.label_choose.assert_called_once_with("Record", "Sample Record", scope="active")
 
 
 def test_same_step_can_have_independent_repair_budgets_and_reject_case_only_choice_changes():
@@ -149,6 +181,70 @@ def test_fail_requires_a_citation_to_the_actual_failed_check():
     assert repair.review(result, "", 1, "", reply, Mock(), approved=[1], expectations={1: "History includes changes"},
                          can_repair=False) == (None, "")
     assert result["verified_expectations"][1]["checks"] == ["S1.FAIL"]
+
+
+def test_fail_audit_can_replace_a_wrong_fixture_verdict_with_a_repair():
+    source = 'def test(o, data):\n    o.expect_field("amount_residual", equals=120)\n'
+    fixed = source.replace('    o.expect_field', '    o.expect_field("amount_total", equals=200)\n    o.expect_field')
+    result = {"verdict": "FAIL", "steps": [
+        {"n": 1, "status": "FAIL", "error": "Expected 120, found 150"}],
+        "commands": [{"name": "o.expect_field", "status": "expectation_failed", "step": 1}]}
+    reply = Mock(side_effect=[
+        "VERDICT FAIL [FAILED_STEP]: unexpected residual\nCHECK 1 [S1.FAIL]: expected 120, found 150",
+        fixed,
+    ])
+    event = Mock()
+
+    assert repair.review(result, source, 1, "Snapshot shows invoice total 230", reply, event, approved=[1],
+                         expectations={1: "Residual 120 after payment of 80"}, can_repair=True,
+                         audit_context="Use an invoice with total 200") == (fixed, "")
+    assert reply.call_args.args[0] == "verify"
+    assert "Use an invoice with total 200" in reply.call_args.args[1]
+    assert "o.expect_field [expectation_failed]" in reply.call_args.args[1]
+    event.assert_any_call("fail_audit_requested", {"step": 1})
+    assert "agent_judgement" not in result
+
+
+def test_fail_requires_completed_audit_when_approved_context_is_available():
+    result = {"verdict": "FAIL", "steps": [{"n": 1, "status": "FAIL", "error": "History is empty"}]}
+    verdict = "VERDICT FAIL [FAILED_STEP]: history is empty\nCHECK 1 [S1.FAIL]: history has zero entries"
+    audit = "\nAUDIT SETUP: test issue exists\nAUDIT ACTION: edited this issue\nAUDIT CHECK: no history entry"
+    reply = Mock(side_effect=[verdict, verdict, verdict + audit])
+
+    assert repair.review(result, "", 1, "", reply, Mock(), approved=[1], expectations={1: "History includes edit"},
+                         can_repair=True, audit_context="Edit an existing issue") == (None, "")
+    assert len(result["fail_audit"]) == 3
+    assert "Complete all three AUDIT lines" in reply.call_args.args[1]
+
+
+def test_repair_replans_after_agent_tries_to_end_with_unverified_blocker():
+    result = {"verdict": "BLOCKED", "error": "Could not find a control"}
+    source = 'def test(o, data):\n    o.click(label="Save")'
+    fixed = source.replace('o.click(label="Save")', 'o.control.click("Save", scope="dialog_footer")')
+    blocked = "VERDICT BLOCKED [BLOCKER]: cannot find Save"
+    reply = Mock(side_effect=[blocked, blocked, fixed])
+    event = Mock()
+
+    assert repair.review(result, source, 1, "", reply, event, can_repair=True,
+                         audit_context="Save the approved form") == (fixed + "\n", "")
+    assert any(call.args[0] == "alternate_strategy_requested" for call in event.call_args_list)
+    assert "Replan the failed step" in reply.call_args.args[1]
+
+
+def test_probe_edit_requires_replaying_the_fix_before_accepting_fail():
+    result = {"verdict": "FAIL", "steps": [{"n": 1, "status": "FAIL", "error": "Field remains empty"}]}
+    source = 'def test(o, data):\n    o.expect_field("name", equals="Example")\n'
+    fixed = source.replace("    o.expect_field", '    o.form.set(name="Example")\n    o.expect_field')
+    reply = Mock(side_effect=[
+        'PROBE {"action":"fill","field":"name","value":"Example"}',
+        "VERDICT FAIL [FAILED_STEP]: value missing\nCHECK 1 [S1.FAIL]: field remains empty",
+        fixed,
+    ])
+    probe = Mock(return_value={"edited": True, "actions": [{"action": "fill", "value": "Example"}]})
+
+    assert repair.review(result, source, 1, "", reply, Mock(), approved=[1], expectations={1: "Saved name is Example"},
+                         can_repair=True, audit_context="Set the name", probe=probe) == (fixed, "")
+    assert "agent_judgement" not in result
 
 
 def test_repeat_rejects_edits_after_failure_then_accepts_a_different_ui_operation():

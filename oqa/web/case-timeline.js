@@ -9,6 +9,9 @@ const CaseTimeline = (() => {
     script_fixed: "AI đã sửa script", user_hint: "Đã gửi gợi ý", hint_read_by_agent: "AI đã nhận gợi ý",
     hint_retry: "Chờ thử lại theo gợi ý", case_done: "Kết thúc testcase", agent_error: "Lỗi agent",
     browser_verified: "AI đối chiếu bằng chứng", browser_probe: "AI khám phá giao diện",
+    fail_audit_requested: "Kiểm tra điều kiện và bằng chứng trước khi chốt FAIL",
+    alternate_strategy_requested: "Yêu cầu AI tìm cách chạy khác",
+    repair_ready: "AI đã nêu lý do và thay đổi trong bản sửa",
     verdict_rejected: "Yêu cầu kiểm tra lại", replay: "Chạy lại với dữ liệu mới", script_rules: "Quy tắc lưu script",
     file_fixture_required: "Cần tạo tệp đầu vào", file_fixture_accepted: "Đã bổ sung tệp đầu vào",
     file_fixture_rejected: "Chưa tạo được tệp đầu vào", browser_probe_required: "Cần kiểm tra giao diện",
@@ -34,7 +37,6 @@ const CaseTimeline = (() => {
     const branches = new Map();
     const evidence = new Map();
     const order = new Set([...plan.keys(), ...legacy.keys()]);
-    const root = [];
     const addImage = (step, image) => {
       if (!image?.path) return;
       if (!evidence.has(step)) evidence.set(step, new Map());
@@ -51,8 +53,6 @@ const CaseTimeline = (() => {
         branches.get(n).push(event);
         if (data.image) addImage(n, {path: data.image, caption: data.target || labels[event.kind]});
         for (const image of data.evidence || []) addImage(n, image);
-      } else {
-        root.push(event);
       }
 
       if (hasProgress && (event.kind === "case_started" || event.kind === "execution_started")) {
@@ -68,12 +68,12 @@ const CaseTimeline = (() => {
       }
     }
 
-    return {root, steps: [...order].map(n => {
+    return [...order].map(n => {
       const step = latest.get(n) || {};
       const state = step.status === "RUNNING" && runCase.status !== "RUNNING" ? "STOPPED" : step.status;
       return {n, status: statusLabels[state] ? state : "PENDING", approved: plan.get(n) || {}, step,
               evidence: [...(evidence.get(n)?.values() || [])], events: branches.get(n) || []};
-    })};
+    });
   }
 
   function setHTML(node, html) {
@@ -99,19 +99,20 @@ const CaseTimeline = (() => {
   }
 
   const makeItem = () => document.createElement("li");
+  const eventDetail = data => [data.error || data.reason || data.text || data.action || data.observed,
+    data.target, data.role].filter(Boolean).join(" · ");
+  const eventTime = event => `<time datetime="${new Date(event.at * 1000).toISOString()}">${time(event.at)}</time>`;
   function renderEvents(list, events) {
     reconcile(list, events, event => String(event.rowid), makeItem, (node, event) => {
       const data = event.data || {};
       const title = labels[event.kind] || event.kind;
       const status = data.status || data.verdict;
-      const detail = [data.error || data.reason || data.text || data.action || data.observed,
-        data.target, data.role].filter(Boolean).join(" · ");
+      const detail = eventDetail(data);
       setHTML(node, `<div class="timeline-event">
         <span class="timeline-event-icon">${icon(statusIcons[status] || activityIcons[event.kind] || "list")}</span>
-        <div class="timeline-event-title"><strong>${esc(title)}</strong><time datetime="${new Date(event.at * 1000).toISOString()}">${time(event.at)}</time></div>
+        <div class="timeline-event-title"><strong>${esc(title)}</strong>${eventTime(event)}</div>
         ${statusLabels[status] ? `<span class="timeline-event-status ${status}">${statusLabels[status]}</span>` : ""}
         ${detail ? `<p class="mut">${esc(detail)}</p>` : ""}
-        ${data.image && !(data.step > 0) ? `<a href="${img(data.image)}" target="_blank" rel="noopener">Ảnh browser</a>` : ""}
       </div>`);
     });
   }
@@ -131,11 +132,21 @@ const CaseTimeline = (() => {
     node.innerHTML = `<button class="workflow-node timeline-step" type="button" aria-expanded="false">
       <span class="timeline-indicator" aria-hidden="true"></span>
       <span class="timeline-title"></span><span class="timeline-status"></span>
+      <span class="timeline-latest" aria-live="polite"></span>
     </button>
-    <div class="workflow-branches"><div class="workflow-strip" role="region" aria-label="Chi tiết và hoạt động của bước">
-      <section class="timeline-body" hidden></section>
-      <section class="timeline-activity"><h4>Hoạt động</h4><ol class="timeline-branch" aria-label="Dải hoạt động của bước" tabindex="0"></ol></section>
-    </div></div>`;
+    <div class="workflow-strip">
+      <section class="timeline-body timeline-step-detail" hidden></section>
+      <details class="timeline-activity">
+        <summary>Lịch sử hoạt động <span class="mut"></span></summary>
+        <ol class="timeline-branch" aria-label="Lịch sử hoạt động của bước"></ol>
+        <p class="timeline-empty mut">Chưa có hoạt động.</p>
+      </details>
+      <details class="timeline-images">
+        <summary>Ảnh bằng chứng <span class="mut"></span></summary>
+        <div class="shots" role="region" aria-label="Dải ảnh bằng chứng, cuộn ngang" tabindex="0"></div>
+        <p class="timeline-empty mut">Chưa có ảnh bằng chứng.</p>
+      </details>
+    </div>`;
     bindNode(node, node.querySelector(".timeline-step"), node.querySelector(".timeline-body"));
     return node;
   }
@@ -150,32 +161,38 @@ const CaseTimeline = (() => {
     setHTML(node.querySelector(".timeline-title"), `<strong>Bước ${esc(n)}</strong>${title ?
       `<span title="${esc(title)}">${esc(title)}</span>` : ""}`);
     node.querySelector(".timeline-status").textContent = statusLabels[status];
+    const latest = events.at(-1);
+    const detail = latest ? eventDetail(latest.data || {}) : "";
+    setHTML(node.querySelector(".timeline-latest"), latest ?
+      `<strong>${esc(labels[latest.kind] || latest.kind)}</strong>${eventTime(latest)}
+       ${detail ? `<span class="timeline-latest-detail" title="${esc(detail)}">${esc(detail)}</span>` : ""}` :
+      "Chưa có hoạt động");
     const button = node.querySelector(".timeline-step"), panel = node.querySelector(".timeline-body");
     panel.id = `timeline-detail-${encodeURIComponent(n)}`;
     button.setAttribute("aria-controls", panel.id);
-    const imageScroll = panel.querySelector(".shots")?.scrollLeft || 0;
     const checksOpen = panel.querySelector(".timeline-check-details")?.open;
     setHTML(panel, `
-      ${evidence.length ? `<div class="timeline-images">
-        <h4>${icon("image")} <span>Ảnh bằng chứng</span> <span class="mut">(${evidence.length})</span></h4>
-        <div class="shots" role="region" aria-label="Dải ảnh bằng chứng, cuộn ngang" tabindex="0">${evidence.map(image => `<figure><button type="button" onclick="openZoom(this)" aria-label="${esc(image.caption || "Mở ảnh bằng chứng")}">
-          <img loading="lazy" alt="${esc(image.caption || "Ảnh bằng chứng")}" src="${img(image.path)}">
-        </button><figcaption title="${esc(image.caption)}">${esc(image.caption || "Ảnh bước chạy")}</figcaption></figure>`).join("")}</div>
-      </div>` : ""}
-      <div class="timeline-step-detail">
-        ${title ? `<p class="timeline-action-description">${esc(title)}</p>` : ""}
-        ${approved.expected ? `<h4>Kỳ vọng</h4><p class="timeline-expectation">${esc(approved.expected)}</p>` : ""}
-        ${step.checks?.length ? `<details class="timeline-check-details" ${checksOpen ? "open" : ""}>
-          <summary>Kết quả kiểm tra <span class="mut">(${step.checks.length})</span></summary>
-          <ul class="timeline-checks">${step.checks.map(check => `<li>${esc(check.detail)}</li>`).join("")}</ul></details>` : ""}
-        ${step.error ? `<p class="warn case-text">${esc(step.error)}</p>` : ""}
-        ${evidence.length ? "" : '<p class="mut small">Chưa có ảnh bằng chứng.</p>'}
-      </div>
-    `);
-    if (imageScroll) panel.querySelector(".shots")?.scrollTo(imageScroll, 0);
+      ${title ? `<p class="timeline-action-description">${esc(title)}</p>` : ""}
+      ${approved.expected ? `<h4>Kỳ vọng</h4><p class="timeline-expectation">${esc(approved.expected)}</p>` : ""}
+      ${step.checks?.length ? `<details class="timeline-check-details">
+        <summary>Kết quả kiểm tra <span class="mut">(${step.checks.length})</span></summary>
+        <ul class="timeline-checks">${step.checks.map(check => `<li>${esc(check.detail)}</li>`).join("")}</ul></details>` : ""}
+      ${step.error ? `<p class="warn case-text">${esc(step.error)}</p>` : ""}`);
+    if (checksOpen && step.checks?.length) panel.querySelector(".timeline-check-details").open = true;
     const activity = node.querySelector(".timeline-activity");
-    activity.hidden = !events.length;
-    renderEvents(activity.querySelector("ol"), events);
+    activity.querySelector("summary span").textContent = `(${events.length})`;
+    activity.querySelector(".timeline-empty").hidden = Boolean(events.length);
+    renderEvents(activity.querySelector("ol"), [...events].reverse());
+    const images = node.querySelector(".timeline-images");
+    images.querySelector("summary span").textContent = `(${evidence.length})`;
+    images.querySelector(".timeline-empty").hidden = Boolean(evidence.length);
+    images.querySelector(".shots").hidden = !evidence.length;
+    reconcile(images.querySelector(".shots"), evidence, image => image.path, () => document.createElement("figure"), (figure, image) => {
+      const caption = image.caption || "Ảnh bằng chứng";
+      setHTML(figure, `<button type="button" onclick="openZoom(this)" aria-label="${esc(caption)}">
+        <img loading="lazy" alt="${esc(caption + (image.at ? " — màn hình: " + image.at : ""))}" src="${img(image.path)}">
+      </button><figcaption>${esc(caption)}${image.at ? `<br><small class="mut">${esc(image.at)}</small>` : ""}</figcaption>`);
+    });
   }
 
   function bindViewport(board) {
@@ -357,19 +374,9 @@ const CaseTimeline = (() => {
     </div>
     <div class="timeline-viewport" role="region" aria-label="Canvas luồng testcase" tabindex="0">
       <div class="timeline-track">
-        <div class="timeline-case-events flow-column">
-          <button class="workflow-node workflow-case" type="button" aria-expanded="false" aria-controls="timeline-case-activity">
-            <span class="timeline-indicator" aria-hidden="true">${icon("play")}</span>
-            <span class="timeline-title"><strong></strong><span>Hoạt động của case</span></span>
-            <span class="timeline-status"></span>
-          </button>
-          <div class="workflow-branches" id="timeline-case-activity" hidden><div class="workflow-strip"><ol class="timeline-branch" aria-label="Hoạt động của case, cuộn ngang" tabindex="0"></ol></div></div>
-        </div>
         <ol class="timeline-steps"></ol>
       </div>
     </div>`;
-    const root = board.querySelector(".timeline-case-events");
-    bindNode(root, root.querySelector("button"), root.querySelector(".workflow-branches"));
     bindViewport(board);
     setMode(board, mode);
     board.querySelector(".workflow-modes").addEventListener("click", event => {
@@ -384,14 +391,10 @@ const CaseTimeline = (() => {
   }
 
   function render(board, runCase, events) {
-    const {steps, root} = model(runCase, events);
+    const steps = model(runCase, events);
     board.querySelector(".timeline-count").textContent = steps.length ?
       `${steps.filter(step => step.status === "PASS").length}/${steps.length} bước đạt` : "Chưa có bước thực thi";
     reconcile(board.querySelector(".timeline-steps"), steps, step => step.n, createStep, renderStep);
-    const caseEvents = board.querySelector(".timeline-case-events");
-    caseEvents.querySelector("strong").textContent = runCase.id;
-    caseEvents.querySelector(".timeline-status").textContent = `${root.length} hoạt động`;
-    renderEvents(caseEvents.querySelector("ol"), root);
     fitOnFirstCanvas(board);
   }
 

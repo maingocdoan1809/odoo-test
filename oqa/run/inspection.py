@@ -7,7 +7,9 @@ def capture(live, *, suffix=""):
     if set(snapshot) == {"error"}:
         return {"unavailable": snapshot["error"]}
     try:
-        snapshot["accessibility"] = live.page.locator("body").aria_snapshot(timeout=1000)[:8000]
+        scope = live.o.scope()
+        target = scope.locator("body") if scope is live.page else scope
+        snapshot["accessibility"] = target.aria_snapshot(timeout=1000)[:8000]
     except Exception:
         pass
     result = {"page": snapshot}

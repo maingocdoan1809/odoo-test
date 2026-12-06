@@ -8,12 +8,39 @@ from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from select import select
+from time import time
 
 from .. import OqaError, analyze, flow, paths, store, workspace
 from ..odoo import catalog, sitemap
 from ..run import regress
 
 HERE = Path(__file__).parent
+
+
+def _run_timing(session, events, cases):
+    elapsed, since, started = 0, None, False
+    for event in events:
+        if event["kind"] != "phase":
+            continue
+        phase = event["data"].get("phase")
+        if phase in ("RUN", "REPORT") and since is None:
+            since, started = event["at"], True
+        elif phase in ("STOPPED", "DONE") and since is not None:
+            elapsed += max(0, event["at"] - since)
+            since = None
+    active = session["phase"] in ("RUN", "REPORT")
+    if not started:
+        starts = [case["started"] for case in cases if case.get("started") is not None]
+        if not starts:
+            return None
+        since = min(starts)
+    if since is not None:
+        ended = time() if active else next((e["at"] for e in reversed(events)
+                                            if e["kind"] == "phase" and e["data"].get("phase") == session["phase"]), None)
+        if ended is None:
+            ended = max((case.get("finished") or since for case in cases), default=since)
+        elapsed += max(0, ended - since)
+    return {"seconds": elapsed, "active": active}
 
 
 def state(sid):
@@ -28,6 +55,7 @@ def state(sid):
         if event["case_id"]:
             activity[event["case_id"]].append(event)
     return {"session": sess, "cases": cases, "counts": counts, "sha": analyze.strategy_hash(sid),
+            "timing": _run_timing(sess, events, cases),
             "blockers": analyze.ready_to_confirm(sid) if sess["phase"] == "REVIEW" else [],
             "events": events[-80:], "case_activity": {cid: list(items) for cid, items in activity.items()},
             "hints": store.case_hints(sid)}

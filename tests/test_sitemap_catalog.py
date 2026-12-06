@@ -1,5 +1,6 @@
 from oqa import flow, store, workspace
-from oqa.odoo import catalog, sitemap
+from oqa.odoo import catalog, sitemap, web_menus
+from oqa.odoo.rpc import RpcError
 
 
 class OdooMetadata:
@@ -51,6 +52,10 @@ class OdooMetadata:
     def fields(self, model):
         return {"name": {"type": "char", "string": "Name"}}
 
+    def web_menu_trees(self):
+        tree = self.call("ir.ui.menu", "load_menus", [False])
+        return tree, tree
+
     def server_version(self):
         return "19.0"
 
@@ -79,6 +84,60 @@ def test_catalog_uses_original_inactive_view_arch_and_supplies_scoped_ai_context
     assert "View sample.wizard_form (sample.wizard, form): no menu, linked actions sample.wizard" in notes
     assert "inherits sample.order_form" in notes
     assert "sample.unused" not in notes
+
+
+def test_debug_menu_comes_from_the_second_web_tree_and_requires_both_modes():
+    rpc = OdooMetadata()
+    regular, debug = rpc.web_menu_trees()
+    rpc.web_menu_trees = lambda: (regular, {**debug, "5": {"id": 5}})
+    menus = {m["id"]: m["entry"] for m in catalog.collect(rpc)["menus"]}
+    assert menus[1] == "visible"
+    assert menus[5] == "debug_only"
+    rpc.web_menu_trees = lambda: (regular, None)
+    menus = {m["id"]: m["entry"] for m in catalog.collect(rpc)["menus"]}
+    assert menus[1] == "visible"
+    assert menus[5] == "unverified"
+
+
+def test_profile_without_metadata_uses_visible_web_menu_paths():
+    class LimitedProfile(OdooMetadata):
+        def call(self, model, method, args, kwargs=None):
+            raise RpcError("Access denied")
+
+        def web_menu_trees(self):
+            app = {"id": 1, "name": "Settings", "children": []}
+            return (
+                {"root": {"children": [1]}, "1": app},
+                {"root": {"children": [1]}, "1": {**app, "children": [2]},
+                 "2": {"id": 2, "name": "Technical", "children": []}},
+            )
+
+    mapped = catalog.collect(LimitedProfile())
+    assert {m["path"]: m["entry"] for m in mapped["menus"]} == {
+        "Settings": "visible", "Settings/Technical": "debug_only",
+    }
+    assert mapped["notes"]
+
+
+def test_web_menu_read_sets_debug_on_the_http_session_and_restores_normal(monkeypatch):
+    import json
+
+    debug = False
+    changes = []
+
+    def get(_, route):
+        nonlocal debug
+        if route.startswith("/web?debug="):
+            debug = route.endswith("1")
+            changes.append(debug)
+            return "<html>Odoo</html>"
+        return json.dumps({"root": {"children": [1, 2] if debug else [1]}})
+
+    monkeypatch.setattr(web_menus, "_get", get)
+    normal, developer = web_menus.menu_trees(object())
+    assert normal["root"]["children"] == [1]
+    assert developer["root"]["children"] == [1, 2]
+    assert changes == [False, True, False]
 
 
 def test_case_context_uses_sitemap_for_the_assigned_profile():

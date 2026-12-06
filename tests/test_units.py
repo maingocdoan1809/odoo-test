@@ -114,7 +114,28 @@ def test_command_metric_records_the_invocation_result_without_counting_helpers(e
     with pytest.raises(error):
         exec(compile_unit(unit.body, "testcase.py"), ns)
     assert [command["name"] for command in commands] == ["data.pick", "o.expect_line"]
+    assert [command["line"] for command in commands] == [1, 1]
     assert command_counts({"commands": commands}) == {"ok": 1, expected_status: 1}
+
+
+def test_retry_quality_uses_failed_setup_prefix_and_ignores_observation_only_changes():
+    from oqa.run.retry_quality import RetryHistory
+
+    source = """def test(o, data):
+    with o.setup():
+        data.create("x.model", name=data.key("first"))
+        data.create("x.model", name=data.key("second"))
+    with o.step(1, "Check"):
+        o.expect_visible(view="form")
+"""
+    history = RetryHistory()
+    history.record(source, {"verdict": "ERROR", "commands": [
+        {"line": 3, "name": "data.create", "status": "error", "step": None}]})
+
+    assert history.unchanged_failure(source.replace('"second"', '"different"')) == (None, "data.create")
+    observed = source.replace('        data.create(', '        o.observe()\n        data.create(', 1)
+    assert history.unchanged_failure(observed) == (None, "data.create")
+    assert history.unchanged_failure(source.replace('"first"', '"different"')) is None
 
 
 def test_p2_counts_live_retries_separately_from_replay_and_unmeasured_failures():

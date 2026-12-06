@@ -1,7 +1,11 @@
 """Small, semantic browser operations for composing a path through an Odoo view."""
 import re
 
+from .downloads import capture_download
 from .errors import ToolError, norm
+from .js import LIST_RECORDS
+from .labeled_inputs import LabeledInputs
+from .navigation import Navigation
 
 _CLICKABLE = {
     "button": "button, [role=button], a.btn",
@@ -21,9 +25,49 @@ def matches_label(item, want):
     }
 
 
-class Controls:
+def click_target(page, target):
+    """Click after clearing a tooltip, including one that appears during hit testing."""
+    from playwright.sync_api import TimeoutError as BrowserTimeout
+
+    tooltip = page.locator(".o-tooltip:visible")
+    if tooltip.count():
+        page.mouse.move(0, 0)
+        tooltip.first.wait_for(state="hidden", timeout=1500)
+    try:
+        target.click(timeout=3000)
+    except BrowserTimeout as exc:
+        if ("o-tooltip" not in str(exc) or "intercepts pointer events" not in str(exc)
+                or "performing click action" in str(exc)):
+            raise
+        page.mouse.move(0, 0)
+        tooltip.first.wait_for(state="hidden", timeout=1500)
+        target.click(timeout=3000)
+
+
+class Controls(LabeledInputs, Navigation):
     def __init__(self, o):
         self.o = o
+
+    def action_items(self):
+        """Read labels and availability from the active form or list Actions menu."""
+        from .js import ACTIONS_TOGGLE
+
+        o = self.o
+        toggles = o.visible(ACTIONS_TOGGLE, o.scope())
+        if len(toggles) != 1:
+            raise ToolError("No unique Actions menu on this screen.", o.diagnose())
+        toggle = toggles[0]
+        opened = toggle.get_attribute("aria-expanded") != "true"
+        try:
+            o._open_actions()
+            menus = o.visible(".o-dropdown--menu, .dropdown-menu", o.page)
+            if len(menus) != 1:
+                raise ToolError("Expected one open Actions menu.", o.diagnose())
+            return [{"label": norm(item.inner_text()), "enabled": self._enabled(item)}
+                    for item in o.visible(".dropdown-item", menus[0], timeout=0) if norm(item.inner_text())]
+        finally:
+            if opened and toggle.get_attribute("aria-expanded") == "true":
+                o._click_target(toggle)
 
     def _root(self, scope):
         o = self.o
@@ -40,18 +84,36 @@ class Controls:
             raise ToolError(f"No unique {scope!r} scope in the active Odoo view.", o.diagnose())
         return roots[0]
 
-    def _target(self, label, scope, role):
+    def _matches(self, label, scope, role):
         o = self.o
         if role not in _CLICKABLE:
             raise ToolError(f"Unsupported control role {role!r}.")
         want = norm(label).casefold()
         candidates = o.visible(_CLICKABLE[role], self._root(scope), timeout=0)
-        matches = [item for item in candidates if matches_label(item, want)
-                   and item.is_enabled() and item.get_attribute("aria-disabled") != "true"]
+        return [item for item in candidates if matches_label(item, want)]
+
+    @staticmethod
+    def _enabled(item):
+        return item.is_enabled() and item.get_attribute("aria-disabled") != "true"
+
+    def _target(self, label, scope, role):
+        matches = [item for item in self._matches(label, scope, role) if self._enabled(item)]
         if len(matches) != 1:
             hint = " Try dialog_header, dialog_body or dialog_footer to disambiguate." if len(matches) > 1 and scope == "dialog" else ""
-            raise ToolError(f"Found {len(matches)} enabled {role} controls named {label!r} in {scope}.{hint}", o.diagnose())
+            raise ToolError(f"Found {len(matches)} enabled {role} controls named {label!r} in {scope}.{hint}", self.o.diagnose())
         return matches[0]
+
+    def state(self, label, *, scope="active", role="button"):
+        """Inspect a visible control even when it is disabled."""
+        return self._state(label, scope, role)[0]
+
+    def _state(self, label, scope, role):
+        matches = self._matches(label, scope, role)
+        if len(matches) > 1:
+            raise ToolError(f"Found {len(matches)} visible {role} controls named {label!r} in {scope}.",
+                            self.o.diagnose())
+        enabled = self._enabled(matches[0]) if matches else None
+        return {"visible": bool(matches), "enabled": enabled}, matches
 
     def click(self, label, *, scope="active", role="button"):
         """Click one enabled control by exact visible label, title, or aria-label."""
@@ -59,6 +121,11 @@ class Controls:
         self.o.shot(f"Click {label} ({scope})", [target])
         self.o._click_target(target)
         self.o.settle()
+
+    def download(self, label, *, scope="active", role="button"):
+        """Click a named control and save the browser-delivered file."""
+        target = self._target(label, scope, role)
+        return capture_download(self.o, target, f"Download via {label}")
 
     def inspect(self, label, *, scope="active", role="button"):
         """Locate an enabled control and report whether it opens a menu."""
@@ -70,10 +137,19 @@ class Controls:
         if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", field):
             raise ToolError(f"Invalid technical field name {field!r}.")
         o = self.o
-        found = o.visible(f".o_field_widget[name='{field}']:not(.o_readonly_modifier)", o.scope(), timeout=0)
+        found = o.visible(f".o_field_widget[name='{field}']:not(.o_readonly_modifier)", self._field_scope(), timeout=0)
         if len(found) != 1:
             raise ToolError(f"Found {len(found)} editable widgets for {field!r} in the active view.", o.diagnose())
         return found[0]
+
+    def _field_scope(self):
+        o = self.o
+        active = o.scope()
+        if active is o.page:
+            row = active.locator(f"{LIST_RECORDS}.o_selected_row:visible")
+            if row.count() == 1:
+                return row.first
+        return active
 
     def _input(self, field):
         inputs = self.o.visible(_INPUT, self._field(field), timeout=0)
@@ -99,6 +175,8 @@ class Controls:
         form = self.o.form
         if form._select_menu_choice(widget, field, label) is not None:
             return
+        if self._choose_direct(widget, field, label):
+            return
         if widget.locator("select:visible").count() == 1:
             form._select(widget, field, label)
         else:
@@ -106,12 +184,29 @@ class Controls:
             form._pick(widget, field, label, exact_only=True)
         self.o.settle()
 
+    def _choose_direct(self, widget, field, label):
+        choices = self._direct_choices(widget)
+        if not choices:
+            return False
+        matches = [choice for choice in choices if matches_label(choice, norm(label).casefold())]
+        if len(matches) != 1 or not self._enabled(matches[0]):
+            raise ToolError(f"Expected one enabled {label!r} choice for {field!r}.", self.o.diagnose())
+        if "active" not in (matches[0].get_attribute("class") or "").split():
+            self.o.shot(f"Choose {label} for {field}", matches)
+            self.o._click_target(matches[0])
+            self.o.settle()
+        return True
+
     def options(self, field):
         """Read the choices rendered by the field's own menu."""
         widget = self._field(field)
         rendered = self.o.form._select_menu_choice(widget, field, inspect=True)
         if rendered is not None:
             return rendered
+        choices = self._direct_choices(widget)
+        if choices:
+            return [norm(choice.get_attribute("aria-label") or choice.get_attribute("title") or choice.inner_text())
+                    for choice in choices]
         selects = self.o.visible("select", widget, timeout=0)
         if len(selects) == 1:
             return selects[0].evaluate("e => [...e.options].filter(o => o.value && o.value !== '__None__').map(o => o.label)")
@@ -122,3 +217,23 @@ class Controls:
             return self.o.form._options()
         finally:
             inp.press("Escape", timeout=3000)
+
+    def _direct_choices(self, widget):
+        o = self.o
+        toggles = o.visible(".o_colorlist_toggler", widget, timeout=0)
+        if len(toggles) == 1:
+            o._click_target(toggles[0])
+        return o.visible(".o_selection_badge, .o_colorlist button[data-color]:not(.o_colorlist_toggler)",
+                         widget, timeout=0)
+
+    def _selected_choice(self, field):
+        o = self.o
+        widgets = o.visible(f".o_field_widget[name]", self._field_scope(), timeout=0)
+        targets = [widget for widget in widgets if widget.get_attribute("name") == field]
+        if len(targets) != 1:
+            raise ToolError(f"Expected one widget for {field!r}, found {len(targets)}.", o.diagnose())
+        selected = o.visible(".o_selection_badge.active, .o_colorlist button[data-color].active, .o_colorlist_toggler",
+                             targets[0], timeout=0)
+        if len(selected) != 1:
+            raise ToolError(f"Expected one selected badge or color in {field!r}.", o.diagnose())
+        return selected[0]

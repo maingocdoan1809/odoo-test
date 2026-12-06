@@ -347,7 +347,7 @@ def test_save_reports_when_form_stays_dirty_without_a_validation_message(monkeyp
 
 
 def test_date_activates_the_odoo_19_date_button_before_editing():
-    o, widget = MagicMock(spec=["page", "_click_target"]), MagicMock()
+    o, widget = MagicMock(spec=["page", "_click_target", "visible"]), MagicMock()
     inp, button = MagicMock(), MagicMock()
     widget.locator.side_effect = {"input:visible": inp, "button[data-field]:visible": button}.__getitem__
     inp.first.count.return_value = 0
@@ -423,3 +423,28 @@ def test_expect_visible_checks_records_without_a_form_field():
         o.expect_visible(field="name")
     o.expect_visible(view="records")
     assert o._check.call_args.args[:2] == ("visible", "'records' visible ✓")
+def test_missing_dialog_field_does_not_use_the_parent_form_metadata():
+    o = MagicMock()
+    dialog = o.scope.return_value
+    o.visible.return_value = []
+
+    with pytest.raises(ToolError, match="payment_difference_handling.*active dialog"):
+        Form(o).widget("payment_difference_handling")
+
+    o.visible.assert_called_once_with(".o_field_widget[name='payment_difference_handling']", dialog)
+    o._form_meta.assert_not_called()
+    o.rpc.fields.assert_not_called()
+
+
+def test_save_refusal_names_invalid_fields_alongside_odoo_notification():
+    o = MagicMock()
+    o.visible.side_effect = [[MagicMock()], [MagicMock()]]
+    o.page.evaluate.return_value = {
+        "n": ["Missing required fields", "", ""],
+        "d": [],
+        "inv": ["resource_id", None, "date_from", "resource_id"],
+    }
+    with pytest.raises(ToolError) as refused:
+        Form(o).save()
+
+    assert str(refused.value) == "Save was refused: Invalid fields: resource_id, date_from | Missing required fields"
