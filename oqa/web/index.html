@@ -1085,14 +1085,25 @@ async function confirmRun(sha){if(!confirm("Xác nhận phân tích và bắt đ
 function progressDetail(s, x) {
   const ph = s.session.phase;
   const r = x.result || {}, id = arg(x.id);
+  const replay = x.replay || {}, replayPending = (s.pending_replays || []).includes(x.id);
+  const finished = ["DONE", "STOPPED"].includes(ph) && x.selected && x.status !== "SKIPPED";
+  const replayable = finished && x.status === "DONE" && x.verdict === "PASS" && x.script;
   const seconds = x.started && x.finished && x.status !== "RUNNING" ? Math.round(x.finished - x.started) + "s" :
     x.status === "RUNNING" ? "Đang chạy" : "—";
   return `<article class="card"><div class="toolbar"><h3>Thực thi</h3><div class="row small mut">
-      <span>Thời gian ${seconds}</span><span>Sửa script ${r.fixes ?? "—"}</span><span>Replay ${x.replay?.status ? caseBadge(x.replay.status) : "—"}</span></div>
-      ${["DONE", "STOPPED"].includes(ph) && x.selected && x.status !== "SKIPPED" ? labeledButton("reload", "Chạy lại testcase", `onclick="rerun(${id})"`) : ""}</div>
+      <span>Thời gian ${seconds}</span><span>Sửa script ${r.fixes ?? "—"}</span>
+      <span role="status">Replay ${replayPending ? "đang chờ hoặc chạy" : (replay.status ? caseBadge(replay.status) : "—")}</span></div>
+      <div class="row">
+        ${replayable ? labeledButton("play", "Replay script", `title="Mở trình duyệt để theo dõi replay" onclick="replayScript(this,${id})" ${replayPending ? "disabled" : ""}`, "pri") : ""}
+        ${finished ? labeledButton("reload", "Chạy lại với AI", `onclick="rerun(${id})" ${(s.pending_replays || []).length ? "disabled" : ""}`) : ""}
+      </div></div>
       ${r.error ? `<p class="warn case-text">${esc(r.error)}</p>` : ""}${r.agent_judgement ? `<p class="mut small">${esc(r.agent_judgement)}</p>` : ""}
       ${x.script ? `<a class="small" href="/api/file?path=${encodeURIComponent(x.script)}" target="_blank">Xem script</a>` : ""}
       ${r.inspection?.image ? `<a class="small" href="${img(r.inspection.image)}" target="_blank">Ảnh Odoo để AI đối chiếu</a>` : ""}
+      ${replay.result_file ? `<a class="small" href="/api/file?path=${encodeURIComponent(replay.result_file)}" target="_blank">Chi tiết replay</a>` : ""}
+      ${(replay.evidence || []).length ? `<details data-disclosure="replay-evidence"><summary>Ảnh replay</summary><ul class="small">
+        ${replay.evidence.map((path, index) => `<li><a href="${img(path)}" target="_blank">Ảnh ${index + 1}</a></li>`).join("")}</ul></details>` : ""}
+      ${!replayPending && (replay.error || replay.detail?.length) ? `<p class="warn case-text">${esc(replay.error || replay.detail.join("\n"))}</p>` : ""}
       ${(r.rpc_writes || []).length ? `<div class="small">Chuẩn bị qua RPC: ${r.rpc_writes.map(w => esc(`${w.op} ${w.model}`)).join(", ")}</div>` : ""}
     </article><div data-timeline-slot></div>${hintPanel(s, x)}`;
 }
@@ -1140,7 +1151,19 @@ async function exportReport(){
   const result = await post("/api/report");
   if (result) alert("Đã ghi: " + result.path);
 }
-async function rerun(id){await api("/api/rerun",{session:S.sid,case:id});render()}
+async function rerun(id){try{await api("/api/rerun",{session:S.sid,case:id});render()}catch(e){alert(e.message)}}
+
+async function replayScript(button, id) {
+  const session = S.sid;
+  button.disabled = true;
+  try {
+    await api("/api/replay", {session, case: id});
+    if (S.sid === session) await render();
+  } catch (error) {
+    alert(error.message);
+    button.disabled = false;
+  }
+}
 
 async function scripts(key){
   const d = await api("/api/scripts?ws=" + encodeURIComponent(S.ws));
