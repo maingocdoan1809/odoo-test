@@ -221,8 +221,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": str(e)})
 
 
-def serve(port=8765, open_browser=True, query=""):
-    """Start the dashboard server. When the port is taken (another tool on 8765), fall back to a free one."""
+def serve(port=8888, open_browser=True, query=""):
+    """Start the dashboard server. When the port is taken (another tool on 8888), fall back to a free one."""
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError:

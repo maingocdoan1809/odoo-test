@@ -30,6 +30,7 @@ You are the coordinator. `oqa` starts no AI CLI of its own: you read the workboo
 5. **Review:** start `oqa dashboard --session S` in the background (it opens the browser and picks a free port) and give the user the printed link. Only the user confirms ("Xác nhận và chạy"); never pass `--yes` unless the user asked.
 6. **Watch:** run `oqa session watch --session S` in the background; its exit wakes you. Act on what it prints, then run it again with the printed `--after` until the phase is DONE:
    - `confirmed`: the run started. `agent_waiting <case>`: start the case agent (below).
+   - `agent_stalled <case>`: the case agent has not picked up its waiting turn after 60s (a turn the agent already read never triggers this); fresh `knowledge` & `patterns` were appended to it — start or wake the `oqa-case` agent so it runs `session next` and replies.
    - `agent_question <case>`: answer that agent in its conversation (ask the user when it is a business decision).
    - `advisor_needed <case>`: case repeated the same error twice — invoke read-only `oqa-advisor` (`session advise`) and send its 1-line fix via `oqa session hint --session S --case C "<advice>"`.
    - `reviewed` / `user_hint`: the user answered or changed a case on the dashboard (`oqa session cases`). `case_done`, `stopped`: tell the user.

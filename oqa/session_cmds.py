@@ -137,7 +137,9 @@ def _ready(a):
 
 
 WATCHED = {"confirmed": "the user confirmed on the dashboard: the run starts", "ready_for_review": "analysis stored: the user can review",
-           "agent_waiting": "start an oqa-case sub-agent for this case", "agent_question": "a sub-agent asks the coordinator",
+           "agent_waiting": "start an oqa-case sub-agent for this case",
+           "agent_stalled": "sub-agent has not picked up its turn yet (knowledge added to it): start or wake the oqa-case agent",
+           "agent_question": "a sub-agent asks the coordinator",
            "advisor_needed": "case repeated the same error: consult oqa-advisor (`session advise`) and send advice via `session hint`",
            "user_hint": "the user sent a hint for this case", "reviewed": "the user changed or answered this case on the dashboard (read it with `session cases`)", "case_done": "case finished", "stopped": "the run was stopped",
            "error": "the session stopped with an error"}
@@ -157,8 +159,10 @@ def _watch(a):
             for e in found:
                 data = e.get("data") or {}
                 detail = data.get("verdict") or data.get("question") or data.get("text") or data.get("error") or data.get("reason") or ""
+                if not detail and e["kind"] == "agent_stalled":
+                    detail = f"turn={data.get('turn')} waited={data.get('waited_s')}s knowledge_added={data.get('knowledge_added')}"
                 line = f"{e['kind']}" + (f" {e['case_id']}" if e.get("case_id") else "") + f": {WATCHED[e['kind']]}"
-                if detail and e["kind"] in ("case_done", "agent_question", "advisor_needed", "user_hint", "error", "stopped"):
+                if detail and e["kind"] in ("case_done", "agent_question", "agent_stalled", "advisor_needed", "user_hint", "error", "stopped"):
                     line += f" | {detail}"
                 lines.append(line)
             _print({"phase": phase, "events": lines, "after": last,
