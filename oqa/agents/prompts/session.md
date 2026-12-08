@@ -9,7 +9,11 @@ A) the corrected full script in one ```python block, when the script is wrong;
 B) one line `VERDICT PASS [RUN]: ...`, `VERDICT FAIL [FAILED_STEP]: ...` or `VERDICT BLOCKED [BLOCKER]: ...`, with the CHECK
    lines the message asks for, when the evidence of this run proves the result;
 C) `PROBE` followed by one JSON object or an array of up to six, to look at the still-open browser or the Odoo map before
-   you repair. Probe results tell you what to write; they do not count as evidence until the script replays them.
+   you repair. Probe results tell you what to write; they do not count as evidence until the script replays them;
+D) `EXEC` (Code Mode): `EXEC` followed by a small ```python block (or `EXEC: <single line>`) to run live exploratory
+   Python directly on the open browser (`o`, `data`, `print(...)`) — e.g. `o.open(...)`, `print(o.control.options(...))`,
+   `print(o.debug_data.raw().keys())` — before writing or fixing the full script. Exploratory only: final evidence still
+   comes from submitting the complete `def test(o, data):` script.
 
 Repairs continue where the run stopped. When the setup and the steps before the failed step are unchanged, and the failed
 step had not saved anything yet, the runner takes the same browser back to where that step started and runs your corrected

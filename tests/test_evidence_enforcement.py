@@ -78,3 +78,84 @@ def test_capture_form_header_scrolls_to_top_once_per_step_and_restores_scroll():
     # Second call in the same (step, url) is a no-op
     assert capture_form_header(o) is None
     assert len(shots) == 1
+
+
+def test_debug_data_expect_highlights_key_and_takes_single_shot():
+    from oqa.ui.debug_data import DebugData
+
+    shots, checks, evaluated = [], [], []
+
+    class Pre:
+        def inner_text(self):
+            return '{\n  "id": 1,\n  "customer_response_waiting_time": 0\n}'
+
+        def evaluate(self, script, key):
+            evaluated.append(key)
+            return True
+
+    class Dialog:
+        def locator(self, sel):
+            return SimpleNamespace(first=Pre())
+
+    o = SimpleNamespace(
+        page=SimpleNamespace(wait_for_timeout=lambda ms: None),
+        shot=lambda caption, targets=(), ok=True: shots.append((caption, ok)),
+        _check=lambda kind, detail, targets=(), screenshot=True: checks.append((kind, detail, screenshot)),
+        visible=lambda *a, **kw: [],
+        settle=lambda: None,
+    )
+    dd = DebugData(o)
+    dd._open = lambda which: Dialog()
+    dd._close = lambda dialog: None
+
+    assert dd.expect("customer_response_waiting_time", equals=0) == 0
+    assert evaluated == ["customer_response_waiting_time"]
+    assert len(shots) == 1 and shots[0][0] == "Raw data customer_response_waiting_time"
+    assert len(checks) == 1 and checks[0][2] is False
+
+
+def test_non_default_before_blocks_zero_to_zero_tautology():
+    case = {"analysis": {"steps": [
+        {"n": 5, "action": "Save", "expected": "waiting time > 0"},
+        {"n": 6, "action": "Run cron", "expected": "waiting time = 0",
+         "fields": ["customer_response_waiting_time"], "non_default_before": ["customer_response_waiting_time"]},
+    ]}}
+    plan = plan_of(case)
+    assert plan["non_default_before"] == {6: ["customer_response_waiting_time"]}
+
+    expectations = {5: "waiting time > 0", 6: "waiting time = 0"}
+    answer = "VERDICT: PASS\nCHECK 5 [S5.C1]: before\nCHECK 6 [S6.C1]: after"
+    zero_before = {
+        5: [("S5.C1", "Raw data customer_response_waiting_time: expected equal to 0, got 0")],
+        6: [("S6.C1", "Raw data customer_response_waiting_time: expected equal to 0, got 0")],
+    }
+    nonzero_before = {
+        5: [("S5.C1", "Raw data customer_response_waiting_time: expected equal to 15, got 15")],
+        6: [("S6.C1", "Raw data customer_response_waiting_time: expected equal to 0, got 0")],
+    }
+    claims, prob = verdict_evidence.validate(answer, "PASS", expectations, zero_before,
+                                             expected_fields=plan["expected_fields"],
+                                             non_default_before=plan["non_default_before"])
+    assert not claims and "tautology" in prob
+    claims2, prob2 = verdict_evidence.validate(answer, "PASS", expectations, nonzero_before,
+                                               expected_fields=plan["expected_fields"],
+                                               non_default_before=plan["non_default_before"])
+    assert prob2 == "" and claims2[6]["checks"] == ["S6.C1"]
+
+
+def test_code_mode_parse_and_run_snippet():
+    from oqa.run.code_mode import parse_exec, run_snippet
+
+    assert parse_exec("EXEC\n```python\nprint(1 + 2)\n3 + 4\n```") == "print(1 + 2)\n3 + 4"
+    assert parse_exec("EXEC: o.control.options('stage_id')") == "o.control.options('stage_id')"
+    assert parse_exec("```python\ndef test(o, data):\n    pass\n```") is None
+
+    live = SimpleNamespace(
+        ns={"x": 10},
+        o=SimpleNamespace(where=lambda: {"model": "sale.order", "view": "form", "title": "SO01"}),
+    )
+    out = run_snippet(live, "print('hi', x)\nx * 2")
+    assert out["ok"] is True and out["stdout"].strip() == "hi 10" and out["value"] == "20"
+    err = run_snippet(live, "1 / 0")
+    assert err["ok"] is False and "ZeroDivisionError" in err["error"]
+

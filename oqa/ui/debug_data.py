@@ -16,6 +16,27 @@ LABELS = {"data": r"(?:View )?(?:Raw )?Data|データを表示|データ|Xem d�
           "metadata": r"(?:View )?Metadata|メタデータを表示|メタデータ|Xem siêu dữ liệu|Siêu dữ liệu"}
 
 
+_HIGHLIGHT_LINE = """(el, key) => {
+    const text = el.innerText || '';
+    const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const needle = '"' + key + '":';
+    let found = false;
+    const html = text.split('\\n').map(line => {
+        if (!found && line.trimStart().startsWith(needle)) {
+            found = true;
+            return '<mark data-oqa-raw="1" style="background:#ffe0e0;outline:2px solid #d92d20;color:#111;padding:1px 3px;">' + esc(line) + '</mark>';
+        }
+        return esc(line);
+    }).join('\\n');
+    if (found) {
+        el.innerHTML = html;
+        const mark = el.querySelector('mark[data-oqa-raw="1"]');
+        if (mark) mark.scrollIntoView({block: 'center', inline: 'nearest'});
+    }
+    return found;
+}"""
+
+
 class DebugData:
     """o.debug_data"""
 
@@ -49,16 +70,26 @@ class DebugData:
             o._click_target(button[0])
         o.settle()
 
-    def raw(self):
-        """The saved record as the server holds it: {field: value}."""
+    def raw(self, *, highlight=None, caption=None):
+        """The saved record as the server holds it: {field: value}. If `highlight` is set, scroll to and highlight that key."""
         dialog = self._open("data")
         try:
-            text = dialog.locator("pre").first.inner_text()
-            self.o.shot("Developer mode: record data", [dialog])
+            pre = dialog.locator("pre").first
+            text = pre.inner_text()
             try:
-                return json.loads(text)
+                parsed = json.loads(text)
             except ValueError:
+                self.o.shot("Developer mode: record data", [dialog], ok=False)
                 raise ToolError("The record data dialog did not hold readable JSON.", self.o.diagnose())
+            if highlight:
+                try:
+                    pre.evaluate(_HIGHLIGHT_LINE, highlight)
+                    self.o.page.wait_for_timeout(80)
+                except Exception:
+                    pass
+            label = caption or (f"Developer mode: record data ({highlight})" if highlight else "Developer mode: record data")
+            self.o.shot(label, [dialog])
+            return parsed
         finally:
             self._close(dialog)
 
@@ -130,7 +161,7 @@ class DebugData:
         An empty field is False in the raw data: equals=False."""
         if equals is _MISSING and contains is None:
             raise ToolError("expect_record_data needs equals=... or contains=...")
-        data = self.raw()
+        data = self.raw(highlight=field, caption=f"Raw data {field}")
         if field not in data:
             raise ExpectFailed(f"Raw data has no field {field!r}.", field, sorted(data)[:12])
         actual = data[field]
@@ -143,7 +174,6 @@ class DebugData:
             expected = f"equal to {equals!r}"
         detail = f"Raw data {field}: expected {expected}, got {shown[:200]}"
         if not ok:
-            self.o.shot(detail, [], ok=False)
             raise ExpectFailed(detail, equals if contains is None else contains, actual)
-        self.o._check(f"raw {field}", detail, [])
+        self.o._check(f"raw {field}", detail, [], screenshot=False)
         return actual

@@ -198,6 +198,9 @@ def serve(a, plan):
             return
         if cmd.get("op") == "probe":
             res = probe_browser(live, cmd["command"], int(cmd["sequence"]))
+        elif cmd.get("op") == "exec":
+            from .code_mode import run_snippet
+            res = run_snippet(live, cmd["code"])
         else:
             res = capture(live) if cmd.get("op") == "inspect" else live.run(cmd["script"], cmd.get("from"))
         send(res)
