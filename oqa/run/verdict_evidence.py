@@ -75,7 +75,22 @@ def _joined_checks(answer):
     return "\n".join(out)
 
 
-def validate(answer, status, expectations, checks, *, expected_fields=None):
+_DEFAULT_CHECK = re.compile(r"(?:got\s+(?:0(?:\.0+)?|false|null|\"\"|''|\[\])|=\s*'?0(?:\.0+)?'?\s*✓|\(\s*(?:0(?:\.0+)?|false|)\s*\))$", re.I)
+
+
+def _has_non_default_prestate(field, upto_step, checks):
+    """True when an earlier check (or earlier check in the same step) observed `field` with a non-default value."""
+    for step_n, items in sorted(checks.items()):
+        if step_n > upto_step:
+            continue
+        limit = items[:-1] if step_n == upto_step else items
+        for ident, detail in limit:
+            if ident.startswith(f"S{step_n}.C") and field in detail and not _DEFAULT_CHECK.search(detail.strip()):
+                return True
+    return False
+
+
+def validate(answer, status, expectations, checks, *, expected_fields=None, non_default_before=None):
     """Check coverage and citation ownership. The reviewing AI assesses semantic correspondence."""
     if not expectations or status == "BLOCKED":
         return {}, ""
@@ -110,6 +125,11 @@ def validate(answer, status, expectations, checks, *, expected_fields=None):
             if missing_fields:
                 return {}, (f"Step {n} PASS evidence does not cite any screen/raw-data check for approved field(s) "
                             f"{missing_fields}. Verify the exact field instead of substituting another.")
+            need_pre = (non_default_before or {}).get(n) or (non_default_before or {}).get(str(n)) or []
+            missing_pre = [f for f in need_pre if not _has_non_default_prestate(f, n, checks)]
+            if missing_pre:
+                return {}, (f"Step {n} checks {missing_pre} at a default value without proving a non-default pre-state "
+                            f"before the action/cron (avoid 0 -> 0 tautology). Verify a non-default value first.")
         claims[n] = {"checks": ids, "reason": reason}
     if status == "PASS" and set(claims) != set(expectations):
         return {}, "Provide CHECK evidence for every approved expectation before PASS."

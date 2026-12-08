@@ -189,16 +189,17 @@ class Odoo(FormMemory, Expects):
         item = {"path": str(path), "caption": caption, "ok": ok, "framed": bool(handles), "at": describe(self.where())}
         if self.current is not None:
             self.current["evidence"].append(item)
-            if handles:
-                from .evidence_context import capture_form_header
-                capture_form_header(self)
         return item
 
-    def _check(self, kind, detail, targets=()):
+    def _check(self, kind, detail, targets=(), *, screenshot=True):
         if self.current is None:
             raise ToolError("Checks belong inside a step: with o.step(n, title): ...")
         self.current["checks"].append({"kind": kind, "detail": detail, "at": describe(self.where())})
-        self.shot(detail, targets)
+        if screenshot:
+            self.shot(detail, targets)
+            if targets:
+                from .evidence_context import capture_form_header
+                capture_form_header(self)
 
     def _action_url(self, action_id, res_id=None):
         if self.rpc.major >= 18 or (self.rpc.major == 17 and str(self.rpc.version[1]) >= "2"):
@@ -332,7 +333,8 @@ class Odoo(FormMemory, Expects):
         self.settle()
         if confirm is not None:
             self._answer_dialog(confirm)
-        self.shot(f"After click {label or name}")
+        if self.visible(".o_notification, .modal:not(.o_inactive_modal) .modal-content", self.page, timeout=0):
+            self.shot(f"After click {label or name}")
 
     def _button_selector(self, name, tabs=False):
         if "." in name:

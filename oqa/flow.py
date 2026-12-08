@@ -130,14 +130,28 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
     step = 0
     try:
         draft = ask_review("write", write_prompt)
-        for _ in range(3 if kept and rpc is not None else 0):     # map lookups before a browser is open
-            command = repair._probe_command(draft)
+        from .run.code_mode import MAX_EXEC_TURNS, parse_exec
+        exec_used = False
+        for _ in range(MAX_EXEC_TURNS if kept else 0):     # map lookups or live EXEC exploration before the first full script
+            snippet = parse_exec(draft) if live_mode else None
+            if snippet:
+                live = live or new_live()
+                ran = live.exec_code(snippet)
+                exec_used = True
+                store.event(sid, "code_exec", cid, {"step": 0, "ok": ran.get("ok"), "error": ran.get("error")})
+                draft = ask_review("write", "Live EXEC result:\n" + json.dumps(ran, ensure_ascii=False, default=str)[:8000]
+                                   + "\nReply with another `EXEC` snippet or the full script in one ```python block.")
+                continue
+            command = repair._probe_command(draft) if rpc is not None else None
             if not command:
                 break
             looked = probe.map_lookup(command, rpc, sess["ws"], profile)
             store.event(sid, "map_lookup", cid, {"actions": [item.get("action") for item in looked]})
             draft = ask_review("write", "Lookup results:\n" + json.dumps(looked, ensure_ascii=False, default=str)[:12000]
                                + "\nNow answer with the full script in one ```python block.")
+        if exec_used and live is not None:
+            live.close()
+            live = None
         try:
             code = host.extract_code(draft)
         except host.HostError:
@@ -230,9 +244,12 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
             fixed, blocked = repair.review(res, code, step, fix_prompt, ask_review, review_event,
                                             approved=plan["steps"], can_repair=not repeated_pass, expectations=expectations, repeated=tries > 0,
                                             expected_fields=plan.get("expected_fields"),
+                                            non_default_before=plan.get("non_default_before"),
                                             audit_context=context if expectations else None,
                                             retry_history=retry_history, failed_command=failed_command,
                                             probe=getattr(live, "probe", None) if (res.get("inspection") or {}).get("page")
+                                            else None,
+                                            exec_code=getattr(live, "exec_code", None) if (res.get("inspection") or {}).get("page")
                                             else None)
             if fixed is None:
                 break

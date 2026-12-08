@@ -18,8 +18,11 @@ def plan_of(c):
                          or re.search(r"\bpgadmin\b", s.get("action") or "", re.I)), None)
     expected_fields = {s["n"]: list(dict.fromkeys(str(f) for f in (s.get("fields") or s.get("expected_fields") or []) if f))
                        for s in steps if s.get("fields") or s.get("expected_fields")}
+    non_default_before = {s["n"]: list(dict.fromkeys(str(f) for f in (s.get("non_default_before") or []) if f))
+                          for s in steps if s.get("non_default_before")}
     return {"steps": [s["n"] for s in steps], **({"pgadmin_step": pgadmin_step} if pgadmin_step else {}), "screens": a.get("screens", []),
             **({"expected_fields": expected_fields} if expected_fields else {}),
+            **({"non_default_before": non_default_before} if non_default_before else {}),
             "under_test": [list(t) for t in a.get("under_test", []) if len(t) == 2],
             "setup_allowed": [[s["model"], s["op"]] for s in a.get("setup", []) if s.get("via") == "rpc"]}
 
@@ -103,6 +106,16 @@ class LiveProc:
             return self._request("probe", command=command, sequence=sequence)
         except (OqaError, ValueError, OSError) as err:
             return {"changed": True, "edited": True, "error": str(err)}
+
+    def exec_code(self, code):
+        try:
+            if self.ready is None:
+                self.ready = self._line()
+                if not self.ready.get("ready"):
+                    return {"ok": False, "error": self.ready.get("error") or "browser not ready"}
+            return self._request("exec", code=code)
+        except (OqaError, ValueError, OSError) as err:
+            return {"ok": False, "error": str(err)}
 
     def run(self, script, start=None):
         try:

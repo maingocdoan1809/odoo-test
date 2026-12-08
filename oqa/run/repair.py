@@ -204,7 +204,8 @@ def _repair_reason(answer):
 
 
 def review(result, code, step, prompt, ask, event, *, can_repair, approved=(), probe=None, expectations=None,
-           repeated=False, audit_context=None, retry_history=None, failed_command=None, expected_fields=None):
+           repeated=False, audit_context=None, retry_history=None, failed_command=None, expected_fields=None,
+           non_default_before=None, exec_code=None):
     """Return a corrected script or finish the candidate with the agent's judgement."""
     candidate_verdict = result["verdict"]
     stateful = getattr(ask, "stateful", False)
@@ -260,6 +261,18 @@ def review(result, code, step, prompt, ask, event, *, can_repair, approved=(), p
         message = prompt + feedback if not stateful else prompt if sent is None else feedback[sent:]
         sent = len(feedback)
         answer = ask("verify" if auditing else role, message, **({"image": inspection["image"]} if inspection.get("image") else {}))
+        from .code_mode import parse_exec
+        snippet = parse_exec(answer)
+        if snippet and exec_code and can_repair and candidate_verdict != "PASS" and probes < PROBE_ATTEMPTS:
+            probes += 1
+            ran = exec_code(snippet)
+            result["probe_navigation"] = True
+            result["probe_edit"] = True
+            event("code_exec", {"step": step, "ok": ran.get("ok"), "error": ran.get("error")})
+            feedback += (f"\nLive EXEC {probes}/{PROBE_ATTEMPTS}: " + json.dumps(ran, ensure_ascii=False, default=str)[:5000]
+                         + ("\nNow provide the corrected full script." if probes == PROBE_ATTEMPTS else ""))
+            continue
+
         command = _probe_command(answer)
         if command is not None and probe and can_repair and candidate_verdict != "PASS" and probes < PROBE_ATTEMPTS:
             probes += 1
@@ -291,7 +304,8 @@ def review(result, code, step, prompt, ask, event, *, can_repair, approved=(), p
         if verdict:
             status, cited, reason = verdict
             claims, coverage_problem = verdict_evidence.validate(answer, status, expectations, checks,
-                                                                 expected_fields=expected_fields)
+                                                                 expected_fields=expected_fields,
+                                                                 non_default_before=non_default_before)
             if (status == "BLOCKED" and audit_context is not None and can_repair
                     and not (result.get("dependency") or result.get("env_dependency"))):
                 coverage_problem = ("No required dependency has been verified. Find a different way to execute the "
