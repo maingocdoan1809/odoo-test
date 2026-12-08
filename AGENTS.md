@@ -13,3 +13,8 @@ Same rules as [CLAUDE.md](CLAUDE.md). Read PLAN.md, LESSONS.md and HANDOFF.md **
 - Every Odoo-base lesson goes into `oqa/ui/` with a test. Scripts never contain CSS, ids, action numbers, sleeps or values of one run.
 - RPC writes only in `o.setup()`; what a testcase checks is verified on the screen.
 - Host-specific code lives only in `oqa/agents/host.py`. Modules under 400 lines, core under 5k lines.
+- Test on WSL: the env is already there, do not report python/pytest as missing. `python` is not on PATH, use the existing venv:
+  `cd /home/doanmn/odoo-test-v2; PYTHONPATH=. ~/.odoo-test/venv/bin/python -m pytest` (has playwright, openpyxl, pytest). See HANDOFF.md sections 2–3.
+- Install the plugin for Claude, Codex and agy from git (`maingocdoan1809/odoo-test`, branch `v2`), not from a local folder. Commit and push first, then:
+  Claude `claude plugin update odoo-test@odoo-test-marketplace` + `/reload-plugins`; Codex `codex plugin marketplace upgrade odoo-test-marketplace`;
+  agy (no marketplace, always overwrites) `agy plugin install https://github.com/maingocdoan1809/odoo-test/tree/v2`.

@@ -106,10 +106,12 @@ def advise_packet(sid, cid):
     evs = [e for e in store.events(sid, 0, cid) if e["kind"] in ("run", "lint", "repair_ready", "repair_rejected", "code_exec")]
     script = Path(c["script"]).read_text(encoding="utf-8-sig")[:6000] if c.get("script") and Path(c["script"]).is_file() else ""
     recent = [{"kind": e["kind"], "data": e.get("data")} for e in evs[-8:]]
+    from . import patterns
     return {
         "session": sid, "case": cid, "title": c["raw"].get("title", ""),
         "precondition": c["raw"].get("precondition", ""),
         "steps": a.get("steps", []), "screens": a.get("screens", []),
+        "knowledge": patterns.case_knowledge_update(sid, cid),
         "script": script, "recent_events": recent,
     }
 

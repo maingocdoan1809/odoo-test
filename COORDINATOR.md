@@ -7,7 +7,7 @@ The steps to run a workbook are in `SKILL.md`. This file explains how the pieces
 - `oqa/run/mailbox.py` replaces the agent call in `flow.run_case`. Each message to the agent is a file `turn-NN.md`; the answer is `answer-NN.txt`
   (`oqa session next` / `reply`). The first message holds the rules, the whole API (`prompts.api()`) and the case (`briefs.bundle`), so the agent reads
   no file. `common/` and `brief.md` are written for the owner to read.
-- Events for the coordinator are rows of the session's `events`: `oqa session watch` returns on `confirmed`, `agent_waiting`, `agent_question`,
+- Events for the coordinator are rows of the session's `events`: `oqa session watch` returns on `confirmed`, `agent_waiting`, `agent_stalled`, `agent_question`,
   `advisor_needed`, `user_hint`, `reviewed`, `case_done`, `stopped`, `error`.
 - Quality & memory layers:
   - `oqa-advisor` (`.claude/agents/oqa-advisor.md`, `session advise` + `session hint`): read-only strong model consulted only when a case repeats the same failure twice (`advisor_needed`).

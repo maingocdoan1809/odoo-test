@@ -19,3 +19,10 @@ Read PLAN.md (design and decisions) and LESSONS.md (what v1 taught) before chang
 - **Never create, clone, copy, drop or restore a database or filestore.** Do not create a new Odoo/Docker environment. Use only what the user already has. If something is missing, ask.
 - The WSL workspace `astralink_local` (port 8081) mentioned in HANDOFF.md is not the Windows environment.
 - Coordinated mode (no agent CLI, sub-agents per case): see COORDINATOR.md. `oqa/run/mailbox.py` replaces the agent call in `run_case`.
+- **Chạy test trên WSL:** WSL đã có đủ env, đừng báo "thiếu python/pytest". `python` không có trong PATH, dùng venv có sẵn:
+  `cd /home/doanmn/odoo-test-v2; PYTHONPATH=. ~/.odoo-test/venv/bin/python -m pytest` (đã có playwright, openpyxl, pytest). Chi tiết ở HANDOFF.md mục 2–3.
+- **Cài plugin cho Claude, Codex, agy từ git** (repo `maingocdoan1809/odoo-test`, nhánh `v2`), không trỏ vào thư mục local. Commit và push trước, rồi:
+  - Claude: `claude plugin update odoo-test@odoo-test-marketplace`, sau đó `/reload-plugins`.
+  - Codex: `codex plugin marketplace upgrade odoo-test-marketplace`.
+  - agy (không có marketplace, luôn cài đè): `agy plugin install https://github.com/maingocdoan1809/odoo-test/tree/v2`.
+  - Lần đầu trên máy mới: `claude plugin marketplace add maingocdoan1809/odoo-test#v2` rồi `claude plugin install odoo-test@odoo-test-marketplace`; `codex plugin marketplace add maingocdoan1809/odoo-test --ref v2` rồi `codex plugin add odoo-test@odoo-test-marketplace`.

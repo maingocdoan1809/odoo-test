@@ -14,7 +14,8 @@ from .. import store
 from ..agents import host
 from .context import case_dir
 
-WAIT_FOR_ANSWER = 1800            # a sub-agent may stop to ask the coordinator a question: allow it time
+WAIT_FOR_ANSWER = 1800            # hard cap before giving up on a silent sub-agent
+STALL_AFTER = 60                  # seconds a turn may stay unread before the coordinator is woken with fresh knowledge
 
 
 def launcher():
@@ -37,8 +38,9 @@ def _write(path, text):
 class Mailbox:
     kept = True                   # run_case treats it like a kept conversation: first turn in full, then only news
 
-    def __init__(self, sid, cid, *, timeout=WAIT_FOR_ANSWER, poll=0.5, stop=None):
-        self.sid, self.cid, self.timeout, self.poll, self.stop = sid, cid, timeout, poll, stop or (lambda: False)
+    def __init__(self, sid, cid, *, timeout=WAIT_FOR_ANSWER, stall_after=STALL_AFTER, poll=0.5, stop=None):
+        self.sid, self.cid, self.timeout, self.stall_after, self.poll = sid, cid, timeout, stall_after, poll
+        self.stop = stop or (lambda: False)
         self.dir, self.n = folder(sid, cid), 0
         for old in self.dir.glob("*") if self.dir.is_dir() else []:
             old.unlink()
@@ -65,15 +67,33 @@ class Mailbox:
     def __call__(self, role, text, *, image=None, **_):
         self.n += 1
         head = f"[turn {self.n}, role {role}]" + (f"\nEvidence image (read it): {image}" if image else "")
-        _write(self.dir / f"turn-{self.n:02d}.md", head + "\n\n" + text)
+        turn_path = self.dir / f"turn-{self.n:02d}.md"
+        body = head + "\n\n" + text
+        _write(turn_path, body)
         if self.n == 1:                                   # the coordinator's watch sees it and starts a sub-agent for this case
             store.event(self.sid, "agent_waiting", self.cid, {"launcher": launcher()})
         answer = self.dir / f"answer-{self.n:02d}.txt"
-        started = time.time()
+        started, stalled = time.time(), False
+        read_flag = self.dir / f"read-{self.n:02d}.flag"      # written by next_turn: the agent has the turn in hand
         while not answer.is_file():
             if self.stop():
                 raise host.HostError("the run was stopped")
-            if time.time() - started > self.timeout:
+            elapsed = time.time() - started
+            if not stalled and self.stall_after is not None and elapsed >= self.stall_after and not read_flag.is_file():
+                stalled = True
+                extra, err = "", ""
+                try:
+                    from . import patterns
+                    extra = patterns.case_knowledge_update(self.sid, self.cid)
+                except Exception as e:
+                    err = f"{type(e).__name__}: {e}"
+                if extra:
+                    _write(turn_path, body + "\n\n## Additional Knowledge & Patterns (auto-added after stall)\n" + extra)
+                store.event(self.sid, "agent_stalled", self.cid, {
+                    "turn": self.n, "role": role, "waited_s": round(elapsed, 1),
+                    "knowledge_added": bool(extra), "knowledge_error": err, "turn_file": str(turn_path), "launcher": launcher(),
+                })
+            if elapsed > self.timeout:
                 raise host.HostError(f"the sub-agent of {self.cid} did not answer in {self.timeout // 60} min")
             time.sleep(self.poll)
         return answer.read_text(encoding="utf-8-sig")
@@ -91,7 +111,9 @@ def next_turn(sid, cid, wait=120, poll=0.5):
         turns = sorted(box.glob("turn-*.md")) if box.is_dir() else []
         for turn in turns:
             if not (box / turn.name.replace("turn-", "answer-").replace(".md", ".txt")).is_file():
-                return turn.read_text(encoding="utf-8")
+                text = turn.read_text(encoding="utf-8")
+                _write(box / turn.name.replace("turn-", "read-").replace(".md", ".flag"), "")
+                return text
         if (box / "done.json").is_file():
             return "DONE " + (box / "done.json").read_text(encoding="utf-8")
         if time.time() >= end:

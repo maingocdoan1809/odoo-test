@@ -69,9 +69,71 @@ def test_runlog_summary_advise_review_and_reject_pass(tmp_path, capsys):
     assert pkt["verdict"] == "PASS" and pkt["executed_steps"][0]["images"][0]["path"] == "/tmp/a.png"
 
     adv = runlog.advise_packet(sid, "C1")
-    assert adv["case"] == "C1" and adv["screens"] == ["nev.ticket_action"]
+    assert adv["case"] == "C1" and adv["screens"] == ["nev.ticket_action"] and "knowledge" in adv
 
     assert cli.main(["session", "reject-pass", "--session", sid, "--case", "C1", "--reason", "0 -> 0 tautology"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "QUEUED" and store.case(sid, "C1")["verdict"] is None
     assert any("Reviewer rejected PASS" in (e.get("data") or {}).get("text", "") for e in store.events(sid, 0, "C1"))
+
+
+def test_mailbox_stall_emits_wakeup_and_enriches_turn_with_knowledge(tmp_path):
+    import threading
+    import time
+    from oqa.run import mailbox
+
+    sid = _make_session(tmp_path)
+    store.add_knowledge("w_adv", "Use field state_id instead of stage", model="sh.helpdesk.ticket", status="approved")
+    box = mailbox.Mailbox(sid, "C2", timeout=5, stall_after=0.05, poll=0.01)
+    reply_box = []
+
+    def run_turn():
+        reply_box.append(box("write", "Write script for C2"))
+
+    t = threading.Thread(target=run_turn)
+    t.start()
+    deadline = time.time() + 3
+    stalled = []
+    while time.time() < deadline and not stalled:
+        stalled = [e for e in store.events(sid, 0, "C2") if e["kind"] == "agent_stalled"]
+        time.sleep(0.02)
+    assert len(stalled) == 1
+    assert stalled[0]["data"]["turn"] == 1 and stalled[0]["data"]["knowledge_added"] is True
+    turn_text = mailbox.next_turn(sid, "C2", wait=1)
+    assert "Additional Knowledge & Patterns" in turn_text and "Use field state_id instead of stage" in turn_text
+    mailbox.reply(sid, "C2", "VERDICT PASS [RUN]: ok")
+    t.join(timeout=2)
+    assert reply_box == ["VERDICT PASS [RUN]: ok"]
+    assert "agent_stalled" in __import__("oqa.session_cmds", fromlist=["WATCHED"]).WATCHED
+
+
+def test_case_knowledge_update_filters_by_model_and_screen(tmp_path):
+    sid = _make_session(tmp_path)
+    store.add_knowledge("w_adv", "match model only", model="sh.helpdesk.ticket", status="approved")
+    store.add_knowledge("w_adv", "match screen only", screen="nev.ticket_action", status="approved")
+    store.add_knowledge("w_adv", "other model, no screen", model="res.partner", status="approved")
+    store.add_knowledge("w_adv", "other screen, no model", screen="other.screen", status="approved")
+    store.add_knowledge("w_adv", "model matches, screen differs", model="sh.helpdesk.ticket", screen="other.screen", status="approved")
+    store.add_knowledge("w_adv", "generic approved", status="approved")
+    text = patterns.case_knowledge_update(sid, "C2")
+    assert "match model only" in text and "match screen only" in text
+    assert "model matches, screen differs" in text and "generic approved" in text
+    assert "other model, no screen" not in text and "other screen, no model" not in text
+
+
+def test_mailbox_no_stall_when_agent_already_read_the_turn(tmp_path):
+    import threading
+    import time
+    from oqa.run import mailbox
+
+    sid = _make_session(tmp_path)
+    box = mailbox.Mailbox(sid, "C2", timeout=5, stall_after=0.1, poll=0.01)
+    out = []
+    t = threading.Thread(target=lambda: out.append(box("write", "Write script for C2")))
+    t.start()
+    assert mailbox.next_turn(sid, "C2", wait=2)           # the agent picks the turn up: it is working, not stalled
+    time.sleep(0.4)
+    assert not [e for e in store.events(sid, 0, "C2") if e["kind"] == "agent_stalled"]
+    mailbox.reply(sid, "C2", "VERDICT PASS [RUN]: ok")
+    t.join(timeout=2)
+    assert out == ["VERDICT PASS [RUN]: ok"]

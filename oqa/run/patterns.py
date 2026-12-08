@@ -58,3 +58,36 @@ def session_patterns(sid, *, screens=(), models=(), exclude_case=None, max_chars
         lines.append(f"- Session note: {note}")
     text = "\n".join(lines)
     return text[:max_chars]
+
+
+def case_knowledge_update(sid, cid, max_chars=2000):
+    """Gather latest session patterns and workspace knowledge for a stalled or failing case."""
+    c = store.case(sid, cid)
+    sess = store.session(sid)
+    if not c or not sess:
+        return ""
+    a = c.get("analysis") or {}
+    screens = set(a.get("screens") or ())
+    models = {m for m, _ in (a.get("under_test") or []) if m}
+    parts = []
+    pat = session_patterns(sid, screens=screens, models=models, exclude_case=cid, max_chars=max_chars // 2)
+    if pat:
+        parts.append(pat)
+    seen = set(pat.splitlines()) if pat else set()
+    for status in ("approved", "draft"):
+        for k in store.knowledge(sess["ws"], status):
+            km, ks = k.get("model") or "", k.get("screen") or ""
+            if (km or ks) and not (km in models or ks in screens):
+                continue
+            if not km and not ks and status == "draft" and sid not in (k.get("evidence") or ""):
+                continue
+            line = f"- [{status}] {k['text']}"
+            if line not in seen and f"- Session note: {k['text']}" not in seen:
+                seen.add(line)
+                parts.append(line)
+    out = ""
+    for part in parts:                                    # cut on whole entries, never mid-line
+        if len(out) + len(part) + 1 > max_chars:
+            break
+        out += part + "\n"
+    return out.rstrip("\n")

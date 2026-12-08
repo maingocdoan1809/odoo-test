@@ -210,8 +210,8 @@ def main(argv=None):
     p.add_argument("--ws")
     p.set_defaults(fn=cmd_status)
 
-    p = sub.add_parser("dashboard", help="open the dashboard in the browser (free port if 8765 is taken)")
-    p.add_argument("--port", type=int, default=8765)
+    p = sub.add_parser("dashboard", help="open the dashboard in the browser (free port if 8888 is taken)")
+    p.add_argument("--port", type=int, default=8888)
     p.add_argument("--ws")
     p.add_argument("--session", help="open this session directly (its workspace is found for you)")
     p.add_argument("--no-browser", action="store_true")
