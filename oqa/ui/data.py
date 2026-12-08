@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .. import paths
 from .errors import FileNeeded, FixtureNeeded, ToolError, _num
+from . import mailsim
 from .setup_values import check_values, refused
 
 
@@ -138,6 +139,33 @@ class Data:
         out = self.o.rpc.call(model, method, [records, *args], write=True)
         self.o.log["rpc_writes"].append({"op": method, "model": model, "ids": ids})
         return out
+
+    def mail_in(self, *, subject, body, sender, to, model=None, reply_to=None, cc=None, attachments=None, key=None):
+        """Receive an email as Odoo's mail gateway does (in o.setup()). `to` is an alias address of this database, e.g. the
+        helpdesk alias; `model` names the record model when no alias routes it. `reply_to=<data.ref key>` with `model` makes it
+        a reply on that record's thread. Returns the id of the record the mail landed on (also kept under `key`)."""
+        self._guard("mail.thread", "message_process")
+        rpc = self.o.rpc
+        servers = mailsim.active_servers(rpc)
+        if servers:
+            self.o.log.setdefault("warnings", []).append(f"outgoing mail server active ({', '.join(servers)}): notifications of the incoming mail may be sent")
+        self._mails = getattr(self, "_mails", 0) + 1
+        in_reply = None
+        if reply_to:
+            if not model:
+                raise ToolError("mail_in(reply_to=...) needs model= of that record.")
+            last = rpc.search_read("mail.message", [["model", "=", model], ["res_id", "=", self.ref(reply_to)], ["message_id", "!=", False]],
+                                   ["message_id"], limit=1, order="id desc")
+            if not last:
+                raise ToolError(f"{model} record {reply_to!r} has no message to reply to.")
+            in_reply = last[0]["message_id"]
+        msg = mailsim.build(subject=subject, body=body, sender=sender, to=to, cc=cc, in_reply_to=in_reply, attachments=attachments,
+                            message_id=f"<{self.run_id}.{self._mails}.{_slug(self.case)}@oqa.test>")
+        rid = rpc.call("mail.thread", "message_process", [model or False, msg.as_string()], write=True)
+        self.o.log["rpc_writes"].append({"op": "message_process", "model": "mail.thread", "subject": subject[:80], "id": rid})
+        if key and rid:
+            self.refs[key] = rid
+        return rid
 
     def date(self, days=0, hours=None):
         """Today + days (in the user's timezone). With hours: a datetime at that hour."""

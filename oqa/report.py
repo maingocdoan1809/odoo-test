@@ -30,6 +30,8 @@ def write(sid, out=None):
         if r.get("agent_judgement"):
             note = (note + " | " + r["agent_judgement"]).strip(" |")
         rpc = "; ".join(f"{w['op']} {w['model']}" + (f" x{w['count']}" if w.get("count") else "") for w in r.get("rpc_writes", []))
+        free = "; ".join(f"o.free {f['action']} (step {f.get('step')}): {f['why']}" for f in r.get("free", []))
+        rpc = (rpc + " | " + free).strip(" |") if free else rpc
         results[c["id"]] = {"sheet": c["raw"]["sheet"], "row": c["raw"].get("row"), "result_cell": c["raw"].get("result_cell"), "verdict": c["verdict"] or "", "note": note[:1000],
                             "evidence": f"sheet {c['id'][:28]}", "rpc": rpc, "at": time.strftime("%Y-%m-%d %H:%M")}
     wb = workbook.write_results(sess["workbook"], None, results)

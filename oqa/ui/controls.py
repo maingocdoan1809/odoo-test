@@ -237,3 +237,28 @@ class Controls(LabeledInputs, Navigation):
         if len(selected) != 1:
             raise ToolError(f"Expected one selected badge or color in {field!r}.", o.diagnose())
         return selected[0]
+
+    def lang(self):
+        """Active language code of the signed-in user (e.g. 'en_US', 'ja_JP')."""
+        from .locale import current_lang
+        return current_lang(self.o)
+
+    def langs(self):
+        """Active languages installed in this Odoo database."""
+        from .locale import active_langs
+        return active_langs(self.o.rpc)
+
+    def set_lang(self, code, *, reload_page=True):
+        """Quickly switch the current user's language (e.g. 'ja_JP') and reload the screen; auto-restored on close."""
+        from .locale import set_lang
+        return set_lang(self.o, code, reload_page=reload_page)
+
+    def as_lang(self, code):
+        """Context manager: temporarily switch the current user's language and restore it on exit."""
+        from .locale import as_lang
+        return as_lang(self.o, code)
+
+    def restore_lang(self):
+        """Restore the original language if set_lang() changed it during this run."""
+        from .locale import restore_lang
+        return restore_lang(self.o)

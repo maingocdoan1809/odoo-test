@@ -5,12 +5,30 @@ from functools import cached_property
 from .activity import Activity
 from .chatter import Chatter
 from .errors import ExpectFailed, ToolError, norm
+from .debug_data import _MISSING, DebugData
+from .mailsim import MailSim
 
 
 class ViewChecks:
     @cached_property
     def activity(self):
         return Activity(self)
+
+    @cached_property
+    def debug_data(self):
+        return DebugData(self)
+
+    def expect_record_data(self, field, *, equals=_MISSING, contains=None):
+        """Developer mode "Data": compare one field of the saved record as the server holds it."""
+        return self.debug_data.expect(field, equals=equals, contains=contains)
+
+    def expect_field_help(self, field, *, equals=None, contains=None, mode=None):
+        """Tooltip of a field label (the "?" icon): its help text, read from the label itself."""
+        return self.debug_data.expect_help(field, equals=equals, contains=contains, mode=mode)
+
+    @cached_property
+    def mail(self):
+        return MailSim(self)
 
     @cached_property
     def chatter(self):

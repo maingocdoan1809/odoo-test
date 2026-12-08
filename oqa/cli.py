@@ -3,12 +3,9 @@ import argparse
 import getpass
 import json
 import sys
-from functools import partial
-import threading
-import time
 from pathlib import Path
 
-from . import OqaError, __version__, analyze, flow, paths, store, workbook, workspace
+from . import OqaError, __version__, analyze, flow, paths, session_cmds, store, workbook, workspace
 
 
 def _print(obj):
@@ -71,45 +68,6 @@ def cmd_sitemap(a):
             print(f"{x['xmlid']} | {x['menu'] or x['name']} | {x['model']}")
     elif a.sm_cmd == "screen":
         print(meta.describe(sitemap.screen(_rpc(a.ws, a.profile), a.ws, a.profile, a.xmlid), set(a.fields or [])))
-    return 0
-
-
-def cmd_run_start(a):
-    from .agents import host
-    from .odoo import catalog, sitemap
-    from .web import server
-    ws = workspace.load(a.ws)
-    cached = sitemap.load(a.ws, a.profile) or {}
-    if a.sitemap or (cached.get("catalog") or {}).get("schema") != catalog.CATALOG_SCHEMA:
-        _print("Reading the Odoo map (menus, actions, views)...")
-        sitemap.build(_rpc(a.ws, a.profile), a.ws, a.profile)
-    sid = store.new_session(a.ws, str(Path(a.file).resolve()), {"profile": a.profile, "refs": [str(Path(r).resolve()) for r in a.refs or []],
-                                                               "files_dir": str(Path(a.files).resolve()) if a.files else ""})
-    log_dir = flow.session_dir(sid) / "agent"
-    cases, how = workbook.read_any(a.file, a.cases, ask=partial(store.ask_agent, sid, host.ask), log_dir=log_dir)
-    store.add_cases(sid, cases)
-    store.event(sid, "intake", data={"cases": len(cases), "how": how})
-    srv, url = server.serve(a.port, open_browser=not a.no_browser)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    link = f"{url}?ws={a.ws}&session={sid}"
-    _print({"session": sid, "cases": len(cases), "read_by": how, "dashboard": link,
-            "next": "AI is analyzing. Review and confirm on the dashboard; the run starts by itself after that."})
-    sys.stdout.flush()
-    try:
-        analyze.run(sid, log_dir=log_dir)
-        store.event(sid, "ready_for_review")
-        if a.yes:
-            analyze.confirm(sid, analyze.strategy_hash(sid), by="assistant")
-            flow.run_session(sid)
-        while store.session(sid)["phase"] not in ("DONE", "STOPPED"):
-            time.sleep(2)
-    except KeyboardInterrupt:
-        flow.stop(sid, "interrupted")
-    except OqaError as e:
-        store.event(sid, "error", data={"error": str(e)})
-        _print(f"Stopped: {e}")
-        return 1
-    _print(status(sid))
     return 0
 
 
@@ -236,20 +194,7 @@ def main(argv=None):
             q.add_argument("--fields", nargs="*")
     p.set_defaults(fn=cmd_sitemap)
 
-    p = sub.add_parser("run", help="run a workbook")
-    s = p.add_subparsers(dest="run_cmd", required=True)
-    q = s.add_parser("start")
-    q.add_argument("--file", required=True)
-    q.add_argument("--ws", required=True)
-    q.add_argument("--cases", help="IDs (AL01,AL03) or cell ranges (Sheet!A5:R9)")
-    q.add_argument("--refs", nargs="*", help="BD / reference documents")
-    q.add_argument("--files", help="folder with the files cases need (imports)")
-    q.add_argument("--profile", default="admin")
-    q.add_argument("--port", type=int, default=0)
-    q.add_argument("--no-browser", action="store_true")
-    q.add_argument("--sitemap", action="store_true", help="rebuild the Odoo map first")
-    q.add_argument("--yes", action="store_true", help="confirm the analysis without review (owner's own machine only)")
-    p.set_defaults(fn=cmd_run_start)
+    session_cmds.register(sub)
 
     p = sub.add_parser("status")
     p.add_argument("--session")
@@ -295,8 +240,6 @@ def main(argv=None):
     p.set_defaults(fn=cmd_stop)
 
     a = ap.parse_args(argv)
-    if a.cmd == "run" and a.run_cmd != "start":
-        ap.error("unknown run command")
     try:
         return a.fn(a) or 0
     except OqaError as e:

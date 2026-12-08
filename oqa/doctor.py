@@ -36,13 +36,6 @@ def run(fix=False, ws=None):
     ok &= _line(bool(browser), "Browser", browser or "none: oqa doctor --fix (or set HTTPS_PROXY / PLAYWRIGHT_DOWNLOAD_HOST); Edge or Chrome also works")
     if "microsoft" in platform.release().lower() and browser == "chromium":
         _line(True, "WSL", "dashboard opens in the Windows browser; if Chromium misses system libraries: sudo npx playwright install-deps chromium")
-    from .agents import host
-    have = host.available()
-    ok &= _line(bool(have), "AI CLI", ", ".join(have) or "none: install claude, codex or copilot and sign in")
-    try:
-        _line(True, "AI host used", host.pick_host())
-    except Exception as e:
-        _line(False, "AI host used", str(e))
     cpu = os.cpu_count() or 2
     _line(True, "Workers suggested", f"{max(1, min(6, cpu // 2))} (CPU {cpu})")
     for name in ([ws] if ws else workspace.names()):

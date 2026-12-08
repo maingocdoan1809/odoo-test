@@ -1,4 +1,4 @@
-"""Host adapters (command lines verified on 03/12/2026) and the orchestrator with a fake agent and a fake runner."""
+"""Reading agent answers, and the orchestrator with a fake agent and a fake runner."""
 import json
 from queue import Queue
 from types import SimpleNamespace
@@ -11,69 +11,12 @@ from oqa.agents import host
 from oqa.runner import plan_of
 
 
-def test_commands_have_no_tools_and_the_right_flags(tmp_path):
-    cmd, mode = host.command("claude", "sonnet", tmp_path / "p", tmp_path / "o")
-    assert cmd[:2] == ["claude", "-p"] and "--disallowedTools" in cmd and mode == "stdin"
-    cmd, _ = host.command("codex", None, tmp_path / "p", tmp_path / "o")
-    assert cmd[:3] == ["codex", "exec", "-s"] and "read-only" in cmd and "-o" in cmd
-    assert "shell_tool" in cmd and 'web_search="disabled"' in cmd
-    cmd, mode = host.command("copilot", "gpt-5", tmp_path / "p", tmp_path / "o")
-    assert "--deny-tool" in cmd and mode == "arg" and cmd[-2:] == ["-p", "@PROMPT@"]
-
-
-@pytest.mark.parametrize("active", host.HOSTS)
-def test_current_cli_takes_precedence_over_stale_host_configuration(monkeypatch, active):
-    monkeypatch.setattr(host, "_parent_host", lambda: active)
-    monkeypatch.setattr(host, "available", lambda: list(host.HOSTS))
-    monkeypatch.setenv("OQA_HOST", "claude" if active != "claude" else "codex")
-    assert host.pick_host() == active
-
-
-def test_windows_shim_detection_uses_nearest_cli(monkeypatch):
-    host._parent_host.cache_clear()
-    monkeypatch.setattr(host.os, "getppid", lambda: 4)
-    monkeypatch.setattr(host.subprocess, "check_output",
-                        lambda *a, **kw: "4 3 powershell.exe\n3 2 copilot-shim.exe\n2 1 codex.exe")
-    try:
-        assert host._parent_host() == "copilot"
-    finally:
-        host._parent_host.cache_clear()
-
-
 def test_extract_json_and_code():
     assert host.extract_json('Here:\n```json\n[{"a": 1}]\n```') == [{"a": 1}]
     assert host.extract_json('ok {"a": "}"} tail') == {"a": "}"}
     assert "def test(o, data)" in host.extract_code("x\n```python\ndef test(o, data):\n    pass\n```")
     with pytest.raises(host.HostError):
         host.extract_code("no code")
-
-
-def test_host_reports_quota_instead_of_cli_warnings(monkeypatch):
-    def refused(*args, **kwargs):
-        return SimpleNamespace(returncode=1, stdout="You've hit your weekly limit · resets 9pm",
-                               stderr="Warning: CLI has an experimental mode.\nWarning: run claude auth login later.")
-
-    monkeypatch.setattr(host.subprocess, "run", refused)
-    with pytest.raises(host.HostError, match="refused the request: .*weekly limit"):
-        host.ask("analyze", "describe the test", host="claude")
-
-
-def test_codex_reports_real_credit_error_after_echoing_a_quotation_prompt(monkeypatch):
-    prompt = "## Screen Quotations\nAssume app quota is available."
-    stderr = f"user\n{prompt}\nERROR: Your workspace is out of credits. Add credits to continue."
-    monkeypatch.setattr(host.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1, stdout="", stderr=stderr))
-    with pytest.raises(host.HostError, match="refused the request: ERROR: Your workspace is out of credits"):
-        host.ask("write", prompt, host="codex")
-
-
-def test_codex_retries_when_only_the_echoed_prompt_mentions_quota(monkeypatch):
-    prompt = "Previous result\nError: weekly limit in the sample record"
-    attempts = iter([
-        SimpleNamespace(returncode=1, stdout="", stderr=f"user\n{prompt}\nERROR: connection closed"),
-        SimpleNamespace(returncode=0, stdout="ready", stderr=""),
-    ])
-    monkeypatch.setattr(host.subprocess, "run", lambda *a, **kw: next(attempts))
-    assert host.ask("write", prompt, host="codex") == "ready"
 
 
 SCRIPT = '''
@@ -104,14 +47,14 @@ def test_analysis_review_confirm_run_with_fix(tmp_path):
     analysis = [{"id": "C1", "verdict": "ready", "screens": [], "profile": "admin",
                  "steps": [{"n": 1, "action": "Open", "expected": "Form opens", "oracle": {"source": "testcase", "ref": "C1", "quote": "Form opens"}}],
                  "under_test": [["x.model", "create"]], "setup": [], "conflicts": []}]
-    answers = {"analyze": [json.dumps(analysis)], "write": ["```python\n" + BAD + "```"], "fix": ["```python\n" + SCRIPT + "```"], "digest": ["[]"]}
+    answers = {"write": ["```python\n" + BAD + "```"], "fix": ["```python\n" + SCRIPT + "```"]}
     asked = []
 
     def fake_ask(role, prompt, **kw):
         asked.append(role)
         return answers[role].pop(0)
 
-    analyze.run(sid, ask=fake_ask)
+    analyze.import_answer(sid, analysis)
     c = store.case(sid, "C1")
     assert c["status"] == "REVIEW" and c["analysis"]["problems"] == []
     analyze.confirm(sid, analyze.strategy_hash(sid))
@@ -124,13 +67,10 @@ def test_analysis_review_confirm_run_with_fix(tmp_path):
 
     res = flow.run_case(sid, "C1", ask=fake_ask, runner=fake_runner)
     assert res["verdict"] == "PASS" and res["fixes"] == 1                    # the lint refusal went back to the agent
-    assert asked == ["analyze", "write", "fix"] and len(runs) == 1 and "o.page" not in runs[0]
+    assert asked == ["write", "fix"] and len(runs) == 1 and "o.page" not in runs[0]
     assert (flow.case_dir(sid, "C1") / "context.md").read_text().startswith("# Case C1")
     timed = [e for e in store.events(sid) if e["kind"] == "agent_call"]
-    assert [(e["data"]["role"], e["case_id"]) for e in timed] == [
-        ("analyze", None), ("write", "C1"), ("fix", "C1"),
-    ]
-    assert timed[0]["data"]["batch"] == ["C1"]
+    assert [(e["data"]["role"], e["case_id"]) for e in timed] == [("write", "C1"), ("fix", "C1")]
     assert all(e["data"]["outcome"] == "returned" and e["data"]["seconds"] >= 0 for e in timed)
 
 
@@ -187,11 +127,8 @@ def test_confirmed_precondition_approves_creation_and_confirmation_separately(tm
                   for op in ("create", "action_confirm")],
     }
 
-    def fake_ask(role, prompt, **kwargs):
-        assert "Precondition: An already confirmed order" in prompt
-        return json.dumps([analysis])
-
-    analyze.run(sid, ask=fake_ask)
+    assert "Precondition: An already confirmed order" in analyze.build_prompt(analyze._ctx(sid), analyze.pending(sid))[0]
+    analyze.import_answer(sid, [analysis])
     analyze.confirm(sid, analyze.strategy_hash(sid), by="assistant")
     case = store.case(sid, "C1")
     assert case["status"] == "QUEUED"
@@ -302,24 +239,11 @@ def test_resume_only_replays_a_passed_case_whose_replay_was_interrupted(tmp_path
         replays.append((sess["id"], case["id"], source))
         return {"verdict": "PASS", "commands": []}
 
-    def unexpected_agent_call(*_args, **_kwargs):
-        pytest.fail("An approved passed case does not need to be regenerated")
-
     monkeypatch.setattr(flow, "_run_subprocess", replay)
-    flow.run_session(sid, ask=unexpected_agent_call)
+    flow.run_session(sid)
     assert replays == [(sid, "C1", script)]
     assert store.case(sid, "C1")["replay"]["status"] == "PASS"
     assert store.session(sid)["phase"] == "DONE"
-
-
-def test_analysis_retries_truncated_json_once(tmp_path):
-    sid = _session(tmp_path)
-    responses = iter(['[{"id":"C1"', '[{"id":"C1","verdict":"skip"}]'])
-
-    analyze.run(sid, ask=lambda *_a, **_kw: next(responses))
-
-    assert store.case(sid, "C1")["status"] == "REVIEW"
-    assert [e["kind"] for e in store.events(sid) if e["case_id"] == "C1"] == ["analysis_retry", "analyzed"]
 
 
 def test_repair_restarts_browser_when_failed_step_may_have_changed_form(tmp_path, monkeypatch):
@@ -520,3 +444,42 @@ def test_operator_hint_changes_the_live_repair_instead_of_accepting_a_false_fail
     assert executions == [(script.strip(), None), (fixed.strip(), 1)]
     events = store.events(sid, case_id="C1")
     assert any(e["kind"] == "hint_read_by_agent" and e["data"]["role"] == "fix" for e in events)
+
+
+def test_run_case_with_a_sub_agent_through_the_mailbox(tmp_path):
+    import threading
+    from oqa.run import mailbox
+    sid = _session(tmp_path)
+    analysis = [{"id": "C1", "verdict": "ready", "screens": [], "profile": "admin",
+                 "steps": [{"n": 1, "action": "Open", "expected": "Form opens", "oracle": {"source": "testcase", "ref": "C1", "quote": "Form opens"}}],
+                 "under_test": [["x.model", "create"]], "setup": [], "conflicts": []}]
+    analyze.import_answer(sid, analysis)
+    analyze.confirm(sid, analyze.strategy_hash(sid))
+    box = mailbox.Mailbox(sid, "C1", timeout=30, poll=0.05)
+    turns = []
+
+    def sub_agent():
+        while True:
+            text = mailbox.next_turn(sid, "C1", wait=20, poll=0.05)
+            if text is None or text.startswith("DONE"):
+                return
+            turns.append(text)
+            mailbox.reply(sid, "C1", "```python\n" + (BAD if len(turns) == 1 else SCRIPT) + "```")
+
+    agent = threading.Thread(target=sub_agent)
+    agent.start()
+    runs = []
+
+    def fake_runner(sess, case, script, out, run_id, **kw):
+        runs.append(script.read_text())
+        return {"verdict": "PASS", "steps": [{"n": 1, "status": "PASS", "checks": [{"detail": "ok"}], "evidence": []}],
+                "run_keys": [], "observed": [], "rpc_writes": []}
+
+    res = flow.run_case(sid, "C1", ask=box, runner=fake_runner)
+    box.finish(res)
+    agent.join(20)
+    assert res["verdict"] == "PASS" and res["fixes"] == 1 and len(runs) == 1
+    assert "oqa session reply" in turns[0] and "## Approved steps" in turns[0] and "oqa.ui API" in turns[0]
+    assert "## Approved steps" in (flow.case_dir(sid, "C1") / "brief.md").read_text()
+    assert len(turns[1]) < len(turns[0]) + 4000                      # later turns carry news only, never the brief again
+    assert (mailbox.folder(sid, "C1") / "done.json").is_file()

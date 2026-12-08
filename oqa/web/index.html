@@ -716,7 +716,7 @@ async function render(quiet) {
 }
 
 async function st(key) {
-  if (!S.sid) throw new Error("Chưa có phiên. Chạy: oqa run start --file <workbook> --ws " + S.ws);
+  if (!S.sid) throw new Error("Chưa có phiên. Chạy: oqa session new --file <workbook> --ws " + S.ws);
   const s = await api("/api/state?session=" + encodeURIComponent(S.sid));
   if (key !== viewKey()) return null;
   const active = S.sessions.find(session => session.id === S.sid);

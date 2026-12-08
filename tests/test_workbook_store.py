@@ -34,13 +34,12 @@ def test_vietnamese_action_header_selects_by_id_and_keeps_the_result_column(tmp_
             [["Mã testcase", "Chức năng", "Tên testcase", "Hành động", "Kết quả mong đợi", "Kết quả"],
              ["TC1", "Danh mục", "Mở hồ sơ", "Mở", "Thấy hồ sơ", None],
              ["TC2", "Danh mục", "Tìm hồ sơ", "Tìm", "Có kết quả", None]])
-    cases, how = workbook.read_any(p, "TC2", ask=lambda *a, **kw: pytest.fail("unnecessary agent call"))
-    case, = cases
-    assert how == "header" and case["title"] == "Tìm hồ sơ"
+    case, = workbook.read(p, "TC2")
+    assert case["title"] == "Tìm hồ sơ"
     assert case["steps"] == "Tìm" and case["result_cell"] == "Testcases!F3"
 
 
-def test_layout_mapped_by_agent_copies_text_from_cells(tmp_path):
+def test_layout_mapped_by_the_coordinator_copies_text_from_cells(tmp_path):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "TC-01"
@@ -52,17 +51,11 @@ def test_layout_mapped_by_agent_copies_text_from_cells(tmp_path):
     wb.save(tmp_path / "v.xlsx")
     layout = [{"id": "TC-01", "sheet": "TC-01", "title": [], "steps": ["TC-01!B3:B4"], "expected": ["TC-01!B6"], "result_cell": "TC-01!B8"}]
 
-    def fake_ask(role, prompt, **kw):
-        assert "TC-01!B3: Open the form" in prompt
-        import json
-        return json.dumps(layout)
-
-    cases, how = workbook.read_any(tmp_path / "v.xlsx", ask=fake_ask)
-    assert how == "agent" and cases[0]["steps"] == "Open the form\nSave it" and cases[0]["expected"] == "Saved with a number"
+    assert "TC-01!B3: Open the form" in workbook.dump(tmp_path / "v.xlsx")
+    cases = workbook.read_by_layout(tmp_path / "v.xlsx", layout)
+    assert cases[0]["steps"] == "Open the form\nSave it" and cases[0]["expected"] == "Saved with a number"
     out = workbook.write_results(tmp_path / "v.xlsx", None, {"TC-01": {"sheet": "TC-01", "row": 3, "result_cell": "TC-01!B8", "verdict": "PASS"}})
     assert out["TC-01"]["B8"].value == "PASS"
-    with pytest.raises(OqaError, match="INVALID"):
-        workbook.read_any(tmp_path / "v.xlsx", "INVALID", ask=fake_ask)
 
 
 def test_write_results_in_case_rows(tmp_path):

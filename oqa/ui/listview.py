@@ -65,7 +65,10 @@ class ListView(SearchRules, ListGroups, ListSelection, ImportMapping, CalendarVi
         box.fill(str(value))
         items = o.visible(".o_searchview_autocomplete li, .o_searchview_autocomplete .o-dropdown-item, .o_searchview_autocomplete a", o.page)
         texts = [norm(i.inner_text()) for i in items]
-        pick = [i for i, t in zip(items, texts) if re.match(r"^(Search\s+)?" + re.escape(label) + r"\b", t, re.I) or t.lower().startswith(label.lower())]
+        prefix = r"(?:Search\s+|検索\s*|Tìm kiếm\s+)"
+        pick = [i for i, t in zip(items, texts)
+                if re.match(rf"^(?:{prefix})?{re.escape(label)}(?:\b|[\s:：]|$)", t, re.I)
+                or t.lower().startswith(label.lower())]
         if not pick:
             box.fill("")
             raise ToolError(f"The search box offers no '{label}' suggestion for {value!r}. Offered: {texts[:8]}", o.diagnose())

@@ -204,7 +204,7 @@ def _repair_reason(answer):
 
 
 def review(result, code, step, prompt, ask, event, *, can_repair, approved=(), probe=None, expectations=None,
-           repeated=False, audit_context=None, retry_history=None, failed_command=None):
+           repeated=False, audit_context=None, retry_history=None, failed_command=None, expected_fields=None):
     """Return a corrected script or finish the candidate with the agent's judgement."""
     candidate_verdict = result["verdict"]
     stateful = getattr(ask, "stateful", False)
@@ -290,7 +290,8 @@ def review(result, code, step, prompt, ask, event, *, can_repair, approved=(), p
         verdict = _verdict(answer)
         if verdict:
             status, cited, reason = verdict
-            claims, coverage_problem = verdict_evidence.validate(answer, status, expectations, checks)
+            claims, coverage_problem = verdict_evidence.validate(answer, status, expectations, checks,
+                                                                 expected_fields=expected_fields)
             if (status == "BLOCKED" and audit_context is not None and can_repair
                     and not (result.get("dependency") or result.get("env_dependency"))):
                 coverage_problem = ("No required dependency has been verified. Find a different way to execute the "

@@ -14,6 +14,7 @@ from .dialog import Dialog
 from .errors import Blocked, ExpectFailed, ToolError, _num, norm  # noqa: F401 - re-exported
 from .expect import Expects, FIND_S
 from .form_memory import FormMemory
+from .free import Free
 from .location import describe, where as locate
 from .notebook import Notebook
 from .navigation import open_window_action
@@ -43,6 +44,7 @@ class Odoo(FormMemory, Expects):
         self.notebook = Notebook(self)
         self.step_progress = None
         self.dialog, self.control = Dialog(self), Controls(self)
+        self.free = Free(self)
         self._pg = None
         page.add_init_script(js.PENDING_HOOK)
         try:
@@ -187,6 +189,9 @@ class Odoo(FormMemory, Expects):
         item = {"path": str(path), "caption": caption, "ok": ok, "framed": bool(handles), "at": describe(self.where())}
         if self.current is not None:
             self.current["evidence"].append(item)
+            if handles:
+                from .evidence_context import capture_form_header
+                capture_form_header(self)
         return item
 
     def _check(self, kind, detail, targets=()):
@@ -200,14 +205,32 @@ class Odoo(FormMemory, Expects):
             return f"/odoo/action-{action_id}" + (f"/{res_id}" if res_id else "")
         return f"/web#action={action_id}" + (f"&id={res_id}&view_type=form" if res_id else "")
 
-    def open(self, xmlid, record=None):
-        """Open a window action by XML ID (action numbers differ between databases). record: id to open in form."""
+    def open(self, xmlid, record=None, *, public=False):
+        """Open a window action by XML ID (action numbers differ between databases). record: id to open in form.
+        A path or URL (`/inquiry`, `https://...`) opens that page instead; public=True visits it with no login, as a visitor."""
+        if str(xmlid).startswith(("/", "http://", "https://")):
+            if record is not None:
+                raise ToolError("o.open(url) takes no record: put it in the URL.")
+            self.free.do_goto(xmlid, public=public)
+            return self
+        if public:
+            raise ToolError("o.open(public=True) needs a path or URL, not an XML ID: a visitor has no backend action.")
         try:
             action = self.rpc.action(xmlid)
         except OqaError as e:
             raise ToolError(str(e))
         open_window_action(self, xmlid, action, record)
         return self
+
+    def close_public(self):
+        """Leave a public visit (o.open(url, public=True)) and return to the signed-in page."""
+        self.free.do_close_public()
+        return self
+
+    def as_profile(self, profile):
+        """Context manager: run checks as another workspace profile (e.g. a Japanese user) in an isolated browser context."""
+        from .locale import as_profile
+        return as_profile(self, profile)
 
     def _wait_view(self, selector=".o_view_controller, .o_form_view, .o_list_view, .o_kanban_view, .o_calendar_view, .o_pivot_view, .o_graph_view, .o_activity_view, .o_hierarchy_view, .o_action"):
         try:
@@ -309,6 +332,7 @@ class Odoo(FormMemory, Expects):
         self.settle()
         if confirm is not None:
             self._answer_dialog(confirm)
+        self.shot(f"After click {label or name}")
 
     def _button_selector(self, name, tabs=False):
         if "." in name:

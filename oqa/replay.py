@@ -88,7 +88,9 @@ def _run(sid, cid, manual, run):
         script, plan, result = Path(c["script"]), plan_of(c), c["result"] or {}
         observed = [v for v in result.get("observed", []) if re.fullmatch(r"[A-Z]{1,6}[-/]?\d{3,}", str(v))]
         problems = lint.check(script.read_text(encoding="utf-8-sig"), run_keys=result.get("run_keys", []), observed=observed,
-                              setup_allowed=set(map(tuple, plan["setup_allowed"])), under_test=set(map(tuple, plan["under_test"])))
+                              setup_allowed=set(map(tuple, plan["setup_allowed"])), under_test=set(map(tuple, plan["under_test"])),
+                              expected_fields=plan.get("expected_fields"),
+                              case_text=json.dumps([c.get("raw"), c.get("analysis")], ensure_ascii=False))
         if problems:
             return {"status": "BLOCKED", "detail": problems}, "script_rules", {"problems": problems}
         run_id = paths.run_id()

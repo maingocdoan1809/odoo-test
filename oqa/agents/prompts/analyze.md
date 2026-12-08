@@ -14,6 +14,7 @@ For each case return:
  "profile": "<profile name from the workspace list>",
  "screens": ["module.action_xmlid", ...],            // ONLY xmlids from the action list below
  "steps": [{"n": 1, "action": "...", "expected": "observable result on screen",
+            "fields": ["exact_technical_field_if_checked"],
             "oracle": {"source": "testcase"|"bd", "ref": "where", "quote": "exact words"},
             "database": null | [{"column": "value"}]   // only when the testcase asks to check the database
            }],
@@ -22,7 +23,7 @@ For each case return:
  "conflicts": [{"step": 1, "testcase": "...", "bd": "...", "ref": "..."}],
  "vague": ["wording that needs the user's decision"],
  "files": ["names of external files the case needs"],
- "questions": [{"question": "business decision missing from the BD", "source": "bd"|"testcase", "ref": "where", "quote": "exact words identifying the gap"}]
+ "questions": [{"question": "business decision missing from the BD", "source": "bd"|"testcase"|"gap", "ref": "where", "quote": "exact words identifying the gap"}]
 }
 
 Rules:
@@ -39,6 +40,11 @@ Rules:
 - If an exact input file is named but no attachment is available, mark it as a generated fixture in the plan and tell the script agent to construct a compatible file from the approved testcase data before step 1. Do not assume a local file exists.
 - Plan a fresh fixture for supporting relations when a reference record may be missing. Approve the exact supporting `create` operation for RPC setup when metadata identifies the model and the case tests a different operation. Use UI preparation when an operation cannot be approved over RPC.
 - Use unique data to identify created records when needed. Keep identifiers out of approved actions or expectations unless the BD or testcase requires them; an identifier can be a suitable reference or a value Odoo generates, with no extra input fields required.
+- Search and grouping: a step that filters or groups says which kind in `action`: a ready item of the search menu, a custom filter (rule on a field), or a custom group (group by a field). Name the field when it is custom.
+- Stored value: when the testcase asks to check the value in the database or the raw record, plan it on screen with Odoo's developer mode ("Data" shows the record as JSON, "Metadata" the id and creator): say "check the stored value of <field> in developer mode". Use PgAdmin only when the testcase needs a table or SQL result.
+- Exact field identity and complete evidence: name the exact technical field from the sitemap/screen whenever the testcase refers to a specific field, and never let the script substitute a different field with a similar label. If the target field is not visible on the form, plan checking it via developer mode ("Data": `o.expect_record_data`). On a verification step (especially when checking a default-like value such as `0` or empty after a state change or cron), include both the governing condition (e.g. status/stage) and the exact target field in the expected check so the screenshots prove PASS on their own.
+- Email: an incoming mail cannot be produced on a screen, so it is a trigger: plan it as RPC setup `{"model": "mail.thread", "op": "message_process", "via": "rpc"}` with the sender, the alias address, the subject and the body in `what`, and keep the effect (the record created or the reply posted) as the checked step on screen. An outgoing mail is checked on screen in Odoo's Emails queue; it is never really sent.
+- A missing requirement is a question for the user, not a guess: when the BD is silent (or no BD was supplied) on a business decision that changes the expected result, ask it with `"source": "gap"` and quote the testcase words that depend on it (the quote must be in the testcase). Use `"source": "bd"` with a BD quote when the BD is unclear, and `"testcase"` only for the testcase's own reference to a BD requirement. The user answers on the dashboard; a question whose quote cannot be found is dropped and reported.
 - Ask only about a missing BD business requirement that changes the expected outcome. Quote the relevant BD passage, or the testcase's explicit reference to a missing BD requirement. Record contradictions in `conflicts`. Sample data, file format choices left open by the source, RPC details and environment availability are not questions for the user.
 
 Workspace profiles: {profiles}

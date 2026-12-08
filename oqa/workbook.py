@@ -244,23 +244,3 @@ def read_by_layout(path, layout):
         seen.add(c["key"])
     return out
 
-
-def read_any(path, selection=None, ask=None, log_dir=None):
-    """Header table when it is clearly one; otherwise (or when it finds nothing) the agent maps the layout."""
-    try:
-        cases = read(path, selection)
-        if cases and all(c["steps"] or c["expected"] for c in cases):
-            return cases, "header"
-    except OqaError:
-        cases = []
-    if ask is None:
-        raise OqaError(f"{Path(path).name}: no header table found and no agent to map the layout.")
-    from .agents import host
-    layout = host.extract_json(ask("analyze", LAYOUT_PROMPT + "\n\n" + dump(path), log_dir=log_dir))
-    cases = read_by_layout(path, layout if isinstance(layout, list) else [layout])
-    if selection:
-        regions = _regions(selection)
-        cases = [c for c in cases if _selected(c, selection, regions)]
-    if not cases:
-        raise OqaError(f"{Path(path).name}: the agent found no testcase" + (f" for {selection!r}." if selection else "."))
-    return cases, "agent"

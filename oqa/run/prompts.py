@@ -1,8 +1,8 @@
 """The texts sent to the case agent.
 
-Stateless hosts (tests, a plain `ask`) get the whole prompt every time. A kept conversation (host.Conversation) gets the
-brief once - write.md, API, context, the session protocol, the repair rules and the probe menu - and then only the new run
-result, so a repair turn is a few thousand characters instead of a hundred thousand.
+Stateless hosts (tests, a plain `ask`) get the whole prompt every time. A kept agent (run/mailbox.py) gets the
+first message once - rules, API, case, the session protocol and the probe menu - and then only the new run result, so a
+repair turn is a few thousand characters instead of a hundred thousand.
 """
 from pathlib import Path
 
@@ -31,11 +31,6 @@ def write(context, previous=None, script_text=""):
         if script_text:
             text += "\nPrevious script to repair:\n\n" + script_text
     return text
-
-
-def brief(write_text, probe_menu):
-    """The first message of a kept conversation."""
-    return write_text + "\n\n" + _read("session.md").replace("{probe_menu}", probe_menu).replace("{rules}", rules())
 
 
 def repair(*, stateful, context, code, failure, guidance="", observation="", recent=()):

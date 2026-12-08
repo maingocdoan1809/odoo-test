@@ -4,10 +4,10 @@ import ast
 import re
 
 ALLOWED_IMPORTS = {"re", "datetime"}
-WRITE_CALLS = {"create", "create_many", "write", "call"}
+WRITE_CALLS = {"create", "create_many", "write", "call", "mail_in"}
 
 
-def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()):
+def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=(), case_text="", expected_fields=None):
     """Reject test-specific literals, disallowed script calls and RPC writes outside approved setup."""
     problems = []
     try:
@@ -57,12 +57,21 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
                 model = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
                 op = "create" if fn.attr == "create_many" else (fn.attr if fn.attr != "call" else
                      (node.args[1].value if len(node.args) > 1 and isinstance(node.args[1], ast.Constant) else "call"))
+                if fn.attr == "mail_in":
+                    model, op = "mail.thread", "message_process"
                 if not in_with(node, "setup"):
                     problems.append(f"Line {node.lineno}: data.{fn.attr} outside `with o.setup():` — what the testcase checks is done on the screen.")
                 if model and ((model, op) in under_test or (model, "*") in under_test):
                     problems.append(f"Line {node.lineno}: {op} on {model} is what the testcase checks: do it on the screen, not over RPC.")
                 if setup_allowed is not None and model and (model, op) not in setup_allowed:
                     problems.append(f"Line {node.lineno}: RPC {op} on {model} was not approved as setup for this case.")
+            if text == "o.free":
+                action = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "action"), None)
+                why = node.args[1] if len(node.args) > 1 else next((k.value for k in node.keywords if k.arg == "why"), None)
+                if not (isinstance(action, ast.Constant) and isinstance(action.value, str)):
+                    problems.append(f"Line {node.lineno}: o.free needs the action as a literal string, e.g. o.free('goto', why='...', path=...).")
+                if not (isinstance(why, ast.Constant) and isinstance(why.value, str) and len(why.value.strip()) >= 8):
+                    problems.append(f"Line {node.lineno}: o.free needs why='...' (literal sentence): say why no dedicated o.* method fits.")
             if text == "o.expect_text" and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, (int, float, str)):
                 shown = str(node.args[0].value)
                 if re.fullmatch(r"[\s$€£¥%+\-]*\d[\d\s.,]*[\s$€£¥%]*", shown):
@@ -89,7 +98,7 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
                 if k and len(str(k)) >= 4 and str(k) in v:
                     problems.append(f"Line {node.lineno}: {v!r} repeats a value the app showed during the run ({k}); "
                                     "read it in an earlier step (x = o.form.value(...)) and compare with that.")
-            if re.fullmatch(r"[A-Z]{1,6}\d{4,}|[A-Z]{2,6}/\d{4}/\d{2,}", v):
+            if re.fullmatch(r"[A-Z]{1,6}\d{4,}|[A-Z]{2,6}/\d{4}/\d{2,}", v) and (not case_text or v not in case_text):
                 problems.append(f"Line {node.lineno}: {v!r} looks like a record number of one run; the next run gets another. "
                                 "Read it in an earlier step (x = o.form.value('name')) or use data.key for names.")
             if re.fullmatch(r"AUTO_TEST_\w+", v):
@@ -99,6 +108,7 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
         if not re.search(r"\bo\.(expect_\w+|pgadmin\.check)\(", body):
             problems.append(f"Step block at line {node.lineno} has no o.expect_* (or o.pgadmin.check): every step proves its expected result on screen.")
         problems.extend(_overlapping_amounts(node))
+        problems.extend(_missing_expected_fields(node, expected_fields or {}))
     if not steps:
         problems.append("No `with o.step(n, ...)` block.")
     for s in setups:
@@ -124,6 +134,35 @@ def _overlapping_amounts(step):
         for field, values in amounts.items()
         if any(a != b and a in b for a in values for b in values)
     ]
+
+
+def _missing_expected_fields(step, expected_fields):
+    """Reject a step that omits a required technical field (prevents silently substituting a similar field)."""
+    if not expected_fields:
+        return []
+    n = next((item.context_expr.args[0].value for item in step.items
+              if _with_name(item) == "step" and item.context_expr.args and isinstance(item.context_expr.args[0], ast.Constant)), None)
+    want = expected_fields.get(n) or expected_fields.get(str(n)) or []
+    if not want:
+        return []
+    checked = set()
+    for call in ast.walk(step):
+        if not isinstance(call, ast.Call):
+            continue
+        fn = ast.unparse(call.func)
+        if fn in {"o.expect_field", "o.expect_record_data", "o.expect_field_help", "o.expect_line", "o.expect_state",
+                  "o.debug_data.expect", "o.debug_data.expect_help"}:
+            if call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str):
+                checked.add(call.args[0].value)
+        if fn.startswith("o.expect_") or fn.startswith("o.debug_data.expect"):
+            for kw in call.keywords:
+                if kw.arg in {"name", "field"} and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                    checked.add(kw.value.value)
+    missing = [f for f in want if f not in checked]
+    if not missing:
+        return []
+    return [f"Step {n} (line {step.lineno}) must check approved field(s) {missing} with o.expect_field / o.expect_record_data "
+            "(do not substitute a different field name)."]
 
 
 def _with_name(item):

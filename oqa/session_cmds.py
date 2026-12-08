@@ -1,0 +1,270 @@
+"""`oqa session ...`, `oqa knowledge ...`: the steps a coordinating Claude session takes. No agent CLI is started here."""
+import json
+import sys
+import time
+from pathlib import Path
+
+from . import OqaError, analyze, flow, intake, store, workbook, workspace
+from .run import mailbox
+
+
+def _print(obj):
+    print(json.dumps(obj, ensure_ascii=False, indent=1, default=str) if not isinstance(obj, str) else obj)
+
+
+def _load_json(path):
+    text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8-sig")
+    try:
+        return json.loads(text)
+    except ValueError as e:
+        raise OqaError(f"{path}: not valid JSON ({e})")
+
+
+def _text(path):
+    return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8-sig")
+
+
+def _ids(a):
+    return set(a.ids.split(",")) if getattr(a, "ids", None) else None
+
+
+def _new(a):
+    from .odoo import sitemap
+    if not sitemap.load(a.ws, a.profile):
+        raise OqaError(f"No Odoo map for {a.ws}/{a.profile}: run `oqa sitemap build --ws {a.ws} --profile {a.profile}` first.")
+    sid = store.new_session(a.ws, str(Path(a.file).resolve()), {"profile": a.profile, "mode": "coordinator",
+                            "refs": [str(Path(r).resolve()) for r in a.refs or []], "files_dir": str(Path(a.files).resolve()) if a.files else ""})
+    try:
+        cases = workbook.read(a.file, a.cases)
+    except OqaError:
+        cases = []
+    if cases and all(c["steps"] or c["expected"] for c in cases):
+        store.add_cases(sid, cases)
+        store.event(sid, "intake", data={"cases": len(cases), "how": "header"})
+        report = intake.audit(sid)
+        _print({"session": sid, "cases": len(cases), "read_by": "header", "doubts": report,
+                "next": f"Check what was read before analysing: `session cases --session {sid}`; fix titles with `session patch-cases`, "
+                        f"add or replace cases with `session import-cases`, remove with `session drop-cases`; then `session prompt`."})
+    else:
+        _print({"session": sid, "cases": 0, "read_by": "none",
+                "next": f"No header table: `oqa session dump --session {sid}` prints the cells and how to describe the layout; then "
+                        f"`oqa session read-layout --session {sid} layout.json` copies the text from the cells."})
+
+
+def _dump(a):
+    print(workbook.LAYOUT_PROMPT + "\n\n" + workbook.dump(store.session(a.session)["workbook"]))
+
+
+def _read_layout(a):
+    """The coordinator mapped the layout (see `dump`); the cell text is copied from the workbook, never retyped."""
+    layout = _load_json(a.json)
+    cases = workbook.read_by_layout(store.session(a.session)["workbook"], layout if isinstance(layout, list) else [layout])
+    store.add_cases(a.session, cases)
+    store.event(a.session, "intake", data={"cases": len(cases), "how": "layout"})
+    _print({"session": a.session, "cases": len(cases), "audit": intake.audit(a.session)})
+
+
+def _cases(a):
+    _print({"audit": intake.audit(a.session), "cases": intake.listing(a.session)})
+
+
+def _patch_cases(a):
+    items = _load_json(a.json)
+    _print(intake.patch(a.session, items if isinstance(items, list) else [items]))
+
+
+def _drop_cases(a):
+    _print(intake.drop(a.session, [i for i in a.ids.split(",") if i]))
+
+
+def _import_cases(a):
+    cases = _load_json(a.json)
+    cases = cases if isinstance(cases, list) else [cases]
+    for c in cases:
+        if not isinstance(c, dict) or not c.get("id"):
+            raise OqaError("every case needs an `id`")
+        c.setdefault("key", c["id"])
+        for k in ("sheet", "row", "title", "precondition", "steps", "expected", "role", "data"):
+            c.setdefault(k, "")
+        c.setdefault("rows", [c["row"]] if c["row"] != "" else [])
+    store.add_cases(a.session, cases)
+    store.event(a.session, "intake", data={"cases": len(cases), "how": "coordinator"})
+    _print({"session": a.session, "cases": len(cases)})
+
+
+def _briefs(a):
+    from .run import briefs
+    sess = store.session(a.session)
+    common = briefs.write_common(a.session)
+    out = {"common": str(common / "common.md"), "briefs": {}}
+    wanted = _ids(a)
+    for c in store.cases(a.session):
+        if c["selected"] and c["analysis"] and (wanted is None or c["id"] in wanted):
+            profile = c["analysis"].get("profile") or sess["data"].get("profile") or "admin"
+            try:
+                rpc = flow._rpc(workspace.load(sess["ws"]), a.env, profile)
+            except OqaError:
+                rpc = None                      # Odoo not reachable: the brief then has no live screen description
+            out["briefs"][c["id"]] = str(briefs.write_brief(a.session, c["id"], rpc))
+    _print(out)
+
+
+def _run(a):
+    """Runs the confirmed session in this process (blocks until it is DONE or STOPPED). The dashboard does the same on Confirm."""
+    flow.run_session(a.session, workers=a.workers)
+    _print({"session": a.session, "phase": store.session(a.session)["phase"]})
+
+
+def _wait(a):
+    """Blocks until the session leaves REVIEW (the user confirmed on the dashboard) or `--timeout` seconds pass."""
+    end = time.time() + a.timeout
+    while time.time() < end:
+        phase = store.session(a.session)["phase"]
+        if phase not in ("ANALYZE", "REVIEW"):
+            break
+        time.sleep(2)
+    _print({"session": a.session, "phase": store.session(a.session)["phase"]})
+
+
+def _ready(a):
+    """Cases whose browser run is waiting for an agent: what the coordinator spawns sub-agents for."""
+    out = []
+    for c in store.cases(a.session):
+        box = mailbox.folder(a.session, c["id"])
+        if c["selected"] and box.is_dir() and not (box / "done.json").is_file():
+            out.append({"case": c["id"], "status": c["status"], "question": (box / "question.md").read_text(encoding="utf-8") if (box / "question.md").is_file() else None})
+    _print({"phase": store.session(a.session)["phase"], "waiting": out})
+
+
+WATCHED = {"confirmed": "the user confirmed on the dashboard: the run starts", "ready_for_review": "analysis stored: the user can review",
+           "agent_waiting": "start an oqa-case sub-agent for this case", "agent_question": "a sub-agent asks the coordinator",
+           "user_hint": "the user sent a hint for this case", "reviewed": "the user changed or answered this case on the dashboard (read it with `session cases`)", "case_done": "case finished", "stopped": "the run was stopped",
+           "error": "the session stopped with an error"}
+
+
+def _watch(a):
+    """Blocks until something on the dashboard or in a run needs the coordinator, then prints it and exits (run it in the
+    background: its exit wakes the coordinator). Run it again with the printed --after to keep watching."""
+    after = max(a.after, 0)                    # default 0: events from before this call are reported too, none can be missed
+    end = time.time() + a.timeout
+    while True:
+        found = [e for e in store.events(a.session, after) if e["kind"] in WATCHED]
+        phase = store.session(a.session)["phase"]
+        if found or phase in ("DONE", "STOPPED"):
+            last = max([e["rowid"] for e in store.events(a.session, after)] or [after])
+            lines = []
+            for e in found:
+                data = e.get("data") or {}
+                detail = data.get("verdict") or data.get("question") or data.get("text") or data.get("error") or data.get("reason") or ""
+                line = f"{e['kind']}" + (f" {e['case_id']}" if e.get("case_id") else "") + f": {WATCHED[e['kind']]}"
+                if detail and e["kind"] in ("case_done", "agent_question", "user_hint", "error", "stopped"):
+                    line += f" | {detail}"
+                lines.append(line)
+            _print({"phase": phase, "events": lines, "after": last,
+                    "then": f"act on the events, then run again: session watch --session {a.session} --after {last}"
+                            + (" (the session is over: run `session digest`)" if phase == "DONE" else "")})
+            return
+        if time.time() >= end:
+            _print({"phase": phase, "events": [], "after": after, "then": f"nothing new; run again: session watch --session {a.session} --after {after}"})
+            return
+        time.sleep(1)
+
+
+def _next(a):
+    text = mailbox.next_turn(a.session, a.case, wait=a.wait)
+    print(text if text is not None else f"WAIT: no message for {a.case} yet. Run the same command again.")
+
+
+def _reply(a):
+    """Send the answer, then wait for the next message and print it: one command per turn instead of two."""
+    answered = mailbox.reply(a.session, a.case, _text(a.file))
+    if a.wait <= 0:
+        return _print({"answered": answered})
+    text = mailbox.next_turn(a.session, a.case, wait=a.wait)
+    print(f"[answered {answered}]\n" + (text if text is not None else f"WAIT: no message for {a.case} yet. Run `session next` again."))
+
+
+def _ask(a):
+    box = mailbox.folder(a.session, a.case)
+    box.mkdir(parents=True, exist_ok=True)
+    (box / "question.md").write_text(a.question, encoding="utf-8")
+    store.event(a.session, "agent_question", a.case, {"question": a.question[:500]})
+    _print("Recorded. End your turn with `QUESTION: ...` so the coordinator answers you; then continue with `next`.")
+
+
+def _digest(a):
+    runs = flow.digest_runs(a.session)
+    _print("\n".join(runs) if runs else "(no failed or repaired case)")
+
+
+def _knowledge_add(a):
+    sess = store.session(a.session) if a.session else None
+    kid = store.add_knowledge(a.ws or sess["ws"], a.text, model=a.model or "", screen=a.screen or "", kind=a.kind,
+                              evidence=f"{a.session or ''} {a.evidence or ''}".strip(), status="draft")
+    _print({"knowledge": kid, "status": "draft"})
+
+
+def cmd_session(a):
+    {"new": _new, "cases": _cases, "patch-cases": _patch_cases, "drop-cases": _drop_cases, "dump": _dump, "read-layout": _read_layout, "import-cases": _import_cases,
+     "prompt": lambda a: print(analyze.build_prompt(analyze._ctx(a.session), analyze.pending(a.session, _ids(a)))[0]),
+     "import-analysis": lambda a: _print(analyze.import_answer(a.session, _load_json(a.json), ids=list(_ids(a) or []))),
+     "briefs": _briefs, "run": _run, "watch": _watch, "wait": _wait, "ready": _ready, "next": _next, "reply": _reply, "ask": _ask,
+     "digest": _digest}[a.se_cmd](a)
+    return 0
+
+
+def cmd_knowledge(a):
+    _knowledge_add(a)
+    return 0
+
+
+def register(sub):
+    p = sub.add_parser("session", help="steps for a coordinating Claude session (no agent CLI is started)")
+    s = p.add_subparsers(dest="se_cmd", required=True)
+    q = s.add_parser("new")
+    q.add_argument("--file", required=True)
+    q.add_argument("--ws", required=True)
+    q.add_argument("--cases")
+    q.add_argument("--refs", nargs="*")
+    q.add_argument("--files")
+    q.add_argument("--profile", default="admin")
+    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "briefs", "run", "wait", "ready", "watch", "next", "reply", "ask", "digest"):
+        q = s.add_parser(name)
+        q.add_argument("--session", required=True)
+        if name in ("import-cases", "import-analysis", "patch-cases", "read-layout"):
+            q.add_argument("json", help="JSON file, or - for stdin")
+        if name == "drop-cases":
+            q.add_argument("--ids", required=True)
+        if name in ("prompt", "import-analysis", "briefs"):
+            q.add_argument("--ids", help="comma-separated case ids (default: all selected)")
+        if name == "briefs":
+            q.add_argument("--env", default="main")
+        if name == "run":
+            q.add_argument("--workers", type=int)
+        if name == "wait":
+            q.add_argument("--timeout", type=int, default=600)
+        if name == "watch":
+            q.add_argument("--after", type=int, default=-1, help="last event seen: the number printed by the previous call (default 0: everything so far)")
+            q.add_argument("--timeout", type=int, default=900)
+        if name in ("next", "reply", "ask"):
+            q.add_argument("--case", required=True)
+        if name == "next":
+            q.add_argument("--wait", type=int, default=120)
+        if name == "reply":
+            q.add_argument("file", help="file with the reply, or - for stdin")
+            q.add_argument("--wait", type=int, default=120, help="seconds to wait for the next message and print it (0: do not wait)")
+        if name == "ask":
+            q.add_argument("question")
+    p.set_defaults(fn=cmd_session)
+
+    p = sub.add_parser("knowledge", help="notes learned about this Odoo")
+    s = p.add_subparsers(dest="kn_cmd", required=True)
+    q = s.add_parser("add", help="save a draft note; the owner approves it later")
+    q.add_argument("text")
+    q.add_argument("--session")
+    q.add_argument("--ws")
+    q.add_argument("--model")
+    q.add_argument("--screen")
+    q.add_argument("--kind", default="quirk")
+    q.add_argument("--evidence")
+    p.set_defaults(fn=cmd_knowledge)

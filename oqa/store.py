@@ -272,6 +272,9 @@ def advance_if_idle(sid, current, next_phase):
 
 
 def ask_agent(sid, ask, role, prompt, *, case_id=None, batch=None, **kwargs):
+    if session(sid)["data"].get("mode") == "coordinator" and not getattr(ask, "kept", False):
+        raise OqaError("This session is coordinated by the running AI session: oqa never starts another AI CLI for it. "
+                       "Use `oqa session ...` and the sub-agents of your own CLI.")
     started = time.perf_counter()
     outcome = "error"
     try:
@@ -323,3 +326,8 @@ def regressions(ws):
             if row["status"] in _LEGACY_INTERRUPTED:
                 row["status"] = "BLOCKED"
         return rows
+
+
+def delete_cases(sid, ids):
+    with conn() as c:
+        c.executemany("DELETE FROM cases WHERE session=? AND id=?", [(sid, i) for i in ids])

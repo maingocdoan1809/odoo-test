@@ -1,6 +1,6 @@
 # oqa v2: instructions for coding agents (Codex, Copilot, Claude)
 
-Same rules as [CLAUDE.md](CLAUDE.md); read it first, then PLAN.md, LESSONS.md and HANDOFF.md.
+Same rules as [CLAUDE.md](CLAUDE.md). Read PLAN.md, LESSONS.md and HANDOFF.md **only when you change the code of this tool**. When you only run testcases with the `odoo-test` skill, read nothing else: every file you read stays in your context and is paid again on every command (a run that read them used 120k tokens per call).
 
 ## Environment rules (set by the user, 2026-12-03)
 

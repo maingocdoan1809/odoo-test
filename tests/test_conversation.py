@@ -1,66 +1,11 @@
-"""One kept AI conversation per case run, repairs that continue at the failed step, and Odoo map lookups from a probe."""
+"""Repairs that continue at the failed step, and Odoo map lookups from a probe."""
 from types import SimpleNamespace
 
-import pytest
 
 from oqa import flow
-from oqa.agents import host
 from oqa.run import probe, prompts, repair
 from oqa.run.script_units import can_resume, nothing_saved
 from oqa.ui import rewind as rewind_module
-
-
-@pytest.mark.parametrize(("name", "resume", "expected"), [
-    ("claude", False, ["--session-id", "S"]),
-    ("claude", True, ["--resume", "S"]),
-    ("codex", False, ["exec", "-s", "read-only", "--json"]),
-    ("codex", True, ["exec", "resume", "S", "--json"]),
-    ("copilot", True, ["--session-id=S"]),
-])
-def test_session_commands_resume_the_same_cli_session(name, resume, expected, tmp_path):
-    cmd, _ = host.session_command(name, "m", "S", resume=resume, out_file=tmp_path / "o")
-    joined = " ".join(cmd)
-    assert all(part in cmd for part in expected) and "m" in cmd
-    assert ("Bash" in joined) if name == "claude" else True
-
-
-def test_codex_thread_id_comes_from_the_json_events():
-    events = '{"type":"turn.started"}\n{"type":"thread.started","thread_id":"019a-thread"}\nnot json'
-    assert host.codex_thread(events) == "019a-thread"
-
-
-def _proc(out="", code=0):
-    return SimpleNamespace(returncode=code, stdout=out, stderr="")
-
-
-def test_conversation_sends_the_brief_once_and_then_only_new_text(monkeypatch, tmp_path):
-    sent = []
-
-    def run(name, cmd, stdin, cwd, timeout, *, out_file=None):
-        sent.append((cmd, stdin))
-        return _proc(), f"answer {len(sent)}"
-
-    monkeypatch.setattr(host, "run_cli", run)
-    talk = host.Conversation(tmp_path, host="claude")
-    assert talk.send("write", "BRIEF") == "answer 1"
-    assert talk.send("fix", "RESULT") == "answer 2"
-    assert sent[0][1] == "BRIEF" and "--session-id" in sent[0][0]
-    assert sent[1][1] == "RESULT" and "--resume" in sent[1][0] and talk.session in sent[1][0]
-
-
-def test_a_lost_session_starts_again_with_the_brief(monkeypatch, tmp_path):
-    sent = []
-
-    def run(name, cmd, stdin, cwd, timeout, *, out_file=None):
-        sent.append(stdin)
-        if "--resume" in cmd:
-            return _proc(code=1), ""
-        return _proc(), "ok"
-
-    monkeypatch.setattr(host, "run_cli", run)
-    talk = host.Conversation(tmp_path, host="claude")
-    talk.send("write", "BRIEF")
-    assert talk.send("fix", "RESULT") == "ok" and sent[-1] == "BRIEF\n\nRESULT"
 
 
 def test_repair_review_in_a_conversation_sends_only_new_feedback():
@@ -84,8 +29,6 @@ def test_repair_prompt_in_a_conversation_has_no_api_or_context():
     full = prompts.repair(stateful=False, context="CONTEXT", code="CODE", failure="FAILURE")
     assert "FAILURE" in kept and "PAGE" in kept and "CONTEXT" not in kept and "oqa.ui API" not in kept
     assert "CONTEXT" in full and "oqa.ui API" in full and "CODE" in full
-    brief = prompts.brief("WRITE", repair.PROBE_MENU)
-    assert brief.startswith("WRITE") and "Repairs continue where the run stopped" in brief and "sitemap(text)" in brief
 
 
 SOURCE = '''
@@ -156,30 +99,6 @@ def test_probe_reads_the_odoo_map(monkeypatch):
     assert probe._operation(o, "sitemap", ("invoice",))[0]() == [
         "account.action_move_out_invoice_type | Invoicing/Customers/Invoices | account.move"]
     assert probe._operation(o, "screen", ("sale.action_orders",))[0]() == "## Screen sale.action_orders"
-
-
-def test_run_case_keeps_one_conversation(tmp_path, monkeypatch):
-    from tests.test_verdict_guards import _case
-    sid = _case(tmp_path)
-    turns = []
-    script = 'def test(o, data):\n    with o.step(1, "Open"):\n        o.expect_visible(view="form")\n'
-
-    class Talk:
-        stateful = True
-
-        def __init__(self, *a, **kw):
-            pass
-
-        def send(self, role, text, **kw):
-            turns.append((role, text))
-            return script + f'        o.expect_text("x{len(turns)}")\n'
-
-    runs = iter([{"verdict": "ERROR", "error": "ToolError: x", "steps": [{"n": 1, "status": "ERROR"}]},
-                 {"verdict": "PASS", "steps": [{"n": 1, "status": "PASS", "checks": [{"kind": "v", "detail": "ok"}]}]}])
-    monkeypatch.setattr(host, "Conversation", Talk)
-    flow.run_case(sid, "C1", ask=host.ask, runner=lambda *a, **kw: next(runs))
-    assert turns[0][0] == "write" and "Repairs continue where the run stopped" in turns[0][1]
-    assert turns[1][0] == "fix" and "oqa.ui API" not in turns[1][1] and "Result of the last run" in turns[1][1]
 
 
 def test_a_field_on_a_closed_tab_opens_that_tab():
