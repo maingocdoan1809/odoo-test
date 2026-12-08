@@ -221,11 +221,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": str(e)})
 
 
-def serve(port=8765, open_browser=True):
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+def serve(port=8765, open_browser=True, query=""):
+    """Start the dashboard server. When the port is taken (another tool on 8765), fall back to a free one."""
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    except OSError:
+        if not port:
+            raise
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     if open_browser:
-        open_url(url)
+        open_url(url + query)
     return srv, url
 
 

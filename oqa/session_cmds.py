@@ -226,6 +226,29 @@ def _reject_pass(a):
     _print({"case": a.case, "status": "QUEUED", "reason": a.reason})
 
 
+def _requeue(a):
+    """Queue cases for another run with their old result and screenshots cleared. Without --ids: every unfinished
+    or non-PASS case. With --ids: only those; other waiting cases are parked as SKIPPED for this round."""
+    from .run.context import case_dir
+    wanted = _ids(a)
+    queued, parked = [], []
+    for c in store.cases(a.session):
+        if not c["selected"] or (c["analysis"] or {}).get("verdict") == "skip":
+            continue
+        if (wanted is None and c["verdict"] != "PASS") or (wanted is not None and c["id"] in wanted):
+            store.update_case(a.session, c["id"], status="QUEUED", verdict=None, result=None, replay=None)
+            for png in case_dir(a.session, c["id"]).rglob("evidence/*.png"):
+                png.unlink(missing_ok=True)
+            queued.append(c["id"])
+        elif c["status"] in ("QUEUED", "STOPPED"):
+            store.update_case(a.session, c["id"], status="SKIPPED")
+            parked.append(c["id"])
+    unknown = sorted((wanted or set()) - set(queued))
+    store.event(a.session, "requeued", data={"cases": queued, "parked": parked})
+    _print({"queued": queued, "parked": parked, "unknown_ids": unknown,
+            "next": f"oqa session run --session {a.session}  (parked cases come back with `session requeue` and no --ids)"})
+
+
 def _knowledge_add(a):
     sess = store.session(a.session) if a.session else None
     kid = store.add_knowledge(a.ws or sess["ws"], a.text, model=a.model or "", screen=a.screen or "", kind=a.kind,
@@ -258,7 +281,7 @@ def cmd_session(a):
      "import-analysis": lambda a: _print(analyze.import_answer(a.session, _load_json(a.json), ids=list(_ids(a) or []))),
      "briefs": _briefs, "run": _run, "watch": _watch, "wait": _wait, "ready": _ready, "next": _next, "reply": _reply, "ask": _ask,
      "digest": _digest, "summary": _summary, "advise": _advise, "review-packet": _review_packet, "hint": _hint,
-     "reject-pass": _reject_pass}[a.se_cmd](a)
+     "reject-pass": _reject_pass, "requeue": _requeue}[a.se_cmd](a)
     return 0
 
 
@@ -277,14 +300,14 @@ def register(sub):
     q.add_argument("--refs", nargs="*")
     q.add_argument("--files")
     q.add_argument("--profile", default="admin")
-    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "briefs", "run", "wait", "ready", "watch", "next", "reply", "ask", "digest", "summary", "advise", "review-packet", "hint", "reject-pass"):
+    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "briefs", "run", "wait", "ready", "watch", "next", "reply", "ask", "digest", "summary", "advise", "review-packet", "hint", "reject-pass", "requeue"):
         q = s.add_parser(name)
         q.add_argument("--session", required=True)
         if name in ("import-cases", "import-analysis", "patch-cases", "read-layout"):
             q.add_argument("json", help="JSON file, or - for stdin")
         if name == "drop-cases":
             q.add_argument("--ids", required=True)
-        if name in ("prompt", "import-analysis", "briefs"):
+        if name in ("prompt", "import-analysis", "briefs", "requeue"):
             q.add_argument("--ids", help="comma-separated case ids (default: all selected)")
         if name == "briefs":
             q.add_argument("--env", default="main")

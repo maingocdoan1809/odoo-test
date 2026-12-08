@@ -21,7 +21,7 @@ def test_debug_preserves_query_and_refuses_to_reload_a_dirty_form():
     controls = Controls(o)
     controls.debug(True)
     o.page.goto.assert_called_once_with("http://localhost/odoo/orders?test=one&debug=1#form",
-                                       wait_until="domcontentloaded")
+                                       wait_until="domcontentloaded", timeout=30000)
     with pytest.raises(ToolError, match="unsaved form"):
         controls.debug(False)
     assert o.page.goto.call_count == 1

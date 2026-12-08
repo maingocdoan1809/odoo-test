@@ -333,8 +333,11 @@ class Odoo(FormMemory, Expects):
         self.settle()
         if confirm is not None:
             self._answer_dialog(confirm)
-        if self.visible(".o_notification, .modal:not(.o_inactive_modal) .modal-content", self.page, timeout=0):
-            self.shot(f"After click {label or name}")
+        try:
+            if getattr(self, "page", None) and self.page.locator(".o_notification:visible, .modal:visible:not(.o_inactive_modal) .modal-content").count():
+                self.shot(f"After click {label or name}")
+        except Exception:
+            pass
 
     def _button_selector(self, name, tabs=False):
         if "." in name:

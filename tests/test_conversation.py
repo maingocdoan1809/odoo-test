@@ -84,7 +84,7 @@ def test_rewind_can_return_to_odoo_home_before_rerunning_the_first_step():
 
     rewind_module.rewind(o, "http://x/odoo")
 
-    o.page.goto.assert_called_once_with("http://x/odoo", wait_until="domcontentloaded")
+    o.page.goto.assert_called_once_with("http://x/odoo", wait_until="domcontentloaded", timeout=30000)
     o._wait_view.assert_called_once_with(".o_main_navbar, .o_home_menu")
     assert o.model is o.action_xmlid is None
 
