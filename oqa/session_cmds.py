@@ -138,6 +138,7 @@ def _ready(a):
 
 WATCHED = {"confirmed": "the user confirmed on the dashboard: the run starts", "ready_for_review": "analysis stored: the user can review",
            "agent_waiting": "start an oqa-case sub-agent for this case", "agent_question": "a sub-agent asks the coordinator",
+           "advisor_needed": "case repeated the same error: consult oqa-advisor (`session advise`) and send advice via `session hint`",
            "user_hint": "the user sent a hint for this case", "reviewed": "the user changed or answered this case on the dashboard (read it with `session cases`)", "case_done": "case finished", "stopped": "the run was stopped",
            "error": "the session stopped with an error"}
 
@@ -157,7 +158,7 @@ def _watch(a):
                 data = e.get("data") or {}
                 detail = data.get("verdict") or data.get("question") or data.get("text") or data.get("error") or data.get("reason") or ""
                 line = f"{e['kind']}" + (f" {e['case_id']}" if e.get("case_id") else "") + f": {WATCHED[e['kind']]}"
-                if detail and e["kind"] in ("case_done", "agent_question", "user_hint", "error", "stopped"):
+                if detail and e["kind"] in ("case_done", "agent_question", "advisor_needed", "user_hint", "error", "stopped"):
                     line += f" | {detail}"
                 lines.append(line)
             _print({"phase": phase, "events": lines, "after": last,
@@ -197,6 +198,34 @@ def _digest(a):
     _print("\n".join(runs) if runs else "(no failed or repaired case)")
 
 
+def _summary(a):
+    from .run import runlog
+    _print(runlog.summary(a.session))
+
+
+def _advise(a):
+    from .run import runlog
+    _print(runlog.advise_packet(a.session, a.case))
+
+
+def _review_packet(a):
+    from .run import runlog
+    _print(runlog.review_packet(a.session, a.case))
+
+
+def _hint(a):
+    _print(store.submit_case_hint(a.session, a.case, a.text))
+
+
+def _reject_pass(a):
+    c = store.case(a.session, a.case)
+    if not c:
+        raise OqaError(f"No case {a.case} in session {a.session}")
+    store.update_case(a.session, a.case, status="QUEUED", verdict=None)
+    store.event(a.session, "user_hint", a.case, {"text": f"[Reviewer rejected PASS] {a.reason}", "retry": True})
+    _print({"case": a.case, "status": "QUEUED", "reason": a.reason})
+
+
 def _knowledge_add(a):
     sess = store.session(a.session) if a.session else None
     kid = store.add_knowledge(a.ws or sess["ws"], a.text, model=a.model or "", screen=a.screen or "", kind=a.kind,
@@ -209,7 +238,8 @@ def cmd_session(a):
      "prompt": lambda a: print(analyze.build_prompt(analyze._ctx(a.session), analyze.pending(a.session, _ids(a)))[0]),
      "import-analysis": lambda a: _print(analyze.import_answer(a.session, _load_json(a.json), ids=list(_ids(a) or []))),
      "briefs": _briefs, "run": _run, "watch": _watch, "wait": _wait, "ready": _ready, "next": _next, "reply": _reply, "ask": _ask,
-     "digest": _digest}[a.se_cmd](a)
+     "digest": _digest, "summary": _summary, "advise": _advise, "review-packet": _review_packet, "hint": _hint,
+     "reject-pass": _reject_pass}[a.se_cmd](a)
     return 0
 
 
@@ -228,7 +258,7 @@ def register(sub):
     q.add_argument("--refs", nargs="*")
     q.add_argument("--files")
     q.add_argument("--profile", default="admin")
-    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "briefs", "run", "wait", "ready", "watch", "next", "reply", "ask", "digest"):
+    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "briefs", "run", "wait", "ready", "watch", "next", "reply", "ask", "digest", "summary", "advise", "review-packet", "hint", "reject-pass"):
         q = s.add_parser(name)
         q.add_argument("--session", required=True)
         if name in ("import-cases", "import-analysis", "patch-cases", "read-layout"):
@@ -246,7 +276,7 @@ def register(sub):
         if name == "watch":
             q.add_argument("--after", type=int, default=-1, help="last event seen: the number printed by the previous call (default 0: everything so far)")
             q.add_argument("--timeout", type=int, default=900)
-        if name in ("next", "reply", "ask"):
+        if name in ("next", "reply", "ask", "advise", "review-packet", "hint", "reject-pass"):
             q.add_argument("--case", required=True)
         if name == "next":
             q.add_argument("--wait", type=int, default=120)
@@ -255,6 +285,10 @@ def register(sub):
             q.add_argument("--wait", type=int, default=120, help="seconds to wait for the next message and print it (0: do not wait)")
         if name == "ask":
             q.add_argument("question")
+        if name == "hint":
+            q.add_argument("text")
+        if name == "reject-pass":
+            q.add_argument("--reason", required=True)
     p.set_defaults(fn=cmd_session)
 
     p = sub.add_parser("knowledge", help="notes learned about this Odoo")

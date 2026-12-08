@@ -78,6 +78,10 @@ def build_context(sid, c, rpc=None):
     know = [k for k in store.knowledge(ws, "approved") if not k["model"] or k["model"] in models or k["screen"] in a.get("screens", [])]
     if know:
         lines.append("\n## Known about this project\n" + "\n".join(f"- {k['text']}" for k in know[:30]))
+    from .patterns import session_patterns
+    pat = session_patterns(sid, screens=a.get("screens", []), models=models, exclude_case=c["id"])
+    if pat:
+        lines.append("\n## Verified patterns from earlier PASS cases on this screen\n" + pat)
     notes = [e for e in store.events(sid) if e["kind"] == "lesson"]
     if notes:
         lines.append("\n## Learned earlier in this session\n" + "\n".join(f"- {e['data'].get('text')}" for e in notes[-15:]))

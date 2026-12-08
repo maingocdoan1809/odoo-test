@@ -27,12 +27,14 @@ You are the coordinator. `oqa` starts no AI CLI of its own: you read the workboo
 6. **Watch:** run `oqa session watch --session S` in the background; its exit wakes you. Act on what it prints, then run it again with the printed `--after` until the phase is DONE:
    - `confirmed`: the run started. `agent_waiting <case>`: start the case agent (below).
    - `agent_question <case>`: answer that agent in its conversation (ask the user when it is a business decision).
+   - `advisor_needed <case>`: case repeated the same error twice — invoke read-only `oqa-advisor` (`session advise`) and send its 1-line fix via `oqa session hint --session S --case C "<advice>"`.
    - `reviewed` / `user_hint`: the user answered or changed a case on the dashboard (`oqa session cases`). `case_done`, `stopped`: tell the user.
+   - **Independent PASS review:** when `case_done <case> | PASS` arrives (especially if `session summary` flags `uses_free`, `uses_debug_data`, or `default_value_after_cron`), run read-only `oqa-reviewer` (`session review-packet`). On `REJECT:`, run `oqa session reject-pass --session S --case C --reason "<reason>"`.
 7. **Case agent, one per case**, at most `workers` at a time (default 4), started in one message to run in parallel. It must start empty, with only three facts: the launcher path (`bin/oqa` or `bin\\oqa.cmd` of this skill), the session id and the case id.
    - Claude: sub-agent `oqa-case` with `LAUNCHER=...`, `SID=...`, `CID=...`.
    - Codex: `spawn_agent` with `fork_turns="none"` (the default `all` copies your whole conversation into every agent, and every command re-reads it), `model="gpt-6-luna"`, message "Run `<launcher> session next --session S --case C` and follow what it prints. Run only oqa commands."
    - A CLI without sub-agents: do the cases yourself, one by one, the same way (`session next`, then `session reply`).
-8. **Finish:** `oqa session digest --session S`, then `oqa knowledge add "<lesson>" --session S --model MODEL` for each lasting lesson (drafts; the owner approves). The result workbook path is in `oqa status --ws NAME`.
+8. **Finish:** `oqa session summary --session S` (structured report from `runs.log`, counts, review flags and top errors) and `oqa session digest --session S`, then `oqa knowledge add "<lesson>" --session S --model MODEL` for each lasting lesson (drafts; the owner approves). The result workbook path is in `oqa status --ws NAME`.
 
 Use the user's existing Odoo instance and credentials. Other commands: `oqa regress --ws NAME --env ENV`, `oqa script FILE --ws NAME`, `oqa stop --session ID`, `oqa sitemap find --ws NAME text`.
 

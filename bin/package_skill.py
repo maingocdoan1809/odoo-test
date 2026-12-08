@@ -6,7 +6,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ENTRY_POINTS = ("SKILL.md", "COORDINATOR.md", "bootstrap.py", "bin/oqa", "bin/oqa.cmd", ".claude/agents/oqa-case.md")
+ENTRY_POINTS = ("SKILL.md", "COORDINATOR.md", "bootstrap.py", "bin/oqa", "bin/oqa.cmd",
+                ".claude/agents/oqa-case.md", ".claude/agents/oqa-advisor.md", ".claude/agents/oqa-reviewer.md")
 RUNTIME_TYPES = {".py", ".md", ".html", ".js", ".docx", ".csv"}
 
 
