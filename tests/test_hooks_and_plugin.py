@@ -43,15 +43,43 @@ def test_post_tool_logs_only_oqa_commands(tmp_path):
     assert len(lines) == 1 and "session reply" in lines[0]
 
 
-def test_session_start_reports_unfinished_session_and_is_silent_when_done(tmp_path):
+def test_session_start_reports_unfinished_session_missing_sitemap_and_drafts(tmp_path):
     assert session_start.active_summary(tmp_path) == ""
+    ws_dir = tmp_path / "workspaces" / "ws1"
+    ws_dir.mkdir(parents=True)
+    (ws_dir / "workspace.json").write_text("{}", encoding="utf-8")
     db = tmp_path / "oqa.db"
     con = sqlite3.connect(db)
     con.execute("CREATE TABLE sessions(id TEXT, ws TEXT, workbook TEXT, phase TEXT, created REAL, data TEXT)")
     con.execute("CREATE TABLE cases(session TEXT, id TEXT, selected INT, verdict TEXT)")
+    con.execute("CREATE TABLE knowledge(id TEXT, ws TEXT, scope TEXT, model TEXT, screen TEXT, kind TEXT, text TEXT, evidence TEXT, status TEXT, created REAL)")
     con.execute("INSERT INTO sessions VALUES('S1','ws1','wb.xlsx','STOPPED',100,'{}')")
     con.execute("INSERT INTO cases VALUES('S1','1',1,'PASS'),('S1','2',1,'BLOCKED')")
+    con.execute("INSERT INTO knowledge VALUES('k1','ws1','workspace','m','s','quirk','note','ev','draft',100)")
     con.commit()
     con.close()
     msg = session_start.active_summary(tmp_path)
     assert "S1" in msg and "1/2 PASS" in msg
+    assert "Missing sitemap" in msg and "ws1" in msg
+    assert "Draft knowledge waiting approval: ws1 (1)" in msg
+
+
+def test_knowledge_list_and_approve_cli(tmp_path, capsys):
+    import os
+    from oqa import cli, store
+    old = os.environ.get("OQA_HOME")
+    os.environ["OQA_HOME"] = str(tmp_path)
+    try:
+        kid = store.add_knowledge("ws_k", "CR0016 is Update Abandon Ticket", model="ir.cron", status="draft")
+        assert cli.main(["knowledge", "list", "--ws", "ws_k", "--status", "draft"]) == 0
+        listed = json.loads(capsys.readouterr().out)
+        assert len(listed) == 1 and listed[0]["id"] == kid
+        assert cli.main(["knowledge", "approve", "--ws", "ws_k", "--all"]) == 0
+        out = json.loads(capsys.readouterr().out)
+        assert out == {"approved": [kid], "count": 1}
+        assert store.knowledge("ws_k", "approved")[0]["id"] == kid
+    finally:
+        if old is None:
+            os.environ.pop("OQA_HOME", None)
+        else:
+            os.environ["OQA_HOME"] = old

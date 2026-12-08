@@ -1,4 +1,4 @@
-"""Build a self-contained odoo-test skill archive from the current checkout."""
+"""Build a self-contained odoo-test plugin archive from the current checkout."""
 
 import argparse
 import zipfile
@@ -11,7 +11,6 @@ ENTRY_POINTS = (
     ".claude-plugin/plugin.json",
     ".claude-plugin/marketplace.json",
     "hooks.json",
-    "SKILL.md",
     "skills/odoo-test/SKILL.md",
     "COORDINATOR.md",
     "bootstrap.py",
@@ -20,9 +19,6 @@ ENTRY_POINTS = (
     "agents/oqa-case.md",
     "agents/oqa-advisor.md",
     "agents/oqa-reviewer.md",
-    ".claude/agents/oqa-case.md",
-    ".claude/agents/oqa-advisor.md",
-    ".claude/agents/oqa-reviewer.md",
 )
 RUNTIME_TYPES = {".py", ".md", ".html", ".js", ".docx", ".csv"}
 
@@ -42,7 +38,7 @@ def build(output: Path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "temp" / "dist" / "odoo-test-skill.zip")
+    parser.add_argument("--output", type=Path, default=ROOT / "temp" / "dist" / "odoo-test-plugin.zip")
     args = parser.parse_args()
     build(args.output)
     print(args.output.resolve())

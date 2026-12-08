@@ -233,6 +233,25 @@ def _knowledge_add(a):
     _print({"knowledge": kid, "status": "draft"})
 
 
+def _knowledge_list(a):
+    status = None if a.status == "all" else a.status
+    rows = store.knowledge(a.ws, status)
+    _print([{"id": r["id"], "status": r["status"], "model": r["model"], "screen": r["screen"], "text": r["text"]} for r in rows])
+
+
+def _knowledge_approve(a):
+    if a.all:
+        drafts = store.knowledge(a.ws, "draft")
+        for r in drafts:
+            store.set_knowledge(r["id"], status="approved")
+        _print({"approved": [r["id"] for r in drafts], "count": len(drafts)})
+        return
+    if not a.id:
+        raise OqaError("Pass --id <knowledge_id> or --all.")
+    store.set_knowledge(a.id, status="approved")
+    _print({"approved": [a.id], "count": 1})
+
+
 def cmd_session(a):
     {"new": _new, "cases": _cases, "patch-cases": _patch_cases, "drop-cases": _drop_cases, "dump": _dump, "read-layout": _read_layout, "import-cases": _import_cases,
      "prompt": lambda a: print(analyze.build_prompt(analyze._ctx(a.session), analyze.pending(a.session, _ids(a)))[0]),
@@ -244,7 +263,7 @@ def cmd_session(a):
 
 
 def cmd_knowledge(a):
-    _knowledge_add(a)
+    {"add": _knowledge_add, "list": _knowledge_list, "approve": _knowledge_approve}[a.kn_cmd](a)
     return 0
 
 
@@ -301,4 +320,11 @@ def register(sub):
     q.add_argument("--screen")
     q.add_argument("--kind", default="quirk")
     q.add_argument("--evidence")
+    q = s.add_parser("list", help="list workspace knowledge (draft/approved/all)")
+    q.add_argument("--ws", required=True)
+    q.add_argument("--status", default="all", choices=("draft", "approved", "all"))
+    q = s.add_parser("approve", help="approve one draft note (--id) or all drafts (--all)")
+    q.add_argument("--ws", required=True)
+    q.add_argument("--id")
+    q.add_argument("--all", action="store_true")
     p.set_defaults(fn=cmd_knowledge)

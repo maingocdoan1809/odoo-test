@@ -18,7 +18,8 @@ def test_skill_archive_runs_outside_the_checkout_with_existing_python(tmp_path):
         assert not any("__pycache__" in name for name in archive.namelist())
         archive.extractall(tmp_path)
     skill = tmp_path / "odoo-test"
-    assert (skill / "SKILL.md").read_text(encoding="utf-8").startswith("---\nname: odoo-test\n")
+    assert (skill / "skills" / "odoo-test" / "SKILL.md").read_text(encoding="utf-8").startswith("---\nname: odoo-test\n")
+    assert (skill / "plugin.json").is_file() and (skill / "hooks.json").is_file()
     home = tmp_path / "existing-home"
     env = {**os.environ, "OQA_HOME": str(home), "OQA_USE_SYSTEM_PYTHON": "1", "PYTHONPATH": ""}
     if os.name == "nt":
