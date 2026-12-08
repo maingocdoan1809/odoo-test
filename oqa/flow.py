@@ -132,15 +132,19 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
         draft = ask_review("write", write_prompt)
         from .run.code_mode import MAX_EXEC_TURNS, parse_exec
         exec_used = False
-        for _ in range(MAX_EXEC_TURNS if kept else 0):     # map lookups or live EXEC exploration before the first full script
+        for turn in range(MAX_EXEC_TURNS if kept else 0):     # map lookups or live EXEC exploration before the first full script
             snippet = parse_exec(draft) if live_mode else None
             if snippet:
                 live = live or new_live()
                 ran = live.exec_code(snippet)
                 exec_used = True
                 store.event(sid, "code_exec", cid, {"step": 0, "ok": ran.get("ok"), "error": ran.get("error")})
-                draft = ask_review("write", "Live EXEC result:\n" + json.dumps(ran, ensure_ascii=False, default=str)[:8000]
-                                   + "\nReply with another `EXEC` snippet or the full script in one ```python block.")
+                last_exec = turn + 1 >= MAX_EXEC_TURNS
+                tail = ("\nNow answer with the complete `def test(o, data):` script in one ```python block."
+                        if last_exec else
+                        "\nBatch any remaining checks into ONE `EXEC` snippet, or answer now with the full `def test(o, data):` script.")
+                draft = ask_review("write", f"Live EXEC {turn + 1}/{MAX_EXEC_TURNS} result:\n"
+                                   + json.dumps(ran, ensure_ascii=False, default=str)[:8000] + tail)
                 continue
             command = repair._probe_command(draft) if rpc is not None else None
             if not command:
@@ -294,6 +298,8 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
     if retry:
         store.event(sid, "hint_retry", cid)
     if verdict == "PASS":
+        from .run.case import prune_stale_evidence
+        prune_stale_evidence(case_dir(sid, cid), res)
         _replay_queue.put((sid, cid, False))
     return res
 

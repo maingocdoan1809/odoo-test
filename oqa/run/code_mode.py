@@ -9,7 +9,7 @@ from contextlib import redirect_stdout
 
 from ..ui.location import describe
 
-MAX_EXEC_TURNS = 6
+MAX_EXEC_TURNS = 3
 _FENCED = re.compile(r"(?is)^\s*EXEC\b[^\n]*\n+```(?:python|py)?\s*\n(.*?)\n```")
 _INLINE = re.compile(r"(?im)^\s*EXEC:\s*(\S.+)$")
 

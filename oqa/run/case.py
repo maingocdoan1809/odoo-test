@@ -112,6 +112,10 @@ class Live:
                 self.o.close_public()
                 origin = next((s.get("start_url") for s in self.o.log["steps"] if s["n"] == start), None)
                 result["rewound_to"] = describe(rewind(self.o, origin))
+                for old_step in self.o.log["steps"]:
+                    if old_step["n"] >= start:
+                        for ev in old_step.get("evidence", []):
+                            Path(ev["path"]).unlink(missing_ok=True)
                 self.o.log["steps"] = [s for s in self.o.log["steps"] if s["n"] < start]
             for n, stmts in parts:
                 if start is not None and (n is None or n < start):
@@ -160,6 +164,23 @@ class Live:
                 closer()
             except Exception:
                 pass
+
+
+def prune_stale_evidence(case_root, result):
+    """Delete old failed/retry PNG screenshots under `case_root` not referenced by the final `result`."""
+    keep = {Path(ev["path"]).resolve() for s in (result or {}).get("steps", []) for ev in s.get("evidence", []) if ev.get("path")}
+    root = Path(case_root)
+    if not root.is_dir():
+        return 0
+    removed = 0
+    for png in root.rglob("evidence/*.png"):
+        if png.resolve() not in keep:
+            try:
+                png.unlink()
+                removed += 1
+            except OSError:
+                pass
+    return removed
 
 
 def run(ws, env_name, profile, script, out, *, case="", plan=None, headless=True, run_id=None, files_dir=None):

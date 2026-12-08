@@ -24,7 +24,7 @@ _HIGHLIGHT_LINE = """(el, key) => {
     const html = text.split('\\n').map(line => {
         if (!found && line.trimStart().startsWith(needle)) {
             found = true;
-            return '<mark data-oqa-raw="1" style="background:#ffe0e0;outline:2px solid #d92d20;color:#111;padding:1px 3px;">' + esc(line) + '</mark>';
+            return '<mark data-oqa-raw="1" style="background:#fff3b0;outline:3px solid #d92d20;color:#111;font-weight:700;padding:2px 5px;border-radius:3px;">' + esc(line) + '</mark>';
         }
         return esc(line);
     }).join('\\n');
@@ -81,14 +81,15 @@ class DebugData:
             except ValueError:
                 self.o.shot("Developer mode: record data", [dialog], ok=False)
                 raise ToolError("The record data dialog did not hold readable JSON.", self.o.diagnose())
+            highlighted = False
             if highlight:
                 try:
-                    pre.evaluate(_HIGHLIGHT_LINE, highlight)
+                    highlighted = bool(pre.evaluate(_HIGHLIGHT_LINE, highlight))
                     self.o.page.wait_for_timeout(80)
                 except Exception:
-                    pass
+                    highlighted = False
             label = caption or (f"Developer mode: record data ({highlight})" if highlight else "Developer mode: record data")
-            self.o.shot(label, [dialog])
+            self.o.shot(label, () if highlighted else [dialog])
             return parsed
         finally:
             self._close(dialog)
