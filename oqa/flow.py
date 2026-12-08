@@ -231,10 +231,11 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
             if repeated_pass:
                 failure += ("\nThe rerun produced the same UI evidence. Judge the approved checks already observed "
                             "or identify the specific missing evidence. Do not request an unchanged rerun.")
-            if live is not None and tries == 2:
+            if tries == 2:
                 failure += ("\nTwo repairs reached the same failure. Replan the path from the approved goal, "
                             "use live evidence to locate an alternative, and revise preparation if it caused the failure.")
                 store.event(sid, "alternate_strategy_requested", cid, {"step": step, "reason": "Same failure after two repairs"})
+                store.event(sid, "advisor_needed", cid, {"step": step, "error": str(res.get("error") or "")[:240]})
             error_class = res.get("error_class") or taxonomy.classify(res)
             res["error_class"] = error_class
             fix_prompt = prompts.repair(stateful=kept, context=context, code=code, failure=failure,
@@ -295,6 +296,9 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
     res["fixes"] = fixes
     retry = store.finish_case(sid, cid, res, str(script_path) if script_path.exists() else None, finished, last_hint)
     store.event(sid, "case_done", cid, {"verdict": verdict, "seconds": round(finished - started, 1), "fixes": fixes})
+    from .run import runlog
+    runlog.append(sid, cid, res, seconds=finished - started, agent_calls=calls,
+                  code_execs=sum(1 for e in store.events(sid, 0, cid) if e["kind"] == "code_exec"))
     if retry:
         store.event(sid, "hint_retry", cid)
     if verdict == "PASS":
