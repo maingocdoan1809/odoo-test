@@ -18,7 +18,7 @@ def rewind(o, url):
         o.settle()
     o.form.discard()                                     # unsaved form edits, and Odoo's "discard changes?" question
     if url and o.page.url != url:
-        o.page.goto(url, wait_until="domcontentloaded")
+        o.page.goto(url, wait_until="domcontentloaded", timeout=30000)
         start = urlsplit(url)
         if start.path.rstrip("/") in {"", "/web", "/odoo"} and not start.fragment:
             o.model = o.action_xmlid = None

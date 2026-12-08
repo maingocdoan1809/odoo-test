@@ -9,28 +9,32 @@ Run the bundled `bin\oqa.cmd` on Windows or `bin/oqa` on Linux and macOS. Resolv
 
 ## First run
 
-Run `oqa doctor --fix` before setting up the workspace. The launcher needs working Python 3.10 or newer. If the Windows launcher reports that Python is missing, guide the user to install Python from python.org or Microsoft Store, then open a new terminal and retry. Use an OS package manager only when the user authorizes installing system software. If the existing CLI is unavailable or signed out, ask the user to install or sign in to that CLI.
+Run `oqa doctor --fix` before setting up the workspace. The launcher needs working Python 3.10 or newer. If the Windows launcher reports that Python is missing, guide the user to install Python from python.org or Microsoft Store, then open a new terminal and retry. Use an OS package manager only when the user authorizes installing system software.
 
 Once Python works, the launcher creates oqa's own virtual environment and installs its Python packages and Chromium. If Chromium cannot download, oqa can use an existing Edge or Chrome installation. Run `oqa doctor --ws NAME` after saving the workspace to verify the existing Odoo connection. Use the supplied Odoo URL, database and credentials. Ask for missing details and leave the Odoo installation and database lifecycle to the user.
 
 To use an existing Python with all oqa dependencies, set `OQA_USE_SYSTEM_PYTHON=1` before invoking the launcher.
 
-You do not drive the browser or write scripts yourself: `oqa` runs the whole process and calls the AI it needs.
+You are the coordinator. `oqa` starts no AI CLI of its own: you read the workbook, analyse the cases and answer the case agents; `oqa` runs the browser, the checks and the evidence. A session created by `oqa session new` refuses to call any other AI CLI. Design notes: `COORDINATOR.md`.
 
 ## Run a workbook
 
-1. Run `oqa ws list` and use the workspace the user named. If the user has not named one and there is exactly one configured workspace, use it. Ask which workspace to use only when several match. For a new workspace, use `oqa ws add NAME --url URL --db DB --login LOGIN` (asks the password) or the Workspace tab of the dashboard. Check the connection with `oqa ws check NAME`.
-2. Start, in the background (it keeps running until the run ends):
-   `oqa run start --file WORKBOOK --ws NAME [--cases AL01,AL03 | --cases 'Sheet!A5:R9'] [--refs BD files...] [--files folder of import files]`
-   It prints the dashboard link. Give the link to the user.
-3. The user reviews the AI analysis on the dashboard (quality of each testcase, steps with their basis, conflicts BD/testcase, what is
-   prepared over RPC) and clicks "Xác nhận và chạy". Only the user confirms. Never pass `--yes` unless the user asked for it.
-4. Cases run in parallel. `oqa status --ws NAME` shows the verdicts. At the end the result workbook path is in the status.
+1. `oqa ws list`, use the workspace the user named (ask only when several match). New workspace: `oqa ws add NAME --url URL --db DB --login LOGIN`; check with `oqa ws check NAME`. Build the Odoo map once: `oqa sitemap build --ws NAME`.
+2. **Read:** `oqa session new --file WORKBOOK --ws NAME [--cases ...] [--refs BD files...] [--files DIR]` prints the session id and the doubts about what it read. With no header table: `oqa session dump --session S` prints the cells and the layout format; describe the layout as JSON and run `oqa session read-layout --session S layout.json`, which copies the text from the cells (never retype it).
+3. **Check what was read:** `oqa session cases --session S` lists every case (id, row, title, start of the steps) and the doubts: empty title, title equal to the number, ids missing from a series, cases merged into one, sheets not read. Where in doubt read the workbook and correct it yourself: `oqa session patch-cases --session S fixes.json` (titles and text), `oqa session import-cases` (cases the reader missed or merged), `oqa session drop-cases --session S --ids A,B`. A title says what the case checks.
+4. **Analyse yourself:** `oqa session prompt --session S` prints the rules, the BD and the cases. Answer it as one JSON array, store it with `oqa session import-analysis --session S answer.json`. The output lists missing ids, unknown ids and dropped questions: fix those.
+5. **Review:** start `oqa dashboard --ws NAME` in the background and give the user the link. Only the user confirms ("Xác nhận và chạy"); never pass `--yes` unless the user asked.
+6. **Watch:** run `oqa session watch --session S` in the background; its exit wakes you. Act on what it prints, then run it again with the printed `--after` until the phase is DONE:
+   - `confirmed`: the run started. `agent_waiting <case>`: start the case agent (below).
+   - `agent_question <case>`: answer that agent in its conversation (ask the user when it is a business decision).
+   - `reviewed` / `user_hint`: the user answered or changed a case on the dashboard (`oqa session cases`). `case_done`, `stopped`: tell the user.
+7. **Case agent, one per case**, at most `workers` at a time (default 4), started in one message to run in parallel. It must start empty, with only three facts: the launcher path (`bin/oqa` or `bin\\oqa.cmd` of this skill), the session id and the case id.
+   - Claude: sub-agent `oqa-case` with `LAUNCHER=...`, `SID=...`, `CID=...`.
+   - Codex: `spawn_agent` with `fork_turns="none"` (the default `all` copies your whole conversation into every agent, and every command re-reads it), `model="gpt-6-luna"`, message "Run `<launcher> session next --session S --case C` and follow what it prints. Run only oqa commands."
+   - A CLI without sub-agents: do the cases yourself, one by one, the same way (`session next`, then `session reply`).
+8. **Finish:** `oqa session digest --session S`, then `oqa knowledge add "<lesson>" --session S --model MODEL` for each lasting lesson (drafts; the owner approves). The result workbook path is in `oqa status --ws NAME`.
 
-Use the CLI currently coordinating the work to analyze, write and repair cases. Use the user's existing Odoo instance and credentials. A workspace records connection settings for that instance.
-
-Other commands: `oqa regress --ws NAME --env ENV` (saved scripts on another environment), `oqa script FILE --ws NAME` (one script),
-`oqa dashboard --ws NAME`, `oqa stop --session ID`, `oqa sitemap find --ws NAME text`.
+Use the user's existing Odoo instance and credentials. Other commands: `oqa regress --ws NAME --env ENV`, `oqa script FILE --ws NAME`, `oqa stop --session ID`, `oqa sitemap find --ws NAME text`.
 
 ## Rules the tool enforces
 

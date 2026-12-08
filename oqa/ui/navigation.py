@@ -26,7 +26,7 @@ def open_window_action(o, xmlid, action, record):
     url = urlunsplit(target)
     for _ in range(2):
         o.model, o.action_xmlid = action.get("res_model"), xmlid
-        o.page.goto(url, wait_until="domcontentloaded")
+        o.page.goto(url, wait_until="domcontentloaded", timeout=30000)
         o._wait_view()
         path = urlsplit(o.page.url).path.rstrip("/")
         if action.get("type") != "ir.actions.act_window" or path not in {"/odoo/discuss", "/web/discuss"}:
@@ -60,7 +60,7 @@ class Navigation:
         parsed = urlsplit(o.page.url)
         query = [(key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True) if key != "debug"]
         query.append(("debug", "1" if enabled else "0"))
-        o.page.goto(urlunsplit(parsed._replace(query=urlencode(query))), wait_until="domcontentloaded")
+        o.page.goto(urlunsplit(parsed._replace(query=urlencode(query))), wait_until="domcontentloaded", timeout=30000)
         o.page.locator(".o_main_navbar").first.wait_for(timeout=10000)
         o.settle()
         if bool(o.visible(DEBUG, o.page, timeout=0)) != enabled:

@@ -2,12 +2,9 @@ import re
 from pathlib import Path
 
 from . import OqaError, store, workspace
-from .agents import host
 from .odoo import catalog, sitemap
 
 PROMPTS = Path(__file__).parent / "agents" / "prompts"
-BATCH = 3
-PARALLEL = 4
 
 
 def read_refs(files):
@@ -72,12 +69,26 @@ def check(item, raw, refs, actions, *, generated=False):
     if generated:
         if not refs and not item.get("conflicts") and not any(s.get("database") is not None for s in item.get("steps", [])):
             item["steps"] = _numbered_steps(raw) or item.get("steps", [])
-        sources = {"bd": ref_text, "testcase": tc_text}
-        item["questions"] = list(dict.fromkeys(q["question"].strip() for q in (item.get("questions") or [])
-            if isinstance(q, dict) and isinstance(q.get("question"), str) and q["question"].strip()
-            and q.get("source") in ("bd", "testcase") and (q["source"] == "bd" or any(
-                term in _norm(q.get("quote")) for term in (" bd", "bd ", "business design", "đặc tả", "業務設計")))
-            and _norm(q.get("quote")) and _norm(q["quote"]) in sources.get(q.get("source"), "")))
+        sources = {"bd": ref_text, "testcase": tc_text, "gap": tc_text}
+        kept, dropped = [], []
+        for q in item.get("questions") or []:
+            text = q.get("question", "").strip() if isinstance(q, dict) and isinstance(q.get("question"), str) else ""
+            quote, source = _norm(q.get("quote")) if isinstance(q, dict) else "", q.get("source") if isinstance(q, dict) else None
+            if not text:
+                reason = "not a question object {question, source, ref, quote}"
+            elif source not in sources:
+                reason = "source must be bd, testcase or gap"
+            elif not quote or quote not in sources[source]:
+                reason = f"the quote is not in the {'BD' if source == 'bd' else 'testcase'} text"
+            else:
+                kept.append(text)
+                continue
+            dropped.append({"question": text or str(q)[:120], "reason": reason})
+        item["questions"] = list(dict.fromkeys(kept))
+        if dropped:
+            item["dropped_questions"] = dropped
+        else:
+            item.pop("dropped_questions", None)
         if item.get("verdict") != "skip":
             item["verdict"] = "needs_info" if item["questions"] else "ready"
     for s in item.get("steps", []):
@@ -96,69 +107,75 @@ def check(item, raw, refs, actions, *, generated=False):
     return problems + _rpc_setup_problems(item, use_ui=generated)
 
 
-def run(sid, *, ask=host.ask, log_dir=None, only=None):
+def _ctx(sid):
     sess = store.session(sid)
     ws = workspace.load(sess["ws"])
     data = sess["data"]
     profile = data.get("profile") or next(iter(ws["profiles"]), "admin")
-    smap = sitemap.load(sess["ws"], profile) or {"actions": [], "version": "?"}
-    refs = read_refs(data.get("refs"))
     folder = Path(data["files_dir"]) if data.get("files_dir") else None
-    files = sorted(p.name for p in folder.iterdir() if p.is_file()) if folder and folder.is_dir() else []
-    knowledge = "\n".join(f"- [{k['model'] or k['screen']}] {k['text']}" for k in store.knowledge(sess["ws"], "approved")) or "(none)"
-    template = (PROMPTS / "analyze.md").read_text(encoding="utf-8")
-    todo = [c for c in store.cases(sid) if c["selected"] and (only is None or c["id"] in only)]
-    batches = [todo[i:i + BATCH] for i in range(0, len(todo), BATCH)]
+    return {"ws": ws, "smap": sitemap.load(sess["ws"], profile) or {"actions": [], "version": "?"},
+            "refs": read_refs(data.get("refs")),
+            "files": sorted(p.name for p in folder.iterdir() if p.is_file()) if folder and folder.is_dir() else [],
+            "knowledge": "\n".join(f"- [{k['model'] or k['screen']}] {k['text']}" for k in store.knowledge(sess["ws"], "approved")) or "(none)",
+            "template": (PROMPTS / "analyze.md").read_text(encoding="utf-8")}
 
-    def one(batch, *, retry_json=True):
-        fields = ("title", "role", "precondition", "steps", "expected", "data")
-        cases_text = "\n\n".join("\n".join([f"### {c['id']}", *(f"{key.title()}: {c['raw'][key]}" for key in fields if c["raw"].get(key))]) for c in batch)
-        navigation = catalog.navigation_notes(smap, text=cases_text)
-        project_knowledge = "\n\n".join(part for part in (knowledge, navigation) if part)
-        prompt = (template.replace("{profiles}", ", ".join(ws["profiles"])).replace("{version}", str(smap.get("version")))
-                  .replace("{actions}", sitemap.action_list(smap) or "(sitemap not built)").replace("{knowledge}", project_knowledge)
-                  .replace("{refs}", "\n\n".join(f"### {r['name']}\n{r['text'][:40000]}" for r in refs) or "(none registered)")
-                  .replace("{cases}", cases_text).replace("{files}", ", ".join(files[:40]) or "(none supplied)"))
-        def mark_missing(error):
-            for c in batch:
-                store.update_case(sid, c["id"], status="ANALYSIS_MISSING")
-                store.event(sid, "analysis_error", c["id"], {"error": str(error)[:300]})
 
-        try:
-            response = store.ask_agent(sid, ask, "analyze", prompt, batch=[c["id"] for c in batch], log_dir=log_dir)
-        except host.HostError as e:                        # one failed batch does not stop the others
-            mark_missing(e)
-            return
-        try:
-            answer = host.extract_json(response)
-        except host.HostError as e:
-            if retry_json:
-                for c in batch:
-                    store.event(sid, "analysis_retry", c["id"], {"error": str(e)[:300]})
-                    one([c], retry_json=False)
-            else:
-                mark_missing(e)
-            return
-        if isinstance(answer, dict):
-            answer = [answer]
-        by_id = {a.get("id"): a for a in answer if isinstance(a, dict)}
-        for c in batch:
-            item = by_id.get(c["id"])
-            if not item:
-                store.update_case(sid, c["id"], status="ANALYSIS_MISSING")
-                continue
-            item["problems"] = check(item, c["raw"], refs, smap.get("actions", []), generated=True)
-            item["files"] = [name for name in (item.get("files") or []) if name in files]
-            item.pop("answers", None)
-            if item.get("conflicts"):
-                item.setdefault("decisions", {})
-            store.update_case(sid, c["id"], analysis=item, status="REVIEW")
-            store.event(sid, "analyzed", c["id"], {"verdict": item.get("verdict"), "problems": item["problems"]})
+def build_prompt(ctx, batch):
+    fields = ("title", "role", "precondition", "steps", "expected", "data")
+    cases_text = "\n\n".join("\n".join([f"### {c['id']}", *(f"{key.title()}: {c['raw'][key]}" for key in fields if c["raw"].get(key))]) for c in batch)
+    navigation = catalog.navigation_notes(ctx["smap"], text=cases_text)
+    knowledge = "\n\n".join(part for part in (ctx["knowledge"], navigation) if part)
+    return (ctx["template"].replace("{profiles}", ", ".join(ctx["ws"]["profiles"])).replace("{version}", str(ctx["smap"].get("version")))
+            .replace("{actions}", sitemap.action_list(ctx["smap"]) or "(sitemap not built)").replace("{knowledge}", knowledge)
+            .replace("{refs}", "\n\n".join(f"### {r['name']}\n{r['text'][:40000]}" for r in ctx["refs"]) or "(none registered)")
+            .replace("{cases}", cases_text).replace("{files}", ", ".join(ctx["files"][:40]) or "(none supplied)")), cases_text, navigation
 
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=PARALLEL) as pool:        # batches in parallel: 10 cases take one agent call's time
-        list(pool.map(one, batches))
-    store.set_phase(sid, "REVIEW")
+
+def apply_answer(sid, ctx, batch, answer):
+    """Store the analysis of `batch` (a list of case rows); returns the ids that got no usable item."""
+    if isinstance(answer, dict):
+        answer = [answer]
+    by_id = {a.get("id"): a for a in answer if isinstance(a, dict)}
+    missing = []
+    for c in batch:
+        item = by_id.get(c["id"])
+        if not item:
+            store.update_case(sid, c["id"], status="ANALYSIS_MISSING")
+            missing.append(c["id"])
+            continue
+        item["problems"] = check(item, c["raw"], ctx["refs"], ctx["smap"].get("actions", []), generated=True)
+        item["files"] = [name for name in (item.get("files") or []) if name in ctx["files"]]
+        item.pop("answers", None)
+        if item.get("conflicts"):
+            item.setdefault("decisions", {})
+        store.update_case(sid, c["id"], analysis=item, status="REVIEW")
+        store.event(sid, "analyzed", c["id"], {"verdict": item.get("verdict"), "problems": item["problems"]})
+    return missing
+
+
+def pending(sid, only=None):
+    return [c for c in store.cases(sid) if c["selected"] and (only is None or c["id"] in only)]
+
+
+def import_answer(sid, answer, *, ids=None):
+    """The coordinating session analysed the cases itself: store its JSON (same checks as an agent answer).
+    Only the cases named in `ids` (default: the ids in the answer) are touched; the others keep their analysis."""
+    ctx = _ctx(sid)
+    if isinstance(answer, dict):
+        answer = [answer]
+    given = [a.get("id") for a in answer if isinstance(a, dict)]
+    wanted = set(ids) if ids else set(given)
+    selected = {c["id"]: c for c in pending(sid)}
+    todo = [c for cid, c in selected.items() if cid in wanted]
+    missing = apply_answer(sid, ctx, todo, answer)
+    if selected and all(c["analysis"] or c["id"] in {x["id"] for x in todo} and c["id"] not in missing for c in selected.values()):
+        store.set_phase(sid, "REVIEW")
+        store.event(sid, "ready_for_review")
+    dropped = {c["id"]: (store.case(sid, c["id"])["analysis"] or {}).get("dropped_questions") for c in todo if c["id"] not in missing}
+    return {"stored": [c["id"] for c in todo if c["id"] not in missing], "missing": missing,
+            "dropped_questions": {k: v for k, v in dropped.items() if v},
+            "unknown_ids": [x for x in given if x not in selected],
+            "without_analysis": [cid for cid in selected if cid not in wanted and not selected[cid]["analysis"]]}
 
 
 def ready_to_confirm(sid):

@@ -56,7 +56,7 @@ $PY -m oqa sitemap build --ws astralink_local                     # ~1,4 giây, 
 $PY -m oqa sitemap screen --ws astralink_local nev_helpdesk.sh_helpdesk_ticket_action --fields subject
 $PY -m oqa script FILE.py --ws astralink_local --case AL08 --plan plan.json   # chạy 1 script
 $PY -m oqa lint FILE.py
-OQA_HOST=codex $PY -m oqa run start --file WORKBOOK --ws astralink_local --port 8800 --no-browser
+# oqa run start (the old way, one CLI process per call) is removed: use `oqa session ...` as SKILL.md says
 OQA_HOST=codex $PY -m oqa dashboard --ws astralink_local --port 8800 --no-browser
 ```
 

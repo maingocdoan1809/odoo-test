@@ -75,7 +75,7 @@ def _joined_checks(answer):
     return "\n".join(out)
 
 
-def validate(answer, status, expectations, checks):
+def validate(answer, status, expectations, checks, *, expected_fields=None):
     """Check coverage and citation ownership. The reviewing AI assesses semantic correspondence."""
     if not expectations or status == "BLOCKED":
         return {}, ""
@@ -104,6 +104,12 @@ def validate(answer, status, expectations, checks):
             if missing:
                 return {}, (f"Step {n} has no cited open action for approved row position(s) "
                             f"{', '.join(map(str, sorted(missing)))}. Verify the actual position before reopening.")
+            want_fields = (expected_fields or {}).get(n) or (expected_fields or {}).get(str(n)) or []
+            cited_text = "\n".join(available[identifier] for identifier in ids if identifier.startswith(f"S{n}.C"))
+            missing_fields = [f for f in want_fields if f not in cited_text]
+            if missing_fields:
+                return {}, (f"Step {n} PASS evidence does not cite any screen/raw-data check for approved field(s) "
+                            f"{missing_fields}. Verify the exact field instead of substituting another.")
         claims[n] = {"checks": ids, "reason": reason}
     if status == "PASS" and set(claims) != set(expectations):
         return {}, "Provide CHECK evidence for every approved expectation before PASS."

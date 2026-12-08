@@ -42,13 +42,15 @@ def _rpc(ws_data, env_name, profile):
     return Rpc(e["url"], e["db"]).login(login, pw)
 
 
-def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
+def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
     sess = store.session(sid)
     c = store.case(sid, cid)
     plan = plan_of(c)
     expectations = repair.verdict_evidence.approved_expectations((c["analysis"] or {}).get("steps", []))
     rpc_rules = {"setup_allowed": {tuple(s) for s in plan["setup_allowed"]},
-                 "under_test": {tuple(t) for t in plan["under_test"]}}
+                 "under_test": {tuple(t) for t in plan["under_test"]},
+                 "expected_fields": plan.get("expected_fields") or {},
+                 "case_text": json.dumps([c.get("raw"), c.get("analysis")], ensure_ascii=False)}
     run_number = (c["attempts"] or 0) + 1
     d = case_dir(sid, cid)
     if run_number > 1:
@@ -61,10 +63,15 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
     previous = c.get("result") or {}
     old_script = Path(c["script"]).read_text(encoding="utf-8-sig") if c.get("script") and Path(c["script"]).is_file() else ""
     write_prompt = prompts.write(context, previous, old_script)
-    # A real host keeps one conversation per case run: the brief once, then only new results (host.Conversation).
-    conversation = host.Conversation(d / "agent" / "session", log_dir=d / "agent") if ask is host.ask else None
-    if conversation:
-        write_prompt = prompts.brief(write_prompt, repair.PROBE_MENU)
+    kept = getattr(ask, "kept", False)              # a Mailbox (sub-agent): first message in full, then only what is new
+    if kept:
+        from .run import briefs
+        briefs.write_common(sid)
+        briefs.write_brief(sid, cid, rpc, context)                     # the files stay for the owner to read
+        write_prompt = ask.first_turn(briefs.bundle(context),
+                                      prompts._read("session.md").replace("{probe_menu}", repair.PROBE_MENU)
+                                      .replace("{rules}", "The repair rules are in the rules above.")
+                                      + "\nWrite the first script now, in one ```python block.")
     fixes, rewrites, attempt, per_failure = 0, 0, 0, {}
     blocked = ""
     last_hint = 0
@@ -93,10 +100,7 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
     live = None
     recent_failures = []
     retry_history = RetryHistory()
-    if conversation:
-        ask_case = partial(store.ask_agent, sid, lambda role, text, **kw: conversation.send(role, text, **kw), case_id=cid)
-    else:
-        ask_case = partial(store.ask_agent, sid, ask, case_id=cid, log_dir=d / "agent")
+    ask_case = partial(store.ask_agent, sid, ask, case_id=cid, log_dir=d / "agent")
     told_hint = 0
     env_asked = set()
 
@@ -106,7 +110,7 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
             raise _Budget(f"agent budget used: {calls} agent calls for this case")
         calls += 1
         hints = store.case_hints(sid, cid)[-5:]
-        if conversation:                                   # the conversation already holds the hints it was told
+        if kept:                                           # the conversation already holds the hints it was told
             hints = [hint for hint in hints if hint["rowid"] > told_hint]
             told_hint = max([told_hint, *(hint["rowid"] for hint in hints)])
         if hints:
@@ -121,12 +125,12 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
             store.event(sid, "repair_attempt", cid, {"step": step, "attempt": attempt, "hint": last_hint or None})
         return ask_case(role, prompt, **({"image": image} if image else {}))
 
-    ask_review.stateful = conversation is not None
+    ask_review.stateful = kept
 
     step = 0
     try:
         draft = ask_review("write", write_prompt)
-        for _ in range(3 if conversation and rpc is not None else 0):     # map lookups before a browser is open
+        for _ in range(3 if kept and rpc is not None else 0):     # map lookups before a browser is open
             command = repair._probe_command(draft)
             if not command:
                 break
@@ -215,7 +219,7 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
                 store.event(sid, "alternate_strategy_requested", cid, {"step": step, "reason": "Same failure after two repairs"})
             error_class = res.get("error_class") or taxonomy.classify(res)
             res["error_class"] = error_class
-            fix_prompt = prompts.repair(stateful=conversation is not None, context=context, code=code, failure=failure,
+            fix_prompt = prompts.repair(stateful=kept, context=context, code=code, failure=failure,
                                         guidance=taxonomy.GUIDANCE.get(error_class, ""),
                                         observation=observation if (res.get("inspection") or {}).get("page") else "",
                                         recent=recent_failures)
@@ -225,6 +229,7 @@ def run_case(sid, cid, *, ask=host.ask, runner=_run_subprocess, rpc=None):
 
             fixed, blocked = repair.review(res, code, step, fix_prompt, ask_review, review_event,
                                             approved=plan["steps"], can_repair=not repeated_pass, expectations=expectations, repeated=tries > 0,
+                                            expected_fields=plan.get("expected_fields"),
                                             audit_context=context if expectations else None,
                                             retry_history=retry_history, failed_command=failed_command,
                                             probe=getattr(live, "probe", None) if (res.get("inspection") or {}).get("page")
@@ -287,8 +292,10 @@ def replay_case(sid, cid):
     return replay.request(sid, cid, _replay_queue, _run_replay)
 
 
-def run_session(sid, *, ask=host.ask, runner=_run_subprocess, workers=None):
+def run_session(sid, *, runner=_run_subprocess, workers=None):
     sess = analyze.require_confirmed(sid)
+    from .run import mailbox            # the case agents are sub-agents of the coordinating session, reached through files
+    mailbox.reset(sid, [c["id"] for c in store.cases(sid) if c["selected"] and c["status"] in ("QUEUED", "STOPPED")])
     ws = workspace.load(sess["ws"])
     workers = workers or int(ws.get("workers", 4))
     _stop.clear()
@@ -309,7 +316,12 @@ def run_session(sid, *, ask=host.ask, runner=_run_subprocess, workers=None):
                 rpc_cache[profile] = _rpc(ws, "main", profile) if runner is _run_subprocess else None
         except OqaError:
             rpc_cache[profile] = None
-        run_case(sid, cid, ask=ask, runner=runner, rpc=rpc_cache[profile])
+        box = mailbox.Mailbox(sid, cid, stop=_stop.is_set)
+        result = {}
+        try:
+            result = run_case(sid, cid, ask=box, runner=runner, rpc=rpc_cache[profile]) or {}
+        finally:
+            box.finish(result)
 
     store.set_phase(sid, "RUN")
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -333,7 +345,6 @@ def run_session(sid, *, ask=host.ask, runner=_run_subprocess, workers=None):
                 continue
             from . import report
             report.write(sid)
-            digest(sid, ask=ask)
             if _stop.is_set() or store.advance_if_idle(sid, "REPORT", "DONE"):
                 break
             store.set_phase(sid, "RUN")
@@ -350,21 +361,12 @@ def stop(sid, reason="user"):
     store.event(sid, "stopped", data={"reason": reason})
 
 
-def digest(sid, *, ask=host.ask):
+def digest_runs(sid):
     runs = []
     for c in store.cases(sid):
         r = c["result"] or {}
         if r.get("fixes") or r.get("verdict") in ("FAIL", "BLOCKED"):
             runs.append(f"{c['id']} {r.get('verdict')} fixes={r.get('fixes')} error={str(r.get('error'))[:300]}")
-    if not runs:
-        return []
-    try:
-        prompt = (PROMPTS / "digest.md").read_text(encoding="utf-8").replace("{runs}", "\n".join(runs))
-        items = host.extract_json(store.ask_agent(sid, ask, "digest", prompt, log_dir=session_dir(sid) / "agent"))
-    except Exception:
-        return []
-    ws = store.session(sid)["ws"]
-    for it in items if isinstance(items, list) else []:
-        store.add_knowledge(ws, it.get("text", ""), model=it.get("model", ""), screen=it.get("screen", ""), kind=it.get("kind", "quirk"),
-                            evidence=f"{sid} {it.get('evidence', '')}", status="draft")
-    return items
+    return runs
+
+

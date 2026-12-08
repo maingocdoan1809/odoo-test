@@ -1,0 +1,117 @@
+"""The agent of a case is a sub-agent of the coordinating Claude session, reached through files instead of a CLI.
+
+run_case calls `Mailbox(role, text)` where it used to call the agent: the message is written to turn-NN.md and the
+call waits for answer-NN.txt. The sub-agent reads a turn with `oqa session next`, writes its reply with `oqa session reply`
+(the same three answer forms as before: a script, a VERDICT line, a PROBE). Nothing is sent twice: the brief of the case
+is a file, and each later turn carries only what is new.
+"""
+import json
+import os
+import time
+from pathlib import Path
+
+from .. import store
+from ..agents import host
+from .context import case_dir
+
+WAIT_FOR_ANSWER = 1800            # a sub-agent may stop to ask the coordinator a question: allow it time
+
+
+def launcher():
+    """The command a sub-agent types to reach oqa: the launcher that started this process, else `python -m oqa`."""
+    return os.environ.get("OQA_LAUNCHER") or "python -m oqa"
+
+
+def folder(sid, cid):
+    return case_dir(sid, cid) / "mail"
+
+
+def _write(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+class Mailbox:
+    kept = True                   # run_case treats it like a kept conversation: first turn in full, then only news
+
+    def __init__(self, sid, cid, *, timeout=WAIT_FOR_ANSWER, poll=0.5, stop=None):
+        self.sid, self.cid, self.timeout, self.poll, self.stop = sid, cid, timeout, poll, stop or (lambda: False)
+        self.dir, self.n = folder(sid, cid), 0
+        for old in self.dir.glob("*") if self.dir.is_dir() else []:
+            old.unlink()
+        self.dir.mkdir(parents=True, exist_ok=True)
+
+    stateful = True
+
+    def first_turn(self, bundle, session_text):
+        raw_oqa, reply = launcher(), self.dir / "reply.txt"
+        oqa = f'"{raw_oqa}"' if " " in raw_oqa and not raw_oqa.startswith(('"', "'", "python ")) else raw_oqa
+        return "\n".join([
+            f"Session {self.sid}, case {self.cid}. This message holds everything you need: how to answer, the rules, the API and your case.",
+            "", "How to answer every message (this one and the later ones):",
+            f"- write your answer to the file {reply} (replace its content each time), then run "
+            f'`{oqa} session reply --session {self.sid} --case {self.cid} "{reply}"`;',
+            "- that command prints the next message: answer it the same way, until a message says DONE. Run "
+            f"`{oqa} session next --session {self.sid} --case {self.cid}` only after a line starting with WAIT;",
+            "- run only oqa commands (and `oqa sitemap`, `oqa knowledge add` when you need them). Do not read or search other files, "
+            "do not run git: every extra command costs the whole conversation again;",
+            f"- to ask the coordinator a decision, run `{oqa} session ask --session {self.sid} --case {self.cid} \"question\"`, "
+            "then end your turn with `QUESTION: ...`; the coordinator answers you in this conversation, then continue with `next`.", "",
+            session_text, "", bundle])
+
+    def __call__(self, role, text, *, image=None, **_):
+        self.n += 1
+        head = f"[turn {self.n}, role {role}]" + (f"\nEvidence image (read it): {image}" if image else "")
+        _write(self.dir / f"turn-{self.n:02d}.md", head + "\n\n" + text)
+        if self.n == 1:                                   # the coordinator's watch sees it and starts a sub-agent for this case
+            store.event(self.sid, "agent_waiting", self.cid, {"launcher": launcher()})
+        answer = self.dir / f"answer-{self.n:02d}.txt"
+        started = time.time()
+        while not answer.is_file():
+            if self.stop():
+                raise host.HostError("the run was stopped")
+            if time.time() - started > self.timeout:
+                raise host.HostError(f"the sub-agent of {self.cid} did not answer in {self.timeout // 60} min")
+            time.sleep(self.poll)
+        return answer.read_text(encoding="utf-8-sig")
+
+    def finish(self, result):
+        _write(self.dir / "done.json", json.dumps({"verdict": result.get("verdict"), "error": str(result.get("error") or "")[:500]},
+                                                  ensure_ascii=False))
+
+
+def next_turn(sid, cid, wait=120, poll=0.5):
+    """Text of the oldest turn without an answer; 'DONE ...' when the case ended; None when `wait` seconds pass."""
+    box = folder(sid, cid)
+    end = time.time() + wait
+    while True:
+        turns = sorted(box.glob("turn-*.md")) if box.is_dir() else []
+        for turn in turns:
+            if not (box / turn.name.replace("turn-", "answer-").replace(".md", ".txt")).is_file():
+                return turn.read_text(encoding="utf-8")
+        if (box / "done.json").is_file():
+            return "DONE " + (box / "done.json").read_text(encoding="utf-8")
+        if time.time() >= end:
+            return None
+        time.sleep(poll)
+
+
+def reply(sid, cid, text):
+    box = folder(sid, cid)
+    for turn in sorted(box.glob("turn-*.md")) if box.is_dir() else []:
+        answer = box / turn.name.replace("turn-", "answer-").replace(".md", ".txt")
+        if not answer.is_file():
+            _write(answer, text)
+            return turn.stem
+    raise host.HostError(f"{cid}: no message is waiting for an answer")
+
+
+def reset(sid, cids):
+    """Forget the messages of an earlier run, before any sub-agent of this run looks for them."""
+    for cid in cids:
+        box = folder(sid, cid)
+        for old in box.glob("*") if box.is_dir() else []:
+            old.unlink()

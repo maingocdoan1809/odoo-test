@@ -83,7 +83,7 @@ class Live:
         self.o = Odoo(self.page, self.rpc, evidence_dir=self.out / "evidence", case=case,
                       under_test=self.plan.get("under_test", []), setup_allowed=self.plan.get("setup_allowed"),
                       sitemap_screens=screens)
-        self.o.profile, self.o.ws, self.o.pgadmin_config = profile, ws, pgadmin_config(ws_data, env_name)
+        self.o.profile, self.o.ws, self.o.env_name, self.o.pgadmin_config = profile, ws, env_name, pgadmin_config(ws_data, env_name)
         from ..ui.fixtures import FixtureCache
         self.data = Data(self.o, prefix=ws_data.get("test_prefix", "AUTO_TEST_"), case=case, run_id=run_id, files_dir=files_dir,
                          work_dir=self.out, fixture_run=fixture_run, fixtures=FixtureCache(fixtures, self.rpc) if fixtures else None)
@@ -109,6 +109,7 @@ class Live:
                 self.o.pgadmin.preflight()
             if start is not None:
                 from ..ui.rewind import rewind
+                self.o.close_public()
                 origin = next((s.get("start_url") for s in self.o.log["steps"] if s["n"] == start), None)
                 result["rewound_to"] = describe(rewind(self.o, origin))
                 self.o.log["steps"] = [s for s in self.o.log["steps"] if s["n"] < start]
@@ -135,13 +136,18 @@ class Live:
                 result["diagnosis"] = getattr(err, "diagnosis", None) or self.o.diagnose()
         result["error_class"] = classify(result)
         steps = [{k: v for k, v in s.items() if k != "started"} for s in self.o.log["steps"]]
-        result.update(steps=steps, commands=commands, rpc_writes=self.o.log["rpc_writes"], observed=sorted(set(self.o.log["observed"]))[:200],
+        result.update(steps=steps, commands=commands, rpc_writes=self.o.log["rpc_writes"], free=self.o.log.get("free", []), observed=sorted(set(self.o.log["observed"]))[:200],
                       run_keys=list(self.data._keys.values()), seconds=round(time.time() - t0, 1),
                       total_seconds=round(time.time() - self.started, 1))
         paths.write_json(self.out / "result.json", result)
         return result
 
     def close(self, keep_trace=False):
+        for cleanup in (self.o.close_public, self.o.control.restore_lang):
+            try:
+                cleanup()
+            except Exception:
+                pass
         try:
             if keep_trace:
                 self.context.tracing.stop(path=str(self.out / "trace.zip"))

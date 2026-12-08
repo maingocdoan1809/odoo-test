@@ -1,7 +1,7 @@
 # odoo-test v2 (`oqa`)
 
 Branch `v2` of the odoo-test repository, checked out as a worktree in this folder. v1 stays on `ref/new_stategy` for reference: do not copy its code wholesale.
-Read PLAN.md (design and decisions) and LESSONS.md (what v1 taught) before changing behaviour.
+Read PLAN.md (design and decisions) and LESSONS.md (what v1 taught) before changing behaviour of the tool. Running testcases with the `odoo-test` skill does not need them: do not read them (cost).
 
 - Test on Windows: `python -m pytest` (no browser needed). Use workspace `rtd` for real Odoo:
   `$env:PYTHONPATH='.'; python -m oqa script FILE --ws rtd`.
@@ -18,3 +18,4 @@ Read PLAN.md (design and decisions) and LESSONS.md (what v1 taught) before chang
 - **Odoo is the user's existing install:** config `C:\Users\maido\odoo-dev\odoo.conf` (http_port 8069, Postgres 127.0.0.1:5432, data_dir `C:\Users\maido\odoo-dev\data`). Use the databases that already exist there.
 - **Never create, clone, copy, drop or restore a database or filestore.** Do not create a new Odoo/Docker environment. Use only what the user already has. If something is missing, ask.
 - The WSL workspace `astralink_local` (port 8081) mentioned in HANDOFF.md is not the Windows environment.
+- Coordinated mode (no agent CLI, sub-agents per case): see COORDINATOR.md. `oqa/run/mailbox.py` replaces the agent call in `run_case`.

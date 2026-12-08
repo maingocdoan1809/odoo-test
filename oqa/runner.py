@@ -16,7 +16,10 @@ def plan_of(c):
     steps = a.get("steps", [])
     pgadmin_step = next((s["n"] for s in steps if s.get("database") is not None
                          or re.search(r"\bpgadmin\b", s.get("action") or "", re.I)), None)
+    expected_fields = {s["n"]: list(dict.fromkeys(str(f) for f in (s.get("fields") or s.get("expected_fields") or []) if f))
+                       for s in steps if s.get("fields") or s.get("expected_fields")}
     return {"steps": [s["n"] for s in steps], **({"pgadmin_step": pgadmin_step} if pgadmin_step else {}), "screens": a.get("screens", []),
+            **({"expected_fields": expected_fields} if expected_fields else {}),
             "under_test": [list(t) for t in a.get("under_test", []) if len(t) == 2],
             "setup_allowed": [[s["model"], s["op"]] for s in a.get("setup", []) if s.get("via") == "rpc"]}
 

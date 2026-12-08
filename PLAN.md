@@ -226,7 +226,7 @@ Vì Codex không giới hạn được theo từng lệnh, các luật quan tr�
 
 ```
 oqa/
-  cli.py              lệnh: run start | run | status | regress | report | dashboard | doctor
+  cli.py              lệnh: session | knowledge | sitemap | ws | status | regress | report | dashboard | doctor | script
   store.py            SQLite: workspace, session, case, step, evidence, event, knowledge
   workbook.py         đọc case, ghi kết quả vào bản copy
   odoo/rpc.py         đăng nhập, call_kw, version
@@ -236,7 +236,7 @@ oqa/
   run/lint.py         luật script
   run/replay.py       chạy lại, regression
   agents/host.py      adapter claude / codex / copilot
-  agents/prompts/     analyze.md, write.md, fix.md, digest.md
+  agents/prompts/     analyze.md, write.md, fix.md, session.md, api.md
   analyze.py          phân tích và chấm chất lượng testcase
   report.py           Excel
   web/                server + dashboard
@@ -275,3 +275,5 @@ Ranh giới RPC (mục 4b) làm ở P1 cho thư viện và luật script, ở P3
 3. **Đã chốt có điều kiện (03/12/2026):** được dùng RPC cho phần không thuộc nội dung testcase xác nhận. Điều kiện: phải bảo đảm được ranh giới ở mục 4b. Nếu test ở P1 chưa chứng minh được thì chưa áp dụng.
 4. **Đã chốt (03/12/2026):** giữ ảnh chụp PgAdmin (mục 4c).
 5. **Đã chốt (05/12/2026):** mỗi lượt chạy case giữ một cuộc hội thoại với CLI đang điều phối (resume phiên của claude, codex hoặc copilot, model trung bình: sonnet hoặc gpt-6.2-sol). Bản tóm tắt chỉ gửi một lần; các lần sửa chỉ gửi kết quả mới. Script sửa chạy tiếp ở bước lỗi khi bước đó chưa lưu gì. Không dùng sub-agent.
+
+6. **Đang làm (07/12/2026), thay cho mục 5:** phiên Claude Code chính điều phối; `oqa` không tự mở CLI agent nào. Phiên chính đọc workbook và phân tích (`oqa session new / import-cases / prompt / import-analysis`), ghi `brief.md` cho từng case và `common/` cho cả session (`oqa session briefs`). Mỗi case chạy bằng một sub-agent đọc brief của case, chạy song song. Mất chế độ chạy không cần phiên Claude và hỗ trợ codex/copilot. Cả 3 bước đã viết (hộp thư `oqa/run/mailbox.py`, `oqa session next/reply/ask/ready/run/wait/digest`, `oqa knowledge add`, sub-agent `.claude/agents/oqa-case.md`); chưa chạy thử với Odoo thật. Đường CLI cũ (`oqa run start`, `host.ask`, `Conversation`) đã xóa ngày 07/12/2026.

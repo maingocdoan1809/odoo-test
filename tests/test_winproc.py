@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from oqa import paths
-from oqa.agents import host
 
 
 @pytest.mark.skipif(os.name != "nt", reason="requires Windows cmd")
@@ -27,15 +26,3 @@ def test_kill_tree_reaches_grandchild():
     time.sleep(1.5)
     paths.kill_tree(p)
     assert p.wait(timeout=10) is not None
-
-
-def test_host_command_resolves_to_real_path(monkeypatch):
-    monkeypatch.setattr(host.shutil, "which", lambda n: "C:/npm/" + n + ".cmd")
-    seen = {}
-
-    def fake_run(cmd, **kw):
-        seen["cmd"] = cmd
-        return subprocess.CompletedProcess(cmd, 0, "ok", "")
-    monkeypatch.setattr(host.subprocess, "run", fake_run)
-    assert host.ask("digest", "hi", host="codex") == "ok"
-    assert seen["cmd"][0].endswith(".cmd")

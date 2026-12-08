@@ -47,7 +47,7 @@ def state(sid):
     sess = store.session(sid)
     if not sess:
         raise OqaError(f"No session {sid}")
-    cases = store.cases(sid)
+    cases = [{**c, "result": None} if c["status"] in ("QUEUED", "RUNNING") and not c["verdict"] else c for c in store.cases(sid)]
     counts = Counter(c["verdict"] or c["status"] for c in cases)
     events = store.events(sid)
     activity = defaultdict(lambda: deque(maxlen=25))
