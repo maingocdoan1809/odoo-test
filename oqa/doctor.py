@@ -62,7 +62,8 @@ def run(fix=False, ws=None):
 
 
 def _sync_claude_agents(fix):
-    src_dir = Path(__file__).resolve().parents[1] / ".claude" / "agents"
+    root = Path(__file__).resolve().parents[1]
+    src_dir = root / "agents" if (root / "agents").is_dir() else root / ".claude" / "agents"
     bundled = sorted(src_dir.glob("oqa-*.md")) if src_dir.is_dir() else []
     if not bundled:
         return
