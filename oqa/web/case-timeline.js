@@ -43,22 +43,30 @@ const CaseTimeline = (() => {
       if (!evidence.has(step)) evidence.set(step, new Map());
       evidence.get(step).set(image.path, image);
     };
+    const clearSteps = fromStep => {
+      for (const key of [...latest.keys()]) {
+        if (!fromStep || Number(key) >= fromStep) latest.delete(key);
+      }
+      for (const key of [...evidence.keys()]) {
+        if (!fromStep || Number(key) >= fromStep) evidence.delete(key);
+      }
+    };
 
-    for (const [n, step] of legacy) for (const image of step.evidence || []) addImage(n, image);
+    if (!hasProgress) {
+      for (const [n, step] of legacy) for (const image of step.evidence || []) addImage(n, image);
+    }
     for (const event of events) {
       const data = event.data || {};
+      if (hasProgress && (event.kind === "case_started" || event.kind === "execution_started")) {
+        clearSteps(data.resumed_from);
+      }
       const n = data.step > 0 ? String(data.step) : "";
       if (n) {
         order.add(n);
         if (!branches.has(n)) branches.set(n, []);
         branches.get(n).push(event);
-        if (data.image) addImage(n, {path: data.image, caption: data.target || labels[event.kind]});
-        for (const image of data.evidence || []) addImage(n, image);
-      }
-
-      if (hasProgress && (event.kind === "case_started" || event.kind === "execution_started")) {
-        for (const key of latest.keys()) {
-          if (!data.resumed_from || Number(key) >= data.resumed_from) latest.delete(key);
+        if (event.kind === "step_started" || event.kind === "step_finished") {
+          for (const image of data.evidence || []) addImage(n, image);
         }
       }
       if (event.kind === "step_started" || event.kind === "step_finished") latest.set(n, data);
@@ -67,6 +75,10 @@ const CaseTimeline = (() => {
           if (step.status === "RUNNING") latest.set(key, {...step, status: "ERROR", error: data.error});
         }
       }
+    }
+    if (runCase.status === "DONE" && legacy.size) {
+      evidence.clear();
+      for (const [n, step] of legacy) for (const image of step.evidence || []) addImage(n, image);
     }
 
     return [...order].map(n => {
