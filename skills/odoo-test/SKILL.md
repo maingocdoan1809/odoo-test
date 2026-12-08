@@ -17,13 +17,17 @@ To use an existing Python with all oqa dependencies, set `OQA_USE_SYSTEM_PYTHON=
 
 You are the coordinator. `oqa` starts no AI CLI of its own: you read the workbook, analyse the cases and answer the case agents; `oqa` runs the browser, the checks and the evidence. A session created by `oqa session new` refuses to call any other AI CLI. Design notes: `COORDINATOR.md`.
 
+## Commands
+
+`/odoo-test:init` (môi trường, workspace, sitemap), `/odoo-test:run` (cả luồng một workbook), `/odoo-test:dashboard` (mở dashboard bằng browser), `/odoo-test:status` (tiến độ, chỉ đọc), `/odoo-test:rerun` (chạy lại riêng vài case), `/odoo-test:review` (chấm lại độc lập case PASS), `/odoo-test:knowledge` (xem và duyệt bài học).
+
 ## Run a workbook
 
 1. `oqa ws list`, use the workspace the user named (ask only when several match). New workspace: `oqa ws add NAME --url URL --db DB --login LOGIN`; check with `oqa ws check NAME`. Build the Odoo map once: `oqa sitemap build --ws NAME`.
 2. **Read:** `oqa session new --file WORKBOOK --ws NAME [--cases ...] [--refs BD files...] [--files DIR]` prints the session id and the doubts about what it read. With no header table: `oqa session dump --session S` prints the cells and the layout format; describe the layout as JSON and run `oqa session read-layout --session S layout.json`, which copies the text from the cells (never retype it).
 3. **Check what was read:** `oqa session cases --session S` lists every case (id, row, title, start of the steps) and the doubts: empty title, title equal to the number, ids missing from a series, cases merged into one, sheets not read. Where in doubt read the workbook and correct it yourself: `oqa session patch-cases --session S fixes.json` (titles and text), `oqa session import-cases` (cases the reader missed or merged), `oqa session drop-cases --session S --ids A,B`. A title says what the case checks.
 4. **Analyse yourself:** `oqa session prompt --session S` prints the rules, the BD and the cases. Answer it as one JSON array, store it with `oqa session import-analysis --session S answer.json`. The output lists missing ids, unknown ids and dropped questions: fix those.
-5. **Review:** start `oqa dashboard --ws NAME` in the background and give the user the link. Only the user confirms ("Xác nhận và chạy"); never pass `--yes` unless the user asked.
+5. **Review:** start `oqa dashboard --session S` in the background (it opens the browser and picks a free port) and give the user the printed link. Only the user confirms ("Xác nhận và chạy"); never pass `--yes` unless the user asked.
 6. **Watch:** run `oqa session watch --session S` in the background; its exit wakes you. Act on what it prints, then run it again with the printed `--after` until the phase is DONE:
    - `confirmed`: the run started. `agent_waiting <case>`: start the case agent (below).
    - `agent_question <case>`: answer that agent in its conversation (ask the user when it is a business decision).

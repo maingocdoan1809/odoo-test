@@ -95,9 +95,18 @@ def cmd_status(a):
 
 
 def cmd_dashboard(a):
+    from urllib.parse import urlencode
     from .web import server
-    srv, url = server.serve(a.port, open_browser=not a.no_browser)
-    _print(f"Dashboard: {url}" + (f"?ws={a.ws}" if a.ws else ""))
+    ws = a.ws
+    if a.session:
+        sess = store.session(a.session)
+        if not sess:
+            raise OqaError(f"No session {a.session}")
+        ws = ws or sess["ws"]
+    query = "?" + urlencode({k: v for k, v in (("ws", ws), ("session", a.session)) if v}) if (ws or a.session) else ""
+    srv, url = server.serve(a.port, open_browser=not a.no_browser, query=query)
+    _print(f"Dashboard: {url}{query}")
+    sys.stdout.flush()
     srv.serve_forever()
 
 
@@ -201,9 +210,10 @@ def main(argv=None):
     p.add_argument("--ws")
     p.set_defaults(fn=cmd_status)
 
-    p = sub.add_parser("dashboard")
+    p = sub.add_parser("dashboard", help="open the dashboard in the browser (free port if 8765 is taken)")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--ws")
+    p.add_argument("--session", help="open this session directly (its workspace is found for you)")
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(fn=cmd_dashboard)
 

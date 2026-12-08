@@ -290,7 +290,7 @@ def test_window_action_retries_discuss_once_and_preserves_debug(redirect_twice):
     else:
         open_window_action(o, "base.action_country_group", action, 17)
         assert o.page.url == target
-    assert o.page.goto.call_args_list == [call(target, wait_until="domcontentloaded")] * 2
+    assert o.page.goto.call_args_list == [call(target, wait_until="domcontentloaded", timeout=30000)] * 2
 
 
 @pytest.mark.parametrize(("path", "expected"), [
