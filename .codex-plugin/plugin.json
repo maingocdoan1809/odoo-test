@@ -1,0 +1,23 @@
+{
+  "name": "odoo-test",
+  "version": "2.0.0",
+  "description": "Odoo UI testcase automation: coordinated mailbox runs, Live Code Mode, multi-language evidence, Advisor & Reviewer.",
+  "author": {
+    "name": "doanmn"
+  },
+  "repository": "https://github.com/maingocdoan1809/odoo-test",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Odoo Test (oqa)",
+    "shortDescription": "Run Odoo UI testcase workbooks with evidence",
+    "longDescription": "Automated Odoo UI testcase analysis, approval dashboard, parallel runs with Live Code Mode, multi-language checks, Advisor escalation, and independent Reviewer.",
+    "developerName": "doanmn",
+    "category": "Testing",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": [
+      "Run an Odoo testcase workbook",
+      "Check oqa session status",
+      "Open the oqa dashboard"
+    ]
+  }
+}
