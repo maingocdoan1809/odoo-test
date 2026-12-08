@@ -1,7 +1,6 @@
 """Check the environment and fix what can be fixed. Every failure says the one command that fixes it."""
 import os
 import platform
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -63,22 +62,10 @@ def run(fix=False, ws=None):
 
 def _sync_claude_agents(fix):
     root = Path(__file__).resolve().parents[1]
-    src_dir = root / "agents" if (root / "agents").is_dir() else root / ".claude" / "agents"
+    src_dir = root / "agents"
     bundled = sorted(src_dir.glob("oqa-*.md")) if src_dir.is_dir() else []
-    if not bundled:
-        return
-    claude_dir = Path.home() / ".claude"
-    if not claude_dir.is_dir():
-        return
-    dst_dir = claude_dir / "agents"
-    outdated = [p for p in bundled if not (dst_dir / p.name).is_file() or (dst_dir / p.name).read_bytes() != p.read_bytes()]
-    if outdated and fix:
-        dst_dir.mkdir(parents=True, exist_ok=True)
-        for p in outdated:
-            shutil.copy2(p, dst_dir / p.name)
-        outdated = []
-    names = ", ".join(p.stem for p in bundled)
-    _line(not outdated, "Claude agents", f"{names} at {dst_dir}" if not outdated else f"missing/outdated ({', '.join(p.stem for p in outdated)}): run oqa doctor --fix")
+    if bundled:
+        _line(True, "Plugin agents", ", ".join(p.stem for p in bundled))
 
 
 def _browser():

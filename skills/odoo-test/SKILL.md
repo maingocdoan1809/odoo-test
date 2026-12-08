@@ -34,7 +34,7 @@ You are the coordinator. `oqa` starts no AI CLI of its own: you read the workboo
    - Claude: sub-agent `oqa-case` with `LAUNCHER=...`, `SID=...`, `CID=...`.
    - Codex: `spawn_agent` with `fork_turns="none"` (the default `all` copies your whole conversation into every agent, and every command re-reads it), `model="gpt-6-luna"`, message "Run `<launcher> session next --session S --case C` and follow what it prints. Run only oqa commands."
    - A CLI without sub-agents: do the cases yourself, one by one, the same way (`session next`, then `session reply`).
-8. **Finish:** `oqa session summary --session S` (structured report from `runs.log`, counts, review flags and top errors) and `oqa session digest --session S`, then `oqa knowledge add "<lesson>" --session S --model MODEL` for each lasting lesson (drafts; the owner approves). The result workbook path is in `oqa status --ws NAME`.
+8. **Finish:** `oqa session summary --session S` (structured report from `runs.log`, counts, review flags and top errors) and `oqa session digest --session S`, then `oqa knowledge add "<lesson>" --session S --model MODEL` for each lasting lesson (review/approve with `oqa knowledge list --ws NAME` and `oqa knowledge approve --ws NAME --all`). The result workbook path is in `oqa status --ws NAME`.
 
 Use the user's existing Odoo instance and credentials. Other commands: `oqa regress --ws NAME --env ENV`, `oqa script FILE --ws NAME`, `oqa stop --session ID`, `oqa sitemap find --ws NAME text`.
 
