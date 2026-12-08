@@ -99,7 +99,7 @@ def test_debug_data_expect_highlights_key_and_takes_single_shot():
 
     o = SimpleNamespace(
         page=SimpleNamespace(wait_for_timeout=lambda ms: None),
-        shot=lambda caption, targets=(), ok=True: shots.append((caption, ok)),
+        shot=lambda caption, targets=(), ok=True: shots.append((caption, targets, ok)),
         _check=lambda kind, detail, targets=(), screenshot=True: checks.append((kind, detail, screenshot)),
         visible=lambda *a, **kw: [],
         settle=lambda: None,
@@ -110,7 +110,7 @@ def test_debug_data_expect_highlights_key_and_takes_single_shot():
 
     assert dd.expect("customer_response_waiting_time", equals=0) == 0
     assert evaluated == ["customer_response_waiting_time"]
-    assert len(shots) == 1 and shots[0][0] == "Raw data customer_response_waiting_time"
+    assert len(shots) == 1 and shots[0][0] == "Raw data customer_response_waiting_time" and shots[0][1] == ()
     assert len(checks) == 1 and checks[0][2] is False
 
 
@@ -158,4 +158,23 @@ def test_code_mode_parse_and_run_snippet():
     assert out["ok"] is True and out["stdout"].strip() == "hi 10" and out["value"] == "20"
     err = run_snippet(live, "1 / 0")
     assert err["ok"] is False and "ZeroDivisionError" in err["error"]
+
+
+def test_prune_stale_evidence_deletes_old_retry_pngs_and_keeps_final(tmp_path=None):
+    import tempfile
+    from pathlib import Path
+    from oqa.run.case import prune_stale_evidence
+    from oqa.run.code_mode import MAX_EXEC_TURNS
+
+    assert MAX_EXEC_TURNS == 3
+    base = Path(tmp_path) if tmp_path else Path(tempfile.mkdtemp())
+    old_png = base / "retry2" / "live1" / "evidence" / "s01_001.png"
+    keep_png = base / "retry3" / "live2" / "evidence" / "s01_001.png"
+    old_png.parent.mkdir(parents=True, exist_ok=True)
+    keep_png.parent.mkdir(parents=True, exist_ok=True)
+    old_png.write_bytes(b"old")
+    keep_png.write_bytes(b"new")
+
+    removed = prune_stale_evidence(base, {"steps": [{"n": 1, "evidence": [{"path": str(keep_png)}]}]})
+    assert removed == 1 and not old_png.exists() and keep_png.exists()
 
