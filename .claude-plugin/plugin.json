@@ -1,0 +1,9 @@
+{
+  "name": "odoo-test",
+  "version": "2.0.0",
+  "description": "Odoo UI testcase automation: coordinated mailbox runs, Live Code Mode, multi-language evidence, Advisor & Reviewer.",
+  "author": {
+    "name": "doanmn"
+  },
+  "repository": "https://github.com/maingocdoan1809/odoo-test"
+}

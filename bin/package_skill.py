@@ -6,8 +6,24 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ENTRY_POINTS = ("SKILL.md", "COORDINATOR.md", "bootstrap.py", "bin/oqa", "bin/oqa.cmd",
-                ".claude/agents/oqa-case.md", ".claude/agents/oqa-advisor.md", ".claude/agents/oqa-reviewer.md")
+ENTRY_POINTS = (
+    "plugin.json",
+    ".claude-plugin/plugin.json",
+    ".claude-plugin/marketplace.json",
+    "hooks.json",
+    "SKILL.md",
+    "skills/odoo-test/SKILL.md",
+    "COORDINATOR.md",
+    "bootstrap.py",
+    "bin/oqa",
+    "bin/oqa.cmd",
+    "agents/oqa-case.md",
+    "agents/oqa-advisor.md",
+    "agents/oqa-reviewer.md",
+    ".claude/agents/oqa-case.md",
+    ".claude/agents/oqa-advisor.md",
+    ".claude/agents/oqa-reviewer.md",
+)
 RUNTIME_TYPES = {".py", ".md", ".html", ".js", ".docx", ".csv"}
 
 
