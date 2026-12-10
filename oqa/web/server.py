@@ -1,6 +1,7 @@
 """Dashboard server: JSON API over the SQLite store + one HTML page. Local only (127.0.0.1)."""
 import json
 import mimetypes
+import sqlite3
 import threading
 import urllib.parse
 from collections import Counter, defaultdict, deque
@@ -43,6 +44,24 @@ def _run_timing(session, events, cases):
     return {"seconds": elapsed, "active": active}
 
 
+def _stages(session, events, timing):
+    """Seconds spent per stage: analysis (session created until the plan was ready), review (ready until the user confirmed),
+    run (the existing run clock) and the whole. A stage still in progress runs to now and is named in `current`."""
+    now, created = time(), session.get("created")
+    if not created:
+        return None
+    ready = [e["at"] for e in events if e["kind"] == "ready_for_review"]
+    confirmed = next((e["at"] for e in events if e["kind"] == "confirmed"), None)
+    ready_at = max((t for t in ready if confirmed is None or t <= confirmed), default=None)
+    end = next((e["at"] for e in reversed(events) if e["kind"] == "phase" and e["data"].get("phase") in ("DONE", "STOPPED")), None)
+    over = session["phase"] in ("DONE", "STOPPED") and end is not None
+    current = None if over else ("run" if confirmed else "review" if ready_at else "analysis")
+    return {"analysis": (ready_at or now) - created if (ready_at or current == "analysis") else None,
+            "review": ((confirmed or now) - ready_at) if ready_at and (confirmed or current == "review") else None,
+            "run": timing["seconds"] if timing else None,
+            "total": (end if over else now) - created, "current": current}
+
+
 def state(sid):
     sess = store.session(sid)
     if not sess:
@@ -55,7 +74,7 @@ def state(sid):
         if event["case_id"]:
             activity[event["case_id"]].append(event)
     return {"session": sess, "cases": cases, "counts": counts, "sha": analyze.strategy_hash(sid),
-            "timing": _run_timing(sess, events, cases),
+            "timing": (timing := _run_timing(sess, events, cases)), "stages": _stages(sess, events, timing),
             "blockers": analyze.ready_to_confirm(sid) if sess["phase"] == "REVIEW" else [],
             "events": events[-80:], "case_activity": {cid: list(items) for cid, items in activity.items()},
             "hints": store.case_hints(sid), "pending_replays": replay.pending(sid)}
@@ -97,6 +116,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if route in ("/", "/index.html"):
                 return self._send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+            if route == "/theme.css":
+                return self._send(200, (HERE / "theme.css").read_bytes(), "text/css; charset=utf-8")
             if route == "/case-timeline.js":
                 return self._send(200, (HERE / "case-timeline.js").read_bytes(), "text/javascript; charset=utf-8")
             if route == "/api/case-activity":
@@ -149,10 +170,28 @@ class Handler(BaseHTTPRequestHandler):
         except (OqaError, KeyError, ValueError) as e:
             return self._send(400, {"error": str(e)})
 
+    @staticmethod
+    def _notify(route, body):
+        """Every click on the dashboard is an event the coordinating session can read (`session watch`): select, review, confirm,
+        stop, hint, replay, resume, rerun, knowledge, workspace... A workspace-level action goes to that workspace's latest session."""
+        sid = body.get("session")
+        if not sid and body.get("ws"):
+            latest = store.sessions(body["ws"], limit=1)
+            sid = latest[0]["id"] if latest else None
+        if not sid:
+            return
+        detail = {"route": route.removeprefix("/api/"), "case": body.get("case"),
+                  "cases": sorted(k for k, v in (body.get("cases") or {}).items() if v)[:20] if isinstance(body.get("cases"), dict) else None,
+                  "text": str(body.get("text") or "")[:200] or None, "delete": body.get("delete") or None}
+        with suppress(sqlite3.Error, OSError):
+            store.event(sid, "dashboard_action", None, {k: v for k, v in detail.items() if v is not None})      # not a case event: keeps the case timelines clean
+
     def do_POST(self):
         route = urllib.parse.urlparse(self.path).path
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n) or b"{}")
+        if route != "/api/report":
+            self._notify(route, body)
         try:
             sid = body.get("session")
             if route == "/api/select":

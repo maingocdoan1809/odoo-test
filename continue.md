@@ -1,5 +1,7 @@
 # Trạng thái tiếp tục
 
+> Đây là nhật ký lỗi lúc phát hiện (P0.1–P1), không phải danh sách việc còn mở: dòng đầu nói P0/P1 đã xử lý trong mã. Chưa đối chiếu từng mục với mã; trước khi dựa vào mục nào, kiểm lại bằng test.
+
 Các mục P0 và P1 bên dưới đã có phần xử lý trong mã. Đã kiểm tra trên Windows bằng pytest và dùng Edge với DOM mô phỏng để kiểm tra màn Import, preview CSV, thẻ Kanban nhúng và phạm vi đếm bản ghi.
 
 Trên máy này, người dùng chọn workspace `astralink_local` đã dùng từ v1 để kiểm tra trên Odoo thật. Dùng Python và trình duyệt Windows với Odoo của workspace tại cổng 8081. Xem [HANDOFF.md](HANDOFF.md).

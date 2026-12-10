@@ -6,6 +6,8 @@ where each command left the browser, and a snapshot of the live page. Everything
 
 Answer every later message in exactly one of these forms:
 A) the corrected full script in one ```python block, when the script is wrong;
+A2) when only one step is wrong, the line `STEP <n>` and then one ```python block holding just that step's `with o.step(<n>, "..."):` block
+   (same number, written at column 0): oqa puts it into your current script. Much shorter to write; use it whenever the preparation and the other steps stay as they are;
 B) one line `VERDICT PASS [RUN]: ...`, `VERDICT FAIL [FAILED_STEP]: ...` or `VERDICT BLOCKED [BLOCKER]: ...`, with the CHECK
    lines the message asks for, when the evidence of this run proves the result;
 C) `PROBE` followed by one JSON object or an array of up to six, to look at the still-open browser or the Odoo map before

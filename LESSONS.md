@@ -240,3 +240,22 @@ Thiếu ở v1: chưa tính `invisible`/`readonly`/`required` theo giá trị hi
 - Lượt sửa mới cần nêu nguyên nhân quan sát được và đổi phần script chạy đến thao tác lỗi. Runner chặn bản sửa chỉ đổi phần sau lỗi hoặc quay lại chuỗi thao tác đã thử. Các giới hạn `max_live_runs` và `max_agent_calls` chỉ áp dụng khi workspace khai báo.
 - Nếu bước đầu bắt đầu ở trang chính Odoo, khi quay lại chờ thanh điều hướng hoặc màn hình ứng dụng. Trang này có thể chưa mở một form hay danh sách.
 - Quyền quản trị Invoicing trên Odoo chuẩn không đồng nghĩa với đầy đủ Accounting. Khi kiểm tra thấy profile thiếu nhóm Accounting và addon chuẩn `accountant` chưa được cài, ghi rõ thiếu module; nếu module đã cài thì đối chiếu nhóm thực tế của profile. Tùy chọn Discounts thuộc cấu hình Sales.
+
+## Rà các lượt chạy điều phối 08–10/12/2026 (rtd, Odoo 19)
+
+Số liệu: 11 case chạy 3 lần, kết quả đổi giữa các lần ở 6/11 case. Nguyên nhân và cách xử lý, mỗi mục đã có test.
+
+- **Sitemap sai giá trị ban đầu của form.** `meta.screen` gọi `default_get` không kèm context của action, nên form Invoices được mô tả như bút toán (`date` hiện, `invoice_date` ẩn). 104/298 action có `default_*` trong context. Giá trị ban đầu giờ lấy từ `default_*` của action rồi `onchange` của Odoo (trường tính toán như `has_active_pricelist`), giống web client. Danh sách đó là các field không bị ẩn, gồm cả field ở tab khác.
+- **Vùng khoanh bằng chứng bị cắt thành hình chữ C.** `outline` trên phần tử bị cắt bởi cha có overflow và bị phần tử kề che. Khung giờ là lớp phủ cố định trên cùng trang (`ui/screen.js`).
+- **`rewind` chờ view ở trang chủ.** Sửa ở bước 1 đưa browser về `/odoo/discuss` rồi chờ view của action, nên báo "screen did not open" trước mọi lệnh (9 lần). Trang đích của app giờ chờ thanh điều hướng.
+- **Guard nút ẩn phạt bản sửa đúng.** Bắt `o.observe()` ở mọi bản sửa làm B11 bị BLOCKED dù agent đã chọn đúng nút. Giờ chỉ từ chối bản sửa còn bấm lại nút ẩn.
+- **Agent bịa hàm hoặc sai tham số `o.*`.** Lint đối chiếu mọi lời gọi với lớp thật và gợi ý tên gần đúng (`run/api_check.py`).
+- **Field luôn ẩn (`invisible="1"`).** Odoo gửi view như vậy khi thiếu setting, group hoặc app. Preflight chặn ngay; `session env-check` báo trước lúc duyệt.
+- **Bản ghi do nút trên giao diện tạo** (Reverse, wizard) tính là dữ liệu của lần chạy theo `create_uid` và thời điểm tạo; RPC vẫn chỉ ghi bản ghi của `o.setup()`.
+- **Giao thức:** `print` trong script làm hỏng dòng JSON của runner; gói giao việc 86KB bị shell cắt giữa chừng (nay chia trang 24KB, case đứng trước phần API); Write từ chối ghi đè file chưa đọc nên agent gửi lại script cũ (nay mỗi lượt một file trả lời mới).
+- **Model của agent:** Haiku sai định dạng và đọc nhầm context; `oqa-case` chạy Sonnet.
+- **Bản sửa chỉ gửi một bước** (`STEP n` kèm khối `with o.step`) rút ngắn câu trả lời sửa lỗi.
+- **File vào ra:** `o.expect_download` đọc và so nội dung .xlsx/.csv; import và export tự chụp ảnh bảng nội dung file (`o.shot_file`).
+- **Replay có giao diện** chạy viewport cố định 1920×1080 nên bị cắt trên màn hình nhỏ hoặc scale Windows 125%. Nay cửa sổ phóng to và viewport đúng bằng vùng nội dung. Thu nhỏ bằng CDP làm hỏng click nên không dùng.
+- **Giám sát dashboard:** chỉ confirm, stop, hint, review phát sự kiện. Mọi thao tác trên dashboard nay phát `dashboard_action`; `session watch --follow` không thoát khi phiên đã xong.
+- **Còn mở:** kết luận vẫn đổi giữa các lần chạy khi agent chọn đường vòng khác nhau; thuế mặc định 15% làm lệch kỳ vọng số tiền; định dạng ngày của list ("Dec 10", "Jan 9, 2027") chưa có hàm hỗ trợ; trần 16 lượt AI cắt case gần xong (B10); replay B35 không lặp lại ổn định; lỗi "screen did not open" còn xuất hiện ở lịch (B32).

@@ -83,7 +83,12 @@ class LiveProc:
             line = self.proc.stdout.readline()
             if not line:
                 raise OqaError("the case browser stopped")
-            message = json.loads(line)
+            try:
+                message = json.loads(line)
+            except ValueError:               # a stray line from a library: not part of the protocol
+                continue
+            if not isinstance(message, dict):
+                continue
             if "progress" not in message:
                 return message
             record = message["progress"]

@@ -1,5 +1,7 @@
 # Bàn giao oqa v2
 
+> **Lịch sử (03/12/2026, máy WSL).** Môi trường hiện hành là Windows, workspace `rtd`, Odoo của `C:\Users\maido\odoo-dev` (xem CLAUDE.md). `astralink_local`, cổng 8081, `~/.odoo-test-v2` trên WSL và việc chọn host bằng `OQA_HOST` không còn áp dụng. Quy trình chạy hiện hành: COORDINATOR.md và skills/odoo-test/SKILL.md.
+
 Mã v2 nằm trên nhánh độc lập `v2`. Worktree trên máy đang thử là `/home/doanmn/odoo-test-v2`.
 Đọc [CLAUDE.md](CLAUDE.md), [PLAN.md](PLAN.md) và [LESSONS.md](LESSONS.md) trước khi tiếp tục.
 

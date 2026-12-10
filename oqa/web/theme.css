@@ -1,0 +1,213 @@
+/* oqa dashboard design layer. Loaded after the page's own styles: one palette, one type scale, one set of controls.
+   Direction: a calm instrument panel. Neutral slate surfaces, ink-coloured primary actions, colour only where it means a verdict.
+   Fonts are the system's own (this dashboard is local and loads nothing from the network). */
+:root {
+  --font: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --mono: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", ui-monospace, Consolas, monospace;
+  --bg: #eef1f4; --surface: #ffffff; --soft: #f5f7f9; --ink: #16202b; --mut: #5b6876; --line: #dde3e9; --line-strong: #c5cdd6;
+  --hover: #e8edf1; --badge-bg: #eaeef2;
+  --accent: #2c5aa0; --blue: #2c5aa0; --blue-bg: #e3ebf7;
+  --primary: #16202b; --primary-hover: #2a3746; --primary-ink: #ffffff;
+  --pass: #1d6b47; --pass-bg: #e3f2e9; --fail: #a8322e; --fail-bg: #f9e6e5; --blk: #8a5a00; --blk-bg: #fbefd3;
+  --r-sm: 6px; --r-md: 9px; --r-lg: 14px;
+  --shadow: 0 1px 2px rgb(22 32 43 / .06), 0 6px 18px -8px rgb(22 32 43 / .16);
+  --ring: 0 0 0 3px rgb(44 90 160 / .28);
+  --step-0: .875rem; --step-1: 1rem; --step-2: 1.25rem; --step-3: 1.625rem;
+}
+:root[data-theme="dark"] {
+  --bg: #0f151c; --surface: #161e27; --soft: #1b2530; --ink: #e6ecf2; --mut: #9aa9b8; --line: #2a3644; --line-strong: #3a4859;
+  --hover: #202b37; --badge-bg: #232f3c;
+  --accent: #8db4ec; --blue: #8db4ec; --blue-bg: #22344d;
+  --primary: #e6ecf2; --primary-hover: #ffffff; --primary-ink: #0f151c;
+  --pass: #7fd0a3; --pass-bg: #1d372b; --fail: #f09a95; --fail-bg: #40292d; --blk: #efc673; --blk-bg: #3b3122;
+  --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 8px 22px -10px rgb(0 0 0 / .6);
+  --ring: 0 0 0 3px rgb(141 180 236 / .35);
+}
+
+/* ── base ── */
+html { scroll-behavior: smooth; }
+body { font: 400 var(--step-0)/1.55 var(--font); -webkit-font-smoothing: antialiased; letter-spacing: .003em; }
+h1, h2, h3, h4 { text-wrap: balance; letter-spacing: -.012em; font-weight: 620; }
+p, li, td { text-wrap: pretty; }
+h2 { font-size: var(--step-1); } h3, h4 { font-size: var(--step-0); }
+table, .session-elapsed, .v, .case-pick .row, time, .events, td, th { font-variant-numeric: tabular-nums; }
+code, pre, textarea, .case-pick .row span:first-child, .session-link small, .map-table code { font-family: var(--mono); }
+:focus-visible { outline: none !important; box-shadow: var(--ring); border-radius: var(--r-sm); }
+::selection { background: var(--blue-bg); }
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  button, .btn, a, input, select, textarea, .case-row, .session-link, .nav-list button { transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s, transform .1s; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+/* ── shell ── */
+.app { grid-template-columns: 272px minmax(0, 1fr); }
+.sidebar { padding: 24px 14px 18px; background: transparent; }
+.brand { font-size: 1.05rem; font-weight: 650; letter-spacing: -.01em; margin-bottom: 28px; }
+.brand-mark { width: 34px; height: 34px; border-radius: var(--r-md); background: var(--primary); color: var(--primary-ink); box-shadow: var(--shadow); }
+.nav-label { margin: 0 10px 8px; font-size: .72rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--mut); }
+.sidebar select { height: 38px; border-radius: var(--r-md); background-color: var(--surface); }
+.nav-group { margin-top: 26px; }
+.nav-list button, .session-link { padding: 8px 10px; border-radius: var(--r-md); font-size: var(--step-0); }
+.nav-list button:hover, .session-link:hover { background: var(--hover); }
+.nav-list button.on, .session-link.on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow); }
+.session-link { display: flex; flex-direction: column-reverse; gap: 1px; }
+.session-link small { color: var(--ink); font-size: .74rem; font-weight: 400; letter-spacing: -.01em; opacity: .92; }
+.session-name { color: var(--mut); font-size: .78rem; }
+.session-link.on .session-name { color: var(--mut); }
+.panel { margin: 12px 12px 12px 0; border-radius: var(--r-lg); border-color: var(--line); box-shadow: var(--shadow); }
+.panel-header { padding: 22px 32px 0; border-radius: var(--r-lg) var(--r-lg) 0 0; }
+.panel-title h1 { font-size: var(--step-3); font-weight: 650; letter-spacing: -.02em; line-height: 1.2; }
+.panel-title p { font-size: var(--step-0); font-family: var(--mono); font-size: .8rem; }
+.workflow { gap: 22px; }
+.workflow button { padding: 9px 2px 11px; font-weight: 600; border-bottom-width: 2px; }
+.workflow button.on { color: var(--ink); border-bottom-color: var(--ink); }
+main { padding: 26px 32px 40px; }
+
+/* ── surfaces ── one container level: sections are hairline blocks, not boxes inside boxes ── */
+.card { padding: 20px 22px; border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--surface); margin-bottom: 16px; }
+.case-reader .card, .config .card { box-shadow: none; }
+.case-browser { border-radius: var(--r-lg); box-shadow: none; }
+.case-browser-head { padding: 16px 14px 12px; }
+.case-title h2 { font-size: var(--step-2); letter-spacing: -.015em; }
+.case-title { padding-bottom: 14px; margin-bottom: 18px; }
+.answers, .case-check, .case-conflict, pre { border-radius: var(--r-md); }
+fieldset { border-radius: var(--r-md) !important; border-color: var(--line) !important; }
+.config legend, .nav-label { font-weight: 600; }
+
+/* ── status tags: one shape everywhere ── */
+.v { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px 2px 8px; border-radius: var(--r-sm); font-size: .75rem; font-weight: 600; line-height: 1.5; letter-spacing: .01em; }
+.v::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .85; flex: none; }
+.case-pick .v, .session-controls .v, .map-catalog-item .v { font-size: .7rem; padding: 1px 7px 1px 6px; }
+.timeline-status::before { display: none; }
+
+/* ── controls: one height, one radius, one hover/press behaviour ── */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 6px 14px; border-radius: var(--r-md);
+  border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); font-size: var(--step-0); font-weight: 560; }
+.btn:hover { background: var(--hover); }
+.btn:active { transform: translateY(1px) scale(.985); }
+.btn.pri { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
+.btn.pri:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+.btn.red, .btn.warn, button.red { color: var(--fail); border-color: color-mix(in srgb, var(--fail) 35%, var(--line)); }
+.btn.red:hover { background: var(--fail-bg); }
+.btn.icon-btn { width: 34px; height: 34px; min-height: 0; padding: 0; }
+.btn:disabled { opacity: .5; transform: none; }
+.session-controls .btn { min-height: 30px; padding: 4px 10px; font-size: .8rem; }
+textarea, input:not([type="checkbox"]):not([type="radio"]), select { min-height: 36px; border-radius: var(--r-md); border: 1px solid var(--line-strong); background: var(--surface); padding: 7px 11px; }
+input:hover, select:hover, textarea:hover { border-color: var(--mut); }
+input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: var(--ring); }
+input::placeholder, textarea::placeholder { color: var(--mut); opacity: .8; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
+.case-browser-head input { background: var(--soft); }
+
+/* ── tables & lists ── */
+th { background: transparent; color: var(--mut); font-size: .72rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; padding: 8px 12px; border-bottom: 1px solid var(--line-strong); }
+td { padding: 11px 12px; }
+tbody tr:hover td, table tr:hover > td { background: var(--soft); }
+table a { color: var(--ink); font-family: var(--mono); font-size: .82rem; }
+table a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.case-row { padding: 0 6px; border-radius: var(--r-md); }
+.case-row.active { background: var(--hover); }
+.case-row.active .case-pick strong { font-weight: 620; }
+.case-pick strong { font-weight: 520; }
+.session-controls { padding: 10px 0; }
+
+/* ── workflow tabs, steps, timeline ── */
+.step { border-left-width: 3px; padding-left: 14px; border-radius: 0; }
+.events li { padding: 10px 0; }
+.workflow-modes { background: var(--soft); border: 1px solid var(--line); border-radius: var(--r-md); }
+.workflow-modes .btn { min-height: 28px; border-radius: var(--r-sm); border-color: transparent; background: transparent; }
+.workflow-modes .btn[aria-pressed="true"] { background: var(--surface); color: var(--ink); border-color: var(--line-strong); box-shadow: var(--shadow); }
+[data-mode="timeline"] .timeline-stop .workflow-node { border-radius: var(--r-md); }
+[data-mode="timeline"] .timeline-stop .timeline-status { border-radius: var(--r-sm); }
+details summary { color: var(--ink); font-weight: 560; }
+details summary:hover { color: var(--accent); }
+a { color: var(--accent); }
+
+/* ── sitemap ── */
+.map-catalog-tabs button, .map-catalog-filters select { min-height: 30px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); font-weight: 560; }
+.map-catalog-tabs button[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
+.map-entry { border-radius: var(--r-md); }
+.map-entry[aria-current="true"] { background: var(--hover); color: var(--ink); font-weight: 600; }
+.map-tree .map-tree { border-left-color: var(--line-strong); }
+
+/* ── dialogs & evidence ── */
+.shots figure { border-radius: var(--r-md); border-color: var(--line); background: var(--surface); }
+#zoom { border-radius: var(--r-lg); }
+#zoom::backdrop { background: rgb(8 12 18 / .86); backdrop-filter: blur(3px); }
+.empty, .session-empty, p.mut:only-child { padding: 18px 0; }
+
+/* ── list rows are not focus-ringed boxes: the active fill says where you are; keyboard focus underlines the title ── */
+.case-pick:focus-visible, .map-entry:focus-visible { box-shadow: none; }
+.case-pick:focus-visible strong { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
+.case-row:has(.case-pick:focus-visible) { background: var(--hover); }
+.case-dur { margin-left: 8px; font-variant-numeric: tabular-nums; }
+.case-dur::before { content: "· "; }
+
+/* ── session stages ── */
+.session-stages { display: flex; flex-wrap: wrap; gap: 4px 16px; width: 100%; padding: 6px 0 2px; font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.session-stages .stage { display: inline-flex; gap: 6px; align-items: baseline; }
+.session-stages .stage + .stage::before { content: ""; width: 1px; height: 12px; margin-right: 10px; background: var(--line-strong); align-self: center; }
+.session-stages .stage.live b::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; animation: stage-pulse 1.4s ease-in-out infinite; }
+@keyframes stage-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .session-stages .stage.live b::after { animation: none; } }
+
+/* ── workflow canvas follows the theme (it was a dark block inside the light page) ── */
+:root:not([data-theme="dark"]) .timeline-viewport {
+  --graph-bg: var(--soft); --graph-surface: var(--surface); --graph-border: var(--line-strong); --graph-edge: var(--line-strong);
+  --graph-ink: var(--ink); --graph-muted: var(--mut); scrollbar-color: var(--line-strong) var(--soft);
+  background-image: radial-gradient(circle, var(--line-strong) 1px, transparent 1.35px);
+}
+:root:not([data-theme="dark"]) .flow-column .workflow-node { box-shadow: var(--shadow); }
+:root:not([data-theme="dark"]) .timeline-stop[data-status="PASS"] { --node-ink: var(--pass); --node-bg: var(--pass-bg); --node-border: color-mix(in srgb, var(--pass) 35%, var(--line)); }
+:root:not([data-theme="dark"]) .timeline-stop[data-status="FAIL"], :root:not([data-theme="dark"]) .timeline-stop[data-status="ERROR"] { --node-ink: var(--fail); --node-bg: var(--fail-bg); --node-border: color-mix(in srgb, var(--fail) 35%, var(--line)); }
+:root:not([data-theme="dark"]) .timeline-stop[data-status="RUNNING"] { --node-ink: var(--blue); --node-bg: var(--blue-bg); --node-border: color-mix(in srgb, var(--blue) 35%, var(--line)); }
+:root:not([data-theme="dark"]) .timeline-stop[data-status="BLOCKED"], :root:not([data-theme="dark"]) .timeline-stop[data-status="STOPPED"] { --node-ink: var(--blk); --node-bg: var(--blk-bg); --node-border: color-mix(in srgb, var(--blk) 35%, var(--line)); }
+:root:not([data-theme="dark"]) .timeline-event-icon { background: var(--soft); color: var(--blue); }
+:root:not([data-theme="dark"]) .timeline-body .warn { color: var(--fail); }
+:root:not([data-theme="dark"]) .timeline-indicator { background: var(--node-bg, var(--soft)); }
+
+/* ── flat layer: no card borders, no shadows. Structure comes from spacing, tint and one hairline between sections ── */
+:root { --shadow: none; }
+.panel { border: 0; box-shadow: none; border-radius: var(--r-lg); }
+.panel-header { border-bottom: 1px solid var(--line); }
+.card, .case-reader .card, .config .card { background: transparent; border: 0; border-radius: 0; box-shadow: none; padding: 20px 0; margin: 0; }
+.card + .card, .case-reader .card + .card, .config .card + .card { border-top: 1px solid var(--line); }
+.card.row, .toolbar + .card { padding-top: 6px; }
+.case-browser { border: 0; background: var(--soft); border-radius: var(--r-lg); }
+.case-browser-head { border-bottom: 0; }
+.case-browser-head input { background: var(--surface); }
+fieldset, .config fieldset { border: 0 !important; background: var(--soft); padding: 16px !important; }
+legend { padding: 0 !important; margin-bottom: 8px; }
+.answers, .case-check, .case-conflict, pre { border: 0; }
+.session-controls { border-top: 0; border-bottom: 0; }
+.nav-list button.on, .session-link.on { background: var(--hover); box-shadow: none; }
+.brand-mark { box-shadow: none; }
+.workflow-modes { border: 0; }
+.workflow-modes .btn[aria-pressed="true"] { background: var(--surface); border-color: transparent; box-shadow: none; }
+.shots figure { border: 0; background: var(--soft); }
+.events li, td { border-color: var(--line); }
+
+/* controls: quiet fills instead of outlines (primary stays solid) */
+.btn { background: var(--soft); border-color: transparent; }
+.btn:hover { background: var(--hover); }
+.btn.pri { background: var(--primary); border-color: transparent; }
+.btn.pri:hover { background: var(--primary-hover); }
+.btn.red, .btn.warn, button.red { border-color: transparent; background: var(--fail-bg); }
+.btn.red:hover { filter: brightness(.97); }
+textarea, input:not([type="checkbox"]):not([type="radio"]), select, .sidebar select { background-color: var(--soft); border-color: transparent; }
+input:hover, select:hover, textarea:hover { border-color: var(--line-strong); }
+input:focus, select:focus, textarea:focus { background-color: var(--surface); border-color: var(--accent); }
+.map-catalog-tabs button, .map-catalog-filters select { background: var(--soft); border-color: transparent; }
+.map-catalog-tabs button[aria-pressed="true"] { background: var(--primary); }
+.map-tree .map-tree { border-left: 0; padding-left: 14px; }
+.flow-column .workflow-node { box-shadow: none !important; }
+:root:not([data-theme="dark"]) .flow-column .workflow-node { box-shadow: none; }
+[data-mode="timeline"] .timeline-step-detail, [data-mode="timeline"] .timeline-images, [data-mode="timeline"] .timeline-activity { border: 0; background: var(--soft); }
+.timeline-step-detail, .timeline-images, .timeline-activity { border-color: transparent; }
+
+/* inputs on a tinted block stand on the surface colour, so they never vanish into it */
+fieldset input:not([type="checkbox"]):not([type="radio"]), fieldset select, fieldset textarea,
+.case-browser input:not([type="checkbox"]):not([type="radio"]), .case-browser select,
+.answers textarea, .answers input:not([type="checkbox"]):not([type="radio"]) { background-color: var(--surface); border-color: var(--line); }
+.case-browser select { background-color: transparent; border-color: transparent; }

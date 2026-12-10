@@ -51,7 +51,8 @@ def test_brief_files_and_the_first_message_carry_the_whole_api(tmp_path):
     body = briefs.write_brief(sid, "C1", context=context).read_text(encoding="utf-8")
     assert "## Approved steps" in body and str(common / "api.md") in body
     first = briefs.bundle(context)
-    assert prompts.api() in first and first.endswith(context) and "Write the Python test script" in first
+    assert prompts.api() in first and context in first and "Write the Python test script" in first
+    assert first.index(context) < first.index(prompts.api())          # the case comes before the long reference
 
 
 def test_mailbox_turns_reach_a_sub_agent_through_the_cli(tmp_path, capsys):
@@ -100,7 +101,8 @@ def test_mailbox_quotes_paths_with_spaces(tmp_path, monkeypatch):
     box = mailbox.Mailbox(sid, "C1")
     text = box.first_turn("BUNDLE", "SESSION")
     assert '"C:\\Users\\My Name\\oqa\\bin\\oqa.cmd" session reply' in text
-    assert f'"{box.dir / "reply.txt"}"' in text
+    assert str(box.dir / "reply-NN.txt") in text and "<that file>" in text
+    assert box.answer_file(3).name == "reply-03.txt"           # every turn has its own new file (Write refuses to overwrite an unread one)
 
 
 def test_watch_reports_error_detail_and_exits_when_done(tmp_path, capsys):

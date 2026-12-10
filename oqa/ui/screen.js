@@ -40,9 +40,26 @@
   return out;
 },
 
-  highlight: (els) => { for (const e of els) { e.dataset.oqaOutline = e.style.outline; e.style.outline = '4px solid #e5383b'; e.style.outlineOffset = '2px'; } },
+  // The frame is a separate fixed layer on top of the page, one box per target. An outline on the element itself is clipped by
+  // every ancestor with overflow (toolbars, list cells, button groups) and painted over by the next sibling: a "C" instead of a frame.
+  highlight: (els) => {
+    document.getElementById('__oqa_frames')?.remove();
+    const layer = document.createElement('div');
+    layer.id = '__oqa_frames'; layer.setAttribute('aria-hidden', 'true');
+    layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
+    for (const e of els) {
+      const r = e.getBoundingClientRect();
+      if (!r.width && !r.height) continue;
+      const pad = 4, box = document.createElement('div');
+      box.style.cssText = 'position:fixed;box-sizing:border-box;border:3px solid #e5383b;border-radius:7px;' +
+        'box-shadow:0 0 0 2px #fff,0 0 0 6px rgba(229,56,59,.30),0 6px 16px rgba(0,0,0,.28);' +
+        'left:' + (r.left - pad) + 'px;top:' + (r.top - pad) + 'px;width:' + (r.width + 2 * pad) + 'px;height:' + (r.height + 2 * pad) + 'px;';
+      layer.appendChild(box);
+    }
+    document.documentElement.appendChild(layer);
+  },
 
-  unhighlight: (els) => { for (const e of els) { e.style.outline = e.dataset.oqaOutline || ''; e.style.outlineOffset = ''; } },
+  unhighlight: () => { document.getElementById('__oqa_frames')?.remove(); },
 
   formValues: () => {
   const out = {};

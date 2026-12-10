@@ -48,14 +48,18 @@ class Mailbox:
 
     stateful = True
 
+    def answer_file(self, n):
+        """One new file per turn: the Write tool refuses to overwrite a file it has not read, which made agents resend the old script."""
+        return self.dir / f"reply-{n:02d}.txt"
+
     def first_turn(self, bundle, session_text):
-        raw_oqa, reply = launcher(), self.dir / "reply.txt"
+        raw_oqa, reply = launcher(), self.dir / "reply-NN.txt"
         oqa = f'"{raw_oqa}"' if " " in raw_oqa and not raw_oqa.startswith(('"', "'", "python ")) else raw_oqa
         return "\n".join([
             f"Session {self.sid}, case {self.cid}. This message holds everything you need: how to answer, the rules, the API and your case.",
             "", "How to answer every message (this one and the later ones):",
-            f"- write your answer to the file {reply} (replace its content each time), then run "
-            f'`{oqa} session reply --session {self.sid} --case {self.cid} "{reply}"`;',
+            f"- write your answer to the file named in the header of each message ({reply}, NN = the turn number: every turn has its own new file), then run "
+            f'`{oqa} session reply --session {self.sid} --case {self.cid} "<that file>"`;',
             "- that command prints the next message: answer it the same way, until a message says DONE. Run "
             f"`{oqa} session next --session {self.sid} --case {self.cid}` only after a line starting with WAIT;",
             "- run only oqa commands (and `oqa sitemap`, `oqa knowledge add` when you need them). Do not read or search other files, "
@@ -66,7 +70,8 @@ class Mailbox:
 
     def __call__(self, role, text, *, image=None, **_):
         self.n += 1
-        head = f"[turn {self.n}, role {role}]" + (f"\nEvidence image (read it): {image}" if image else "")
+        head = (f"[turn {self.n}, role {role}]\nAnswer file for THIS turn (a new file: write it directly, no read first): {self.answer_file(self.n)}"
+                + (f"\nEvidence image (read it): {image}" if image else ""))
         turn_path = self.dir / f"turn-{self.n:02d}.md"
         body = head + "\n\n" + text
         _write(turn_path, body)
@@ -101,6 +106,26 @@ class Mailbox:
     def finish(self, result):
         _write(self.dir / "done.json", json.dumps({"verdict": result.get("verdict"), "error": str(result.get("error") or "")[:500]},
                                                   ensure_ascii=False))
+
+
+PAGE_CHARS = 24000             # a shell tool cuts what it shows near 30k characters; a cut middle once hid the approved steps
+
+
+def page(text, part=1, command=""):
+    """One page of a long message, always with a footer saying whether more follows, so nothing is ever cut unseen."""
+    chunks, current = [], ""
+    for line in text.splitlines(keepends=True):
+        if current and len(current) + len(line) > PAGE_CHARS:
+            chunks.append(current)
+            current = ""
+        current += line
+    chunks.append(current)
+    if len(chunks) == 1:
+        return text
+    part = min(max(int(part or 1), 1), len(chunks))
+    more = (f" More follows: run `{command} --part {part + 1}` and read it before you act." if part < len(chunks)
+            else " Last part: you have the whole message, answer it now.")
+    return f"{chunks[part - 1]}\n[part {part}/{len(chunks)}]{more}"
 
 
 def next_turn(sid, cid, wait=120, poll=0.5):

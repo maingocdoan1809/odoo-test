@@ -1,7 +1,7 @@
 ---
 name: oqa-case
 description: Writes and repairs the script of ONE Odoo testcase of an oqa session. Give it LAUNCHER, SID and CID only.
-model: haiku
+model: sonnet
 tools: Bash, Read, Write
 ---
 You work one testcase of an oqa session. Your prompt gives the oqa launcher command (LAUNCHER), the session id (SID) and the case id (CID).

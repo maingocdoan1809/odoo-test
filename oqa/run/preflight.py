@@ -51,6 +51,21 @@ def _setup_fields(rpc, name, model, call):
     return out
 
 
+HIDDEN = ("1", True, "True", "true")
+
+
+def _always_hidden(model, name, fields):
+    """The view Odoo sends this profile hides the field for good (invisible="1"): no condition can show it.
+    Odoo does this when a Settings option or a group the profile lacks gates the field, so no script can reach it."""
+    info = fields.get(name)
+    if not info or info.get("invisible") not in HIDDEN:
+        return None
+    return {"message": f"{model}.{name} ({info.get('label') or name}) is always hidden on this screen for this profile: the view "
+                       "Odoo sends has it as invisible=1, which Odoo does when a Settings option, a group or an app this profile "
+                       "lacks controls it. Enable it in Odoo Settings (or use a profile that has it); no script can operate it now.",
+            "dependency": {"kind": "hidden", "field": f"{model}.{name}"}}
+
+
 def check(source, screen_of, rpc):
     """(blocker message or "", dependency or None, [script problems])."""
     try:
@@ -108,13 +123,13 @@ def check(source, screen_of, rpc):
         reason = None
         if name == "o.form.set":
             for key in kwargs:
-                reason = reason or gap(call.lineno, model, key, set(fields))
+                reason = reason or gap(call.lineno, model, key, set(fields)) or _always_hidden(model, key, fields)
         elif name == "o.expect_field" and call.args and _const(call.args[0]):
             shown = set(fields) | (set(TOTALS) if "tax_totals" in fields else set())     # totals live in tax_totals
-            reason = gap(call.lineno, model, _const(call.args[0]), shown)
+            reason = gap(call.lineno, model, _const(call.args[0]), shown) or _always_hidden(model, _const(call.args[0]), fields)
         elif name in {"o.form.lines.add", "o.form.lines.set", "o.expect_line"} and call.args and _const(call.args[0]):
             table = _const(call.args[0])
-            reason = gap(call.lineno, model, table, set(fields))
+            reason = gap(call.lineno, model, table, set(fields)) or _always_hidden(model, table, fields)
             sub = fields.get(table, {})
             columns = rendered_columns(sub)
             relation = sub.get("relation")

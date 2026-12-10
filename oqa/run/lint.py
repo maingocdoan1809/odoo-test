@@ -37,6 +37,8 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
             walk(child, stack + [node])
 
     walk(tree, [])
+    from . import api_check
+    problems.extend(api_check.check(tree))
     steps, setups = [], []
     for node in ast.walk(tree):
         if isinstance(node, ast.With):

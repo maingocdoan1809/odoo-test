@@ -55,6 +55,23 @@ def _missing_file(result):
     return match.group(1) if match else ""
 
 
+def splice_step(source, answer):
+    """A repair that sends only one step: `STEP <n>` and a block `with o.step(n, ...):`. Returns the whole script with that step
+    replaced (an agent writes a few lines instead of the whole script), or None when the answer is not in that form."""
+    match = re.match(r"\s*STEP\s+(\d+)\b", answer or "")
+    if not match:
+        return None
+    blocks = re.findall(r"```(?:python|py)?[ \t]*\n(.*?)```", answer, re.S)
+    block = blocks[-1].strip("\n") if blocks else ""
+    node = _step_block(source, int(match.group(1)))
+    mine = _step_block(block, int(match.group(1))) if block else None
+    if node is None or mine is None:
+        return None
+    lines = source.splitlines()
+    new = [" " * node.col_offset + line if line.strip() else line for line in block.splitlines()]
+    return "\n".join(lines[:node.lineno - 1] + new + lines[node.end_lineno:]) + "\n"
+
+
 def _step_block(source, step):
     try:
         tree = ast.parse(source)
@@ -101,6 +118,13 @@ def _retries_hidden_control(source, step, name):
         if target == name:
             return True
     return False
+
+
+def repeats_hidden_control(source, step, result):
+    """The repaired step still clicks the control the live page just reported hidden. Any other repair is allowed to run: a wrong
+    guess costs one 20-second run, while demanding o.observe() from a repair that already uses the right control cost three turns
+    and the case (O19-B11, 2026-12-10)."""
+    return _retries_hidden_control(source, step, _hidden_button_name(result))
 
 
 def _compatible_browser_repair(source, step, result):

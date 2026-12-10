@@ -8,7 +8,7 @@ class FormMemory:
     def form_fixture(self):
         rid = self.form.record_id()
         if self.setup_allowed is not None and self.model and rid is not None:
-            self.data.require_created(self.model, [rid], allow_generated=True)
+            self.data.require_created(self.model, [rid], allow_generated=True, ui=True)
         return self.model, rid
 
     def remember_saved_fixture(self, before, *, copied_since=None):

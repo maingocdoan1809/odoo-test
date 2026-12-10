@@ -39,5 +39,5 @@ def write_brief(sid, cid, rpc=None, context=None):
 
 
 def bundle(context):
-    """The first message body: rules, the whole API, then the case."""
-    return "\n\n".join([_common_text(), prompts.api(), "# Your case\n\n" + context])
+    """The first message body: rules, the case, then the whole API (the case comes before the long reference)."""
+    return "\n\n".join([_common_text(), "# Your case\n\n" + context, prompts.api()])

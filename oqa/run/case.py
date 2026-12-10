@@ -7,6 +7,7 @@ import re
 import sys
 import time
 import traceback
+from contextlib import suppress
 from pathlib import Path
 
 from .. import OqaError, paths, workspace
@@ -29,12 +30,21 @@ def launch(pw, headless=True, *, with_channel=False):
     """Chromium from Playwright; without it (proxy, offline) the Edge or Chrome already installed."""
     errors = []
     for channel in (None, "msedge", "chrome"):
+        options = {"headless": headless, **({"channel": channel} if channel else {}), **({} if headless else {"args": ["--start-maximized"]})}
         try:
-            browser = pw.chromium.launch(headless=headless, channel=channel) if channel else pw.chromium.launch(headless=headless)
+            browser = pw.chromium.launch(**options)
             return (browser, channel or "chromium") if with_channel else browser
         except Exception as e:
             errors.append(f"{channel or 'chromium'}: {str(e).splitlines()[0]}")
     raise OqaError("No browser could start: " + " | ".join(errors) + ". Run: oqa doctor --fix")
+
+
+def fit_window(page):
+    """Pin the viewport to what the maximised window really shows (the library reads page.viewport_size)."""
+    page.wait_for_timeout(300)
+    with suppress(Exception):
+        width, height = page.evaluate("[innerWidth, innerHeight]")
+        page.set_viewport_size({"width": max(int(width), 800), "height": max(int(height), 500)})
 
 
 def pgadmin_config(ws_data, env_name):
@@ -64,7 +74,10 @@ class Live:
         login, password = workspace.credentials(ws_data, env_name, profile)
         self.pw = sync_playwright().start()
         self.browser = launch(self.pw, headless)
-        self.context = self.browser.new_context(viewport=VIEWPORT, device_scale_factor=1, ignore_https_errors=True)
+        # Headless: the fixed 1920x1080 of every recorded run. Headed (a person watches a replay): the window the person has, as big
+        # as the screen allows, so nothing is cut off whatever the screen's size, ratio or Windows scaling.
+        self.context = self.browser.new_context(**({"viewport": VIEWPORT, "device_scale_factor": 1} if headless else {"no_viewport": True}),
+                                                ignore_https_errors=True)
         self.rpc = Rpc(e["url"], e["db"], browser_request=self.context.request)
         try:
             self.rpc.login(login, password)
@@ -80,6 +93,8 @@ class Live:
         self.context.tracing.start(screenshots=True, snapshots=True)
         self.page = self.context.new_page()
         self.page.set_default_timeout(10000)
+        if not headless:
+            fit_window(self.page)
         self.o = Odoo(self.page, self.rpc, evidence_dir=self.out / "evidence", case=case,
                       under_test=self.plan.get("under_test", []), setup_allowed=self.plan.get("setup_allowed"),
                       sitemap_screens=screens)
@@ -199,15 +214,17 @@ def run(ws, env_name, profile, script, out, *, case="", plan=None, headless=True
     return result
 
 def serve(a, plan):
+    protocol, sys.stdout = sys.stdout, sys.stderr      # a print in a script goes to stderr; stdout carries only the JSON lines
     try:
         live = Live(a.ws, a.env, a.profile, a.out, case=a.case, plan=plan, headless=not a.headed, run_id=a.run_id, files_dir=a.files,
                     fixture_run=a.fixture_run, fixtures=a.fixtures)
     except Exception as err:
         verdict = "BLOCKED" if isinstance(err, OqaError) else "ERROR"
-        print(json.dumps({"verdict": verdict, "error": str(err), "steps": []}, ensure_ascii=False), flush=True)
+        print(json.dumps({"verdict": verdict, "error": str(err), "steps": []}, ensure_ascii=False), file=protocol, flush=True)
         return
+
     def send(message):
-        print(json.dumps(message, ensure_ascii=False, default=str), flush=True)
+        print(json.dumps(message, ensure_ascii=False, default=str), file=protocol, flush=True)
 
     live.o.step_progress = lambda record: send({"progress": record})
     send({"ready": True})

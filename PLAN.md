@@ -185,6 +185,8 @@ Người dùng hay có Python của Microsoft Store, bản giả `python3` của
 
 ## 6. Điều phối agent
 
+> **Đã thay (07/12/2026, xem §12 mục 6):** `oqa` không còn tự gọi `claude`/`codex`/`copilot`; `agents/host.py` chỉ còn tách code từ câu trả lời. Bảng lệnh bên dưới là lịch sử, không còn chạy. Quy trình hiện hành: COORDINATOR.md.
+
 - `oqa` là một tiến trình Python giữ vòng lặp. Mỗi case chạy trong một tiến trình con, kèm một trình duyệt riêng.
 - **Không phụ thuộc host.** Lõi chỉ biết một hàm `ask(role, prompt, tools) -> text`. Mọi khác biệt giữa các host (lệnh, tên model, cách giới hạn tool) nằm trong `agents/host.py`, mỗi host một adapter khoảng 50 dòng. Thêm host mới thì chỉ thêm adapter.
 - Khi mở `oqa` từ Claude Code, Codex hoặc Copilot CLI, dùng chính CLI đang điều phối để phân tích, viết và sửa script. Khi mở từ terminal thường, dùng `OQA_HOST`, `settings`, hoặc CLI có trên máy theo thứ tự đó.
@@ -274,6 +276,6 @@ Ranh giới RPC (mục 4b) làm ở P1 cho thư viện và luật script, ở P3
 2. **Đã chốt (03/12/2026):** script, thư viện và RPC viết bằng Python với Playwright.
 3. **Đã chốt có điều kiện (03/12/2026):** được dùng RPC cho phần không thuộc nội dung testcase xác nhận. Điều kiện: phải bảo đảm được ranh giới ở mục 4b. Nếu test ở P1 chưa chứng minh được thì chưa áp dụng.
 4. **Đã chốt (03/12/2026):** giữ ảnh chụp PgAdmin (mục 4c).
-5. **Đã chốt (05/12/2026):** mỗi lượt chạy case giữ một cuộc hội thoại với CLI đang điều phối (resume phiên của claude, codex hoặc copilot, model trung bình: sonnet hoặc gpt-6.2-sol). Bản tóm tắt chỉ gửi một lần; các lần sửa chỉ gửi kết quả mới. Script sửa chạy tiếp ở bước lỗi khi bước đó chưa lưu gì. Không dùng sub-agent.
+5. ~~**Đã chốt (05/12/2026):** mỗi lượt chạy case giữ một cuộc hội thoại với CLI đang điều phối (resume phiên của claude, codex hoặc copilot, model trung bình: sonnet hoặc gpt-6.2-sol). Bản tóm tắt chỉ gửi một lần; các lần sửa chỉ gửi kết quả mới. Script sửa chạy tiếp ở bước lỗi khi bước đó chưa lưu gì. Không dùng sub-agent.~~ (bị mục 6 thay)
 
 6. **Đang làm (07/12/2026), thay cho mục 5:** phiên Claude Code chính điều phối; `oqa` không tự mở CLI agent nào. Phiên chính đọc workbook và phân tích (`oqa session new / import-cases / prompt / import-analysis`), ghi `brief.md` cho từng case và `common/` cho cả session (`oqa session briefs`). Mỗi case chạy bằng một sub-agent đọc brief của case, chạy song song. Mất chế độ chạy không cần phiên Claude và hỗ trợ codex/copilot. Cả 3 bước đã viết (hộp thư `oqa/run/mailbox.py`, `oqa session next/reply/ask/ready/run/wait/digest`, `oqa knowledge add`, sub-agent `.claude/agents/oqa-case.md`); chưa chạy thử với Odoo thật. Đường CLI cũ (`oqa run start`, `host.ask`, `Conversation`) đã xóa ngày 07/12/2026.

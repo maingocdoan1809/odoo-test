@@ -55,11 +55,13 @@ class ListView(SearchRules, ListGroups, ListSelection, ImportMapping, CalendarVi
     def search(self, field, value, open_unique=False, *, label=None):
         """Search `value` in `field` (technical name) by picking Odoo's own 'Search <label> for: <value>' suggestion."""
         self._ensure_list()
-        self._search(self.o.page, label or self._label(field), value)
+        self._search(self.o.page, label or self._label(field), value, by_default=field in {"name", "display_name"})
         if open_unique:
             return self.open_row(value)
 
-    def _search(self, root, label, value):
+    def _search(self, root, label, value, by_default=False):
+        """by_default: the record name is searched by the first suggestion Odoo offers (its default quick search), whatever the
+        search view calls that field ("Product" for a product's name), when no suggestion carries the model's own label."""
         o = self.o
         box = root.locator(".o_searchview_input").first
         box.fill(str(value))
@@ -69,6 +71,9 @@ class ListView(SearchRules, ListGroups, ListSelection, ImportMapping, CalendarVi
         pick = [i for i, t in zip(items, texts)
                 if re.match(rf"^(?:{prefix})?{re.escape(label)}(?:\b|[\s:：]|$)", t, re.I)
                 or t.lower().startswith(label.lower())]
+        if not pick and by_default:
+            offered = [i for i, t in zip(items, texts) if re.match(prefix, t, re.I)]
+            pick = offered[:1]
         if not pick:
             box.fill("")
             raise ToolError(f"The search box offers no '{label}' suggestion for {value!r}. Offered: {texts[:8]}", o.diagnose())
@@ -84,6 +89,7 @@ class ListView(SearchRules, ListGroups, ListSelection, ImportMapping, CalendarVi
         o = self.o
         if not Path(filename).is_file():
             raise FileNeeded(Path(filename).name, (".csv", ".xlsx"))
+        o.shot_file(filename, f"File to import: {Path(filename).name}")
         self.open_import()
         upload = o.page.locator(".o_import_action .o_file_input input[type=file], "
                                 ".o_file_input:has(button.o_import_file) input[type=file]")
