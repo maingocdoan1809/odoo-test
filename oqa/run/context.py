@@ -1,11 +1,16 @@
-"""The package of knowledge a case agent receives (PLAN.md §3): steps, rules, screens and lessons, in one file."""
+"""The package of knowledge a case agent receives (PLAN.md §3): 3 pillars — Sitemap, topic-searched Knowledge, relevant BD."""
 import json
 from pathlib import Path
 
 from .. import paths, store
+from ..bd import slice as bd_slice
 from ..odoo import catalog, meta, sitemap
+from . import retrieval
 
 CONTEXT_CHARS = 32000         # ~8k tokens
+SITEMAP_BUDGET = 10000
+BD_BUDGET = 10000
+KNOWLEDGE_BUDGET = 6000
 
 
 def session_dir(sid):
@@ -17,9 +22,34 @@ def case_dir(sid, cid):
     return session_dir(sid) / "cases" / cid.replace("!", "_").replace("/", "_")
 
 
-def build_context(sid, c, rpc=None):
-    sess = store.session(sid)
-    ws = sess["ws"]
+def _case_query(c):
+    a = c.get("analysis") or {}
+    parts = [c.get("raw", {}).get("title", ""), c.get("raw", {}).get("precondition", "")]
+    for s in a.get("steps", []):
+        parts.extend([s.get("action", ""), s.get("expected", "")])
+    return " ".join(p for p in parts if p)
+
+
+def _i18n_notes(ws, models, mention, limit=25):
+    i18n = sitemap.load_i18n(ws)
+    if not i18n:
+        return ""
+    mlow = {w.lower() for w in mention if len(w) >= 2}
+    rows = []
+    for model in sorted(m for m in models if m in i18n):
+        for fname, langs in i18n[model].items():
+            if len(langs) < 2:
+                continue
+            vals = list(langs.values())
+            if mlow and not (fname.lower() in mlow or any(any(w in v.lower() for w in mlow) for v in vals)):
+                continue
+            rows.append(f"- `{model}.{fname}`: " + " / ".join(f"{k}={v}" for k, v in sorted(langs.items())))
+            if len(rows) >= limit:
+                return "\n".join(rows)
+    return "\n".join(rows)
+
+
+def _case_header_lines(sess, c):
     a = c["analysis"] or {}
     profile = a.get("profile") or sess["data"].get("profile") or "admin"
     lines = [f"# Case {c['id']}: {c['raw'].get('title', '')}", f"Profile: {profile}", ""]
@@ -58,35 +88,105 @@ def build_context(sid, c, rpc=None):
             lines.extend(["\n## Missing input files (tool preflight)", *(
                 f"- Generate {name!r} from the approved testcase before step 1 with data.file({Path(name).name!r}, text=...) "
                 "for CSV/TXT/JSON/XML/DOCX/XLSX. For XLSX you can also pass rows=[...]." for name in missing)])
-    models = {m for m, _ in tested} | {s.get("model") for s in a.get("setup", [])}
-    navigation = catalog.navigation_notes(sitemap.load(ws, profile) or {}, models, a.get("screens", []))
+    return lines, profile
+
+
+def _pillar_lines(sid, ws, profile, models, screens, query_text, mention, rpc=None, exclude_case=None):
+    lines = []
+    # Pillar 1: Sitemap (navigation + screen layouts + i18n labels)
+    smap_parts = []
+    navigation = catalog.navigation_notes(sitemap.load(ws, profile) or {}, models, screens)
     if navigation:
-        lines.extend(["\n## Relevant Odoo navigation", navigation])
-    mention = set()
-    for s in a.get("steps", []):
-        mention |= set(w.strip("'\".,:;()") for w in (s.get("action", "") + " " + s.get("expected", "")).split())
+        smap_parts.append("## Relevant Odoo navigation\n" + navigation)
     if rpc is not None:
-        described = {}                       # two actions on one form view: describe the form once
-        for x in a.get("screens", []):
+        described = {}
+        for x in screens:
             try:
                 scr = sitemap.screen(rpc, ws, profile, x)
                 form_key = (scr.get("model"), (scr["views"].get("form") or {}).get("id"))
-                lines += ["", meta.describe(scr, mention, described.get(form_key) if form_key[1] else None)]
+                smap_parts.append(meta.describe(scr, mention, described.get(form_key) if form_key[1] else None))
                 described.setdefault(form_key, scr.get("name"))
             except Exception as e:
-                lines += ["", f"## Screen {x}: cannot read ({e})"]
-    know = [k for k in store.knowledge(ws, "approved") if not k["model"] or k["model"] in models or k["screen"] in a.get("screens", [])]
-    if know:
-        lines.append("\n## Known about this project\n" + "\n".join(f"- {k['text']}" for k in know[:30]))
+                smap_parts.append(f"## Screen {x}: cannot read ({e})")
+    i18n = _i18n_notes(ws, models, mention)
+    if i18n:
+        smap_parts.append("## Field labels across installed languages (i18n)\n" + i18n)
+    if smap_parts:
+        smap_text = "\n\n".join(smap_parts)
+        lines.append("\n" + (smap_text[:SITEMAP_BUDGET] + "\n(cut: sitemap budget)" if len(smap_text) > SITEMAP_BUDGET else smap_text))
+
+    # Pillar 2: Knowledge (topic-searched approved lessons + Setup Recipes + verified PASS patterns)
+    know_text = retrieval.search_knowledge(ws, models=models, screens=screens, query_text=query_text, max_chars=KNOWLEDGE_BUDGET)
+    if know_text:
+        lines.append("\n## Known about this project (topic-matched)\n" + know_text)
     from .patterns import session_patterns
-    pat = session_patterns(sid, screens=a.get("screens", []), models=models, exclude_case=c["id"])
+    pat = session_patterns(sid, screens=screens, models=models, exclude_case=exclude_case)
     if pat:
         lines.append("\n## Verified patterns from earlier PASS cases on this screen\n" + pat)
     notes = [e for e in store.events(sid) if e["kind"] == "lesson"]
     if notes:
         lines.append("\n## Learned earlier in this session\n" + "\n".join(f"- {e['data'].get('text')}" for e in notes[-15:]))
+
+    # Pillar 3: BD (relevant Core + matched [Topic: ...] + referenced Message IDs)
+    bd_text = bd_slice.slice_for_case(ws, models, query_text, max_chars=BD_BUDGET)
+    if bd_text:
+        lines.append("\n## Relevant Basic Design (BD)\n" + bd_text)
+    return lines
+
+
+def build_context(sid, c, rpc=None):
+    sess = store.session(sid)
+    ws = sess["ws"]
+    a = c["analysis"] or {}
+    lines, profile = _case_header_lines(sess, c)
+    tested = a.get("under_test", [])
+    models = {m for m, _ in tested} | {s.get("model") for s in a.get("setup", [])}
+    screens = a.get("screens", [])
+    query_text = _case_query(c)
+    mention = set()
+    for s in a.get("steps", []):
+        mention |= set(w.strip("'\".,:;()") for w in (s.get("action", "") + " " + s.get("expected", "")).split())
+    lines.extend(_pillar_lines(sid, ws, profile, models, screens, query_text, mention, rpc=rpc, exclude_case=c["id"]))
     text = "\n".join(lines)
     text = text[:CONTEXT_CHARS] + "\n(cut: context limit)" if len(text) > CONTEXT_CHARS else text
+    paths.write_text(case_dir(sid, c["id"]) / "context.md", text)
+    return text
+
+
+def build_group_base_context(sid, group_id, cases, rpc=None):
+    """Build the shared Sitemap + Knowledge + BD base context ONCE for a persistent group worker."""
+    sess = store.session(sid)
+    ws = sess["ws"]
+    profile = next(((c.get("analysis") or {}).get("profile") for c in cases if (c.get("analysis") or {}).get("profile")), None) \
+        or sess["data"].get("profile") or "admin"
+    models, screens, mention, queries = set(), [], set(), []
+    for c in cases:
+        a = c.get("analysis") or {}
+        models |= {m for m, _ in a.get("under_test", [])} | {s.get("model") for s in a.get("setup", [])}
+        for sc in a.get("screens", []):
+            if sc not in screens:
+                screens.append(sc)
+        q = _case_query(c)
+        queries.append(q)
+        mention |= set(w.strip("'\".,:;()") for w in q.split())
+    header = [f"# Group {group_id} shared context ({len(cases)} cases)", f"Profile: {profile}",
+              "Queue: " + ", ".join(c["id"] for c in cases), ""]
+    lines = header + _pillar_lines(sid, ws, profile, models, screens, " ".join(queries), mention, rpc=rpc)
+    text = "\n".join(lines)
+    return text[:CONTEXT_CHARS] + "\n(cut: context limit)" if len(text) > CONTEXT_CHARS else text
+
+
+def build_case_delta_context(sid, c):
+    """Compact per-case brief for a persistent group worker that already loaded the shared group context."""
+    sess = store.session(sid)
+    ws = sess["ws"]
+    a = c.get("analysis") or {}
+    lines, _ = _case_header_lines(sess, c)
+    models = {m for m, _ in a.get("under_test", [])} | {s.get("model") for s in a.get("setup", [])}
+    bd_extra = bd_slice.slice_for_case(ws, models, _case_query(c), max_chars=4000)
+    if bd_extra:
+        lines.append("\n## Case-specific BD slice\n" + bd_extra)
+    text = "\n".join(lines)
     paths.write_text(case_dir(sid, c["id"]) / "context.md", text)
     return text
 

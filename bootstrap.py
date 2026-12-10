@@ -52,7 +52,8 @@ def main():
     py = sys.executable if os.environ.get("OQA_USE_SYSTEM_PYTHON") == "1" else ensure()
     launcher = HERE / "bin" / ("oqa.cmd" if os.name == "nt" else "oqa")
     env = {**os.environ, "OQA_LAUNCHER": os.environ.get("OQA_LAUNCHER") or (str(launcher) if launcher.is_file() else ""),
-           "PYTHONUTF8": "1", "PYTHONPATH": str(HERE) + os.pathsep + os.environ.get("PYTHONPATH", "")}
+           "PYTHONUTF8": "1", "PYTHONSAFEPATH": "1",
+           "PYTHONPATH": str(HERE) + os.pathsep + os.environ.get("PYTHONPATH", "")}
     sys.exit(subprocess.call([str(py), "-m", "oqa", *sys.argv[1:]], env=env, cwd=os.getcwd()))
 
 

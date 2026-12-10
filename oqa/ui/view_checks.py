@@ -26,6 +26,10 @@ class ViewChecks:
         """Tooltip of a field label (the "?" icon): its help text, read from the label itself."""
         return self.debug_data.expect_help(field, equals=equals, contains=contains, mode=mode)
 
+    def expect_tooltip(self, field, *, equals=None, contains=None, mode=None):
+        """Hover the field's label/'?' icon, wait for `.o-tooltip`, capture screenshot with tooltip visible, and assert text."""
+        return self.debug_data.expect_tooltip(field, equals=equals, contains=contains, mode=mode)
+
     @cached_property
     def mail(self):
         return MailSim(self)

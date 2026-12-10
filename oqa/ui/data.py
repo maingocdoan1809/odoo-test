@@ -63,6 +63,18 @@ class Data:
     def count(self, model, domain=None):
         return self.o.rpc.call(model, "search_count", [domain or []])
 
+    def next_unique(self, model, field, *, start=1, domain=None, include_inactive=True):
+        """Return max(field) + 1 across existing records (including inactive ones by default) for unique numeric fields."""
+        ctx = {**getattr(self.o.rpc, "user_context", {}), "active_test": False} if include_inactive else getattr(self.o.rpc, "user_context", {})
+        rows = self.o.rpc.call(model, "search_read", [domain or []],
+                               {"fields": [field], "order": f"{field} desc", "limit": 1, "context": ctx})
+        if not rows or rows[0].get(field) in (None, False, ""):
+            return start
+        try:
+            return max(start, int(rows[0][field]) + 1)
+        except (TypeError, ValueError):
+            return start
+
     def ref(self, key):
         if key not in self.refs:
             raise ToolError(f"No setup record {key!r}: create it in o.setup() with data.create(..., key={key!r}).")
@@ -86,9 +98,13 @@ class Data:
         rows = rpc.search_read(child, domain, ["id"], limit=0)
         self._generated.setdefault(child, set()).update(row["id"] for row in rows)
 
+    _READ_OPS = {"search", "search_read", "search_count", "read", "fields_get"}
+
     def _guard(self, model, op, ids=None):
         if not self.o.in_setup or self.o.current is not None:
             raise ToolError(f"data.{op} on {model} outside o.setup(): what the testcase checks must be done on the screen.")
+        if op in self._READ_OPS:
+            return
         if (model, op) in self.o.under_test or (model, "*") in self.o.under_test:
             raise ToolError(f"{op} on {model} is what this testcase checks: do it on the screen, not over RPC.")
         if self.o.setup_allowed is not None and (model, op) not in self.o.setup_allowed:

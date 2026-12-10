@@ -35,15 +35,22 @@ def _write(path, text):
     os.replace(tmp, path)
 
 
+def clear_mailbox(sid, cid):
+    """Remove stale turn/answer/done files before a requeue or hint starts a fresh run."""
+    d = folder(sid, cid)
+    for old in d.glob("*") if d.is_dir() else []:
+        old.unlink()
+
+
 class Mailbox:
     kept = True                   # run_case treats it like a kept conversation: first turn in full, then only news
 
-    def __init__(self, sid, cid, *, timeout=WAIT_FOR_ANSWER, stall_after=STALL_AFTER, poll=0.5, stop=None):
-        self.sid, self.cid, self.timeout, self.stall_after, self.poll = sid, cid, timeout, stall_after, poll
+    def __init__(self, sid, cid, *, run_id="", timeout=WAIT_FOR_ANSWER, stall_after=STALL_AFTER, poll=0.5, stop=None):
+        self.sid, self.cid, self.run_id = sid, cid, run_id
+        self.timeout, self.stall_after, self.poll = timeout, stall_after, poll
         self.stop = stop or (lambda: False)
         self.dir, self.n = folder(sid, cid), 0
-        for old in self.dir.glob("*") if self.dir.is_dir() else []:
-            old.unlink()
+        clear_mailbox(sid, cid)
         self.dir.mkdir(parents=True, exist_ok=True)
 
     stateful = True
@@ -104,8 +111,24 @@ class Mailbox:
         return answer.read_text(encoding="utf-8-sig")
 
     def finish(self, result):
-        _write(self.dir / "done.json", json.dumps({"verdict": result.get("verdict"), "error": str(result.get("error") or "")[:500]},
-                                                  ensure_ascii=False))
+        payload = {"verdict": result.get("verdict"), "error": str(result.get("error") or "")[:500]}
+        if self.run_id:
+            payload["run_id"] = self.run_id
+        _write(self.dir / "done.json", json.dumps(payload, ensure_ascii=False))
+
+
+def format_review_feedback(reason, *, target_step=None, patch_mode="extend"):
+    """Message sent to a waiting sub-agent when AI Reviewer rejects evidence/step while LiveProc stays open."""
+    if patch_mode == "extend" and target_step is not None:
+        return (f"AI Reviewer requested additional evidence/checks on step {target_step} (browser is STILL OPEN at the current state):\n"
+                f"Reason: {reason}\n\n"
+                f"Reply with `EXTEND {target_step}` followed by a ```python``` block containing ONLY the extra capture/check commands "
+                f"(e.g. `o.expect_tooltip(...)`, `o.shot(...)`, `o.expect_field(...)`). Earlier steps will NOT be re-run.")
+    if patch_mode == "rewind" and target_step is not None:
+        return (f"AI Reviewer rejected step {target_step} (browser is STILL OPEN; tool will rewind to step {target_step}):\n"
+                f"Reason: {reason}\n\n"
+                f"Reply with `STEP {target_step}` followed by a ```python``` block `with o.step({target_step}, ...):`.")
+    return f"AI Reviewer rejected the candidate result:\nReason: {reason}\n\nReturn a corrected script."
 
 
 PAGE_CHARS = 24000             # a shell tool cuts what it shows near 30k characters; a cut middle once hid the approved steps
@@ -128,7 +151,7 @@ def page(text, part=1, command=""):
     return f"{chunks[part - 1]}\n[part {part}/{len(chunks)}]{more}"
 
 
-def next_turn(sid, cid, wait=120, poll=0.5):
+def next_turn(sid, cid, wait=120, poll=0.5, run_id=None):
     """Text of the oldest turn without an answer; 'DONE ...' when the case ended; None when `wait` seconds pass."""
     box = folder(sid, cid)
     end = time.time() + wait
@@ -139,8 +162,19 @@ def next_turn(sid, cid, wait=120, poll=0.5):
                 text = turn.read_text(encoding="utf-8")
                 _write(box / turn.name.replace("turn-", "read-").replace(".md", ".flag"), "")
                 return text
-        if (box / "done.json").is_file():
-            return "DONE " + (box / "done.json").read_text(encoding="utf-8")
+        done_file = box / "done.json"
+        if done_file.is_file():
+            raw = done_file.read_text(encoding="utf-8")
+            if run_id:
+                try:
+                    if json.loads(raw).get("run_id") not in (None, run_id):
+                        if time.time() >= end:
+                            return None
+                        time.sleep(poll)
+                        continue
+                except ValueError:
+                    pass
+            return "DONE " + raw
         if time.time() >= end:
             return None
         time.sleep(poll)
