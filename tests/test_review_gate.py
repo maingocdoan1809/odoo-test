@@ -1,6 +1,7 @@
 """A PASS that carries a review flag is final only after its independent review: the run waits, approve or reject clears it."""
 import argparse
 import json
+import queue
 import threading
 import time
 
@@ -81,6 +82,8 @@ def test_run_session_waits_for_the_review_before_it_reports(tmp_path, monkeypatc
     _done(sid, "C2", CLEAN)
     monkeypatch.setattr(analyze, "require_confirmed", lambda s: store.session(s))
     monkeypatch.setattr(replay, "start", lambda *a, **k: None)
+    monkeypatch.setattr(flow, "_replay_queue", queue.Queue())        # other tests leave unfinished items in the global one
+    flow._stop.clear()
     reports = []
     monkeypatch.setattr(report, "write", lambda s: reports.append(s))
 
