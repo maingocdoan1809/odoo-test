@@ -130,7 +130,7 @@ Rules (checked by code, a script breaking one is refused):
 - Expected values come from the approved steps (testcase or BD), from data.key/data.pick, or from values read earlier.
 - A field or relation that identifies which on-screen row satisfies an expected result is itself part of the check. Match it using visible UI evidence. Report BLOCKED when the profile cannot show it. RPC may supply fixture inputs and a record to navigate to, including its ID.
 - Use `o.expect_line("order_line", product_uom_qty=2, price_unit=100)` to verify named columns of a single visible row. Pass `row=0` for the first row when order matters. For amounts within a multi-value field, match the amount or its label and complete number; `contains="20"` also matches 200 or 220.
-- data.create/write/call only inside `o.setup()` and only for the approved setup; what the testcase checks is done on the screen.
+- data.create/write/call only inside `o.setup()` and only for the approved setup; what the testcase checks is done on the screen. The only other route to an RPC write is `o.free('rpc')` (escape hatch below): it is logged, shown in the report and flags the case `uses_free` for the independent review.
 - Treat existing records as read-only references. Any record the test changes in setup or on screen must be created for this run.
 
 ## Primitive UI operations

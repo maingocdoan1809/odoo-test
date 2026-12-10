@@ -92,6 +92,7 @@ def summary(sid):
         "counts": counts,
         "efficiency": {"agent_calls": agent_calls, "code_execs": code_execs, "fixes": fixes, "runs_logged": len(read_log(sid))},
         "review_flags": review_flags,
+        "pending_reviews": pending_reviews(sid),
         "top_errors": [{"error": k, "count": v} for k, v in err_counter.most_common(8)],
         "failures": failures,
     }
@@ -139,3 +140,45 @@ def review_packet(sid, cid):
         "free_calls": r.get("free") or [],
         "executed_steps": steps,
     }
+
+
+def pending_reviews(sid):
+    """PASS cases whose independent review is still owed: a `review_required` event with no later `review_done`.
+    The run does not leave RUN while one is pending, so a flagged PASS is never final without the review."""
+    required, done = {}, {}
+    for e in store.events(sid):
+        if not e.get("case_id"):
+            continue
+        if e["kind"] == "review_required":
+            required[e["case_id"]] = (e["rowid"], (e.get("data") or {}).get("flags") or [])
+        elif e["kind"] == "review_done":
+            done[e["case_id"]] = e["rowid"]
+    out = {}
+    for cid, (row, flags) in required.items():
+        c = store.case(sid, cid)
+        if c and c["selected"] and c["verdict"] == "PASS" and row > done.get(cid, 0):
+            out[cid] = flags
+    return out
+
+
+def require_review(sid, cid):
+    """Call when a case finishes: a PASS that carries a review flag owes an independent review (see pending_reviews)."""
+    c = store.case(sid, cid)
+    flags = _case_flags(c) if c and c["verdict"] == "PASS" else []
+    if flags:
+        store.event(sid, "review_required", cid, {"flags": flags})
+    return flags
+
+
+def settle_review(sid, cid, verdict, reason=""):
+    """Record the reviewer's answer (APPROVE or REJECT); it clears the review owed by the latest review_required."""
+    store.event(sid, "review_done", cid, {"verdict": verdict, "reason": str(reason)[:500]})
+
+
+def waiting_for_review(sid, pause=1.0):
+    """True, after a short pause, while a flagged PASS still owes its review: the run loop then goes round again
+    instead of reporting. A PASS with a review flag is final only after `approve-pass` or `reject-pass`."""
+    if not pending_reviews(sid):
+        return False
+    time.sleep(pause)
+    return True

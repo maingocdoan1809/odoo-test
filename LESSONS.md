@@ -259,3 +259,10 @@ Số liệu: 11 case chạy 3 lần, kết quả đổi giữa các lần ở 6/
 - **Replay có giao diện** chạy viewport cố định 1920×1080 nên bị cắt trên màn hình nhỏ hoặc scale Windows 125%. Nay cửa sổ phóng to và viewport đúng bằng vùng nội dung. Thu nhỏ bằng CDP làm hỏng click nên không dùng.
 - **Giám sát dashboard:** chỉ confirm, stop, hint, review phát sự kiện. Mọi thao tác trên dashboard nay phát `dashboard_action`; `session watch --follow` không thoát khi phiên đã xong.
 - **Còn mở:** kết luận vẫn đổi giữa các lần chạy khi agent chọn đường vòng khác nhau; thuế mặc định 15% làm lệch kỳ vọng số tiền; định dạng ngày của list ("Dec 10", "Jan 9, 2027") chưa có hàm hỗ trợ; trần 16 lượt AI cắt case gần xong (B10); replay B35 không lặp lại ổn định; lỗi "screen did not open" còn xuất hiện ở lịch (B32).
+
+---
+
+## Measured on 2026-12-10 (11 hardest cases of the 40-case Odoo 19 session, before → after the changes below)
+
+Agent calls 118 → 73, script repairs 92 → 42, summed case time 5990s → 3945s. ENV cases (B02, B09, B16, B23) BLOCKED in 68–131s instead of 126–910s. Changes: API check in lint, always-hidden field preflight, `session env-check`, UI-made records count as run data, protocol stdout, paged first message, default budget 16 calls, search-by-default-suggestion, one new answer file per turn.
+Process lessons seen in the run: the coordinator must re-wake a case agent when the runner sends another turn after the agent reported (`agent_stalled`); an agent that writes to a file it has not read is refused and resends the old script (fixed by one file per turn); a reviewer must read the screenshots, not only the packet.

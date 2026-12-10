@@ -12,8 +12,8 @@ from .agents import host
 from .odoo import sitemap
 from .odoo.rpc import Odoo as Rpc
 from . import replay
-from .run import lint, preflight, probe, prompts, repair, taxonomy
-from .run.case import can_resume
+from .run import lint, preflight, probe, prompts, repair, runlog, taxonomy
+from .run.case import can_resume, prune_stale_evidence
 from .run.retry_quality import RetryHistory
 from .run.script_units import wrote_on_screen
 from .run.commands import command_counts
@@ -297,13 +297,12 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
     res["fixes"] = fixes
     retry = store.finish_case(sid, cid, res, str(script_path) if script_path.exists() else None, finished, last_hint)
     store.event(sid, "case_done", cid, {"verdict": verdict, "seconds": round(finished - started, 1), "fixes": fixes})
-    from .run import runlog
     runlog.append(sid, cid, res, seconds=finished - started, agent_calls=calls,
                   code_execs=sum(1 for e in store.events(sid, 0, cid) if e["kind"] == "code_exec"))
     if retry:
         store.event(sid, "hint_retry", cid)
     if verdict == "PASS":
-        from .run.case import prune_stale_evidence
+        runlog.require_review(sid, cid)
         prune_stale_evidence(case_dir(sid, cid), res)
         _replay_queue.put((sid, cid, False))
     return res
@@ -369,7 +368,7 @@ def run_session(sid, *, runner=_run_subprocess, workers=None):
             _replay_queue.join()
             if _stop.is_set():
                 break
-            if not store.advance_if_idle(sid, "RUN", "REPORT"):
+            if runlog.waiting_for_review(sid) or not store.advance_if_idle(sid, "RUN", "REPORT"):
                 continue
             from . import report
             report.write(sid)

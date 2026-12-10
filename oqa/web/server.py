@@ -63,6 +63,7 @@ def _stages(session, events, timing):
 
 
 def state(sid):
+    from ..run import runlog
     sess = store.session(sid)
     if not sess:
         raise OqaError(f"No session {sid}")
@@ -77,7 +78,8 @@ def state(sid):
             "timing": (timing := _run_timing(sess, events, cases)), "stages": _stages(sess, events, timing),
             "blockers": analyze.ready_to_confirm(sid) if sess["phase"] == "REVIEW" else [],
             "events": events[-80:], "case_activity": {cid: list(items) for cid, items in activity.items()},
-            "hints": store.case_hints(sid), "questions": store.questions(sid), "pending_replays": replay.pending(sid)}
+            "hints": store.case_hints(sid), "questions": store.questions(sid), "pending_replays": replay.pending(sid),
+            "pending_reviews": runlog.pending_reviews(sid)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -120,6 +122,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, (HERE / "theme.css").read_bytes(), "text/css; charset=utf-8")
             if route == "/case-timeline.js":
                 return self._send(200, (HERE / "case-timeline.js").read_bytes(), "text/javascript; charset=utf-8")
+            if route == "/activity.js":
+                return self._send(200, (HERE / "activity.js").read_bytes(), "text/javascript; charset=utf-8")
+            if route == "/api/events":
+                return self._send(200, store.events(q["session"], int(q.get("after", 0))))
             if route == "/api/case-activity":
                 return self._send(200, store.events(q["session"], int(q.get("after", 0)), q["case"]))
             if route == "/api/sessions":
