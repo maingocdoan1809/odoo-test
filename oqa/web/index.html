@@ -181,6 +181,12 @@ textarea { width: 100%; min-height: 220px; font: .8125rem/1.5 ui-monospace, Cons
 .case-reader .review-blockers { margin: 0 0 12px; padding: 8px 11px; border-radius: 7px; background: var(--blk-bg); }
 .step { margin: 8px 0; padding: 3px 0 3px 12px; border-left: 2px solid var(--line); background: none; color: inherit; }
 .step.PASS { border-color: var(--pass); }.step.FAIL { border-color: var(--fail); }.step.ERROR, .step.BLOCKED { border-color: var(--blk); }
+.question-card { border-color: var(--blk); background: var(--blk-bg); }
+.question-card h3 { margin-top: 0; }
+.question-card article { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 10px; }
+.question-card textarea { width: 100%; box-sizing: border-box; margin: 8px 0; }
+.question-card .row { flex-wrap: wrap; gap: 8px; align-items: center; }
+.question-done { font-size: .875rem; }
 .events { padding: 0; margin: 0; list-style: none; font-size: .875rem; }
 .events li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .events li:last-child { border-bottom: 0; }
@@ -863,7 +869,7 @@ function updateCaseColumns() {
   list.innerHTML = cases.map(c => `<div class="case-row ${c.id === current?.id ? "active" : ""}">
     ${reviewing && s.session.phase === "REVIEW" ? `<input type="checkbox" ${c.selected ? "checked" : ""} aria-label="Chọn case ${esc(c.id)}" onchange="sel(${arg(c.id)},this.checked)">` : ""}
     <button class="case-pick" type="button" data-case-pick="${esc(c.id)}" ${c.id === current?.id ? 'aria-current="true"' : ""}>
-      <strong>${esc(c.raw.title || c.id)}</strong><span class="row"><span><code class="mut">${esc(c.id)}</code>${caseDuration(c) ? `<span class="mut case-dur">${caseDuration(c)}</span>` : ""}</span>${caseBadge(caseStatus(c, reviewing))}</span>
+      <strong>${esc(c.raw.title || c.id)}</strong><span class="row"><span><code class="mut">${esc(c.id)}</code>${caseDuration(c) ? `<span class="mut case-dur">${caseDuration(c)}</span>` : ""}</span>${(s.questions || []).some(q => q.case_id === c.id && !q.answer) ? '<span class="v BLOCKED" title="AI đang chờ bạn trả lời">Cần trả lời</span>' : ""}${caseBadge(caseStatus(c, reviewing))}</span>
     </button></div>`).join("") || '<p class="session-empty">Không tìm thấy case.</p>';
   list.scrollTop = scroll;
   if (focused) list.querySelector(`[data-case-pick="${CSS.escape(focused)}"]`)?.focus({preventScroll: true});
@@ -909,7 +915,7 @@ async function caseView(key) {
   if (!s) return;
   CASES.state = s;
   if (!$("#case-reader")) {
-    showContent(`<div class="case-workspace"><section class="case-browser" aria-label="Danh sách testcase">
+    showContent(`<div id="question-panel" aria-live="polite"></div><div class="case-workspace"><section class="case-browser" aria-label="Danh sách testcase">
       <div class="case-browser-head"><div class="row"><h2>Testcase</h2><span id="case-count" class="mut small"></span></div>
         <input id="case-search" type="search" placeholder="Tìm tên hoặc mã case" aria-label="Tìm testcase" value="${esc(CASES.query)}">
         <select id="case-filter" aria-label="Lọc testcase"><option value="all">Tất cả</option><option value="selected">Đã chọn chạy</option><option value="attention">Cần xử lý</option></select>
@@ -925,6 +931,7 @@ async function caseView(key) {
       $(`[data-case-pick="${CSS.escape(CASES.id)}"]`)?.focus({preventScroll: true});
     };
   }
+  renderQuestions(s);
   updateCaseColumns();
   loadCaseActivity();
 }
@@ -1105,7 +1112,7 @@ function progressDetail(s, x) {
   const replayable = finished && x.status === "DONE" && x.verdict === "PASS" && x.script;
   const seconds = x.started && x.finished && x.status !== "RUNNING" ? Math.round(x.finished - x.started) + "s" :
     x.status === "RUNNING" ? "Đang chạy" : "—";
-  return `<article class="card"><div class="toolbar"><h3>Thực thi</h3><div class="row small mut">
+  return caseQuestions(s, x) + `<article class="card"><div class="toolbar"><h3>Thực thi</h3><div class="row small mut">
       <span>Thời gian ${seconds}</span><span>Sửa script ${r.fixes ?? "—"}</span>
       <span role="status">Replay ${replayPending ? "đang chờ hoặc chạy" : (replay.status ? caseBadge(replay.status) : "—")}</span></div>
       <div class="row">
@@ -1121,6 +1128,79 @@ function progressDetail(s, x) {
       ${!replayPending && (replay.error || replay.detail?.length) ? `<p class="warn case-text">${esc(replay.error || replay.detail.join("\n"))}</p>` : ""}
       ${(r.rpc_writes || []).length ? `<div class="small">Chuẩn bị qua RPC: ${r.rpc_writes.map(w => esc(`${w.op} ${w.model}`)).join(", ")}</div>` : ""}
     </article><div data-timeline-slot></div>${hintPanel(s, x)}`;
+}
+
+const BASE_TITLE = document.title;
+
+function waited(at) {
+  const minutes = Math.max(0, Math.round((Date.now() / 1000 - at) / 60));
+  return minutes < 1 ? "vừa hỏi" : minutes < 60 ? `chờ ${minutes} phút` : `chờ ${Math.floor(minutes / 60)} giờ ${minutes % 60} phút`;
+}
+
+function questionCard(q, cases, where) {
+  const label = esc(cases.get(q.case_id)?.raw?.title || "");
+  const field = `answer-${where}-${q.id}`;
+  return `<article data-question="${q.id}"><div class="row"><code>${esc(q.case_id || "")}</code>${where === "banner" ? `<strong>${label}</strong>` : ""}
+      <span class="small mut">${waited(q.at)}</span></div>
+    <p class="case-text">${esc(q.text)}</p>
+    ${q.options.length ? `<div class="row">${q.options.map(option => labeledButton("save", option, `type="button" onclick="answerQuestion(${q.id},${arg(option)})"`, "pri")).join("")}</div>` : ""}
+    <form data-question-form="${q.id}" onsubmit="sendAnswer(event)">
+      <textarea id="${field}" aria-label="Câu trả lời cho ${esc(q.case_id || "")}" maxlength="3000" required rows="3" oninput="editQuestion(event)"
+        placeholder="${q.options.length ? "Hoặc nhập câu trả lời khác" : "Nhập câu trả lời"}">${esc(S.answerDrafts.get("q:" + q.id) || "")}</textarea>
+      ${labeledButton("save", "Gửi câu trả lời", 'type="submit"')}
+    </form></article>`;
+}
+
+function caseQuestions(s, c) {
+  const cases = new Map(s.cases.map(x => [x.id, x]));
+  const mine = (s.questions || []).filter(q => q.case_id === c.id);
+  const open = mine.filter(q => !q.answer), done = mine.filter(q => q.answer);
+  if (!mine.length) return "";
+  return `<section class="card ${open.length ? "question-card" : ""}"><h3>Câu hỏi của AI cho case này${open.length ? ` (${open.length} đang chờ bạn)` : ""}</h3>
+    ${open.length ? '<p class="small mut">AI dừng lại cho tới khi bạn trả lời ở đây.</p>' : ""}
+    ${open.map(q => questionCard(q, cases, "case")).join("")}
+    ${done.length ? `<details data-disclosure="questions-done"><summary>Đã trả lời (${done.length})</summary>${done.map(q =>
+      `<p class="case-text">${esc(q.text)}<br><span class="mut">→ ${esc(q.answer.text)}</span></p>`).join("")}</details>` : ""}</section>`;
+}
+
+function renderQuestions(s) {
+  const box = $("#question-panel");
+  if (!box) return;
+  const all = s.questions || [];
+  const open = all.filter(q => !q.answer), done = all.filter(q => q.answer).slice(-5).reverse();
+  const cases = new Map(s.cases.map(c => [c.id, c]));
+  const html = (open.length ? `<section class="card question-card" role="alert"><h3>${open.length} câu hỏi đang chờ bạn trả lời</h3>
+    <p class="small mut">AI của từng case dừng lại cho tới khi bạn trả lời ở đây. Không cần trả lời trong chat.</p>
+    ${open.map(q => questionCard(q, cases, "banner")).join("")}</section>` : "")
+    + (done.length ? `<details class="card question-done"><summary>Đã trả lời (${done.length} gần nhất)</summary>
+      ${done.map(q => `<p class="case-text"><code>${esc(q.case_id || "")}</code> ${esc(q.text)}<br><span class="mut">→ ${esc(q.answer.text)}</span></p>`).join("")}</details>` : "");
+  if (box._html !== html) {
+    const focused = box.contains(document.activeElement) && document.activeElement.id;
+    box.innerHTML = html;
+    box._html = html;
+    if (focused) box.querySelector(`#${CSS.escape(focused)}`)?.focus({preventScroll: true});
+  }
+  document.title = (open.length ? `(${open.length}) ` : "") + BASE_TITLE;
+}
+
+function editQuestion(event) {
+  S.answerDrafts.set("q:" + event.target.closest("[data-question-form]").dataset.questionForm, event.target.value);
+}
+
+async function answerQuestion(id, text) {
+  try {
+    await api("/api/answer", {session: S.sid, question: id, text});
+    S.answerDrafts.delete("q:" + id);
+    await render();
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function sendAnswer(event) {
+  event.preventDefault();
+  const form = event.currentTarget, id = Number(form.dataset.questionForm), text = form.querySelector("textarea").value.trim();
+  if (text) await answerQuestion(id, text);
 }
 
 function hintPanel(s, c) {

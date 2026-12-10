@@ -42,6 +42,10 @@ PASS/FAIL/BLOCKED counts and why each BLOCKED (ENV = setting/module missing, TOO
 Agent calls 118 → 73, script repairs 92 → 42, summed case time 5990s → 3945s. ENV cases (B02, B09, B16, B23) BLOCKED in 68–131s instead of 126–910s. Changes: API check in lint, always-hidden field preflight, `session env-check`, UI-made records count as run data, protocol stdout, paged first message, default budget 16 calls, search-by-default-suggestion, one new answer file per turn.
 Process lessons seen in the run: the coordinator must re-wake a case agent when the runner sends another turn after the agent reported (`agent_stalled`); an agent that writes to a file it has not read is refused and resends the old script (fixed by one file per turn); a reviewer must read the screenshots, not only the packet.
 
+## Questions to the user
+
+A case agent that needs a decision runs `session ask` (optional `--options "A|B"`). The question is an `agent_question` event; the dashboard shows it in the case and in a banner, the user answers there (`/api/answer` stores a `user_answer`), and the waiting `ask` prints the answer. The coordinator does not answer it: it tells the user which case waits only when the user is not on the dashboard.
+
 ## Cost rules
 
 The first message is paged (`session next --part N`, 24k chars a page) so a shell tool never cuts the approved steps; the case comes before the API reference. Each case has an agent-call budget of 16 (workspace `max_agent_calls`, 0 = no limit). Every command a case agent runs re-reads its whole conversation: start empty, pass only LAUNCHER, SID, CID, run only `oqa` commands, no `fork_turns=all`.

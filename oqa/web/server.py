@@ -77,7 +77,7 @@ def state(sid):
             "timing": (timing := _run_timing(sess, events, cases)), "stages": _stages(sess, events, timing),
             "blockers": analyze.ready_to_confirm(sid) if sess["phase"] == "REVIEW" else [],
             "events": events[-80:], "case_activity": {cid: list(items) for cid, items in activity.items()},
-            "hints": store.case_hints(sid), "pending_replays": replay.pending(sid)}
+            "hints": store.case_hints(sid), "questions": store.questions(sid), "pending_replays": replay.pending(sid)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -214,6 +214,8 @@ class Handler(BaseHTTPRequestHandler):
                 if result["start"]:
                     threading.Thread(target=flow.run_session, args=(sid,), daemon=True).start()
                 return self._send(200, result)
+            if route == "/api/answer":
+                return self._send(200, store.answer_question(sid, int(body["question"]), body["text"]))
             if route == "/api/replay":
                 return self._send(202, {"queued": flow.replay_case(sid, body["case"])})
             if route in ("/api/resume", "/api/rerun"):

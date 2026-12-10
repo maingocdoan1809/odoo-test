@@ -207,7 +207,7 @@ def confirm_review(sid, sha, by, validate):
 def event(sid, kind, case_id=None, data=None):
     init()
     with conn() as c:
-        c.execute("INSERT INTO events(session,at,kind,case_id,data) VALUES(?,?,?,?,?)", (sid, time.time(), kind, case_id, _j(data or {})))
+        return c.execute("INSERT INTO events(session,at,kind,case_id,data) VALUES(?,?,?,?,?)", (sid, time.time(), kind, case_id, _j(data or {}))).lastrowid
 
 
 def events(sid, after=0, case_id=None):
@@ -215,6 +215,35 @@ def events(sid, after=0, case_id=None):
         q = "SELECT rowid, * FROM events WHERE session=? AND rowid>?" + (" AND case_id=?" if case_id else "") + " ORDER BY rowid"
         args = (sid, after, case_id) if case_id else (sid, after)
         return [_row(r) for r in c.execute(q, args).fetchall()]
+
+
+def questions(sid, case_id=None):
+    """What the case agents asked the user, oldest first. Each: id (the event rowid), case_id, text, options, at, and the answer
+    (text, at, by) or None while it waits. The dashboard shows them and takes the answers; the asking agent waits for its answer."""
+    with conn() as c:
+        sql = "SELECT rowid, at, kind, case_id, data FROM events WHERE session=? AND kind IN ('agent_question','user_answer')"
+        rows = [_row(r) for r in c.execute(sql + " ORDER BY rowid", (sid,))]
+    answers = {r["data"].get("question"): r for r in rows if r["kind"] == "user_answer"}
+    out = []
+    for r in rows:
+        if r["kind"] != "agent_question" or (case_id and r["case_id"] != case_id):
+            continue
+        answer = answers.get(r["rowid"])
+        out.append({"id": r["rowid"], "case_id": r["case_id"], "text": r["data"].get("question", ""), "options": r["data"].get("options") or [], "at": r["at"],
+                    "answer": ({"text": answer["data"].get("text", ""), "at": answer["at"], "by": answer["data"].get("by", "dashboard")} if answer else None)})
+    return out
+
+
+def answer_question(sid, qid, text, by="dashboard"):
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 3000:
+        raise OqaError("Câu trả lời cần có từ 1 đến 3000 ký tự.")
+    question = next((q for q in questions(sid) if q["id"] == qid), None)
+    if question is None:
+        raise OqaError("Không tìm thấy câu hỏi này trong phiên.")
+    if question["answer"]:
+        raise OqaError("Câu hỏi này đã được trả lời.")
+    event(sid, "user_answer", question["case_id"], {"question": qid, "text": text.strip(), "by": by})
+    return {"question": qid, "case": question["case_id"]}
 
 
 def case_hints(sid, cid=None):
