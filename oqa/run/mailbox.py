@@ -71,8 +71,9 @@ class Mailbox:
             f"`{oqa} session next --session {self.sid} --case {self.cid}` only after a line starting with WAIT;",
             "- run only oqa commands (and `oqa sitemap`, `oqa knowledge add` when you need them). Do not read or search other files, "
             "do not run git: every extra command costs the whole conversation again;",
-            f"- to ask the coordinator a decision, run `{oqa} session ask --session {self.sid} --case {self.cid} \"question\"`, "
-            "then end your turn with `QUESTION: ...`; the coordinator answers you in this conversation, then continue with `next`.", "",
+            f"- to ask the user a decision, run `{oqa} session ask --session {self.sid} --case {self.cid} \"question\"` (Bash timeout 600000 ms): it shows the question "
+            "on the user's dashboard and waits for the answer; it prints `ANSWER from the user: ...`. On `NO ANSWER YET` run "
+            f"`{oqa} session answer --session {self.sid} --case {self.cid}` until the answer comes. Never end your turn to ask.", "",
             session_text, "", bundle])
 
     def __call__(self, role, text, *, image=None, **_):

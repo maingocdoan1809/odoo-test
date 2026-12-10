@@ -139,7 +139,7 @@ def _ready(a):
 WATCHED = {"confirmed": "the user confirmed on the dashboard: the run starts", "ready_for_review": "analysis stored: the user can review",
            "agent_waiting": "start an oqa-case sub-agent for this case",
            "agent_stalled": "sub-agent has not picked up its turn yet (knowledge added to it): start or wake the oqa-case agent",
-           "agent_question": "a sub-agent asks the coordinator",
+           "agent_question": "a sub-agent asked the USER on the dashboard and waits there for the answer: do not answer it yourself; if the user is not on the dashboard, tell them in one line which case waits and what it asks",
            "advisor_needed": "case repeated the same error: consult oqa-advisor (`session advise`) and send advice via `session hint`",
            "user_hint": "the user sent a hint for this case", "reviewed": "the user changed or answered this case on the dashboard (read it with `session cases`)", "case_done": "case finished", "stopped": "the run was stopped",
            "error": "the session stopped with an error",
@@ -208,12 +208,40 @@ def _reply(a):
     print(f"[answered {answered}]\n" + (mailbox.page(text, 1, _next_command(a)) if text is not None else f"WAIT: no message for {a.case} yet. Run `session next` again."))
 
 
+def _wait_answer(sid, cid, qid, wait):
+    """Block until the user answers question `qid` on the dashboard (or `wait` seconds pass) and print what the agent must do next."""
+    import time
+    end = time.time() + max(0, wait)
+    while True:
+        found = next((q for q in store.questions(sid, cid) if q["id"] == qid), None)
+        if found and found["answer"]:
+            _print("ANSWER from the user: " + found["answer"]["text"] + "\nContinue the case with this answer (no need to ask again).")
+            return
+        if time.time() >= end:
+            break
+        time.sleep(1)
+    _print(f"NO ANSWER YET. The question is on the dashboard waiting for the user. Run `session answer --session {sid} --case {cid}` to keep waiting "
+           "(it prints the answer as soon as it comes). Do not guess, do not answer it yourself, do not run other commands meanwhile.")
+
+
 def _ask(a):
     box = mailbox.folder(a.session, a.case)
     box.mkdir(parents=True, exist_ok=True)
     (box / "question.md").write_text(a.question, encoding="utf-8")
-    store.event(a.session, "agent_question", a.case, {"question": a.question[:500]})
-    _print("Recorded. End your turn with `QUESTION: ...` so the coordinator answers you; then continue with `next`.")
+    options = [o.strip() for o in (a.options or "").split("|") if o.strip()][:6]
+    qid = store.event(a.session, "agent_question", a.case, {"question": a.question[:3000], "options": options})
+    _wait_answer(a.session, a.case, qid, a.wait)
+
+
+def _answer(a):
+    pending = [q for q in store.questions(a.session, a.case) if not q["answer"]]
+    last = pending[-1] if pending else None
+    if last is None:
+        done = store.questions(a.session, a.case)
+        if not done:
+            raise OqaError(f"{a.case} has no question. Ask with `session ask`.")
+        last = done[-1]
+    _wait_answer(a.session, a.case, last["id"], a.wait)
 
 
 def _digest(a):
@@ -302,7 +330,7 @@ def cmd_session(a):
     {"new": _new, "cases": _cases, "patch-cases": _patch_cases, "drop-cases": _drop_cases, "dump": _dump, "read-layout": _read_layout, "import-cases": _import_cases,
      "prompt": lambda a: print(analyze.build_prompt(analyze._ctx(a.session), analyze.pending(a.session, _ids(a)))[0]),
      "import-analysis": lambda a: _print(analyze.import_answer(a.session, _load_json(a.json), ids=list(_ids(a) or []))),
-     "briefs": _briefs, "run": _run, "watch": _watch, "wait": _wait, "ready": _ready, "next": _next, "reply": _reply, "ask": _ask,
+     "briefs": _briefs, "run": _run, "watch": _watch, "wait": _wait, "ready": _ready, "next": _next, "reply": _reply, "ask": _ask, "answer": _answer,
      "digest": _digest, "summary": _summary, "advise": _advise, "review-packet": _review_packet, "hint": _hint,
      "reject-pass": _reject_pass, "requeue": _requeue, "env-check": _env_check}[a.se_cmd](a)
     return 0
@@ -323,7 +351,7 @@ def register(sub):
     q.add_argument("--refs", nargs="*")
     q.add_argument("--files")
     q.add_argument("--profile", default="admin")
-    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "briefs", "run", "wait", "ready", "watch", "next", "reply", "ask", "digest", "summary", "advise", "review-packet", "hint", "reject-pass", "requeue", "env-check"):
+    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "briefs", "run", "wait", "ready", "watch", "next", "reply", "ask", "answer", "digest", "summary", "advise", "review-packet", "hint", "reject-pass", "requeue", "env-check"):
         q = s.add_parser(name)
         q.add_argument("--session", required=True)
         if name in ("import-cases", "import-analysis", "patch-cases", "read-layout"):
@@ -342,7 +370,7 @@ def register(sub):
             q.add_argument("--after", type=int, default=-1, help="last event seen: the number printed by the previous call (default 0: everything so far)")
             q.add_argument("--timeout", type=int, default=900)
             q.add_argument("--follow", action="store_true", help="keep watching after the session is DONE or STOPPED: a dashboard click can restart it")
-        if name in ("next", "reply", "ask", "advise", "review-packet", "hint", "reject-pass"):
+        if name in ("next", "reply", "ask", "answer", "advise", "review-packet", "hint", "reject-pass"):
             q.add_argument("--case", required=True)
         if name == "next":
             q.add_argument("--wait", type=int, default=120)
@@ -352,6 +380,10 @@ def register(sub):
             q.add_argument("--wait", type=int, default=120, help="seconds to wait for the next message and print it (0: do not wait)")
         if name == "ask":
             q.add_argument("question")
+            q.add_argument("--options", help="quick answers shown as buttons on the dashboard, separated by | (the user can still type another answer)")
+            q.add_argument("--wait", type=int, default=540, help="seconds to wait for the user's answer on the dashboard before returning NO ANSWER YET")
+        if name == "answer":
+            q.add_argument("--wait", type=int, default=540)
         if name == "hint":
             q.add_argument("text")
         if name == "reject-pass":
