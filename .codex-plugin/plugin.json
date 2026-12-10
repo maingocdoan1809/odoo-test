@@ -1,6 +1,6 @@
 {
   "name": "odoo-test",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Odoo UI testcase automation: coordinated mailbox runs, Live Code Mode, multi-language evidence, Advisor & Reviewer.",
   "author": {
     "name": "doanmn"

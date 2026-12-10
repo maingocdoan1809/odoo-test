@@ -9,7 +9,7 @@ argument-hint: "<workbook.xlsx> [--ws NAME] [--cases AL01,AL03 | 'Sheet!A5:R9'] 
 Làm đúng các bước ở mục "Run a workbook" trong `../odoo-test/SKILL.md` (đọc file đó trước, không lặp lại ở đây).
 
 Điểm cần nhớ:
-- Chưa có workspace hoặc sitemap thì dừng, gợi ý `/odoo-test:init`.
+- Chưa có workspace hoặc sitemap thì dừng, gợi ý `/odoo-test:init`. Nếu workspace đã đăng ký BD và `oqa ws bd status <ws>` báo có file đổi `hashBD` / màn hình `stale`, chạy `oqa ws bd sync <ws>` trước khi phân tích.
 - Sau khi phân tích xong, mở dashboard bằng `/odoo-test:dashboard` cho người dùng. Chỉ người dùng bấm xác nhận. Không dùng `--yes` nếu họ không yêu cầu.
 - Mỗi case chạy bằng một sub-agent `oqa-case`. Case lặp lỗi hai lần thì gọi `oqa-advisor`. Case `PASS` nhạy cảm thì gọi `oqa-reviewer`.
 - Kết thúc bằng `/odoo-test:status` để báo tổng kết.
