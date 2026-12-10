@@ -211,3 +211,31 @@ fieldset input:not([type="checkbox"]):not([type="radio"]), fieldset select, fiel
 .case-browser input:not([type="checkbox"]):not([type="radio"]), .case-browser select,
 .answers textarea, .answers input:not([type="checkbox"]):not([type="radio"]) { background-color: var(--surface); border-color: var(--line); }
 .case-browser select { background-color: transparent; border-color: transparent; }
+
+/* Event log and agent graph */
+.ev-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 12px; }
+.ev-filters label { display: flex; gap: 6px; align-items: center; }
+.ev-scroll { overflow: auto; max-height: 70vh; }
+.ev-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+.ev-table th { position: sticky; top: 0; background: var(--surface); text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.ev-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.ev-table tr.fail td:first-child { box-shadow: inset 3px 0 var(--fail); }
+.ev-table tr.pass td:first-child { box-shadow: inset 3px 0 var(--pass); }
+.ev-table tr.lane-0 td:nth-child(4) { color: var(--blk); }
+.ev-table pre, .ev-pre { white-space: pre-wrap; word-break: break-word; background: var(--soft); border-radius: var(--r-sm); padding: 8px; margin: 6px 0 0; font-family: var(--mono); font-size: .8125rem; }
+.graph-wrap { overflow: auto; max-height: 75vh; }
+.graph-wrap svg { min-width: 640px; }
+.g-lane { fill: var(--soft); stroke: var(--line); }
+.g-lane-name { fill: var(--mut); font-size: 13px; font-weight: 600; }
+.g-edge { stroke: var(--mut); stroke-width: 1.2; opacity: .55; }
+.g-node { cursor: pointer; outline: none; }
+.g-node rect { fill: var(--surface); stroke: var(--line); stroke-width: 1; }
+.g-node.lane-0 rect { stroke: var(--blk); }
+.g-node.lane-1 rect { stroke: var(--accent); }
+.g-node.pass rect { stroke: var(--pass); fill: var(--pass-bg); }
+.g-node.fail rect { stroke: var(--fail); fill: var(--fail-bg); }
+.g-node.sel rect, .g-node:focus rect { stroke-width: 2.5; }
+.g-title { fill: var(--ink); font-size: 13px; font-weight: 600; }
+.g-time { fill: var(--mut); font-size: 11px; }
+.g-sub { fill: var(--mut); font-size: 12px; }
+.ev-table td:nth-child(-n+3) { white-space: nowrap; }

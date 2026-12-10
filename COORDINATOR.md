@@ -6,9 +6,9 @@ Steps to run a workbook: `skills/odoo-test/SKILL.md`. This file is the process: 
 
 | Role | Does | Never does |
 |---|---|---|
-| Coordinator (the AI session you are in) | reads the workbook, analyses cases, answers questions, starts and wakes agents, reports | start `claude`/`codex`/`copilot` (`store.ask_agent` refuses it in a `mode: coordinator` session) |
+| Coordinator (the AI session you are in) | reads the workbook, analyses cases, tells the user which case agent waits on a question (the user answers on the dashboard), starts and wakes agents, reports | start `claude`/`codex`/`copilot` (`store.ask_agent` refuses it in a `mode: coordinator` session) |
 | `oqa-case` sub-agent (agents/oqa-case.md), one per case, starts empty | `session next` → writes the script or a PROBE → `session reply`, until DONE | read files, call Odoo, edit the repo |
-| `oqa-advisor` (read-only, stronger model) | one fix when a case repeated the same error twice (`advisor_needed`) | edit anything |
+| `oqa-advisor` (read-only) | one fix when a case repeated the same error twice (`advisor_needed`) | edit anything |
 | `oqa-reviewer` (read-only, independent) | APPROVE/REJECT a PASS from its checks and screenshots | trust the case agent's own verdict |
 | `oqa` (Python) | browser, checks, evidence, lint, preflight, error class (ENV/SCRIPT/UI/PRODUCT), replay, Excel | decide a verdict from RPC data |
 | User | confirms the plan on the dashboard, picks BD vs testcase, approves knowledge, decides ENV blockers | |
@@ -22,7 +22,7 @@ Steps to run a workbook: `skills/odoo-test/SKILL.md`. This file is the process: 
 | 3 | Approve (dashboard) | `session env-check` shown to the user first; the user confirms; the plan hash must match. Never `--yes` on your own |
 | 4 | Run (one sub-agent per case, `workers` at a time) | lint → preflight (fields/columns exist for this profile, no browser yet) → browser run |
 | 5 | Verdict | PASS needs a UI check per approved expectation; ENV/SCRIPT/UI errors are never FAIL; ERROR is BLOCKED |
-| 6 | Independent review | PASS flagged `uses_free` / `uses_debug_data` / `default_value_after_cron` goes to `oqa-reviewer`; REJECT → `reject-pass` |
+| 6 | Independent review | PASS flagged `uses_free` / `uses_debug_data` / `default_value_after_cron` emits `review_required`; the session stays in RUN (no report) until `oqa-reviewer`'s answer is recorded: APPROVE → `approve-pass`, REJECT → `reject-pass` (the case runs again) |
 | 7 | Replay | script passes a second time with new data, in the background; otherwise it is not kept |
 | 8 | Close | `session summary`, `session digest`, draft knowledge → the user approves |
 
@@ -36,11 +36,6 @@ Steps to run a workbook: `skills/odoo-test/SKILL.md`. This file is the process: 
 ## What to measure per run (`oqa session summary`, `oqa status`)
 
 PASS/FAIL/BLOCKED counts and why each BLOCKED (ENV = setting/module missing, TOOL = our bug); `agent_calls` and `fixes` per case; seconds per case (target 1–3 min simple, 4–5 min with files); command error rate (target < 5%); replay PASS rate; PASS that the reviewer rejects.
-
-## Measured on 2026-12-10 (11 hardest cases of the 40-case Odoo 19 session, before → after the changes below)
-
-Agent calls 118 → 73, script repairs 92 → 42, summed case time 5990s → 3945s. ENV cases (B02, B09, B16, B23) BLOCKED in 68–131s instead of 126–910s. Changes: API check in lint, always-hidden field preflight, `session env-check`, UI-made records count as run data, protocol stdout, paged first message, default budget 16 calls, search-by-default-suggestion, one new answer file per turn.
-Process lessons seen in the run: the coordinator must re-wake a case agent when the runner sends another turn after the agent reported (`agent_stalled`); an agent that writes to a file it has not read is refused and resends the old script (fixed by one file per turn); a reviewer must read the screenshots, not only the packet.
 
 ## Questions to the user
 

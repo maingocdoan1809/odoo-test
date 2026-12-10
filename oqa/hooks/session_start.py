@@ -40,7 +40,7 @@ def active_summary(home=None):
                 sid, ws, phase = row
                 total = con.execute("SELECT COUNT(*) FROM cases WHERE session=? AND selected=1", (sid,)).fetchone()[0]
                 passed = con.execute("SELECT COUNT(*) FROM cases WHERE session=? AND selected=1 AND verdict='PASS'", (sid,)).fetchone()[0]
-                lines.append(f"[oqa] Latest unfinished session: {sid} (ws={ws}, phase={phase}, {passed}/{total} PASS). Check: oqa session summary --session {sid}")
+                lines.append(f"[oqa] Latest unfinished session: {sid} (ws={ws}, phase={phase}, {passed}/{total} PASS). Check: oqa session summary --session {sid}. To follow its events start the Monitor tool on: oqa session watch --session {sid} --stream --follow")
             try:
                 drafts = con.execute("SELECT ws, COUNT(*) FROM knowledge WHERE status='draft' GROUP BY ws ORDER BY ws").fetchall()
                 if drafts:

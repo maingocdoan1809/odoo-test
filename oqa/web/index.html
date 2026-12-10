@@ -470,13 +470,14 @@ body:has(#workflow-expanded[open]) { overflow: hidden; }
   </figure>
 </dialog>
 <script src="/case-timeline.js"></script>
+<script src="/activity.js"></script>
 <script>
-const WORKFLOW = {cases: "Duyệt và tiến độ"};
+const WORKFLOW = {cases: "Duyệt và tiến độ", events: "Sự kiện", graph: "Sơ đồ agent"};
 const TOOLS = {scripts: "Scripts", knowledge: "Knowledge", workspace: "Cấu hình workspace", screens: "Sitemap Odoo"};
 const PHASES = {ANALYZE: "Đang phân tích", REVIEW: "Chờ duyệt", RUN: "Đang chạy", REPORT: "Đang xuất báo cáo", DONE: "Hoàn tất", STOPPED: "Đã dừng"};
 const params = new URLSearchParams(location.search);
 const initialTab = params.get("tab");
-const S = {tab: Object.hasOwn(TOOLS, initialTab) ? initialTab : "cases",
+const S = {tab: Object.hasOwn({...WORKFLOW, ...TOOLS}, initialTab) ? initialTab : "cases",
   ws: params.get("ws") || "", sid: params.get("session") || "", sessions: [], content: "", answerDrafts: new Map(), hintDrafts: new Map()};
 const CASES = {id: params.get("case") || "", query: "", filter: "all", state: null, activity: new Map()};
 const $=s=>document.querySelector(s), esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -693,6 +694,7 @@ async function boot(){
   $("#sess").onchange = e => openView("cases", e.target.value);
   $("#main").addEventListener("focusout", () => setTimeout(refreshUpdate, 0));
   $("#main").addEventListener("toggle", refreshUpdate, true);
+  Activity.bind($("#main"), () => render(true));
   await loadSessions();
   if (["review", "progress"].includes(initialTab)) history.replaceState(null, "", locationFor(S.sid, S.tab));
   watchUpdates();
@@ -716,7 +718,7 @@ async function render(quiet) {
   const key = viewKey();
   if (!quiet) showContext();
   try {
-    await ({cases: caseView, scripts, knowledge, workspace: wsTab, screens})[S.tab](key);
+    await ({cases: caseView, events: eventsView, graph: graphView, scripts, knowledge, workspace: wsTab, screens})[S.tab](key);
   } catch (e) {
     if (!quiet && key === viewKey()) showContent(`<div class="card warn">${esc(e.message)}</div>`);
   }
@@ -730,6 +732,19 @@ async function st(key) {
   if (active) active.phase = s.session.phase;
   setPhase(s.session.phase);
   return s;
+}
+
+async function activityData(key) {
+  const [s, events] = await Promise.all([st(key), api("/api/events?session=" + encodeURIComponent(S.sid))]);
+  return s && key === viewKey() ? {s, events} : null;
+}
+async function eventsView(key) {
+  const d = await activityData(key);
+  if (d) showContent(Activity.eventsHTML(d.events, d.s.cases));
+}
+async function graphView(key) {
+  const d = await activityData(key);
+  if (d) showContent(Activity.graphHTML(d.events, d.s.cases, CASES.id));
 }
 
 const fmtDur = s => {

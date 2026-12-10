@@ -140,15 +140,61 @@ WATCHED = {"confirmed": "the user confirmed on the dashboard: the run starts", "
            "agent_waiting": "start an oqa-case sub-agent for this case",
            "agent_stalled": "sub-agent has not picked up its turn yet (knowledge added to it): start or wake the oqa-case agent",
            "agent_question": "a sub-agent asked the USER on the dashboard and waits there for the answer: do not answer it yourself; if the user is not on the dashboard, tell them in one line which case waits and what it asks",
+           "review_required": "a PASS carries a review flag and is not final until reviewed: run oqa-reviewer (`session review-packet`), then `session approve-pass` or `session reject-pass`",
            "advisor_needed": "case repeated the same error: consult oqa-advisor (`session advise`) and send advice via `session hint`",
            "user_hint": "the user sent a hint for this case", "reviewed": "the user changed or answered this case on the dashboard (read it with `session cases`)", "case_done": "case finished", "stopped": "the run was stopped",
            "error": "the session stopped with an error",
            "dashboard_action": "the user clicked on the dashboard (route, case, text below): react to it; a rerun/resume/replay means case agents will be needed"}
 
 
+def _describe(e):
+    data = e.get("data") or {}
+    detail = data.get("verdict") or data.get("question") or data.get("text") or data.get("error") or data.get("reason") or ""
+    if e["kind"] == "dashboard_action":
+        detail = " ".join(str(data[k]) for k in ("route", "case", "cases", "text", "delete") if data.get(k) not in (None, ""))
+    if e["kind"] == "review_required":
+        detail = ", ".join(data.get("flags") or [])
+    if not detail and e["kind"] == "agent_stalled":
+        detail = f"turn={data.get('turn')} waited={data.get('waited_s')}s knowledge_added={data.get('knowledge_added')}"
+    line = f"{e['kind']}" + (f" {e['case_id']}" if e.get("case_id") else "") + f": {WATCHED[e['kind']]}"
+    if detail and e["kind"] in ("case_done", "review_required", "agent_question", "agent_stalled", "advisor_needed", "user_hint", "error", "stopped", "dashboard_action"):
+        line += f" | {detail}"
+    return line
+
+
+def _stream(a):
+    """For the Monitor tool: one stdout line per event the coordinator must act on, as it happens. It ends when the session
+    is DONE or STOPPED (never with --follow). The last event seen is saved, so a monitor started again continues
+    where the previous one stopped: nothing is lost between an expiry and the re-arm."""
+    from .run.context import session_dir
+    cursor = session_dir(a.session) / "monitor.cursor"
+    if a.after >= 0:
+        after = a.after
+    elif cursor.is_file():
+        after = int(cursor.read_text() or 0)
+    else:
+        after = max([e["rowid"] for e in store.events(a.session)] or [0])
+    while True:
+        phase = store.session(a.session)["phase"]
+        events = store.events(a.session, after)
+        for e in events:
+            after = e["rowid"]
+            if e["kind"] in WATCHED:
+                print(f"#{e['rowid']} {_describe(e)}", flush=True)
+        if events:
+            cursor.parent.mkdir(parents=True, exist_ok=True)
+            cursor.write_text(str(after))
+        if phase in ("DONE", "STOPPED") and not events and not a.follow:
+            print(f"session_end {phase}: run `session digest` and tell the user", flush=True)
+            return
+        time.sleep(1)
+
+
 def _watch(a):
     """Blocks until something on the dashboard or in a run needs the coordinator, then prints it and exits (run it in the
     background: its exit wakes the coordinator). Run it again with the printed --after to keep watching."""
+    if getattr(a, "stream", False):
+        return _stream(a)
     after = max(a.after, 0)                    # default 0: events from before this call are reported too, none can be missed
     end = time.time() + a.timeout
     while True:
@@ -156,18 +202,7 @@ def _watch(a):
         phase = store.session(a.session)["phase"]
         if found or (phase in ("DONE", "STOPPED") and not getattr(a, "follow", False)):
             last = max([e["rowid"] for e in store.events(a.session, after)] or [after])
-            lines = []
-            for e in found:
-                data = e.get("data") or {}
-                detail = data.get("verdict") or data.get("question") or data.get("text") or data.get("error") or data.get("reason") or ""
-                if e["kind"] == "dashboard_action":
-                    detail = " ".join(str(data[k]) for k in ("route", "case", "cases", "text", "delete") if data.get(k) not in (None, ""))
-                if not detail and e["kind"] == "agent_stalled":
-                    detail = f"turn={data.get('turn')} waited={data.get('waited_s')}s knowledge_added={data.get('knowledge_added')}"
-                line = f"{e['kind']}" + (f" {e['case_id']}" if e.get("case_id") else "") + f": {WATCHED[e['kind']]}"
-                if detail and e["kind"] in ("case_done", "agent_question", "agent_stalled", "advisor_needed", "user_hint", "error", "stopped", "dashboard_action"):
-                    line += f" | {detail}"
-                lines.append(line)
+            lines = [_describe(e) for e in found]
             _print({"phase": phase, "events": lines, "after": last,
                     "then": f"act on the events, then run again: session watch --session {a.session} --after {last}"
                             + (" (the session is over: run `session digest`)" if phase == "DONE" else "")})
@@ -268,10 +303,23 @@ def _hint(a):
     _print(store.submit_case_hint(a.session, a.case, a.text))
 
 
+def _approve_pass(a):
+    """The independent review accepted a flagged PASS: it is final and the run may finish."""
+    from .run import runlog
+    if not store.case(a.session, a.case):
+        raise OqaError(f"No case {a.case} in session {a.session}")
+    if a.case not in runlog.pending_reviews(a.session):
+        raise OqaError(f"{a.case} has no review waiting (only a PASS with a review flag owes one)")
+    runlog.settle_review(a.session, a.case, "APPROVE", a.reason or "")
+    _print({"case": a.case, "review": "APPROVE", "still_pending": sorted(runlog.pending_reviews(a.session))})
+
+
 def _reject_pass(a):
+    from .run import runlog
     c = store.case(a.session, a.case)
     if not c:
         raise OqaError(f"No case {a.case} in session {a.session}")
+    runlog.settle_review(a.session, a.case, "REJECT", a.reason)
     store.update_case(a.session, a.case, status="QUEUED", verdict=None)
     store.event(a.session, "user_hint", a.case, {"text": f"[Reviewer rejected PASS] {a.reason}", "retry": True})
     _print({"case": a.case, "status": "QUEUED", "reason": a.reason})
@@ -332,7 +380,7 @@ def cmd_session(a):
      "import-analysis": lambda a: _print(analyze.import_answer(a.session, _load_json(a.json), ids=list(_ids(a) or []))),
      "briefs": _briefs, "run": _run, "watch": _watch, "wait": _wait, "ready": _ready, "next": _next, "reply": _reply, "ask": _ask, "answer": _answer,
      "digest": _digest, "summary": _summary, "advise": _advise, "review-packet": _review_packet, "hint": _hint,
-     "reject-pass": _reject_pass, "requeue": _requeue, "env-check": _env_check}[a.se_cmd](a)
+     "approve-pass": _approve_pass, "reject-pass": _reject_pass, "requeue": _requeue, "env-check": _env_check}[a.se_cmd](a)
     return 0
 
 
@@ -351,7 +399,7 @@ def register(sub):
     q.add_argument("--refs", nargs="*")
     q.add_argument("--files")
     q.add_argument("--profile", default="admin")
-    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "briefs", "run", "wait", "ready", "watch", "next", "reply", "ask", "answer", "digest", "summary", "advise", "review-packet", "hint", "reject-pass", "requeue", "env-check"):
+    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "briefs", "run", "wait", "ready", "watch", "next", "reply", "ask", "answer", "digest", "summary", "advise", "review-packet", "hint", "approve-pass", "reject-pass", "requeue", "env-check"):
         q = s.add_parser(name)
         q.add_argument("--session", required=True)
         if name in ("import-cases", "import-analysis", "patch-cases", "read-layout"):
@@ -370,7 +418,8 @@ def register(sub):
             q.add_argument("--after", type=int, default=-1, help="last event seen: the number printed by the previous call (default 0: everything so far)")
             q.add_argument("--timeout", type=int, default=900)
             q.add_argument("--follow", action="store_true", help="keep watching after the session is DONE or STOPPED: a dashboard click can restart it")
-        if name in ("next", "reply", "ask", "answer", "advise", "review-packet", "hint", "reject-pass"):
+            q.add_argument("--stream", action="store_true", help="for the Monitor tool: print one line per event as it happens, never exit with --follow")
+        if name in ("next", "reply", "ask", "answer", "advise", "review-packet", "hint", "approve-pass", "reject-pass"):
             q.add_argument("--case", required=True)
         if name == "next":
             q.add_argument("--wait", type=int, default=120)
@@ -388,6 +437,8 @@ def register(sub):
             q.add_argument("text")
         if name == "reject-pass":
             q.add_argument("--reason", required=True)
+        if name == "approve-pass":
+            q.add_argument("--reason", help="what the screenshots prove (kept in the event log)")
     p.set_defaults(fn=cmd_session)
 
     p = sub.add_parser("knowledge", help="notes learned about this Odoo")
