@@ -1,6 +1,7 @@
 import datetime as dt
 import re
 import shutil
+import time
 from pathlib import Path
 
 from .. import paths
@@ -34,6 +35,7 @@ class Data:
         self.files_dir = Path(files_dir) if files_dir else None
         self.work_dir = Path(work_dir) if work_dir else Path(".")
         self.refs = {}
+        self.started = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 2))   # UTC, as Odoo stores create_date
         self._created = {}
         self._generated = {}
         self._keys = {}
@@ -94,10 +96,23 @@ class Data:
         if ids is not None:
             self.require_created(model, ids)
 
-    def require_created(self, model, ids, *, allow_generated=False):
+    def require_created(self, model, ids, *, allow_generated=False, ui=False):
         owned = self._created.get(model, set()) | (self._generated.get(model, set()) if allow_generated else set())
         if not owned.issuperset(ids):
-            raise ToolError(f"Records of {model} may only be changed if created in this run.")
+            missing = [i for i in ids if i not in owned]
+            if not (ui and self._made_by_this_run(model, missing)):          # RPC writes stay limited to setup records
+                raise ToolError(f"Records of {model} may only be changed if created in this run.")
+            self._remember_created(model, missing)
+
+    def _made_by_this_run(self, model, ids):
+        """A button or wizard of this run (Reverse, Create Invoice, ...) made the record as this profile after the run began:
+        it is run data, not an existing record, whatever the screen that made it."""
+        try:
+            rows = self.o.rpc.search_read(model, [("id", "in", list(ids)), ("create_uid", "=", self.o.rpc.uid),
+                                                  ("create_date", ">=", self.started)], ["id"])
+        except Exception:
+            return False
+        return isinstance(rows, list) and len({r["id"] for r in rows}) == len(set(ids))
 
     def _remember_created(self, model, ids):
         self._created.setdefault(model, set()).update(ids)

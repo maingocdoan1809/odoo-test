@@ -142,7 +142,8 @@ WATCHED = {"confirmed": "the user confirmed on the dashboard: the run starts", "
            "agent_question": "a sub-agent asks the coordinator",
            "advisor_needed": "case repeated the same error: consult oqa-advisor (`session advise`) and send advice via `session hint`",
            "user_hint": "the user sent a hint for this case", "reviewed": "the user changed or answered this case on the dashboard (read it with `session cases`)", "case_done": "case finished", "stopped": "the run was stopped",
-           "error": "the session stopped with an error"}
+           "error": "the session stopped with an error",
+           "dashboard_action": "the user clicked on the dashboard (route, case, text below): react to it; a rerun/resume/replay means case agents will be needed"}
 
 
 def _watch(a):
@@ -153,16 +154,18 @@ def _watch(a):
     while True:
         found = [e for e in store.events(a.session, after) if e["kind"] in WATCHED]
         phase = store.session(a.session)["phase"]
-        if found or phase in ("DONE", "STOPPED"):
+        if found or (phase in ("DONE", "STOPPED") and not getattr(a, "follow", False)):
             last = max([e["rowid"] for e in store.events(a.session, after)] or [after])
             lines = []
             for e in found:
                 data = e.get("data") or {}
                 detail = data.get("verdict") or data.get("question") or data.get("text") or data.get("error") or data.get("reason") or ""
+                if e["kind"] == "dashboard_action":
+                    detail = " ".join(str(data[k]) for k in ("route", "case", "cases", "text", "delete") if data.get(k) not in (None, ""))
                 if not detail and e["kind"] == "agent_stalled":
                     detail = f"turn={data.get('turn')} waited={data.get('waited_s')}s knowledge_added={data.get('knowledge_added')}"
                 line = f"{e['kind']}" + (f" {e['case_id']}" if e.get("case_id") else "") + f": {WATCHED[e['kind']]}"
-                if detail and e["kind"] in ("case_done", "agent_question", "agent_stalled", "advisor_needed", "user_hint", "error", "stopped"):
+                if detail and e["kind"] in ("case_done", "agent_question", "agent_stalled", "advisor_needed", "user_hint", "error", "stopped", "dashboard_action"):
                     line += f" | {detail}"
                 lines.append(line)
             _print({"phase": phase, "events": lines, "after": last,
@@ -176,8 +179,24 @@ def _watch(a):
 
 
 def _next(a):
-    text = mailbox.next_turn(a.session, a.case, wait=a.wait)
-    print(text if text is not None else f"WAIT: no message for {a.case} yet. Run the same command again.")
+    part = getattr(a, "part", 1)
+    text = mailbox.next_turn(a.session, a.case, wait=a.wait if part == 1 else 5)
+    print(mailbox.page(text, part, _next_command(a)) if text is not None else f"WAIT: no message for {a.case} yet. Run the same command again.")
+
+
+def _env_check(a):
+    """Cases whose text names a field the profile cannot see: read before confirming the plan (no browser, no agent)."""
+    from .flow import _rpc
+    from .run import envcheck
+    sess = store.session(a.session)
+    ws = workspace.load(sess["ws"])
+    found = envcheck.check(a.session, _rpc(ws, sess["data"].get("env") or "main", sess["data"].get("profile") or "admin"))
+    _print({"session": a.session, "likely_blocked": found,
+            "then": "tell the user which Settings or apps to enable, or accept BLOCKED for these cases" if found else "no case names a hidden field"})
+
+
+def _next_command(a):
+    return f"{mailbox.launcher()} session next --session {a.session} --case {a.case}"
 
 
 def _reply(a):
@@ -186,7 +205,7 @@ def _reply(a):
     if a.wait <= 0:
         return _print({"answered": answered})
     text = mailbox.next_turn(a.session, a.case, wait=a.wait)
-    print(f"[answered {answered}]\n" + (text if text is not None else f"WAIT: no message for {a.case} yet. Run `session next` again."))
+    print(f"[answered {answered}]\n" + (mailbox.page(text, 1, _next_command(a)) if text is not None else f"WAIT: no message for {a.case} yet. Run `session next` again."))
 
 
 def _ask(a):
@@ -285,7 +304,7 @@ def cmd_session(a):
      "import-analysis": lambda a: _print(analyze.import_answer(a.session, _load_json(a.json), ids=list(_ids(a) or []))),
      "briefs": _briefs, "run": _run, "watch": _watch, "wait": _wait, "ready": _ready, "next": _next, "reply": _reply, "ask": _ask,
      "digest": _digest, "summary": _summary, "advise": _advise, "review-packet": _review_packet, "hint": _hint,
-     "reject-pass": _reject_pass, "requeue": _requeue}[a.se_cmd](a)
+     "reject-pass": _reject_pass, "requeue": _requeue, "env-check": _env_check}[a.se_cmd](a)
     return 0
 
 
@@ -304,7 +323,7 @@ def register(sub):
     q.add_argument("--refs", nargs="*")
     q.add_argument("--files")
     q.add_argument("--profile", default="admin")
-    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "briefs", "run", "wait", "ready", "watch", "next", "reply", "ask", "digest", "summary", "advise", "review-packet", "hint", "reject-pass", "requeue"):
+    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "briefs", "run", "wait", "ready", "watch", "next", "reply", "ask", "digest", "summary", "advise", "review-packet", "hint", "reject-pass", "requeue", "env-check"):
         q = s.add_parser(name)
         q.add_argument("--session", required=True)
         if name in ("import-cases", "import-analysis", "patch-cases", "read-layout"):
@@ -322,10 +341,12 @@ def register(sub):
         if name == "watch":
             q.add_argument("--after", type=int, default=-1, help="last event seen: the number printed by the previous call (default 0: everything so far)")
             q.add_argument("--timeout", type=int, default=900)
+            q.add_argument("--follow", action="store_true", help="keep watching after the session is DONE or STOPPED: a dashboard click can restart it")
         if name in ("next", "reply", "ask", "advise", "review-packet", "hint", "reject-pass"):
             q.add_argument("--case", required=True)
         if name == "next":
             q.add_argument("--wait", type=int, default=120)
+            q.add_argument("--part", type=int, default=1, help="page of a long message (the footer says when more follows)")
         if name == "reply":
             q.add_argument("file", help="file with the reply, or - for stdin")
             q.add_argument("--wait", type=int, default=120, help="seconds to wait for the next message and print it (0: do not wait)")

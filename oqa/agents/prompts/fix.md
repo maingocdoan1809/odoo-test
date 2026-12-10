@@ -2,6 +2,7 @@ A test script for an Odoo testcase returned a candidate result. Inspect the supp
 
 A) The script is wrong (wrong field, wrong order, missing value, wrong locator choice, a rule violation):
    answer with the corrected full script in one ```python block. Change only what the failure requires.
+   When only one step is wrong, answer `STEP <n>` and then one ```python block with just that `with o.step(<n>, "..."):` block (column 0); oqa splices it into the current script.
 B) The approved evidence passes, proves a contradiction, or verifies a blocker:
    answer with one line such as `VERDICT PASS [RUN]: <reason>`. For FAIL use `[FAILED_STEP]`. For BLOCKED use `[BLOCKER]`.
    Include the requested CHECK lines for the approved expectations, citing checks from this attempt and explaining the observed action, record, and values.

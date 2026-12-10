@@ -269,7 +269,7 @@ def test_generated_children_only_allow_ui_edits_of_new_children_of_an_owned_pare
 def test_copy_only_registers_the_record_reported_new_by_odoo(tmp_path):
     page, rpc = MagicMock(), MagicMock()
     rpc.uid = 6
-    rpc.search_read.side_effect = [[], [{"id": 20}]]
+    rpc.search_read.side_effect = [[], [], [{"id": 20}]]      # copy lookup, run-owned lookup, copy lookup
     o = Odoo(page, rpc, evidence_dir=tmp_path, setup_allowed=[])
     Data(o)
     o.model = "x"

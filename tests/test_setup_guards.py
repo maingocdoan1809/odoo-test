@@ -157,3 +157,18 @@ def test(o, data):
 '''
     screen = {"model": "sale.order", "views": {"form": {"fields": [{"name": "tax_totals"}]}}}
     assert preflight.check(script, lambda xmlid: screen, Rpc()) == ("", None, [])
+
+
+def test_field_hidden_for_good_by_the_profile_view_blocks_before_any_browser():
+    script = '''
+def test(o, data):
+    o.open("sale.product_template_action")
+    o.new()
+    with o.step(1, "Attributes"):
+        o.form.lines.add("attribute_line_ids", attribute_id="Color")
+        o.expect_field("name", equals="x")
+'''
+    screen = {"model": "product.template", "views": {"form": {"fields": [
+        {"name": "attribute_line_ids", "label": "Product Attributes", "invisible": "1"}, {"name": "name", "invisible": False}]}}}
+    blocker, dependency, problems = preflight.check(script, lambda xmlid: screen, Rpc())
+    assert "always hidden" in blocker and dependency == {"kind": "hidden", "field": "product.template.attribute_line_ids"}

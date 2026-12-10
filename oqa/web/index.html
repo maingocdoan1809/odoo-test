@@ -411,6 +411,7 @@ body:has(#workflow-expanded[open]) { overflow: hidden; }
   .timeline-track { padding: 25px 18px; }
 }
 </style>
+<link rel="stylesheet" href="/theme.css">
 </head>
 <body>
 <div class="app">
@@ -725,6 +726,19 @@ async function st(key) {
   return s;
 }
 
+const fmtDur = s => {
+  s = Math.max(0, Math.round(s));
+  return s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s"
+    : Math.floor(s / 3600) + "h " + String(Math.floor(s / 60) % 60).padStart(2, "0") + "m";
+};
+const caseDuration = c => Number.isFinite(c.started) && Number.isFinite(c.finished) && c.finished >= c.started ? fmtDur(c.finished - c.started) : "";
+function renderStages(st) {
+  if (!st) return "";
+  const parts = [["analysis", "Phân tích"], ["review", "Chờ duyệt"], ["run", "Thực thi"], ["total", "Tổng"]].filter(([k]) => st[k] != null);
+  return `<div class="session-stages" role="group" aria-label="Thời gian theo giai đoạn">${parts.map(([k, label]) =>
+    `<span class="stage ${st.current === k ? "live" : ""}" title="${st.current === k ? "Đang diễn ra" : ""}"><span class="mut">${label}</span> <b>${fmtDur(st[k])}</b></span>`).join("")}</div>`;
+}
+
 let sessionClock = null;
 
 function setSessionClock(state) {
@@ -849,7 +863,7 @@ function updateCaseColumns() {
   list.innerHTML = cases.map(c => `<div class="case-row ${c.id === current?.id ? "active" : ""}">
     ${reviewing && s.session.phase === "REVIEW" ? `<input type="checkbox" ${c.selected ? "checked" : ""} aria-label="Chọn case ${esc(c.id)}" onchange="sel(${arg(c.id)},this.checked)">` : ""}
     <button class="case-pick" type="button" data-case-pick="${esc(c.id)}" ${c.id === current?.id ? 'aria-current="true"' : ""}>
-      <strong>${esc(c.raw.title || c.id)}</strong><span class="row"><code class="mut">${esc(c.id)}</code>${caseBadge(caseStatus(c, reviewing))}</span>
+      <strong>${esc(c.raw.title || c.id)}</strong><span class="row"><span><code class="mut">${esc(c.id)}</code>${caseDuration(c) ? `<span class="mut case-dur">${caseDuration(c)}</span>` : ""}</span>${caseBadge(caseStatus(c, reviewing))}</span>
     </button></div>`).join("") || '<p class="session-empty">Không tìm thấy case.</p>';
   list.scrollTop = scroll;
   if (focused) list.querySelector(`[data-case-pick="${CSS.escape(focused)}"]`)?.focus({preventScroll: true});
@@ -1030,6 +1044,7 @@ function renderSessionControls(s, current, reviewing) {
     ${sessionClock ? '<span id="session-elapsed" class="small mut session-elapsed" role="timer" aria-label="Thời gian chạy phiên" title="Gồm chạy kiểm thử, replay và xuất báo cáo"></span>' : ""}
     ${s.session.data.confirmed ? `<div class="case-progress-counts" aria-label="Tổng quan kết quả">${counts.map(([status, count]) =>
       `<span class="v ${status}">${CASE_LABELS[status] || status} ${count}</span>`).join("")}</div>` : ""}
+    ${renderStages(s.stages)}
     ${current ? `<span class="session-current" aria-label="Testcase đang xem"><code>${esc(current.id)}</code>${caseBadge(caseStatus(current, reviewing))}</span>` : ""}
     </div>
     <div class="session-actions" aria-label="Thao tác phiên">

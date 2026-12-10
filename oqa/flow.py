@@ -33,7 +33,8 @@ def _limits(sess):
         ws = workspace.load(sess["ws"])
     except Exception:
         ws = {}
-    return tuple(int(ws[key]) if ws.get(key) is not None else None for key in ("max_live_runs", "max_agent_calls"))
+    calls = ws["max_agent_calls"] if ws.get("max_agent_calls") is not None else 16     # 2026-12-08: median 4 calls a case, 6 cases used 14-19
+    return (int(ws["max_live_runs"]) if ws.get("max_live_runs") is not None else None), (int(calls) or None)    # 0 = no limit
 
 
 def _rpc(ws_data, env_name, profile):

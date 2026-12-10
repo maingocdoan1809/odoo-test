@@ -324,7 +324,7 @@ def test(o, data):
     assert result["verdict"] == "PASS"
     assert seen == [("live1", None), ("live1", 1)]
     assert any(e["kind"] == "browser_probe_accepted" for e in store.events(sid))
-    assert "MANDATORY LIVE-BROWSER REPAIR" in prompts[2][1]
+    assert "still uses the control the live page reports hidden" in prompts[2][1]
 
 
 @pytest.mark.parametrize(("candidate", "answer", "expected"), [

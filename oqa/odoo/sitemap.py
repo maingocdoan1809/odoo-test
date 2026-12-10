@@ -7,7 +7,7 @@ from .. import OqaError, paths
 from . import catalog, meta
 from .rpc import RpcError
 
-SCREEN_SCHEMA = 5
+SCREEN_SCHEMA = 6
 _screen_cache_lock = Lock()
 
 

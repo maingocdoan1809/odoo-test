@@ -87,8 +87,9 @@ class Expects(ViewChecks):
         self._check("input", f"{label}: {actual!r}", [control])
         return actual
 
-    def expect_download(self, download, *, filename=None, suffix=None):
-        """Verify a browser-delivered file is nonempty and matches the expected filename."""
+    def expect_download(self, download, *, filename=None, suffix=None, header=None, rows=None, contains=None):
+        """Verify a browser-delivered file is nonempty and matches the expected filename. For .xlsx/.csv also its content:
+        header=[first row], rows=[[...]] (the body exactly, any order), contains=[[...]] (rows that must be present)."""
         if not isinstance(download, DownloadedFile):
             raise ToolError("Pass the result of a browser download helper.")
         actual = {"filename": download.filename, "bytes": download.size}
@@ -96,8 +97,21 @@ class Expects(ViewChecks):
                 or (suffix is not None and not download.filename.casefold().endswith(suffix.casefold()))):
             wanted = {"filename": filename, "suffix": suffix, "bytes": "> 0"}
             raise ExpectFailed(f"Download expected {wanted}, got {actual}", wanted, actual)
-        self._check("download", f"Browser downloaded {download.filename!r} ({download.size} bytes)")
+        from .downloads import file_shot
+        file_shot(self, download.path, f"Content of the downloaded file {download.filename}")
+        if header is not None or rows is not None or contains is not None:
+            from .downloads import check_table
+            diff = check_table(download.path, header=header, rows=rows, contains=contains)
+            if diff:
+                raise ExpectFailed(f"Downloaded file content differs: expected {diff[0]}, got {diff[1]}", *diff)
+        self._check("download", f"Browser downloaded {download.filename!r} ({download.size} bytes)" + (" with the expected content" if header or rows or contains else ""))
         return download.path
+
+    def shot_file(self, path, caption=None):
+        """Evidence picture of the rows inside an .xlsx/.csv (a file to import, or one just exported). Returns the picture's path."""
+        from .downloads import file_shot
+        item = file_shot(self, path, caption or f"Content of {path}")
+        return item and item["path"]
 
     def expect_column(self, field, *, visible=True, sort=None):
         """Check a main list column and optionally its visible sort direction."""

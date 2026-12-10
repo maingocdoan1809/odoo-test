@@ -30,7 +30,7 @@ ENTRY_POINTS = (
     "agents/oqa-advisor.md",
     "agents/oqa-reviewer.md",
 )
-RUNTIME_TYPES = {".py", ".md", ".html", ".js", ".docx", ".csv"}
+RUNTIME_TYPES = {".py", ".md", ".html", ".js", ".css", ".docx", ".csv"}
 
 
 def build(output: Path):

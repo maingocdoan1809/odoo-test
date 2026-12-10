@@ -8,7 +8,7 @@ from .. import OqaError
 from ..agents import host
 from .case import _compatible_browser_repair, _generates_file, _hidden_button_failure, _missing_file, units
 from .inspection import text_for_agent
-from . import verdict_evidence
+from . import script_units, verdict_evidence
 
 FINAL = {"PASS", "FAIL", "BLOCKED"}
 REPLY_ATTEMPTS = 2
@@ -99,10 +99,10 @@ def _same_script(left, right):
 
 
 def _repair_problem(code, candidate, step, result):
-    if _hidden_button_failure(result) and not _compatible_browser_repair(candidate, step, result):
+    if _hidden_button_failure(result) and script_units.repeats_hidden_control(candidate, step, result):
         return "browser_probe", (
-            "MANDATORY LIVE-BROWSER REPAIR: Call o.observe() inside the failed step and use a different control "
-            "supported by the live page. Never repeat the hidden button or guess from the sitemap."
+            "The step still uses the control the live page reports hidden. Use a different control that the live page shows "
+            "(o.observe() lists them) and never repeat the hidden button."
         )
     missing = _missing_file(result)
     if missing and not _generates_file(candidate, missing):
@@ -338,7 +338,7 @@ def review(result, code, step, prompt, ask, event, *, can_repair, approved=(), p
                            "exploratory navigation must be replayed before it can support a final verdict.")
         elif can_repair:
             try:
-                fixed = host.extract_code(answer)
+                fixed = script_units.splice_step(code, answer) or host.extract_code(answer)
             except host.HostError:
                 fixed = ""
             if not fixed:

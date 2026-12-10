@@ -275,6 +275,42 @@ def parse_arch(arch, fields_info=None, view_type="form", *, related_fields=None)
     return {"type": view_type, "fields": fields, "buttons": buttons, "filters": filters, "notebooks": layout.notebooks}
 
 
+def action_defaults(action):
+    """The default_* entries of a window action's context: what the New button starts a record with. A third of Odoo's window
+    actions carry one (Invoices: default_move_type=out_invoice), and the form shown is another one without it."""
+    try:
+        tree = ast.parse(action.get("context") or "{}", mode="eval")
+    except (SyntaxError, ValueError):
+        return {}
+    if not isinstance(tree.body, ast.Dict):
+        return {}
+    out = {}
+    for key, value in zip(tree.body.keys, tree.body.values):
+        try:
+            name, literal = ast.literal_eval(key), ast.literal_eval(value)
+        except (ValueError, SyntaxError, TypeError):          # uid, context_today(), active_id...: unknown here
+            continue
+        if isinstance(name, str) and name.startswith("default_"):
+            out[name] = literal
+    return out
+
+
+def new_record_values(odoo, model, names, context):
+    """What a record has when New opens, as the web client gets it: the action's default_* entries, then Odoo's own onchange
+    for computed fields (has_active_pricelist, show_partner_bank_account...). default_get alone leaves those False, so every
+    condition that reads one wrongly hides its field."""
+    try:
+        values = dict(odoo.call(model, "default_get", [names], {"context": context}) or {})
+    except Exception:
+        return {}
+    try:
+        answer = odoo.call(model, "onchange", [[], values, [], {name: {} for name in names}], {"context": context})
+        values.update((answer or {}).get("value") or {})
+    except Exception:                      # a model whose onchange refuses an empty record: keep the defaults
+        pass
+    return values
+
+
 def screen(odoo, action_xmlid, *, include_model_fields_on_error=False):
     """Everything about one window action: model, its form/list/search views parsed."""
     action = odoo.action(action_xmlid)
@@ -323,10 +359,7 @@ def screen(odoo, action_xmlid, *, include_model_fields_on_error=False):
     resolve_action_buttons(odoo, [b for view in views.values() for b in view["buttons"]])
     form = views.get("form")
     if form:
-        try:
-            defaults = odoo.call(model, "default_get", [[f["name"] for f in form["fields"]]])
-        except Exception:
-            defaults = {}
+        defaults = new_record_values(odoo, model, [f["name"] for f in form["fields"]], action_defaults(action))
         values = {f["name"]: defaults.get(f["name"], False) for f in form["fields"]}
         values["id"] = False
         new_visible = [f["name"] for f in form["fields"] if evaluate(f["invisible"], values) is False]
@@ -342,7 +375,8 @@ def describe(scr, mention=(), same_form_as=None):
     if form and scr.get("new_visible") is not None:
         lab = {f["name"]: f["label"] for f in form["fields"]}
         shown = [n for n in scr["new_visible"] if n != "id"]
-        lines.append("Visible right after New (with default values; other fields appear when these are set): "
+        lines.append("Not hidden when New opens, as the web client starts it (fields on other notebook tabs are listed with their tab below; "
+                     "others appear when a field they depend on is set): "
                      + ", ".join(f"{n} \"{lab.get(n, n)}\"" for n in shown[:40]))
     if form:
         if form.get("notebooks"):
