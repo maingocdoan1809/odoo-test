@@ -72,6 +72,7 @@ class Live:
         ws_data = workspace.load(ws)
         e = workspace.env(ws_data, env_name)
         login, password = workspace.credentials(ws_data, env_name, profile)
+        self.o = None
         self.pw = sync_playwright().start()
         self.browser = launch(self.pw, headless)
         # Headless: the fixed 1920x1080 of every recorded run. Headed (a person watches a replay): the window the person has, as big
@@ -81,9 +82,9 @@ class Live:
         self.rpc = Rpc(e["url"], e["db"], browser_request=self.context.request)
         try:
             self.rpc.login(login, password)
-        except Exception:
+        except Exception as err:
             self.close()
-            raise
+            raise OqaError(f"Cannot connect to Odoo ({e['url']}): {err}") from err
         screens = {}
         for x in self.plan.get("screens", []):
             try:
@@ -161,12 +162,29 @@ class Live:
         paths.write_json(self.out / "result.json", result)
         return result
 
+    def extend_step(self, step_n, extra_code):
+        """Execute additional capture/check commands on the already-open browser and append them to step `step_n`."""
+        target = next((s for s in self.o.log["steps"] if s["n"] == step_n), None)
+        if target is None:
+            target = {"n": step_n, "title": f"Step {step_n} (extended)", "status": "PASS", "checks": [], "evidence": [], "at": describe(self.o.where())}
+            self.o.log["steps"].append(target)
+        prev = self.o.current
+        self.o.current = target
+        try:
+            exec(compile(extra_code, f"<extend step {step_n}>", "exec"), self.ns, self.ns)
+            return {"ok": True, "step": step_n, "checks": list(target.get("checks", [])), "evidence": list(target.get("evidence", []))}
+        except Exception as err:
+            return {"ok": False, "step": step_n, "error": str(err), "error_type": type(err).__name__}
+        finally:
+            self.o.current = prev
+
     def close(self, keep_trace=False):
-        for cleanup in (self.o.close_public, self.o.control.restore_lang):
-            try:
-                cleanup()
-            except Exception:
-                pass
+        if self.o is not None:
+            for cleanup in (self.o.close_public, self.o.control.restore_lang):
+                try:
+                    cleanup()
+                except Exception:
+                    pass
         try:
             if keep_trace:
                 self.context.tracing.stop(path=str(self.out / "trace.zip"))
@@ -239,6 +257,8 @@ def serve(a, plan):
         elif cmd.get("op") == "exec":
             from .code_mode import run_snippet
             res = run_snippet(live, cmd["code"])
+        elif cmd.get("op") == "extend":
+            res = live.extend_step(int(cmd["step"]), cmd["code"])
         else:
             res = capture(live) if cmd.get("op") == "inspect" else live.run(cmd["script"], cmd.get("from"))
         send(res)

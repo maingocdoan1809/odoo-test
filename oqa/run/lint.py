@@ -5,6 +5,8 @@ import re
 
 ALLOWED_IMPORTS = {"re", "datetime"}
 WRITE_CALLS = {"create", "create_many", "write", "call", "mail_in"}
+READ_RPC_OPS = {"search", "search_read", "search_count", "read", "fields_get"}
+VACUOUS_MATCHES = {"", ".*", "^.*$"}
 
 
 def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=(), case_text="", expected_fields=None):
@@ -63,10 +65,13 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
                     model, op = "mail.thread", "message_process"
                 if not in_with(node, "setup"):
                     problems.append(f"Line {node.lineno}: data.{fn.attr} outside `with o.setup():` — what the testcase checks is done on the screen.")
-                if model and ((model, op) in under_test or (model, "*") in under_test):
-                    problems.append(f"Line {node.lineno}: {op} on {model} is what the testcase checks: do it on the screen, not over RPC.")
-                if setup_allowed is not None and model and (model, op) not in setup_allowed:
-                    problems.append(f"Line {node.lineno}: RPC {op} on {model} was not approved as setup for this case.")
+                if fn.attr == "call" and op in READ_RPC_OPS:
+                    pass  # read-only RPC inside setup is allowed without explicit approval
+                else:
+                    if model and ((model, op) in under_test or (model, "*") in under_test):
+                        problems.append(f"Line {node.lineno}: {op} on {model} is what the testcase checks: do it on the screen, not over RPC.")
+                    if setup_allowed is not None and model and (model, op) not in setup_allowed:
+                        problems.append(f"Line {node.lineno}: RPC {op} on {model} was not approved as setup for this case.")
             if text == "o.free":
                 action = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "action"), None)
                 why = node.args[1] if len(node.args) > 1 else next((k.value for k in node.keywords if k.arg == "why"), None)
@@ -80,6 +85,12 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
                     problems.append(f"Line {node.lineno}: o.expect_text({shown!r}) also matches any longer number that contains it "
                                     "(180, 2018, a date). Check the amount on its field: o.expect_field(name, equals=...) or "
                                     "o.expect_field(name, matches=r'(?<![\\d.,])18(?:\\.00)?(?![\\d.,])').")
+            if text.startswith("o.expect_") or text.startswith("o.debug_data.expect"):
+                for kw in node.keywords:
+                    if kw.arg == "matches" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str) and kw.value.value.strip() in VACUOUS_MATCHES:
+                        problems.append(f"Line {node.lineno}: vacuous assertion {text}(..., matches={kw.value.value!r}) matches almost anything; assert the expected value.")
+                    if kw.arg == "contains" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str) and not kw.value.value.strip():
+                        problems.append(f"Line {node.lineno}: vacuous assertion {text}(..., contains={kw.value.value!r}) always passes; assert a non-empty expected value.")
             if text in {"o.click", "o.expect_visible", "o.expect_absent"}:
                 targets = node.args[:1] + [kw.value for kw in node.keywords if kw.arg in {"name", "button"}]
                 for target in targets:
@@ -152,8 +163,8 @@ def _missing_expected_fields(step, expected_fields):
         if not isinstance(call, ast.Call):
             continue
         fn = ast.unparse(call.func)
-        if fn in {"o.expect_field", "o.expect_record_data", "o.expect_field_help", "o.expect_line", "o.expect_state",
-                  "o.debug_data.expect", "o.debug_data.expect_help"}:
+        if fn in {"o.expect_field", "o.expect_record_data", "o.expect_field_help", "o.expect_tooltip", "o.expect_line", "o.expect_state",
+                  "o.debug_data.expect", "o.debug_data.expect_help", "o.debug_data.expect_tooltip"}:
             if call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str):
                 checked.add(call.args[0].value)
         if fn.startswith("o.expect_") or fn.startswith("o.debug_data.expect"):

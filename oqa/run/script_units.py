@@ -72,6 +72,36 @@ def splice_step(source, answer):
     return "\n".join(lines[:node.lineno - 1] + new + lines[node.end_lineno:]) + "\n"
 
 
+def extract_extend_patch(answer):
+    """Parse an in-place evidence/check extension: `EXTEND <n>` followed by a Python code block.
+    Returns (step_number, extra_code) or None."""
+    match = re.match(r"\s*EXTEND\s+(\d+)\b", answer or "")
+    if not match:
+        return None
+    blocks = re.findall(r"```(?:python|py)?[ \t]*\n(.*?)```", answer, re.S)
+    code = blocks[-1].strip("\n") if blocks else ""
+    if not code:
+        return None
+    return int(match.group(1)), code
+
+
+def splice_extend_step(source, answer):
+    """Append `EXTEND <n>` statements to the end of `with o.step(n, ...):` without touching earlier steps.
+    Returns (patched_full_source, step_n, extra_code) or (None, None, None)."""
+    parsed = extract_extend_patch(answer)
+    if not parsed:
+        return None, None, None
+    step_n, extra_code = parsed
+    node = _step_block(source, step_n)
+    if node is None:
+        return None, None, None
+    lines = source.splitlines()
+    body_indent = " " * (node.body[0].col_offset if node.body else node.col_offset + 4)
+    appended = [body_indent + line if line.strip() else "" for line in extra_code.splitlines()]
+    patched = "\n".join(lines[:node.end_lineno] + appended + lines[node.end_lineno:]) + "\n"
+    return patched, step_n, extra_code
+
+
 def _step_block(source, step):
     try:
         tree = ast.parse(source)

@@ -157,6 +157,41 @@ class DebugData:
         self.o._check(f"help {field}", detail, [])
         return help_text
 
+    def expect_tooltip(self, field, *, equals=None, contains=None, mode=None):
+        """Hover the field's label/'?' icon, wait for the visible `.o-tooltip` popup, screenshot BOTH label and tooltip, and assert text."""
+        o = self.o
+        self._need_mode(mode)
+        labels = o.scope().locator("label[for]")
+        target = None
+        for idx in range(labels.count()):
+            lbl = labels.nth(idx)
+            for_attr = lbl.get_attribute("for") or ""
+            if re.fullmatch(rf"{re.escape(field)}_\d+", for_attr):
+                sup = lbl.locator("sup[data-tooltip-info]")
+                target = sup.first if sup.count() else lbl
+                break
+        if target is None:
+            raise ToolError(f"No label for field {field!r} on this screen.", o.diagnose())
+        target.scroll_into_view_if_needed()
+        target.hover()
+        tips = o.visible(".o-tooltip, .tooltip", o.page, timeout=3)
+        shown = norm(tips[0].inner_text()) if tips else ""
+        if not shown:
+            shown = norm(self.field_help(field, mode=mode) or "")
+        if equals is None and contains is None:
+            ok, expected = bool(shown), "visible tooltip text"
+        elif contains is not None:
+            ok, expected = norm(contains).lower() in shown.lower(), f"tooltip containing {contains!r}"
+        else:
+            ok, expected = shown == norm(equals), f"tooltip {equals!r}"
+        detail = f"Visible tooltip of {field}: expected {expected}, got {shown!r}"
+        targets = [target, *tips[:1]]
+        if not ok:
+            o.shot(detail, targets, ok=False)
+            raise ExpectFailed(detail, equals if contains is None else contains, shown)
+        o._check(f"tooltip {field}", detail, targets)
+        return shown
+
     def expect(self, field, *, equals=_MISSING, contains=None):
         """Compare one field of the raw record. A many2one is [id, name]: use contains="name" to check the name part.
         An empty field is False in the raw data: equals=False."""

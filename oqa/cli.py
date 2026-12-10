@@ -50,6 +50,22 @@ def cmd_ws(a):
                     _print(f"OK   {env_name}/{prof}: Odoo {o.server_version()} db {o.db}")
                 except OqaError as err:
                     _print(f"FAIL {env_name}/{prof}: {err}")
+    elif a.ws_cmd == "bd":
+        from . import bd
+        if a.bd_cmd == "add":
+            ws_data = workspace.load(a.name)
+            roots = list(ws_data.get("bd_roots") or [])
+            target = str(Path(a.path).resolve())
+            if target not in roots:
+                roots.append(target)
+            ws_data["bd_roots"] = roots
+            workspace.save(a.name, ws_data)
+            _print({"ws": a.name, "bd_roots": roots})
+        elif a.bd_cmd == "status":
+            _print(bd.status(a.name, profile=a.profile))
+        elif a.bd_cmd == "sync":
+            model_map = dict(item.split("=", 1) for item in (a.map or []) if "=" in item)
+            _print(bd.sync(a.name, model_map=model_map or None, profile=a.profile, force=a.force))
     return 0
 
 
@@ -188,6 +204,19 @@ def main(argv=None):
     q.add_argument("--password")
     q = s.add_parser("check")
     q.add_argument("name")
+    q = s.add_parser("bd", help="manage Basic Design (BD) docs and hashBD sync")
+    bs = q.add_subparsers(dest="bd_cmd", required=True)
+    b = bs.add_parser("add", help="register a BD directory or file")
+    b.add_argument("name")
+    b.add_argument("path")
+    b = bs.add_parser("status", help="check hashBD and stale screens")
+    b.add_argument("name")
+    b.add_argument("--profile", default="admin")
+    b = bs.add_parser("sync", help="incrementally build compact BD .md files")
+    b.add_argument("name")
+    b.add_argument("--profile", default="admin")
+    b.add_argument("--force", action="store_true")
+    b.add_argument("--map", action="append", help="Map doc ID to model, e.g. D0005=sh.helpdesk.ticket")
     p.set_defaults(fn=cmd_ws)
 
     p = sub.add_parser("sitemap", help="the Odoo map of a workspace")

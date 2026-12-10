@@ -113,21 +113,41 @@ def _ctx(sid):
     data = sess["data"]
     profile = data.get("profile") or next(iter(ws["profiles"]), "admin")
     folder = Path(data["files_dir"]) if data.get("files_dir") else None
+    refs = read_refs(data.get("refs"))
+    # Include workspace compact BD docs (knowledge/bd/screens/*.md) so BD quotes validate against synced workspace BD too
+    from .bd import manifest as bd_manifest
+    screens_dir = bd_manifest.knowledge_dir(sess["ws"]) / "bd" / "screens"
+    if screens_dir.is_dir():
+        seen = {r["path"] for r in refs}
+        for md in sorted(screens_dir.glob("*.md")):
+            if str(md) not in seen:
+                refs.append({"name": md.name, "path": str(md), "text": md.read_text(encoding="utf-8-sig", errors="replace"), "compact": True})
     return {"ws": ws, "smap": sitemap.load(sess["ws"], profile) or {"actions": [], "version": "?"},
-            "refs": read_refs(data.get("refs")),
+            "refs": refs,
             "files": sorted(p.name for p in folder.iterdir() if p.is_file()) if folder and folder.is_dir() else [],
             "knowledge": "\n".join(f"- [{k['model'] or k['screen']}] {k['text']}" for k in store.knowledge(sess["ws"], "approved")) or "(none)",
             "template": (PROMPTS / "analyze.md").read_text(encoding="utf-8")}
 
 
 def build_prompt(ctx, batch):
+    from .bd import slice as bd_slice
+    from .run import retrieval
+
     fields = ("title", "role", "precondition", "steps", "expected", "data")
     cases_text = "\n\n".join("\n".join([f"### {c['id']}", *(f"{key.title()}: {c['raw'][key]}" for key in fields if c["raw"].get(key))]) for c in batch)
     navigation = catalog.navigation_notes(ctx["smap"], text=cases_text)
-    knowledge = "\n\n".join(part for part in (ctx["knowledge"], navigation) if part)
+    ws_name = ctx["ws"]["name"]
+    matched_models = {a["model"] for a in sitemap.find(ctx["smap"], cases_text, limit=12) if a.get("model")}
+    topic_know = retrieval.search_knowledge(ws_name, models=matched_models, query_text=cases_text, max_chars=6000) or ctx["knowledge"]
+    knowledge = "\n\n".join(part for part in (topic_know, navigation) if part)
+    raw_refs = [r for r in ctx["refs"] if not r.get("compact")]
+    bd_sliced = bd_slice.slice_for_case(ws_name, matched_models, cases_text, max_chars=12000)
+    ref_parts = [f"### {r['name']}\n{r['text'][:40000]}" for r in raw_refs]
+    if bd_sliced:
+        ref_parts.append(bd_sliced)
     return (ctx["template"].replace("{profiles}", ", ".join(ctx["ws"]["profiles"])).replace("{version}", str(ctx["smap"].get("version")))
             .replace("{actions}", sitemap.action_list(ctx["smap"]) or "(sitemap not built)").replace("{knowledge}", knowledge)
-            .replace("{refs}", "\n\n".join(f"### {r['name']}\n{r['text'][:40000]}" for r in ctx["refs"]) or "(none registered)")
+            .replace("{refs}", "\n\n".join(ref_parts) or "(none registered)")
             .replace("{cases}", cases_text).replace("{files}", ", ".join(ctx["files"][:40]) or "(none supplied)")), cases_text, navigation
 
 
