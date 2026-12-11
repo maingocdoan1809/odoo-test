@@ -62,6 +62,17 @@ class Shadow:
             return sim.set(name, value) + sim.drift(self.o.form.values())
         self._guard(name, action)
 
+    def after_line(self, table, values, new, index):
+        """Replay a row the script added (`new`) or edited (`index`, None = the only row) in a table, then compare the parent's totals."""
+        def action():
+            sim = self._sim()
+            if sim is None:
+                return []
+            sim.moved = set()
+            found = sim.add_line(table, values) if new else sim.set_line(table, index or 0, values)
+            return found + sim.drift(self.o.form.values())
+        self._guard(table, action)
+
     def followed(self, name):
         """A value filled without a known input (the first choice the form offers): the simulation stops comparing it."""
         if self.sim is not None:

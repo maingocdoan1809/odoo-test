@@ -4,14 +4,17 @@ Same engine as Odoo's server-side test helper, so every module's onchange, compu
   - the values and the set of changed fields are kept; modifiers are evaluated on demand, never cached;
   - `set` reports what Form would refuse (a readonly or invisible field), then calls `onchange` with the changed fields
     only and merges the answer, including the fields the onchange moved;
-  - `missing_required` follows Form.save: an empty required field that is neither invisible nor a boolean.
+  - one2many / many2many rows are kept as Form keeps them (formlines.LineSet) and travel as create/update/link commands;
+    a row is added or edited with `add_line` / `set_line`, and the parent's onchange answers (totals, row defaults);
+  - `missing_required` follows Form.save: an empty required field that is neither invisible nor a boolean, rows included.
 What Form leaves out and this adds: the domain of a many2one is evaluated and the chosen record is checked against it.
-Nothing is written: `onchange`, `default_get`, `name_search` and `search_count` are read calls. Every result is a finding
+Nothing is written: `onchange`, `web_read`, `read`, `name_search` and `search_count` are read calls. Every result is a finding
 (a warning for the human), never an exception: the run and its verdict do not depend on the simulation.
 """
 import re
 
 from . import meta
+from .formlines import LineSet
 
 LISTS = ("one2many", "many2many")
 NUMBERS = ("integer", "float", "monetary")
@@ -26,24 +29,6 @@ def _fold(value):
     return " ".join(str(value).split()).casefold()
 
 
-def _lines(current, commands):
-    """x2many value after Odoo's commands (0 create, 1 update, 2 delete, 3 unlink, 4 link, 5 clear, 6 set); ids or None."""
-    ids = list(current or [])
-    for cmd in commands:
-        code = cmd[0] if isinstance(cmd, (list, tuple)) and cmd else None
-        if code == 0:
-            ids.append(None)
-        elif code in (2, 3) and cmd[1] in ids:
-            ids.remove(cmd[1])
-        elif code == 4 and cmd[1] not in ids:
-            ids.append(cmd[1])
-        elif code == 5:
-            ids = []
-        elif code == 6:
-            ids = list(cmd[2])
-    return ids
-
-
 class FormSim:
     def __init__(self, rpc, model, view, *, context=None, record_id=None):
         self.rpc, self.model, self.record_id = rpc, model, record_id
@@ -53,23 +38,33 @@ class FormSim:
         self.touched = set()                  # fields the script set (a new record marks every field changed, so `changed` cannot say)
         self.names = {}                       # many2one id -> display name seen
         self.warnings = []                    # what onchange said to the user (title, message)
-        self.unresolved = set()               # fields the script set that the simulation could not follow
+        self.unresolved = set()               # fields (or `table.field`) the script set that the simulation could not follow
 
-    # -- loading ---------------------------------------------------------------------------------------------------
+    # -- field metadata: the form's own fields, or the columns of one of its tables --------------------------------------
+    def _sub(self, table):
+        """Columns of an x2many as the web client edits them: the list view, else the form a row opens in, else the cards."""
+        return self._sub_of(self.fields[table])
+
+    def _meta(self, scope):
+        return self._sub(scope) if scope else self.fields
     def _ctx(self):
         return {**(getattr(self.rpc, "user_context", None) or {}), **self.context}
 
     def _blank(self, name):
         kind = self.fields[name].get("type")
-        return [] if kind in LISTS else 0 if kind in ("integer", "float") else False
+        return LineSet(many2many=kind == "many2many") if kind in LISTS else 0 if kind in ("integer", "float") else False
 
+    # -- loading ---------------------------------------------------------------------------------------------------
     def open(self):
         """A saved record is read. A new one is a single onchange with no field: the server adds the defaults, computes the
         rest and returns every field of the view (web's onchange docstring; Form._init_from_defaults). Form then marks
         every field of a new record as changed, so later onchange calls send all its values; a saved record sends only edits."""
         names = list(self.fields)
         if self.record_id:
-            row = (self.rpc.call(self.model, "read", [[self.record_id]], {"fields": names}) or [{}])[0]
+            try:
+                row = self.rpc.call(self.model, "web_read", [[self.record_id]], {"specification": self._spec(), "context": self._ctx()})[0]
+            except Exception:
+                row = (self.rpc.call(self.model, "read", [[self.record_id]], {"fields": names}) or [{}])[0]
             self.values = {n: self._plain(n, v) for n, v in row.items() if n in self.fields}
         else:
             self._onchange(None)
@@ -78,9 +73,10 @@ class FormSim:
         self.changed, self.moved, self.touched = (set() if self.record_id else set(names)), set(), set()
         return self
 
-    def _plain(self, name, value):
-        """What the simulation keeps: a many2one as its id (its name remembered), an x2many as a list of ids."""
-        kind = self.fields[name].get("type")
+    def _plain(self, name, value, scope=None, current=None):
+        """What the simulation keeps: a many2one as its id (its name remembered), an x2many as a LineSet."""
+        info = self._meta(scope).get(name) or {}
+        kind = info.get("type")
         if kind == "many2one":
             if isinstance(value, dict):
                 value = [value.get("id"), value.get("display_name")]
@@ -88,10 +84,13 @@ class FormSim:
                 self.names[value[0]] = value[1] if len(value) > 1 else self.names.get(value[0])
                 return value[0]
             return value or False
-        if kind in LISTS:
-            if value and all(isinstance(c, (list, tuple)) for c in value):
-                return _lines(self.values.get(name), value)
-            return list(value or [])
+        if kind in LISTS and not scope:
+            value = value or []
+            if isinstance(current, LineSet) and all(isinstance(c, (list, tuple)) for c in value):      # commands (none: nothing changed)
+                current.apply(value, lambda key, v: self._plain(key, v, name))
+                return current
+            return LineSet([({**row, **{k: self._plain(k, v, name) for k, v in row.items() if k != "id"}} if isinstance(row, dict) else row)
+                            for row in value], many2many=kind == "many2many")
         return value
 
     # -- modifiers ---------------------------------------------------------------------------------------------------
@@ -99,52 +98,84 @@ class FormSim:
         rid = self.record_id or False
         return {"id": rid, "active_id": rid, "active_ids": [rid] if rid else [], "active_model": self.model, **self.context}
 
+    def _eval_values(self):
+        """What view expressions read: a relation as its id, an x2many as the list of its row ids."""
+        return {n: (v.ids() if isinstance(v, LineSet) else v) for n, v in self.values.items()}
+
     def state(self, name, modifier):
         """True / False / None (unknown) for a modifier of a field on the values held now."""
-        return meta.evaluate(self.fields[name].get(modifier), self.values, self._eval_context())
+        return meta.evaluate(self.fields[name].get(modifier), self._eval_values(), self._eval_context())
+
+    def _line_state(self, table, key, vals, modifier):
+        """A modifier of a table column on one row: the row's values, with `parent` the form (Form's O2MForm)."""
+        info = self._sub(table).get(key) or {}
+        values = self._eval_values() if modifier == "column_invisible" else vals
+        return meta.evaluate(info.get(modifier), values, self._eval_context(), parent=self._eval_values())
 
     def snapshot(self):
         """Per field: value, the three modifiers now (None = unknown), and for a many2one the domain Odoo offers its choices from."""
-        return {n: {"value": self.values.get(n), "invisible": self.state(n, "invisible"), "readonly": self.state(n, "readonly"),
+        def value(name, v):
+            return [{k: x for k, x in row["vals"].items()} for row in v.rows.values()] if isinstance(v, LineSet) else v
+        return {n: {"value": value(n, self.values.get(n)), "invisible": self.state(n, "invisible"), "readonly": self.state(n, "readonly"),
                     "required": self.state(n, "required"),
                     **({"domain": self.domain_of(n)} if f.get("type") == "many2one" else {})} for n, f in self.fields.items()}
 
-    def domain_of(self, name):
+    def domain_of(self, name, scope=None, vals=None):
         """The domain the view or the field puts on a many2one, evaluated on the values held now; None when unknown."""
-        text = self.fields[name].get("domain")
+        text = (self._meta(scope).get(name) or {}).get("domain")
         if text in (None, False, ""):
             return []
-        value = meta.value_of(text, self.values, self._eval_context()) if isinstance(text, str) else text
+        values = self._eval_values() if vals is None else vals
+        value = meta.value_of(text, values, self._eval_context(), parent=self._eval_values() if scope else None) \
+            if isinstance(text, str) else text
         return [list(t) if isinstance(t, tuple) else t for t in value] if isinstance(value, (list, tuple)) else None
 
     # -- onchange ----------------------------------------------------------------------------------------------------
+    def _spec_of(self, info):
+        if info.get("type") == "many2one":
+            return {"fields": {"display_name": {}}}
+        if info.get("type") in LISTS:
+            sub = {n: self._spec_of(f) for n, f in self._sub_of(info).items()}
+            return {"fields": sub} if sub else {}
+        return {}
+
+    @staticmethod
+    def _sub_of(info):
+        views = info.get("subviews") or {}
+        return {f["name"]: f for f in (views.get("list") or views.get("form") or views.get("kanban") or {}).get("fields", [])}
+
     def _spec(self):
-        return {n: ({"fields": {"display_name": {}}} if f.get("type") == "many2one" else {}) for n, f in self.fields.items()}
+        return {n: self._spec_of(f) for n, f in self.fields.items()}
+
+    def _wire(self, name):
+        value = self.values[name]
+        return value.commands() if isinstance(value, LineSet) else value
 
     def _onchange(self, name):
         """Form._perform_onchange: only the changed fields go in; what comes back is merged and marked as changed."""
-        payload = {n: self.values[n] for n in self.changed if n in self.values and self.fields[n].get("type") not in LISTS}
+        payload = {n: self._wire(n) for n in self.changed if n in self.values}
         args = [[self.record_id] if self.record_id else [], payload, [name] if name else [], self._spec()]
         answer = self.rpc.call(self.model, "onchange", args, {"context": self._ctx()}) or {}
         if answer.get("warning"):
             self.warnings.append(answer["warning"])
         for field, value in (answer.get("value") or {}).items():
             if field in self.fields:
-                self.values[field] = self._plain(field, value)
+                self.values[field] = self._plain(field, value, current=self.values.get(field))
                 self.changed.add(field)
                 self.moved.add(field)
         return answer
 
     # -- setting a value ---------------------------------------------------------------------------------------------
-    def _resolve(self, name, value, out):
+    def _resolve(self, name, value, out, scope=None, vals=None):
         """(True, plain value) or (False, None) when the simulation cannot follow what the script typed."""
-        kind = self.fields[name].get("type")
+        info = self._meta(scope).get(name) or {}
+        kind = info.get("type")
         if kind in LISTS:
             return False, None
         if kind == "many2one":
             if isinstance(value, int) and not isinstance(value, bool):
                 return True, value
-            rows = self._search(self.fields[name].get("relation"), str(value), self.domain_of(name) or [])
+            rows = self._search(info.get("relation"), str(value), self.domain_of(name, scope, vals) or [])
             exact = [r for r in rows if _fold(r[1]) == _fold(value)]
             pick = exact[0] if len(exact) == 1 else rows[0] if len(rows) == 1 else None
             if pick is None:
@@ -152,7 +183,7 @@ class FormSim:
             self.names[pick[0]] = pick[1]
             return True, pick[0]
         if kind == "selection":
-            options = self.fields[name].get("selection") or []
+            options = info.get("selection") or []
             key = next((k for k, label in options if _fold(value) in (_fold(k), _fold(label))), None)
             if key is None and options:
                 out.append(finding("bad_selection", name, f"{value!r} is not a choice of {name}: "
@@ -169,12 +200,14 @@ class FormSim:
         return True, value.isoformat() if hasattr(value, "isoformat") else value
 
     def _search(self, relation, text, domain):
-        """name_search takes the domain as `args` up to Odoo 18 and as `domain` after it."""
+        """name_search takes the domain as `args` up to Odoo 18 and as `domain` from Odoo 19; the server's major version decides
+        the order, the other spelling is the fallback."""
         kwargs = {"name": text, "operator": "ilike", "limit": 8, "context": self._ctx()}
+        order = ("domain", "args") if (getattr(self.rpc, "major", 0) or 0) >= 19 else ("args", "domain")
         try:
-            return self.rpc.call(relation, "name_search", [], {**kwargs, "args": domain}) or []
+            return self.rpc.call(relation, "name_search", [], {**kwargs, order[0]: domain}) or []
         except Exception:
-            return self.rpc.call(relation, "name_search", [], {**kwargs, "domain": domain}) or []
+            return self.rpc.call(relation, "name_search", [], {**kwargs, order[1]: domain}) or []
 
     def set(self, name, value):
         """Form.__setitem__ then onchange. Returns the findings; never raises for what the script did."""
@@ -199,36 +232,115 @@ class FormSim:
         if field.get("type") == "many2one" and plain:
             out += self._not_selectable(name, plain)
         self._onchange(name)
-        out += [finding("onchange_warning", name, f"onchange of {name} warned: {w.get('title', '')} {w.get('message', '')}".strip())
-                for w in self.warnings[before:] if isinstance(w, dict)]
-        return out
+        return out + self._warned(name, before)
 
-    def _not_selectable(self, name, record):
+    def _warned(self, name, before):
+        return [finding("onchange_warning", name, f"onchange of {name} warned: {w.get('title', '')} {w.get('message', '')}".strip())
+                for w in self.warnings[before:] if isinstance(w, dict)]
+
+    def _not_selectable(self, name, record, scope=None, vals=None):
         """Form never checks it; the web client only offers records of the domain, so a chosen record outside it is a finding."""
-        domain = self.domain_of(name)
+        domain = self.domain_of(name, scope, vals)
         if domain is None:
             return []
         try:
-            count = self.rpc.call(self.fields[name].get("relation"), "search_count", [domain + [["id", "=", record]]],
-                                  {"context": self._ctx()})
+            count = self.rpc.call((self._meta(scope).get(name) or {}).get("relation"), "search_count",
+                                  [domain + [["id", "=", record]]], {"context": self._ctx()})
         except Exception:
             return []
         if count == 0:
-            return [finding("not_selectable", name, f"{self.names.get(record, record)!r} is not offered for {name} by its domain "
+            label = f"{scope}.{name}" if scope else name
+            return [finding("not_selectable", label, f"{self.names.get(record, record)!r} is not offered for {label} by its domain "
                             f"{domain!r} on the values held now.", domain=domain)]
         return []
 
+    # -- table rows --------------------------------------------------------------------------------------------------
+    def _row(self, table, values, base):
+        """Findings for, and plain values of, the columns the script fills in one row (Form's O2MForm checks per column)."""
+        out, vals = [], dict(base)
+        for key, value in values.items():
+            label = f"{table}.{key}"
+            if key not in self._sub(table):
+                out.append(finding("not_in_view", label, f"{key!r} is not a column of {table} in the form view of {self.model}."))
+                continue
+            for modifier, code in (("readonly", "set_readonly"), ("invisible", "set_hidden"), ("column_invisible", "set_hidden")):
+                if self._line_state(table, key, vals, modifier) is True:
+                    out.append(finding(code, label, f"{label!r} is {'read-only' if modifier == 'readonly' else 'hidden'} when the script "
+                                       f"sets it: `{self._sub(table)[key].get(modifier)}`."))
+            ok, plain = self._resolve(key, value, out, table, vals)
+            if not ok:
+                self.unresolved.add(label)
+                continue
+            self.unresolved.discard(label)
+            vals[key] = plain
+            if self._sub(table)[key].get("type") == "many2one" and plain:
+                out += self._not_selectable(key, plain, table, vals)
+        return out, {k: v for k, v in vals.items() if k in values and f"{table}.{k}" not in self.unresolved}
+
+    def _table(self, table):
+        if (self.fields.get(table) or {}).get("type") not in LISTS:
+            return [finding("not_in_view", table, f"{table!r} is not a table of the form view of {self.model}.")]
+        return [finding("set_readonly" if m == "readonly" else "set_hidden", table, f"{table!r} is {m} when the script edits it.")
+                for m in ("readonly", "invisible") if self.state(table, m) is True]
+
+    def add_line(self, table, values):
+        """The script added a row (Form: O2MProxy.new, set the columns, save): the parent's onchange answers with the row's
+        defaults and the totals."""
+        bad = self._table(table)
+        if bad and bad[0]["code"] == "not_in_view":
+            return bad
+        out, plain = self._row(table, values, {})
+        before = len(self.warnings)
+        if not isinstance(self.values.get(table), LineSet):
+            self.values[table] = self._blank(table)
+        self.values[table].create(plain)
+        self.changed.add(table)
+        self.touched.add(table)
+        self._onchange(table)
+        return bad + out + self._warned(table, before)
+
+    def set_line(self, table, index, values):
+        """The script edited row `index` (0 = first) of a table."""
+        bad = self._table(table)
+        lines = self.values.get(table)
+        if bad and bad[0]["code"] == "not_in_view":
+            return bad
+        if not isinstance(lines, LineSet) or not 0 <= index < len(lines):
+            return [finding("no_such_line", table, f"{table!r} has {len(lines or [])} row(s) in the simulation; row {index} is not there.")]
+        rid = lines.ids()[index]
+        out, plain = self._row(table, values, lines.vals(rid))
+        before = len(self.warnings)
+        lines.update(rid, plain)
+        self.changed.add(table)
+        self.touched.add(table)
+        self._onchange(table)
+        return bad + out + self._warned(table, before)
+
     # -- checks ------------------------------------------------------------------------------------------------------
     def missing_required(self):
-        """Form._get_values('save'): an empty required field that is not invisible, not a boolean and not a list."""
+        """Form._get_values('save') and O2MForm._get_save_values: empty required fields (not invisible, not booleans), rows too."""
         found = []
         for name, field in self.fields.items():
-            if field.get("type") in LISTS or field.get("type") == "boolean":
-                continue
-            if self.values.get(name) in (False, None, "") and self.state(name, "invisible") is not True \
+            value = self.values.get(name)
+            if isinstance(value, LineSet):
+                found += self._missing_in_rows(name, value)
+            elif field.get("type") != "boolean" and value in (False, None, "") and self.state(name, "invisible") is not True \
                     and self.state(name, "column_invisible") is not True and self.state(name, "required") is True:
                 found.append(finding("required_missing", name, f"{name!r} is required ({field.get('required')}) and empty at save.",
                                      expression=field.get("required")))
+        return found
+
+    def _missing_in_rows(self, table, lines):
+        found = []
+        for position, rid in enumerate(lines.ids()):
+            vals = lines.vals(rid)
+            for key, info in self._sub(table).items():
+                if info.get("type") in (*LISTS, "boolean") or vals.get(key) not in (False, None, ""):
+                    continue
+                if (self._line_state(table, key, vals, "required") is True and self._line_state(table, key, vals, "invisible") is not True
+                        and self._line_state(table, key, vals, "column_invisible") is not True):
+                    found.append(finding("required_missing", f"{table}.{key}", f"Row {position + 1} of {table!r}: {key!r} is required "
+                                         f"({info.get('required')}) and empty at save.", expression=info.get("required")))
         return found
 
     def drift(self, shown):
@@ -266,14 +378,3 @@ class FormSim:
             return abs(float(text.replace(",", "")) - float(want)) < 1e-6
         a, b = _fold(want), _fold(text)
         return a == b or (bool(a) and a in b)
-
-
-def plan(rpc, model, view, steps, *, record_id=None, context=None):
-    """Dry run for `oqa form plan`: open the form, apply the (field, value) pairs in order, report state and findings."""
-    sim = FormSim(rpc, model, view, context=context, record_id=record_id).open()
-    log = []
-    for name, value in steps:
-        log.append({"set": name, "value": value, "findings": sim.set(name, value), "moved": sorted(sim.moved - {name})})
-        sim.moved = set()
-    return {"model": model, "steps": log, "required_missing": sim.missing_required(), "warnings": sim.warnings,
-            "fields": sim.snapshot()}

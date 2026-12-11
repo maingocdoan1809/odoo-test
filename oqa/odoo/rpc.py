@@ -8,7 +8,7 @@ import urllib.request
 from .. import OqaError
 
 READ_METHODS = {"search_read", "search_count", "read", "read_group", "fields_get", "name_search", "get_views", "check_access_rights",
-                "search", "default_get", "onchange"}
+                "search", "default_get", "onchange", "web_read"}
 
 
 class RpcError(OqaError):
