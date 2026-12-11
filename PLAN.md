@@ -181,8 +181,9 @@ Người dùng hay có Python của Microsoft Store, bản giả `python3` của
 
 **`FormSim` (`oqa/odoo/formsim.py`) là `odoo.tests.form.Form` chạy qua RPC.** Cùng method `onchange` của web client nên module nào cũng đúng như trên màn hình. Mở form mới = một lần `onchange` không field; bản ghi mới gửi mọi field ở các lần sau, bản ghi đã lưu chỉ gửi phần sửa. Điểm hơn Form: kiểm domain của many2one (client mới có domain, `onchange` không trả `domain`).
 - `oqa/ui/shadow.py` phát lại từng `o.form.set` vào `FormSim` và chỉ **cảnh báo** (`o.log["findings"]`, `result.json`, từng bước, prompt sửa): set vào field ẩn/chỉ đọc, `onchange` có warning, record ngoài domain, thiếu field bắt buộc khi lưu (màn hình cũng trống, bước không kỳ vọng bị từ chối), màn hình lệch với kết quả `onchange`. Không bao giờ raise, không đổi kết luận. Tắt bằng `OQA_SHADOW=0`.
-- `oqa form plan XMLID --ws W --set a=v --set b=v` chạy thử không cần trình duyệt, không lưu gì.
-- Chỉ Odoo 17+. Chưa phủ: logic chỉ nằm ở JS, ràng buộc lúc lưu, wizard, các dòng x2many (chỉ theo dõi số dòng).
+- Dòng one2many/many2many giữ như `O2MValue` của Form (`oqa/odoo/formlines.py`): dòng mới là lệnh create (`virtual_N`), dòng sửa là update chỉ gồm giá trị đã đổi, dòng có sẵn đọc bằng `web_read`. `o.form.lines.add/set` phát lại vào mô phỏng (`add_line`, `set_line`): `onchange` của form cha trả mặc định của dòng và tổng (`amount_total`); cột ẩn/chỉ đọc/bắt buộc tính theo giá trị dòng và `parent`.
+- `oqa form plan XMLID --ws W --set a=v --add-line "table:col=v,col=v" --edit-line "table:0:col=v"` chạy thử theo đúng thứ tự gõ, không cần trình duyệt, không lưu gì.
+- Chỉ Odoo 17+; `name_search` nhận domain bằng `args` (17, 18) hoặc `domain` (19) theo phiên bản server, có đường lùi. Không phủ được (tool im lặng, không đoán): logic chỉ nằm ở JS, ràng buộc và override `create/write` lúc lưu, nút, wizard.
 
 ## 5. Script đầu ra
 

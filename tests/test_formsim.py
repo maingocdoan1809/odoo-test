@@ -4,7 +4,9 @@ from types import SimpleNamespace
 import pytest
 
 from oqa.odoo import formsim
-from oqa.odoo.formsim import FormSim, _lines, plan
+from oqa.odoo.formlines import LineSet
+from oqa.odoo.formplan import plan
+from oqa.odoo.formsim import FormSim
 from oqa.ui.shadow import Shadow
 
 KIND = [["goods", "Goods"], ["service", "Service"]]
@@ -57,7 +59,7 @@ def codes(found):
 
 def test_open_is_one_onchange_without_a_field_and_blank_for_the_rest():
     s = sim()
-    assert s.values["kind"] == "goods" and s.values["discount"] == 0 and s.values["note"] is False and s.values["line_ids"] == []
+    assert s.values["kind"] == "goods" and s.values["discount"] == 0 and s.values["note"] is False and len(s.values["line_ids"]) == 0
     assert [c[1] for c in s.rpc.calls] == ["onchange"]                        # the server adds the defaults itself
     assert s.rpc.calls[0][2][0] == [] and s.rpc.calls[0][2][1] == {} and s.rpc.calls[0][2][2] == []
 
@@ -70,7 +72,8 @@ def test_a_saved_record_sends_only_its_edits_and_a_new_one_sends_every_field():
     new = sim()
     new.set("kind", "Service")
     sent = [c for c in new.rpc.calls if c[1] == "onchange"][-1][2][1]
-    assert sent["kind"] == "service" and set(sent) == {"state", "kind", "discount", "partner_id", "note", "urgent"}   # lists are not sent
+    assert sent["kind"] == "service" and set(sent) == {"state", "kind", "discount", "partner_id", "note", "urgent", "line_ids"}
+    assert sent["line_ids"] == []                                          # a list travels as commands
 
 
 def test_set_merges_what_onchange_moved():
@@ -80,7 +83,7 @@ def test_set_merges_what_onchange_moved():
     assert call[2][2] == ["kind"]
     assert call[2][3]["partner_id"] == {"fields": {"display_name": {}}}
     assert s.values["discount"] == 5.0 and s.values["partner_id"] == 7 and s.names[7] == "Azure"
-    assert s.values["line_ids"] == [None, 9] and s.moved == {"discount", "partner_id", "line_ids"}
+    assert s.values["line_ids"].ids()[1] == 9 and len(s.values["line_ids"]) == 2 and s.moved == {"discount", "partner_id", "line_ids"}
     assert codes(out) == ["onchange_warning"] and "services need a partner" in out[0]["message"]
     assert s.state("discount", "invisible") is False
 
@@ -161,8 +164,11 @@ def test_saved_record_is_read_not_defaulted():
 
 
 def test_x2many_commands():
-    assert _lines([1, 2], [[2, 1, False], [4, 3], [0, 0, {}]]) == [2, 3, None]
-    assert _lines([1], [[5], [6, 0, [8, 9]]]) == [8, 9]
+    lines = LineSet([1, 2])
+    lines.apply([[2, 1, False], [4, 3], [0, 0, {}]])
+    assert lines.ids()[:2] == [2, 3] and len(lines) == 3
+    lines.apply([[5], [6, 0, [8, 9]]])
+    assert lines.ids() == [8, 9]
 
 
 # ---- the shadow beside the run ------------------------------------------------------------------------------------
@@ -266,3 +272,37 @@ def test_a_field_the_script_did_not_set_through_the_simulation_is_never_compared
     assert s.drift({"kind": "Service", "state": "Sales Order", "partner_id": "Nobody"}) == []
     s.set("kind", "service")
     assert {f["field"] for f in s.drift({"kind": "Goods", "state": "Sales Order"})} == {"kind"}
+
+
+def test_form_plan_command_runs_row_steps_in_the_order_typed(monkeypatch, capsys):
+    import json
+    from oqa import cli
+    from tests.test_form_lines import VIEW as ORDER_VIEW, OrderRpc
+    monkeypatch.setattr(cli, "_rpc", lambda ws, profile, env="main": OrderRpc())
+    monkeypatch.setattr("oqa.odoo.sitemap.screen", lambda rpc, ws, profile, xmlid: {"model": "sale.order", "views": {"form": ORDER_VIEW}})
+    assert cli.main(["form", "plan", "x.action", "--ws", "w", "--add-line", "order_line:product_id=Desk,product_uom_qty=2",
+                     "--set", "partner_id=Azure", "--edit-line", "order_line:0:product_uom_qty=3"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [s["set"] for s in out["steps"]] == ["+order_line", "partner_id", "~order_line:0"] and out["fields"]["amount_total"]["value"] == 300.0
+    assert cli.main(["form", "plan", "x.action", "--ws", "w", "--edit-line", "order_line:x:a=1"]) == 2
+    assert cli.main(["form", "plan", "x.action", "--ws", "w", "--add-line", "order_line:oops"]) == 2
+
+
+@pytest.mark.parametrize(("major", "first", "second"), [(17, "args", "domain"), (18, "args", "domain"), (19, "domain", "args"), (None, "args", "domain")])
+def test_name_search_takes_the_domain_the_way_the_servers_version_spells_it(major, first, second):
+    class Strict(Rpc):
+        """Odoo 19's name_search has `domain`, Odoo 17 and 18 have `args`: the other spelling is a TypeError."""
+        def call(self, model, method, args=None, kwargs=None, write=False):
+            if method == "name_search":
+                self.calls.append((model, method, args, kwargs))
+                if (major or 0) >= 19 and "args" in kwargs or (major or 0) < 19 and "domain" in kwargs:
+                    raise TypeError("unexpected keyword")
+                return [[7, "Azure"]]
+            return super().call(model, method, args, kwargs, write)
+
+    rpc = Strict()
+    rpc.major = major
+    s = sim(rpc)
+    s.set("partner_id", "Azure")
+    searches = [c[3] for c in rpc.calls if c[1] == "name_search"]
+    assert len(searches) == 1 and first in searches[0] and second not in searches[0] and s.values["partner_id"] == 7

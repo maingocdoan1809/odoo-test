@@ -97,17 +97,43 @@ def cmd_sitemap(a):
 
 def cmd_form(a):
     """Dry run of a form with Odoo's own onchange: what shows, what is required and what Odoo warns, after the given values."""
-    from .odoo import formsim, sitemap
+    from .odoo import formplan, sitemap
     rpc = _rpc(a.ws, a.profile)
     screen = sitemap.screen(rpc, a.ws, a.profile, a.xmlid)
     view = (screen.get("views") or {}).get("form")
     if not view:
         raise OqaError(f"{a.xmlid} has no form view for this profile.")
-    pairs = [item.partition("=") for item in a.set or []]
-    if any(not sep for _, sep, _ in pairs):
-        raise OqaError("--set takes field=value.")
-    _print(formsim.plan(rpc, screen["model"], view, [(name.strip(), value) for name, _, value in pairs], record_id=a.record))
+    _print(formplan.plan(rpc, screen["model"], view, [_form_step(option, text) for option, text in a.steps or []], record_id=a.record))
     return 0
+
+
+class _Step(argparse.Action):
+    """--set, --add-line and --edit-line share one list, so the steps run in the order they were typed."""
+    def __call__(self, parser, namespace, text, option_string=None):
+        namespace.steps = [*(getattr(namespace, "steps", None) or []), (option_string, text)]
+
+
+def _columns(text):
+    pairs = [item.partition("=") for item in text.split(",") if item.strip()]
+    if not pairs or any(not sep for _, sep, _ in pairs):
+        raise OqaError("Columns are written column=value,column=value.")
+    return {name.strip(): value.strip() for name, _, value in pairs}
+
+
+def _form_step(option, text):
+    """("--set", "a=v") -> ("a", "v"); ("--add-line", "table:c=v,c=v") -> ("+table", {c: v}); ("--edit-line", "table:1:c=v") -> ("~table:1", {...})."""
+    if option == "--set":
+        name, sep, value = text.partition("=")
+        if not sep or not name.strip():
+            raise OqaError("--set takes field=value.")
+        return name.strip(), value
+    table, _, rest = text.partition(":")
+    if option == "--add-line":
+        return "+" + table.strip(), _columns(rest)
+    index, _, columns = rest.partition(":")
+    if not index.strip().isdigit():
+        raise OqaError("--edit-line takes table:row:column=value (row 0 is the first).")
+    return f"~{table.strip()}:{index.strip()}", _columns(columns)
 
 
 def status(sid):
@@ -265,7 +291,9 @@ def main(argv=None):
     q.add_argument("xmlid", help="the window action that opens the form")
     q.add_argument("--ws", required=True)
     q.add_argument("--profile", default="admin")
-    q.add_argument("--set", action="append", metavar="FIELD=VALUE", help="a value to enter, in order; repeatable")
+    q.add_argument("--set", action=_Step, metavar="FIELD=VALUE", help="a value to enter; steps run in the order typed")
+    q.add_argument("--add-line", action=_Step, metavar="TABLE:COL=V,COL=V", help="add a row to a table")
+    q.add_argument("--edit-line", action=_Step, metavar="TABLE:ROW:COL=V", help="edit a row of a table (row 0 is the first)")
     q.add_argument("--record", type=int, help="open this saved record instead of a new one")
     p.set_defaults(fn=cmd_form)
 

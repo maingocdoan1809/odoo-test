@@ -67,7 +67,7 @@ def test_mailbox_turns_reach_a_sub_agent_through_the_cli(tmp_path, capsys):
     assert "write the script" in capsys.readouterr().out
     reply = tmp_path / "r.txt"
     reply.write_text("```python\npass\n```", encoding="utf-8")
-    assert cli.main(["session", "reply", "--session", sid, "--case", "C1", str(reply)]) == 0
+    assert cli.main(["session", "reply", "--session", sid, "--case", "C1", "--wait", "0", str(reply)]) == 0
     worker.join(5)
     assert got["answer"].startswith("```python")
     box.finish({"verdict": "PASS"})
@@ -77,7 +77,7 @@ def test_mailbox_turns_reach_a_sub_agent_through_the_cli(tmp_path, capsys):
 
 def test_coordinator_question_is_recorded(tmp_path):
     sid = _session(tmp_path)
-    assert cli.main(["session", "ask", "--session", sid, "--case", "C1", "Which customer?"]) == 0
+    assert cli.main(["session", "ask", "--session", sid, "--case", "C1", "--wait", "0", "Which customer?"]) == 0
     assert any(e["kind"] == "agent_question" for e in store.events(sid))
 
 

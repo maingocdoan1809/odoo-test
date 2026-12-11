@@ -56,7 +56,7 @@ class Lines(EmbeddedControls):
         o.shot(f"Add a line to {field}", links[:1])
         links[0].click(timeout=3000)
         o.settle()
-        return self._fill(field, table.locator(".o_selected_row:visible"), values, replace_tags)
+        return self._fill(field, table.locator(".o_selected_row:visible"), values, replace_tags, new=True)
 
     @staticmethod
     def _kind(widget):
@@ -283,7 +283,7 @@ class Lines(EmbeddedControls):
                 raise ToolError(f"Table {field!r} has no unique visible cell for {name!r}.", o.diagnose())
             o._click_target(cell)
             o.settle()
-        return self._fill(field, target.and_(selected), values, replace_tags)
+        return self._fill(field, target.and_(selected), values, replace_tags, index=row)
 
     def _show_optional(self, table, names):
         o = self.form.o
@@ -299,7 +299,7 @@ class Lines(EmbeddedControls):
             finally:
                 o.page.keyboard.press("Escape")
 
-    def _fill(self, field, row, values, replace_tags):
+    def _fill(self, field, row, values, replace_tags, *, new=False, index=None):
         o = self.form.o
         try:
             row.first.wait_for(state="visible", timeout=3000)
@@ -321,6 +321,7 @@ class Lines(EmbeddedControls):
                 self._replace_tags(name, choices)
         finally:
             self.form.row, self.form.row_table = previous, previous_table
+        self.form._shadow("after_line", field, values, new, index)          # warnings only: the simulation follows the row
         return self
 
     def _replace_tags(self, name, choices):
