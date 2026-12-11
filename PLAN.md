@@ -146,10 +146,10 @@ Người dùng hay có Python của Microsoft Store, bản giả `python3` của
 - Có sẵn `oqa.cmd` (Windows cmd và PowerShell) và `oqa` (sh) để khởi động. Thứ tự tìm Python: `py -3` → `python` → `python3`. Mỗi ứng viên phải chạy thật được `-c "import sys; print(sys.version)"` và có phiên bản từ 3.10.
 - Nhận ra bản giả của Store: đường dẫn nằm trong `WindowsApps` mà không chạy được, hoặc chạy là mở Store. Gặp bản này thì bỏ qua, không báo lỗi khó hiểu.
 - Không tìm được Python phù hợp thì dùng `uv` (một file chạy, không cần quyền admin) để tải Python riêng cho tool.
-- Môi trường riêng của tool luôn nằm ở `<home>/.odoo-test/venv`, không cài vào Python của người dùng.
+- Môi trường riêng của tool luôn nằm ở `<home>/.odoo-test-v2/venv`, không cài vào Python của người dùng.
 
 **Python của Microsoft Store dùng được, nhưng có điểm cần tránh**
-- Store Python ghi vào `%LOCALAPPDATA%` qua một thư mục ảo, nên tiến trình khác (trình duyệt, Excel) có thể không thấy file. Thư mục làm việc của tool đặt ở `%USERPROFILE%\.odoo-test`, không đặt trong AppData.
+- Store Python ghi vào `%LOCALAPPDATA%` qua một thư mục ảo, nên tiến trình khác (trình duyệt, Excel) có thể không thấy file. Thư mục làm việc của tool đặt ở `%USERPROFILE%\.odoo-test-v2`, không đặt trong AppData.
 - Venv được tạo từ Store Python bằng `--copies` (không dùng symlink) và được kiểm tra chạy lại được ngay sau khi tạo.
 
 **Bớt phụ thuộc**
