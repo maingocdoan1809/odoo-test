@@ -1,4 +1,6 @@
 """The evidence frame must float above the page: an outline on the element is clipped by overflow ancestors and covered by siblings."""
+import os
+
 import pytest
 
 from oqa.ui import js
@@ -14,13 +16,15 @@ HTML = """<body style="margin:14px;background:#fff">
 @pytest.fixture()
 def page():
     with playwright.sync_playwright() as p:
-        try:
-            browser = p.chromium.launch()
-        except Exception:
+        for option in ({}, {"channel": "msedge"}, {"executable_path": os.environ.get("OQA_TEST_CHROMIUM", "/opt/pw-browsers/chromium"),
+                                                  "args": ["--no-sandbox"]}):
             try:
-                browser = p.chromium.launch(channel="msedge")
+                browser = p.chromium.launch(**option)
+                break
             except Exception:
-                pytest.skip("no browser to launch")
+                continue
+        else:
+            pytest.skip("no browser to launch")
         page = browser.new_page(viewport={"width": 240, "height": 70})
         page.set_content(HTML)
         yield page
