@@ -3,8 +3,8 @@ import ast
 import re
 import xml.etree.ElementTree as ET
 
-from .notebooks import NotebookLayout, describe_notebooks
-from .view_notes import describe_field
+from .notebooks import NotebookLayout
+from .view_notes import describe
 from .rpc import RpcError, resolve_action_buttons
 
 MODIFIERS = ("invisible", "readonly", "required", "column_invisible")
@@ -272,7 +272,8 @@ def parse_arch(arch, fields_info=None, view_type="form", *, related_fields=None)
                 walk(child, parents + [el])
 
     walk(root, [])
-    return {"type": view_type, "fields": fields, "buttons": buttons, "filters": filters, "notebooks": layout.notebooks}
+    return {"type": view_type, "fields": fields, "buttons": buttons, "filters": filters, "notebooks": layout.notebooks,
+            **({"main_fields": layout.main_fields} if view_type == "form" else {})}
 
 
 def action_defaults(action):
@@ -365,63 +366,3 @@ def screen(odoo, action_xmlid, *, include_model_fields_on_error=False):
         new_visible = [f["name"] for f in form["fields"] if evaluate(f["invisible"], values) is False]
     return {"xmlid": action_xmlid, "name": action.get("name"), "model": model, "action_id": action["id"], "views": views,
             "new_visible": new_visible}
-
-
-def describe(scr, mention=(), same_form_as=None):
-    """Compact text for an agent's context: only fields named in the steps, required ones, conditional ones, and buttons."""
-    lines = [f"## Screen {scr['name']} (action {scr['xmlid']}, model {scr['model']})"
-             + (f": same form view as screen {same_form_as!r} above" if same_form_as else "")]
-    form = None if same_form_as else scr["views"].get("form")
-    if form and scr.get("new_visible") is not None:
-        lab = {f["name"]: f["label"] for f in form["fields"]}
-        shown = [n for n in scr["new_visible"] if n != "id"]
-        lines.append("Not hidden when New opens, as the web client starts it (fields on other notebook tabs are listed with their tab below; "
-                     "others appear when a field they depend on is set): "
-                     + ", ".join(f"{n} \"{lab.get(n, n)}\"" for n in shown[:40]))
-    if form:
-        if form.get("notebooks"):
-            lines.extend(["Notebooks and tab fields:", *describe_notebooks(form["notebooks"])])
-        embedded, columns, seen = [], [], {}
-        for f in form["fields"]:
-            subviews = f.get("subviews") or {}
-            if not subviews:
-                continue
-            kinds = list(subviews)
-            hint = ""
-            if "kanban" in kinds:
-                add = f'"{f["add_label"]}"' if f.get("add_label") else "Add card"
-                hint = (f" The {add} control opens a dialog. Use o.form.lines.add({f['name']!r}, ...) to fill it, "
-                        f"o.form.lines.cards({f['name']!r}) to read card text, and o.expect_line for named card fields.")
-            embedded.append(f"- {f['name']} is embedded as {', '.join(kinds)}.{hint}")
-            for kind, view in subviews.items():
-                for c in view["fields"]:
-                    if _true(c.get("invisible")):
-                        continue
-                    desc = describe_field(c, f"{f['name']}.{c['name']}")
-                    seen.setdefault(desc, []).append(kind)
-        for desc, kinds in list(seen.items())[:60]:
-            columns.append(f"{desc} | {', '.join(kinds)}")
-        if embedded:
-            lines.extend(["Embedded x2many fields (table.field | label | type | flags | subview):", *embedded, *columns])
-        lines.append("Form fields (name | label | type | flags):")
-        mentioned = {m.casefold() for m in mention}
-        for f in form["fields"]:
-            if ({f["name"].casefold(), f["label"].casefold()} & mentioned or
-                    any(f.get(mod) not in (None, False, "", "0", "False", "false") for mod in MODIFIERS)):
-                lines.append(describe_field(f))
-        btns = [b for b in form["buttons"] if b["name"]]
-        if btns:
-            lines.append("Form buttons: " + ", ".join(
-                f"{b.get('action') or (b['name'] if not b['name'].isdigit() else 'click by label')} \"{b['label']}\""
-                + (f" (hidden if `{b['invisible']}`)" if b["invisible"] not in (False, "0") else "")
-                for b in btns))
-    lst = scr["views"].get("list")
-    if lst:
-        lines.append("List columns: " + ", ".join(f"{f['name']} \"{f['label']}\"" for f in lst["fields"][:25]))
-    search = scr["views"].get("search")
-    if search:
-        lines.append("Search fields: " + ", ".join(f"{f['name']} \"{f['label']}\"" for f in search["fields"][:20]))
-        flt = [f for f in search["filters"] if f["label"]]
-        if flt:
-            lines.append("Filters: " + ", ".join(("group by " if f["group_by"] else "") + f"\"{f['label']}\"" for f in flt[:25]))
-    return "\n".join(lines)

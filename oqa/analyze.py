@@ -2,23 +2,25 @@ import re
 from pathlib import Path
 
 from . import OqaError, store, workspace
+from .bd import library as bd_library, manifest as bd_manifest, source as bd_source
 from .odoo import catalog, sitemap
 
 PROMPTS = Path(__file__).parent / "agents" / "prompts"
+_BD_QUOTE_MISSING = "BD quote not found in the registered documents"
 
 
-def read_refs(files):
+def read_refs(files, *, assets=None):
     out = []
     for f in files or []:
         p = Path(f)
+        extras = {}
         try:
             if p.suffix.lower() in (".md", ".txt", ".csv", ".py", ".xml", ".json", ".rst"):
                 text = p.read_text(encoding="utf-8-sig", errors="replace")
-            elif p.suffix.lower() in (".xlsx", ".xlsm"):
-                import openpyxl
-                wb = openpyxl.load_workbook(p, read_only=True, data_only=True)
-                text = "\n".join(f"[{ws.title}] " + " | ".join(str(c) for c in row if c is not None)
-                                 for ws in wb.worksheets for row in ws.iter_rows(values_only=True) if any(c is not None for c in row))
+            elif p.suffix.lower() in bd_source.EXCEL:
+                source = bd_source.load_workbook(p, assets)
+                text = bd_source.active_text(source)
+                extras["workbook"] = source
             elif p.suffix.lower() == ".docx":
                 import zipfile
                 xml = zipfile.ZipFile(p).read("word/document.xml").decode("utf-8", "replace")
@@ -27,7 +29,7 @@ def read_refs(files):
                 text = f"(cannot read {p.suffix} yet)"
         except Exception as e:
             text = f"(unreadable: {e})"
-        out.append({"name": p.name, "path": str(p), "text": text})
+        out.append({"name": p.name, "path": str(p), "text": text, **extras})
     return out
 
 
@@ -62,14 +64,17 @@ def _rpc_setup_problems(item, *, use_ui=False):
     return problems
 
 
-def check(item, raw, refs, actions, *, generated=False):
+def check(item, raw, refs, actions, *, generated=False, library=None):
     problems = []
-    ref_text = _norm(" ".join(r["text"] for r in refs))
+    ref_text = [_norm(r["text"]) for r in refs]
+    def bd_quote(quote, ref):
+        return any(quote in text for text in ref_text) or bool(library and library.has_quote(quote, ref))
+
     tc_text = _norm(" ".join(str(raw.get(k, "")) for k in ("title", "precondition", "steps", "expected", "data")))
     if generated:
-        if not refs and not item.get("conflicts") and not any(s.get("database") is not None for s in item.get("steps", [])):
+        if not refs and library is None and not item.get("conflicts") and not any(s.get("database") is not None for s in item.get("steps", [])):
             item["steps"] = _numbered_steps(raw) or item.get("steps", [])
-        sources = {"bd": ref_text, "testcase": tc_text, "gap": tc_text}
+        sources = {"bd", "testcase", "gap"}
         kept, dropped = [], []
         for q in item.get("questions") or []:
             text = q.get("question", "").strip() if isinstance(q, dict) and isinstance(q.get("question"), str) else ""
@@ -78,7 +83,7 @@ def check(item, raw, refs, actions, *, generated=False):
                 reason = "not a question object {question, source, ref, quote}"
             elif source not in sources:
                 reason = "source must be bd, testcase or gap"
-            elif not quote or quote not in sources[source]:
+            elif not quote or not (bd_quote(quote, q.get("ref")) if source == "bd" else quote in tc_text):
                 reason = f"the quote is not in the {'BD' if source == 'bd' else 'testcase'} text"
             else:
                 kept.append(text)
@@ -96,8 +101,8 @@ def check(item, raw, refs, actions, *, generated=False):
         q = _norm(o.get("quote"))
         if not q:
             problems.append(f"step {s.get('n')}: no quoted basis")
-        elif o.get("source") == "bd" and q not in ref_text:
-            problems.append(f"step {s.get('n')}: BD quote not found in the registered documents")
+        elif o.get("source") == "bd" and not bd_quote(q, o.get("ref")):
+            problems.append(f"step {s.get('n')}: {_BD_QUOTE_MISSING}")
         elif o.get("source") == "testcase" and q not in tc_text:
             problems.append(f"step {s.get('n')}: testcase quote not found in the workbook text")
     known = {a["xmlid"] for a in actions}
@@ -113,17 +118,25 @@ def _ctx(sid):
     data = sess["data"]
     profile = data.get("profile") or next(iter(ws["profiles"]), "admin")
     folder = Path(data["files_dir"]) if data.get("files_dir") else None
-    refs = read_refs(data.get("refs"))
+    knowledge_dir = bd_manifest.knowledge_dir(sess["ws"])
+    refs = read_refs(data.get("refs"), assets=knowledge_dir / "bd" / "media")
+    seen = {str(Path(r["path"]).resolve()) for r in refs}
+    for doc in bd_source.all_cached(sess["ws"]):
+        if doc["path"] not in seen:
+            refs.append({"name": doc["name"], "path": doc["path"], "text": bd_source.active_text(doc), "compact": True})
     # Include workspace compact BD docs (knowledge/bd/screens/*.md) so BD quotes validate against synced workspace BD too
-    from .bd import manifest as bd_manifest
-    screens_dir = bd_manifest.knowledge_dir(sess["ws"]) / "bd" / "screens"
+    screens_dir = knowledge_dir / "bd" / "screens"
     if screens_dir.is_dir():
-        seen = {r["path"] for r in refs}
+        manifest = bd_manifest.load_manifest(sess["ws"])
         for md in sorted(screens_dir.glob("*.md")):
-            if str(md) not in seen:
+            if str(md.resolve()) not in seen and bd_source.usable_compact(manifest, md.stem):
                 refs.append({"name": md.name, "path": str(md), "text": md.read_text(encoding="utf-8-sig", errors="replace"), "compact": True})
+    messages = bd_source.message_file(sess["ws"])
+    if messages is not None and str(messages.resolve()) not in seen:
+        refs.append({"name": messages.name, "path": str(messages),
+                     "text": messages.read_text(encoding="utf-8-sig", errors="replace"), "compact": True})
     return {"ws": ws, "smap": sitemap.load(sess["ws"], profile) or {"actions": [], "version": "?"},
-            "refs": refs,
+            "refs": refs, "bd_library": bd_library.configured(ws),
             "files": sorted(p.name for p in folder.iterdir() if p.is_file()) if folder and folder.is_dir() else [],
             "knowledge": "\n".join(f"- [{k['model'] or k['screen']}] {k['text']}" for k in store.knowledge(sess["ws"], "approved")) or "(none)",
             "template": (PROMPTS / "analyze.md").read_text(encoding="utf-8")}
@@ -135,19 +148,42 @@ def build_prompt(ctx, batch):
 
     fields = ("title", "role", "precondition", "steps", "expected", "data")
     cases_text = "\n\n".join("\n".join([f"### {c['id']}", *(f"{key.title()}: {c['raw'][key]}" for key in fields if c["raw"].get(key))]) for c in batch)
-    navigation = catalog.navigation_notes(ctx["smap"], text=cases_text)
     ws_name = ctx["ws"]["name"]
+    lib = ctx.get("bd_library")
+    actions = ctx["smap"].get("actions", [])
     matched_models = {a["model"] for a in sitemap.find(ctx["smap"], cases_text, limit=12) if a.get("model")}
+    if lib:
+        matched_models |= lib.match_models(actions, cases_text)
+    navigation = catalog.navigation_notes(ctx["smap"], models=matched_models, text=cases_text)
     topic_know = retrieval.search_knowledge(ws_name, models=matched_models, query_text=cases_text, max_chars=6000) or ctx["knowledge"]
     knowledge = "\n\n".join(part for part in (topic_know, navigation) if part)
     raw_refs = [r for r in ctx["refs"] if not r.get("compact")]
-    bd_sliced = bd_slice.slice_for_case(ws_name, matched_models, cases_text, max_chars=12000)
-    ref_parts = [f"### {r['name']}\n{r['text'][:40000]}" for r in raw_refs]
-    if bd_sliced:
-        ref_parts.append(bd_sliced)
+    ref_parts = [bd_source.describe(r["workbook"], cases_text) if "workbook" in r
+                 else f"### {r['name']}\n{r['text'][:40000]}" for r in raw_refs]
+    if lib:
+        # One bounded retrieval per case, so that a mixed batch doesn't reuse the first screen's rules.
+        slices = []
+        budget = 12000
+        for i, c in enumerate(batch):
+            if budget < 650:
+                break
+            raw = c["raw"]
+            query = " ".join(str(raw.get(key, "")) for key in fields if raw.get(key))
+            models = lib.match_models(actions, query)
+            share = min(8000, max(650, budget // (len(batch) - i) - 60))
+            text = bd_slice.slice_for_case(ws_name, models, query, max_chars=share, library=lib)
+            if text:
+                section = f"#### BD for case {c['id']}\n{text}"
+                slices.append(section)
+                budget -= len(section)
+        ref_parts.extend(slices)
+    else:
+        bd_sliced = bd_slice.slice_for_case(ws_name, matched_models, cases_text, max_chars=12000)
+        if bd_sliced:
+            ref_parts.append(bd_sliced)
     return (ctx["template"].replace("{profiles}", ", ".join(ctx["ws"]["profiles"])).replace("{version}", str(ctx["smap"].get("version")))
             .replace("{actions}", sitemap.action_list(ctx["smap"]) or "(sitemap not built)").replace("{knowledge}", knowledge)
-            .replace("{refs}", "\n\n".join(ref_parts) or "(none registered)")
+            .replace("{refs}", "\n\n".join(filter(None, ref_parts)) or "(none registered)")
             .replace("{cases}", cases_text).replace("{files}", ", ".join(ctx["files"][:40]) or "(none supplied)")), cases_text, navigation
 
 
@@ -163,7 +199,8 @@ def apply_answer(sid, ctx, batch, answer):
             store.update_case(sid, c["id"], status="ANALYSIS_MISSING")
             missing.append(c["id"])
             continue
-        item["problems"] = check(item, c["raw"], ctx["refs"], ctx["smap"].get("actions", []), generated=True)
+        item["problems"] = check(item, c["raw"], ctx["refs"], ctx["smap"].get("actions", []), generated=True,
+                                 library=ctx.get("bd_library"))
         item["files"] = [name for name in (item.get("files") or []) if name in ctx["files"]]
         item.pop("answers", None)
         if item.get("conflicts"):
@@ -213,6 +250,8 @@ def _review_blockers(cases):
             continue
         if a.get("verdict") != "skip":
             reasons.extend(f"{c['id']}: {problem}" for problem in _rpc_setup_problems(a))
+            reasons.extend(f"{c['id']}: {problem}" for problem in a.get("problems", [])
+                           if problem.endswith(_BD_QUOTE_MISSING))
         open_conflicts = [k for k in range(len(a.get("conflicts", []))) if str(k) not in (a.get("decisions") or {})]
         if open_conflicts:
             reasons.append(f"{c['id']}: {len(open_conflicts)} BD/testcase conflict(s) need a choice")

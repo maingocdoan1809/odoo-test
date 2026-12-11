@@ -61,8 +61,16 @@ def cmd_ws(a):
             ws_data["bd_roots"] = roots
             workspace.save(a.name, ws_data)
             _print({"ws": a.name, "bd_roots": roots})
+        elif a.bd_cmd == "library":
+            from .bd import library
+            _print(library.register(a.name, a.path, a.map or ()))
         elif a.bd_cmd == "status":
-            _print(bd.status(a.name, profile=a.profile))
+            from .bd import library
+            status = bd.status(a.name, profile=a.profile)
+            lib = library.for_workspace(a.name)
+            if lib:
+                status["library"] = lib.info()
+            _print(status)
         elif a.bd_cmd == "sync":
             model_map = dict(item.split("=", 1) for item in (a.map or []) if "=" in item)
             _print(bd.sync(a.name, model_map=model_map or None, profile=a.profile, force=a.force))
@@ -209,6 +217,10 @@ def main(argv=None):
     b = bs.add_parser("add", help="register a BD directory or file")
     b.add_argument("name")
     b.add_argument("path")
+    b = bs.add_parser("library", help="register a shared BD index for briefs and analysis")
+    b.add_argument("name")
+    b.add_argument("path")
+    b.add_argument("--map", action="append", help="Map an indexed document to an Odoo model, e.g. D0036=sh.helpdesk.team")
     b = bs.add_parser("status", help="check hashBD and stale screens")
     b.add_argument("name")
     b.add_argument("--profile", default="admin")

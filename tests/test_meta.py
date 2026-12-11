@@ -66,7 +66,7 @@ def test_describe_is_compact():
     info = {"name": {"string": "Name", "type": "char"}}
     scr = {"name": "Orders", "xmlid": "m.a", "model": "x.y", "views": {"form": meta.parse_arch(ARCH, info)}}
     text = meta.describe(scr, {"name"})
-    assert "- name | Name | char | required" in text and "action_confirm" in text
+    assert "| name | Name | char | Form | required |" in text and "action_confirm" in text
 
 
 def test_hidden_group_hides_its_fields():
@@ -120,9 +120,9 @@ def test_embedded_kanban_type_and_fields_are_explicit_in_sitemap_context():
                            parent, related_fields={"res.partner": child}.__getitem__)
     scr = {"name": "Customers", "xmlid": "contacts.action", "model": "res.partner", "views": {"form": form}}
     text = meta.describe(scr)
-    assert 'child_ids is embedded as kanban, form. The "Add Contact" control' in text
+    assert "| child_ids | Add Contact | Form | Kanban add dialog:" in text
     assert text.count("child_ids.name | Name | char") == 1
-    assert "child_ids.name | Name | char | - | kanban, form" in text
+    assert "Form / child_ids kanban, Form / child_ids form | -" in text
 
 
 def test_sitemap_can_show_model_fields_when_odoo_cannot_build_view():
@@ -165,4 +165,23 @@ def test_notebooks_keep_fields_under_each_tab_of_multiple_and_nested_notebooks()
     assert second["pages"][0]["invisible"] == "state == 'done'"
     assert [f["name"] for f in form["fields"]].count("shared") == 1
     text = meta.describe({"name": "Orders", "xmlid": "x.action", "model": "x.order", "views": {"form": form}})
-    assert "Notebook 2 (second)" in text and 'Details" [details]' in text and "inner_only" in text
+    assert "Form / second / Details [details]" in text and "inner_only" in text
+    assert any("first / Details [summary]" in row and "hidden if" not in row for row in text.splitlines() if "| shared |" in row)
+    assert any("second / Details [details]" in row and "hidden if" in row for row in text.splitlines() if "| shared |" in row)
+
+
+def test_field_table_groups_equal_locations_but_keeps_form_and_tab_access():
+    form = meta.parse_arch("""<form><field name="name" required="1"/>
+        <notebook name="info"><page string="Contact"><field name="name" readonly="1"/>
+          <field name="line_ids"><form><field name="name" required="1"/></form></field>
+        </page><page string="Duplicate"><field name="name" readonly="1"/></page></notebook>
+        </form>""", {
+            "name": {"type": "char", "string": "Name"},
+            "line_ids": {"type": "one2many", "relation": "x.line", "string": "Lines"},
+        }, related_fields=lambda model: {"name": {"type": "char", "string": "Name"}})
+    scr = {"name": "Example", "xmlid": "x.action", "model": "x", "views": {"form": form}, "new_visible": ["name"]}
+    assert "line_ids.name" not in meta.describe(scr, {"name"})
+    rendered = meta.describe(scr, {"name", "line_ids.name"})
+    assert "| name | Name | char | Form (New) | required |" in rendered
+    assert "| name | Name | char | Form / info / Contact (New), Form / info / Duplicate (New) | read-only |" in rendered
+    assert "| line_ids.name | Name | char | Form / info / Contact / Lines form | required |" in rendered

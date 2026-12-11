@@ -33,9 +33,18 @@ The [script API](oqa/agents/prompts/api.md) documents the helpers and checks use
 | Activity and Chatter | Activity grid, scheduling, rescheduling, completion, internal notes, message search, record attachments and self-subscription |
 | Hierarchy | Visible nodes, expand and fold, reveal a parent and open a record |
 
+## Share a Basic Design index
+
+Use `oqa ws bd library NAME PATH --map D0036=sh.helpdesk.team` to register a shared index folder for a workspace. The folder contains `current.index.json` and `current.jsonl`. Repeat `--map DOC=MODEL` for other documents. `oqa ws bd status NAME` shows the indexed library and mappings. Analysis prompts and case briefs pull the relevant excerpts from the index.
+
 ## Develop
 
-`~/.odoo-test/venv/bin/python -m pytest` (or any Python with playwright + openpyxl). Real-Odoo checks: `oqa script <file> --ws <ws>`.
+Run tests with the v2 environment.
+
+- Windows PowerShell: `& "$env:USERPROFILE\.odoo-test-v2\venv\Scripts\python.exe" -m pytest`
+- WSL: `PYTHONPATH=. ~/.odoo-test-v2/venv/bin/python -m pytest`
+
+Use `oqa script <file> --ws <ws>` for live Odoo checks.
 
 ## Package the skill
 
