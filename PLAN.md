@@ -171,6 +171,19 @@ Người dùng hay có Python của Microsoft Store, bản giả `python3` của
 - CI chạy trên Windows (python.org, `py` launcher, Python của Store giả lập bằng một bản giả trong `WindowsApps`), Ubuntu và macOS.
 - Có test cho đường dẫn tiếng Việt và tiếng Nhật, có dấu cách, và trường hợp không có mạng (dùng Edge).
 
+## 4e. Ý định của testcase và mô phỏng Form (08/12/2026)
+
+**Ẩn, khóa hay thiếu control phải được phán theo yêu cầu của testcase, không theo loại ngoại lệ** (`oqa/ui/intent.py`).
+- Phân tích khai báo thêm cho từng bước: `inputs` (field phải điền), `buttons` (nút phải bấm hoặc phải có), `hidden` (field phải KHÔNG hiện), `when` (điều kiện testcase nêu bằng lời, `field: giá trị`). Cùng với `fields` (field cần kiểm), tool dựng `Intent` cho từng bước.
+- Control mà testcase yêu cầu nhưng view ẩn (`invisible`), khóa (`readonly`), không hiển thị, hoặc bị group/setting của profile ẩn: **FAIL** (`ProductDefect`, class PRODUCT), có ảnh form, biểu thức và giá trị gây ra, và **không đi qua vòng sửa của AI** (`repair.review` chốt thẳng, `verdict_source=view_proof`). Thiếu hẳn module vẫn là BLOCKED.
+- Nếu biểu thức ẩn chỉ đúng vì một điều kiện `when` chưa được đặt trên màn hình: lỗi script (sửa script), không phải FAIL. Biểu thức tool không đánh giá được: giữ hành vi cũ.
+- Control không nằm trong yêu cầu (đường đi, chuẩn bị) giữ hành vi cũ. `preflight` không còn chặn field mà testcase yêu cầu: để chạy lấy ảnh rồi kết luận.
+
+**`FormSim` (`oqa/odoo/formsim.py`) là `odoo.tests.form.Form` chạy qua RPC.** Cùng method `onchange` của web client nên module nào cũng đúng như trên màn hình. Mở form mới = một lần `onchange` không field; bản ghi mới gửi mọi field ở các lần sau, bản ghi đã lưu chỉ gửi phần sửa. Điểm hơn Form: kiểm domain của many2one (client mới có domain, `onchange` không trả `domain`).
+- `oqa/ui/shadow.py` phát lại từng `o.form.set` vào `FormSim` và chỉ **cảnh báo** (`o.log["findings"]`, `result.json`, từng bước, prompt sửa): set vào field ẩn/chỉ đọc, `onchange` có warning, record ngoài domain, thiếu field bắt buộc khi lưu (màn hình cũng trống, bước không kỳ vọng bị từ chối), màn hình lệch với kết quả `onchange`. Không bao giờ raise, không đổi kết luận. Tắt bằng `OQA_SHADOW=0`.
+- `oqa form plan XMLID --ws W --set a=v --set b=v` chạy thử không cần trình duyệt, không lưu gì.
+- Chỉ Odoo 17+. Chưa phủ: logic chỉ nằm ở JS, ràng buộc lúc lưu, wizard, các dòng x2many (chỉ theo dõi số dòng).
+
 ## 5. Script đầu ra
 
 - Một file Python cho mỗi case, chỉ dùng `oqa.ui`, chạy được bằng `python -m oqa.script FILE --env QA` mà không cần AI.

@@ -64,6 +64,21 @@ def _rpc_setup_problems(item, *, use_ui=False):
     return problems
 
 
+def normalize_intent(step):
+    """Keep `inputs`, `buttons`, `hidden` (lists of names) and `when` ({field: scalar}); drop anything else the agent sent."""
+    for key in ("inputs", "buttons", "hidden"):
+        names = [str(n).strip() for n in step.get(key) or [] if isinstance(n, (str, int)) and str(n).strip()] if isinstance(step.get(key), list) else []
+        step.pop(key, None)
+        if names:
+            step[key] = list(dict.fromkeys(names))
+    when = step.get("when")
+    step.pop("when", None)
+    if isinstance(when, dict):
+        kept = {str(k).strip(): v for k, v in when.items() if str(k).strip() and isinstance(v, (str, int, float, bool))}
+        if kept:
+            step["when"] = kept
+
+
 def check(item, raw, refs, actions, *, generated=False, library=None):
     problems = []
     ref_text = [_norm(r["text"]) for r in refs]
@@ -97,6 +112,7 @@ def check(item, raw, refs, actions, *, generated=False, library=None):
         if item.get("verdict") != "skip":
             item["verdict"] = "needs_info" if item["questions"] else "ready"
     for s in item.get("steps", []):
+        normalize_intent(s)
         o = s.get("oracle") or {}
         q = _norm(o.get("quote"))
         if not q:

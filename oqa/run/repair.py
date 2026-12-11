@@ -227,6 +227,12 @@ def review(result, code, step, prompt, ask, event, *, can_repair, approved=(), p
         result["verified_expectations"] = {number: {"checks": [f"S{number}.FAIL"], "reason": reason}}
         event("browser_verified", {"verdict": "FAIL", "step": number, "observed": reason, "source": "ui_message_check"})
         return None, ""
+    if candidate_verdict == "FAIL" and not result.get("probe_navigation") and (proof := result.get("product_proof")):
+        number, reason = (int(proof["step"]) if str(proof.get("step", "")).isdigit() else step), proof["reason"]
+        result.update(agent_judgement=f"VERDICT FAIL: {reason}", verified_evidence="FAILED_STEP", verdict_source="view_proof",
+                      verified_expectations={number: {"checks": [f"S{number}.FAIL"], "reason": reason}})
+        event("browser_verified", {"verdict": "FAIL", "step": number, "observed": reason, "source": "view_proof"})
+        return None, ""
     checks = verdict_evidence.catalog(result, expectations)
     coverage = verdict_evidence.instructions(expectations, checks)
     if coverage:

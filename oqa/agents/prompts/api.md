@@ -120,7 +120,7 @@ When Odoo itself generates child records for a fresh fixture during setup, call
 Use an actual one2many field of the saved parent. This authorizes editing those new children through the UI.
 Use `data.pick` with a domain scoped to `data.ref("parent_key")` to find the children for navigation.
 
-When a field is hidden or read-only, the error says which condition hides it: set the controlling field first.
+When a field is hidden or read-only, the error says which condition hides it: set the controlling field first. If the approved testcase names that field or button for the step and the view hides it even though the testcase's own conditions are met, the tool ends the step as FAIL by itself (`ProductDefect`); do not try to avoid it by using another control.
 
 Rules (checked by code, a script breaking one is refused):
 - No CSS, no `o.page`, no sleeps, no imports except `re` and `datetime`.

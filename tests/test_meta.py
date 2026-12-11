@@ -185,3 +185,19 @@ def test_field_table_groups_equal_locations_but_keeps_form_and_tab_access():
     assert "| name | Name | char | Form (New) | required |" in rendered
     assert "| name | Name | char | Form / info / Contact (New), Form / info / Duplicate (New) | read-only |" in rendered
     assert "| line_ids.name | Name | char | Form / info / Contact / Lines form | required |" in rendered
+
+
+def test_an_operator_or_field_the_evaluator_cannot_judge_is_unknown_never_false():
+    assert meta.evaluate("[('name', 'ilike', 'x')]", {"name": "xyz"}) is None
+    assert meta.evaluate("[('state', 'child_of', 3)]", {"state": 3}) is None
+    assert meta.evaluate("[('missing', '=', 1)]", {}) is None
+    assert meta.evaluate("[('qty', '>', 1)]", {"qty": "many"}) is None             # a type clash is unknown, not False
+    assert meta.evaluate("[('state', '=', 'a'), ('kind', '=', 'b')]", {"state": "a", "kind": "b"}) is True
+
+
+def test_names_of_the_context_are_visible_as_names_like_odoos_form():
+    today = meta.date.today().strftime("%Y-%m-%d")
+    assert meta.evaluate(f"date_from > '2000-01-01' and current_date == '{today}'", {"date_from": "2020-01-01"}) is True
+    assert meta.evaluate("id", {}) is None
+    assert meta.evaluate("id", {}, context={"id": 5}) is True
+    assert meta.evaluate("active_model == 'sale.order'", {}, context={"active_model": "sale.order"}) is True

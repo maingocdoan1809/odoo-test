@@ -1,0 +1,268 @@
+"""FormSim replays Odoo's Form over RPC: onchange under control, findings instead of exceptions (odoo/formsim.py, ui/shadow.py)."""
+from types import SimpleNamespace
+
+import pytest
+
+from oqa.odoo import formsim
+from oqa.odoo.formsim import FormSim, _lines, plan
+from oqa.ui.shadow import Shadow
+
+KIND = [["goods", "Goods"], ["service", "Service"]]
+STATE = [["draft", "Draft"], ["sale", "Sales Order"]]
+VIEW = {"fields": [
+    {"name": "state", "type": "selection", "selection": STATE, "invisible": False, "readonly": True, "required": False},
+    {"name": "kind", "type": "selection", "selection": KIND, "invisible": False, "readonly": False, "required": True},
+    {"name": "discount", "type": "float", "invisible": "kind != 'service'", "readonly": "state == 'sale'", "required": False},
+    {"name": "partner_id", "type": "many2one", "relation": "res.partner", "domain": "[('tag', '=', kind)]",
+     "invisible": False, "readonly": False, "required": "kind == 'service'"},
+    {"name": "note", "type": "char", "invisible": "kind == 'goods'", "readonly": False, "required": "kind == 'service'"},
+    {"name": "urgent", "type": "boolean", "invisible": False, "readonly": False, "required": True},
+    {"name": "line_ids", "type": "one2many", "relation": "x.line", "invisible": False, "readonly": False, "required": True},
+]}
+
+
+class Rpc:
+    """Odoo's answers for one model: kind=service moves discount and partner, and warns once."""
+    user_context = {"lang": "en_US"}
+
+    def __init__(self, *, count=1, partners=((7, "Azure"),), reject_args=False):
+        self.calls, self.count, self.partners, self.reject_args = [], count, partners, reject_args
+
+    def call(self, model, method, args=None, kwargs=None, write=False):
+        self.calls.append((model, method, args, kwargs))
+        if method == "onchange":
+            payload, names = args[1], args[2]
+            if names == ["kind"] and payload.get("kind") == "service":
+                return {"value": {"discount": 5.0, "partner_id": {"id": 7, "display_name": "Azure"}, "line_ids": [[0, 0, {}], [4, 9]]},
+                        "warning": {"title": "Heads up", "message": "services need a partner"}}
+            return {"value": {"state": "draft", "kind": "goods"} if not names else {}}
+        if method == "name_search":
+            if self.reject_args and "args" in kwargs:
+                raise TypeError("unexpected keyword 'args'")
+            return [[i, n] for i, n in self.partners if kwargs["name"].casefold() in n.casefold()]
+        if method == "search_count":
+            return self.count
+        if method == "read":
+            return [{"state": "sale", "kind": "service", "discount": 3.0, "partner_id": [7, "Azure"]}]
+        raise AssertionError(method)
+
+
+def sim(rpc=None, **kw):
+    return FormSim(rpc or Rpc(), "x.order", VIEW, **kw).open()
+
+
+def codes(found):
+    return [f["code"] for f in found]
+
+
+def test_open_is_one_onchange_without_a_field_and_blank_for_the_rest():
+    s = sim()
+    assert s.values["kind"] == "goods" and s.values["discount"] == 0 and s.values["note"] is False and s.values["line_ids"] == []
+    assert [c[1] for c in s.rpc.calls] == ["onchange"]                        # the server adds the defaults itself
+    assert s.rpc.calls[0][2][0] == [] and s.rpc.calls[0][2][1] == {} and s.rpc.calls[0][2][2] == []
+
+
+def test_a_saved_record_sends_only_its_edits_and_a_new_one_sends_every_field():
+    saved = FormSim(Rpc(), "x.order", VIEW, record_id=4).open()
+    saved.set("kind", "Service")
+    call = [c for c in saved.rpc.calls if c[1] == "onchange"][-1]
+    assert call[2][0] == [4] and call[2][1] == {"kind": "service"} and call[2][2] == ["kind"]
+    new = sim()
+    new.set("kind", "Service")
+    sent = [c for c in new.rpc.calls if c[1] == "onchange"][-1][2][1]
+    assert sent["kind"] == "service" and set(sent) == {"state", "kind", "discount", "partner_id", "note", "urgent"}   # lists are not sent
+
+
+def test_set_merges_what_onchange_moved():
+    s = sim()
+    out = s.set("kind", "Service")                                  # the label resolves to the key
+    call = [c for c in s.rpc.calls if c[1] == "onchange"][-1]
+    assert call[2][2] == ["kind"]
+    assert call[2][3]["partner_id"] == {"fields": {"display_name": {}}}
+    assert s.values["discount"] == 5.0 and s.values["partner_id"] == 7 and s.names[7] == "Azure"
+    assert s.values["line_ids"] == [None, 9] and s.moved == {"discount", "partner_id", "line_ids"}
+    assert codes(out) == ["onchange_warning"] and "services need a partner" in out[0]["message"]
+    assert s.state("discount", "invisible") is False
+
+
+def test_what_form_refuses_becomes_a_finding():
+    s = sim()
+    out = s.set("discount", 3)                                      # hidden while kind is goods
+    assert codes(out) == ["set_hidden"] and out[0]["expression"] == "kind != 'service'"
+    assert codes(s.set("state", "Sales Order")) == ["set_readonly"]
+    assert codes(s.set("nope", 1)) == ["not_in_view"]
+    s.set("kind", "service")
+    s.values["state"] = "sale"
+    assert codes(s.set("discount", 2)) == ["set_readonly"]          # `state == 'sale'` now holds
+
+
+def test_a_value_that_is_not_a_choice_is_reported_and_not_followed():
+    s = sim()
+    out = s.set("kind", "Gadget")
+    assert codes(out) == ["bad_selection"] and "goods=Goods" in out[0]["message"] and "kind" in s.unresolved
+    assert s.values["kind"] == "goods"
+
+
+def test_many2one_is_resolved_by_name_inside_its_evaluated_domain_and_checked_against_it():
+    rpc = Rpc(count=0)
+    s = sim(rpc)
+    s.values["kind"] = "service"
+    out = s.set("partner_id", "azure")
+    search = [c for c in rpc.calls if c[1] == "name_search"][0]
+    assert search[0] == "res.partner" and search[3]["args"] == [["tag", "=", "service"]] and search[3]["name"] == "azure"
+    assert s.values["partner_id"] == 7 and codes(out) == ["not_selectable"]
+    assert [c for c in rpc.calls if c[1] == "search_count"][0][2] == [[["tag", "=", "service"], ["id", "=", 7]]]
+    assert not [f for f in sim(Rpc(count=1)).set("partner_id", 7) if f["code"] == "not_selectable"]
+
+
+def test_a_domain_the_tool_cannot_evaluate_is_not_judged():
+    view = {"fields": [{**VIEW["fields"][3], "domain": "[('company_id', 'in', allowed_company_ids)]"}]}
+    s = FormSim(Rpc(), "x.order", view).open()
+    assert s.domain_of("partner_id") is None and codes(s.set("partner_id", 7)) == []
+
+
+def test_name_search_falls_back_to_the_domain_keyword_of_newer_odoo():
+    s = sim(Rpc(reject_args=True))
+    s.set("partner_id", "Azure")
+    assert s.values["partner_id"] == 7
+
+
+def test_save_refuses_what_forms_save_refuses():
+    s = sim()
+    assert [f["field"] for f in s.missing_required()] == []        # kind=goods: only `urgent` (boolean) and the list are exempt
+    s.values["kind"] = "service"
+    assert [f["field"] for f in s.missing_required()] == ["partner_id", "note"]
+    s.values["note"] = "x"
+    s.fields["note"] = {**s.fields["note"], "invisible": "kind == 'service'"}
+    assert [f["field"] for f in s.missing_required()] == ["partner_id"]
+
+
+def test_drift_compares_what_onchange_computed_with_what_the_screen_shows():
+    s = sim()
+    s.set("kind", "service")
+    assert s.drift({"kind": "Service", "discount": "5.00", "partner_id": "Azure"}) == []
+    drift = s.drift({"kind": "Service", "discount": "7.00", "partner_id": "Contoso"})
+    assert [(f["field"], f["expected"], f["actual"]) for f in drift] == [("discount", 5.0, "7.00"), ("partner_id", "Azure", "Contoso")]
+    assert all(f["code"] == "onchange_drift" for f in drift)
+    assert s.drift({"discount": "5,00 €", "line_ids": "x", "note": None}) == []     # a format it cannot parse, a list: no opinion
+
+
+def test_plan_is_a_dry_run_in_order():
+    out = plan(Rpc(), "x.order", VIEW, [("kind", "service"), ("note", "ok")])
+    assert [s["set"] for s in out["steps"]] == ["kind", "note"] and out["steps"][0]["moved"] == ["discount", "line_ids", "partner_id"]
+    assert out["fields"]["discount"]["invisible"] is False and out["required_missing"] == []     # the onchange filled the partner
+    assert out["warnings"][0]["title"] == "Heads up"
+    assert [f["field"] for f in plan(Rpc(), "x.order", VIEW, [("kind", "service")])["required_missing"]] == ["note"]
+
+
+def test_saved_record_is_read_not_defaulted():
+    s = FormSim(Rpc(), "x.order", VIEW, record_id=4).open()
+    assert s.values["state"] == "sale" and s.values["partner_id"] == 7 and s.state("discount", "readonly") is True
+
+
+def test_x2many_commands():
+    assert _lines([1, 2], [[2, 1, False], [4, 3], [0, 0, {}]]) == [2, 3, None]
+    assert _lines([1], [[5], [6, 0, [8, 9]]]) == [8, 9]
+
+
+# ---- the shadow beside the run ------------------------------------------------------------------------------------
+
+def make_o(rpc=None, shown=None):
+    o = SimpleNamespace(
+        model="x.order", rpc=rpc or Rpc(), current={"n": 2}, log={"steps": []}, page=SimpleNamespace(url="http://odoo/new"),
+        _form_meta=lambda: VIEW, form=SimpleNamespace(row=None, record_id=lambda: None, values=lambda: dict(shown or {})))
+    o.shadow = Shadow(o)
+    return o
+
+
+def test_shadow_records_findings_on_the_step_and_the_run_once_and_never_raises():
+    shown = {"kind": "Service", "discount": "5.00", "partner_id": "Azure"}
+    o = make_o(shown=shown)
+    o.shadow.after_set("kind", "service")                              # the screen agrees with onchange: only its warning
+    shown["discount"] = "9.00"                                         # the client now shows something else
+    o.shadow.after_set("discount", 5)
+    found = o.log["findings"]
+    assert [f["code"] for f in found] == ["onchange_warning", "onchange_drift"] and all(f["step"] == 2 for f in found)
+    assert o.current["findings"] == found
+    o.shadow.after_set("discount", 5)                                  # same message again: not repeated
+    assert len(o.log["findings"]) == 2
+
+
+def test_shadow_stops_after_an_error_and_says_so_once():
+    class Broken(Rpc):
+        def call(self, model, method, args=None, kwargs=None, write=False):
+            raise RuntimeError("no onchange here")
+
+    o = make_o(Broken())
+    o.shadow.after_set("kind", "service")
+    o.shadow.after_set("kind", "goods")
+    assert [f["code"] for f in o.log["findings"]] == ["shadow_stopped"] and "no onchange here" in o.log["findings"][0]["message"]
+
+
+def test_required_check_at_save_needs_the_screen_to_agree_and_skips_an_expected_refusal():
+    o = make_o(shown={"kind": "Service", "partner_id": "", "note": "typed"})
+    o.shadow.after_set("kind", "service")
+    o.log["findings"].clear()
+    o.shadow.sim.values["partner_id"] = False
+    o.shadow.before_save(expect_error=True)
+    assert not o.log["findings"]
+    o.shadow.before_save()
+    assert [f["field"] for f in o.log["findings"]] == ["partner_id"]          # note is filled on screen: not reported
+
+
+def test_shadow_can_be_turned_off_and_reset_starts_from_defaults(monkeypatch):
+    monkeypatch.setenv("OQA_SHADOW", "0")
+    o = make_o()
+    o.shadow.after_set("kind", "service")
+    assert not o.log.get("findings") and o.shadow.sim is None
+    monkeypatch.delenv("OQA_SHADOW")
+    o = make_o()
+    o.shadow.after_set("kind", "service")
+    first = o.shadow.sim
+    o.shadow.reset()
+    o.shadow.after_set("kind", "service")
+    assert o.shadow.sim is not first
+
+
+def test_form_set_feeds_the_shadow_after_the_screen_settled(monkeypatch):
+    from oqa.ui.widgets import Form
+    events = []
+    o = SimpleNamespace(settle=lambda: events.append("settle"), shadow=SimpleNamespace(after_set=lambda n, v: events.append((n, v))))
+    form = Form(o)
+    monkeypatch.setattr(form, "_set_one", lambda name, value: events.append(("typed", name)))
+    form.set(kind="service")
+    assert events == [("typed", "kind"), "settle", ("kind", "service")]
+    form.row = object()                                                  # a table row: not followed
+    form.set(qty=1)
+    assert events[-2:] == [("typed", "qty"), "settle"]
+
+
+def test_plan_says_which_records_a_many2one_offers_after_the_value_that_drives_it():
+    out = plan(Rpc(), "x.order", VIEW, [("kind", "service")])
+    assert out["fields"]["partner_id"]["domain"] == [["tag", "=", "service"]]
+    assert plan(Rpc(), "x.order", VIEW, [])["fields"]["partner_id"]["domain"] == [["tag", "=", "goods"]]
+
+
+def test_form_plan_command_prints_the_dry_run(monkeypatch, capsys):
+    import json
+    from oqa import cli
+    monkeypatch.setattr(cli, "_rpc", lambda ws, profile, env="main": Rpc())
+    monkeypatch.setattr("oqa.odoo.sitemap.screen", lambda rpc, ws, profile, xmlid: {"model": "x.order", "views": {"form": VIEW}})
+    assert cli.main(["form", "plan", "x.action", "--ws", "w", "--set", "kind=service", "--set", "note=ok"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [s["set"] for s in out["steps"]] == ["kind", "note"] and out["fields"]["discount"]["invisible"] is False
+    assert cli.main(["form", "plan", "x.action", "--ws", "w", "--set", "kind"]) == 2
+
+
+def test_the_repair_prompt_lists_the_simulation_warnings_as_information():
+    from oqa.run.context import failure_text
+    text = failure_text({"verdict": "ERROR", "error": "x", "steps": [], "findings": [
+        {"step": 1, "code": "set_hidden", "field": "discount", "message": "'discount' is hidden when the script sets it."}]})
+    assert "Form simulation warnings" in text and "set_hidden (discount)" in text and "not failures" in text
+
+
+def test_a_field_the_script_did_not_set_through_the_simulation_is_never_compared():
+    s = sim()                                         # a new record: every field counts as changed, none as touched
+    assert s.drift({"kind": "Service", "state": "Sales Order", "partner_id": "Nobody"}) == []
+    s.set("kind", "service")
+    assert {f["field"] for f in s.drift({"kind": "Goods", "state": "Sales Order"})} == {"kind"}

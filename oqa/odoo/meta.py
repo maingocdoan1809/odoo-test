@@ -1,6 +1,7 @@
 """Read Odoo view metadata and evaluate modifiers against current form values."""
 import ast
 import re
+from datetime import date
 import xml.etree.ElementTree as ET
 
 from .notebooks import NotebookLayout
@@ -58,6 +59,8 @@ class _Eval(ast.NodeVisitor):
             return self.parent
         if n in self.values:
             return _val(self.values[n])
+        if n in self.context:
+            return self.context[n]
         raise Unknown(n)
 
     def visit_Attribute(self, node):
@@ -126,12 +129,19 @@ class _Eval(ast.NodeVisitor):
 
 
 def _domain_eval(domain, values):
-    """Odoo <=16 `attrs` domains: [('state','=','draft'), '|', ...] in prefix notation."""
+    """Odoo <=16 `attrs` domains: [('state','=','draft'), '|', ...] in prefix notation.
+    A field or an operator it cannot judge raises Unknown: the answer is "unknown", never "false"."""
+    tests = {"=": lambda x, v: x == v, "!=": lambda x, v: x != v, "in": lambda x, v: x in (v or []),
+             "not in": lambda x, v: x not in (v or []), ">": lambda x, v: x > v, "<": lambda x, v: x < v,
+             ">=": lambda x, v: x >= v, "<=": lambda x, v: x <= v}
+
     def term(t):
         f, op, v = t
-        x = _val(values[f]) if f in values else (_ for _ in ()).throw(Unknown(f))
-        return {"=": x == v, "!=": x != v, "in": x in (v or []), "not in": x not in (v or []), ">": x > v, "<": x < v,
-                ">=": x >= v, "<=": x <= v}.get(op, None)
+        if f not in values:
+            raise Unknown(f)
+        if op not in tests:
+            raise Unknown(op)
+        return tests[op](_val(values[f]), v)
 
     stack = []
     for item in reversed(domain):
@@ -159,7 +169,20 @@ def evaluate(expr, values, context=None, parent=None):
     try:
         if text.startswith("["):
             return bool(_domain_eval(ast.literal_eval(text), values))
-        return bool(_Eval(values, context, parent).run(text))
+        return bool(_Eval(values, _context(context), parent).run(text))
+    except (Unknown, KeyError, TypeError, SyntaxError, ValueError, IndexError):
+        return None
+
+
+def _context(context):
+    """Names a view expression may read besides the fields, as Odoo's Form offers them (`current_date`, `id`, `active_id`...)."""
+    return {"current_date": date.today().strftime("%Y-%m-%d"), **(context or {})}
+
+
+def value_of(expr, values, context=None, parent=None):
+    """The Python value of an expression such as a field domain or context, or None when it needs something unknown."""
+    try:
+        return _Eval(values, _context(context), parent).run(str(expr))
     except (Unknown, KeyError, TypeError, SyntaxError, ValueError, IndexError):
         return None
 

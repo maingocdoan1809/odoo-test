@@ -37,6 +37,15 @@ class ExpectFailed(OqaError):
         self.expected, self.actual = expected, actual
 
 
+class ProductDefect(ExpectFailed):
+    """The screen lacks, hides or locks a control the approved testcase requires: a FAIL the tool can prove from the view
+    (`proof` names the control, the modifier expression and the values that make it so), never a repair of the script."""
+
+    def __init__(self, message, proof=None):
+        super().__init__(message, "operable on screen", (proof or {}).get("reason"))
+        self.proof = proof or {}
+
+
 class Blocked(OqaError):
     def __init__(self, message, *, dependency=None):
         super().__init__(message)

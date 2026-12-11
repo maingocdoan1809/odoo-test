@@ -39,11 +39,17 @@ class Form(Choices, SpecialFields):
             total = totals_cell(self, name) if for_read and self.row is None else None
             if total is not None:
                 return total
+            if self.row is None:
+                self.o.intent.field(self.o, name, "invisible")      # a field the testcase requires, hidden by the view: FAIL
             explain_absent(self, name)
+            if self.row is None:
+                self.o.intent.absent(self.o, name)
             raise ToolError(f"Field {name!r} is not visible on this screen.{self._why(name, 'invisible')}", self.o.diagnose())
         if not for_read:
             editable = [w for w in found if "o_readonly_modifier" not in (w.get_attribute("class") or "")]
             if not editable:
+                if self.row is None:
+                    self.o.intent.field(self.o, name, "readonly")
                 raise ToolError(f"Field {name!r} is read-only now.{self._why(name, 'readonly')}", self.o.diagnose())
             found = editable
         return found[0]
@@ -99,6 +105,12 @@ class Form(Choices, SpecialFields):
         for name, value in values.items():
             self._set_one(name, value)
             self.o.settle()
+            self._shadow("after_set", name, value)
+
+    def _shadow(self, method, *args, **kwargs):
+        shadow = getattr(self.o, "shadow", None)
+        if shadow is not None and self.row is None:
+            getattr(shadow, method)(*args, **kwargs)
 
     def _set_one(self, name, value):
         o = self.o
@@ -172,6 +184,7 @@ class Form(Choices, SpecialFields):
                         or any(k in cls for k in ("o_field_many2one", "o_field_many2many", "o_field_selection", "o_field_radio"))):
                     value = self.first_choice(name, w)          # what the form itself offers: respects the field's domain
                     self.o.settle()
+                    self._shadow("followed", name)
                     done[name] = value
                     continue
                 if ftype in ("date", "datetime"):
@@ -182,6 +195,7 @@ class Form(Choices, SpecialFields):
                     value = data.key(name)
                 self._set_one(name, value)
                 self.o.settle()
+                self._shadow("after_set", name, value)
                 done[name] = value
         return done
 
@@ -193,6 +207,7 @@ class Form(Choices, SpecialFields):
             if expect_error:
                 raise ToolError("No Save button: the form has no unsaved change.", o.diagnose())
             return                                           # nothing to save
+        self._shadow("before_save", expect_error=expect_error)
         fixture = o.form_fixture()
         o.shot("Save", btn[:1])
         try:
@@ -222,6 +237,7 @@ class Form(Choices, SpecialFields):
                     return text
                 raise ToolError(f"Save was refused: {norm(text)[:300]}", o.diagnose())
             if saved:
+                self._shadow("reset")
                 o.remember_saved_fixture(fixture)
                 if expect_error:
                     raise ToolError("Save succeeded but the step expects it to be refused.", o.diagnose())
@@ -230,6 +246,7 @@ class Form(Choices, SpecialFields):
         raise ToolError("Save neither succeeded nor showed a message.", o.diagnose())
 
     def discard(self):
+        self._shadow("reset")
         btn = self.o.visible(".o_form_button_cancel", self.o.page, timeout=1)
         if btn:
             btn[0].click()

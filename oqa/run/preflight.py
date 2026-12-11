@@ -66,8 +66,10 @@ def _always_hidden(model, name, fields):
             "dependency": {"kind": "hidden", "field": f"{model}.{name}"}}
 
 
-def check(source, screen_of, rpc):
-    """(blocker message or "", dependency or None, [script problems])."""
+def check(source, screen_of, rpc, intent=None):
+    """(blocker message or "", dependency or None, [script problems]).
+    A field the approved testcase requires is never a blocker or a script problem here: the run shows it on screen and the
+    verdict is FAIL with evidence (ui.intent). Only a model without the field, or a module that is not installed, stays."""
     try:
         tree = ast.parse(source)
     except SyntaxError:
@@ -78,6 +80,11 @@ def check(source, screen_of, rpc):
     model, form, view = None, None, None
     problems, seen = [], set()
 
+    current = {"step": None}
+
+    def required(name):
+        return bool(intent) and intent.requires_field_at(current["step"], name)
+
     def gap(line, field_model, name, names, parent=None, what="form"):
         if (field_model, name) in seen or name in names:
             return None
@@ -86,6 +93,8 @@ def check(source, screen_of, rpc):
             reason = field_gap(rpc, field_model, name, view_models=(parent,) if parent else ())
         except Exception:
             reason = None
+        if required(name) and (reason is None or (reason["kind"] == "env" and (reason.get("dependency") or {}).get("kind") != "module")):
+            return None                      # judged on screen at run time
         if reason and reason["kind"] == "env":
             return reason
         text = reason["message"] if reason else (
@@ -98,6 +107,8 @@ def check(source, screen_of, rpc):
         if name in {"data.create", "data.write"} and call.args and _const(call.args[0]):
             problems.extend(_setup_fields(rpc, name, _const(call.args[0]), call))
             continue
+        if name == "o.step":
+            current["step"] = call.args[0].value if call.args and isinstance(call.args[0], ast.Constant) else None
         if not name.startswith("o.") or name in {"o.step", "o.setup"}:
             continue
         kwargs = {kw.arg: kw.value for kw in call.keywords if kw.arg}
@@ -123,10 +134,11 @@ def check(source, screen_of, rpc):
         reason = None
         if name == "o.form.set":
             for key in kwargs:
-                reason = reason or gap(call.lineno, model, key, set(fields)) or _always_hidden(model, key, fields)
+                reason = reason or gap(call.lineno, model, key, set(fields)) or (None if required(key) else _always_hidden(model, key, fields))
         elif name == "o.expect_field" and call.args and _const(call.args[0]):
             shown = set(fields) | (set(TOTALS) if "tax_totals" in fields else set())     # totals live in tax_totals
-            reason = gap(call.lineno, model, _const(call.args[0]), shown) or _always_hidden(model, _const(call.args[0]), fields)
+            target = _const(call.args[0])
+            reason = gap(call.lineno, model, target, shown) or (None if required(target) else _always_hidden(model, target, fields))
         elif name in {"o.form.lines.add", "o.form.lines.set", "o.expect_line"} and call.args and _const(call.args[0]):
             table = _const(call.args[0])
             reason = gap(call.lineno, model, table, set(fields)) or _always_hidden(model, table, fields)
