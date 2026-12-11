@@ -7,7 +7,7 @@ Mã v2 nằm trên nhánh độc lập `v2`. Worktree trên máy đang thử là
 
 ## Môi trường hiện hành và Case 06
 
-- Chạy `python -m pytest` bằng Python Windows trước. Trên máy này, người dùng chọn workspace `astralink_local` đã dùng từ v1. Windows truy cập Odoo của workspace qua `http://localhost:8081`. Cấu hình v2 hiện có trỏ vào database `db_astralink_dev_223_v19`.
+- Chạy `& "$env:USERPROFILE\.odoo-test-v2\venv\Scripts\python.exe" -m pytest` trên Windows trước. Trên máy này, người dùng chọn workspace `astralink_local` đã dùng từ v1. Windows truy cập Odoo của workspace qua `http://localhost:8081`. Cấu hình v2 hiện có trỏ vào database `db_astralink_dev_223_v19`.
 - Case 06 tách bước mở màn Import khỏi bước tải tệp để xem trước. Có hỗ trợ tạo fixture XLSX từ nội dung testcase đã duyệt. Khi chạy lại, kiểm tra cả bước Test hoặc Import theo yêu cầu của case.
 - Có thể chạy CLI từ Windows với `OQA_HOME` trỏ vào thư mục cấu hình v2 hiện có ở `\\wsl.localhost\Ubuntu\home\doanmn\.odoo-test-v2`.
 - Kiểm tra nhanh trên Odoo thật đã PASS 3 bước bằng Python Windows. Mở Import từ Contacts, xem trước tệp XLSX rồi bấm Test và thấy “Everything seems valid.” Lượt này dùng dữ liệu mẫu để xác nhận luồng Import.
@@ -45,13 +45,13 @@ Mã v2 nằm trên nhánh độc lập `v2`. Worktree trên máy đang thử là
 - Các kết quả cũ dùng Odoo 19 `astralink_local` ở `http://localhost:8081`, db `db_astralink_dev_223_v19`.
 - Thư mục dữ liệu v2: `~/.odoo-test-v2` (tách khỏi v1 `~/.odoo-test`). SQLite: `~/.odoo-test-v2/oqa.db`.
   Workspace `astralink_local` và thông tin đăng nhập Odoo/PgAdmin đã được cấu hình cục bộ.
-- Python dùng khi phát triển: `~/.odoo-test/venv/bin/python` (đã có playwright, openpyxl, pytest). Chạy lệnh từ thư mục repo với `PYTHONPATH=.`.
+- Python dùng khi phát triển: `~/.odoo-test-v2/venv/bin/python` (đã có playwright, openpyxl, pytest). Chạy lệnh từ thư mục repo với `PYTHONPATH=.`.
 - Workbook thử: `/home/doanmn/odoo-test/temp/astralink-itsm-ten-cases.xlsx` (AL01–AL10).
 
 ## 3. Lệnh tham chiếu của phiên WSL cũ
 
 ```sh
-cd /home/doanmn/odoo-test-v2; export PYTHONPATH=.; PY=~/.odoo-test/venv/bin/python
+cd /home/doanmn/odoo-test-v2; export PYTHONPATH=.; PY=~/.odoo-test-v2/venv/bin/python
 $PY -m pytest                                                     # unit test
 $PY -m oqa ws check astralink_local                               # đăng nhập RPC
 $PY -m oqa sitemap build --ws astralink_local                     # ~1,4 giây, 307 action
