@@ -60,11 +60,13 @@ def test_layout_mapped_by_the_coordinator_copies_text_from_cells(tmp_path):
 
 def test_write_results_in_case_rows(tmp_path):
     p = _wb(tmp_path / "r.xlsx", [["ID", "Title", "Steps", "Expected"], ["A1", "x", "s", "e"]])
-    wb = workbook.write_results(p, None, {"A1": {"sheet": "Testcases", "row": 2, "verdict": "FAIL", "note": "n", "rpc": "create res.partner"}})
+    wb = workbook.write_results(p, None, {"A1": {"sheet": "Testcases", "row": 2, "verdict": "FAIL", "note": "n", "rpc": "create res.partner",
+                                                  "warnings": "step 1 set_hidden (discount): hidden"}})
     ws = wb["Testcases"]
     headers = [c.value for c in ws[1]]
     assert ws.cell(2, headers.index("Result (oqa)") + 1).value == "FAIL"
     assert ws.cell(2, headers.index("RPC setup (oqa)") + 1).value == "create res.partner"
+    assert ws.cell(2, headers.index("Tool warnings (oqa)") + 1).value == "step 1 set_hidden (discount): hidden"
 
 
 def test_store_session_cases_events():

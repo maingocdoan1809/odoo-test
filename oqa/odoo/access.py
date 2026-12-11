@@ -144,7 +144,7 @@ def field_gap(rpc, model, field, *, view_models=()):
                     pass
             group_label = ", ".join(labels)
             return {"kind": "env", "group": group_label, "setting": "",
-                    "dependency": {"kind": "group", "group": group_label},
+                    "dependency": {"kind": "group", "group": group_label, "field": f"{model}.{field}"},
                     "message": f"{model}.{field} is reserved to group {group_label or '?'}, which this profile lacks. "
                                "Grant the group or run the case with another profile."}
         close = similar(rpc, model, field)

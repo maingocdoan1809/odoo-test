@@ -13,7 +13,7 @@ from pathlib import Path
 from .. import OqaError, paths, workspace
 from ..odoo import sitemap
 from ..odoo.rpc import Odoo as Rpc
-from ..ui.errors import Blocked, FileNeeded
+from ..ui.errors import Blocked, FileNeeded, ProductDefect
 from .inspection import capture
 from .probe import apply as probe_browser
 from ..ui.location import describe
@@ -23,7 +23,7 @@ from .script_units import (READ_ONLY_CHECKS, _compatible_browser_repair, _direct
                            _step_no, can_resume, units)
 
 VERDICT = {"ExpectFailed": "FAIL", "Blocked": "BLOCKED", "SettingMissing": "BLOCKED", "FixtureNeeded": "NEEDS_SETUP",
-           "FileNeeded": "NEEDS_SETUP"}
+           "FileNeeded": "NEEDS_SETUP", "ProductDefect": "FAIL"}
 
 
 def launch(pw, headless=True, *, with_channel=False):
@@ -98,7 +98,7 @@ class Live:
             fit_window(self.page)
         self.o = Odoo(self.page, self.rpc, evidence_dir=self.out / "evidence", case=case,
                       under_test=self.plan.get("under_test", []), setup_allowed=self.plan.get("setup_allowed"),
-                      sitemap_screens=screens)
+                      sitemap_screens=screens, plan=self.plan)
         self.o.profile, self.o.ws, self.o.env_name, self.o.pgadmin_config = profile, ws, env_name, pgadmin_config(ws_data, env_name)
         from ..ui.fixtures import FixtureCache
         self.data = Data(self.o, prefix=ws_data.get("test_prefix", "AUTO_TEST_"), case=case, run_id=run_id, files_dir=files_dir,
@@ -146,6 +146,8 @@ class Live:
             kind = type(err).__name__
             result["verdict"] = VERDICT.get(kind, "ERROR")
             result["error"] = f"{kind}: {err}"
+            if isinstance(err, ProductDefect):
+                result["product_proof"] = err.proof
             if isinstance(err, Blocked) and err.dependency:
                 step = next((s["n"] for s in reversed(self.o.log["steps"]) if s["status"] == "BLOCKED"), self.plan.get("pgadmin_step"))
                 result.update(dependency=err.dependency, blocked_step=step)
@@ -156,7 +158,7 @@ class Live:
                 result["diagnosis"] = getattr(err, "diagnosis", None) or self.o.diagnose()
         result["error_class"] = classify(result)
         steps = [{k: v for k, v in s.items() if k != "started"} for s in self.o.log["steps"]]
-        result.update(steps=steps, commands=commands, rpc_writes=self.o.log["rpc_writes"], free=self.o.log.get("free", []), observed=sorted(set(self.o.log["observed"]))[:200],
+        result.update(steps=steps, commands=commands, rpc_writes=self.o.log["rpc_writes"], free=self.o.log.get("free", []), findings=self.o.log.get("findings", []), observed=sorted(set(self.o.log["observed"]))[:200],
                       run_keys=list(self.data._keys.values()), seconds=round(time.time() - t0, 1),
                       total_seconds=round(time.time() - self.started, 1))
         paths.write_json(self.out / "result.json", result)

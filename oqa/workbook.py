@@ -15,7 +15,7 @@ SYNONYMS = {
     "data": ["data", "test data", "dữ liệu", "dữ liệu test", "テストデータ", "入力値"],
     "result": ["result (oqa)", "test result", "result", "kết quả kiểm thử", "kết quả", "テスト結果", "結果"],
 }
-RESULT_HEADERS = ["Result (oqa)", "Note (oqa)", "Evidence (oqa)", "RPC setup (oqa)", "Tested at (oqa)"]
+RESULT_HEADERS = ["Result (oqa)", "Note (oqa)", "Evidence (oqa)", "RPC setup (oqa)", "Tested at (oqa)", "Tool warnings (oqa)"]
 
 
 def _norm(v):
@@ -128,7 +128,7 @@ def _selected(case, selection, regions):
 
 
 def write_results(src, dst, results):
-    """results: {case_key: {sheet, row, verdict, note, evidence, rpc, at}} -> copy of the workbook with oqa columns filled in each case row."""
+    """results: {case_key: {sheet, row, verdict, note, evidence, rpc, at, warnings}} -> copy of the workbook with oqa columns filled in each case row."""
     import openpyxl
     from openpyxl.styles import Font, PatternFill
     wb = openpyxl.load_workbook(src)
@@ -160,7 +160,7 @@ def write_results(src, dst, results):
                 continue
             if not r.get("row"):
                 continue
-            vals = [r.get("verdict", ""), r.get("note", ""), r.get("evidence", ""), r.get("rpc", ""), r.get("at", "")]
+            vals = [r.get("verdict", ""), r.get("note", ""), r.get("evidence", ""), r.get("rpc", ""), r.get("at", ""), r.get("warnings", "")]
             for h, v in zip(RESULT_HEADERS, vals):
                 ws.cell(r["row"], col[h], v)
             if r.get("verdict") in fills:

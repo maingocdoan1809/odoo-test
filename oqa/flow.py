@@ -20,6 +20,7 @@ from .run.commands import command_counts
 from .run.context import CONTEXT_CHARS, build_context, case_dir, failure_text, session_dir  # noqa: F401
 from .run.inspection import text_for_agent
 from .runner import LiveProc, _children, _run_subprocess, _stop, plan_of
+from .ui.intent import Intent
 
 PROMPTS = Path(__file__).parent / "agents" / "prompts"
 
@@ -167,7 +168,7 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
             problems = lint.check(code, **rpc_rules)
             blocker, dependency = "", None
             if not problems and rpc is not None:
-                blocker, dependency, problems = preflight.check(code, screen_of, rpc)
+                blocker, dependency, problems = preflight.check(code, screen_of, rpc, intent=Intent(plan))
             observation = ""
             if blocker and blocker in env_asked:          # the agent kept a field this profile cannot see
                 res = {"verdict": "BLOCKED", "error": f"preflight: {blocker}", "dependency": dependency, "steps": [],

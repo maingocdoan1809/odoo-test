@@ -32,6 +32,8 @@ def _context(form):
 
 def raise_gap(o, gap):
     if gap["kind"] == "env":
+        if getattr(o, "intent", None):
+            o.intent.env_gap(o, gap)                  # a field the testcase requires, hidden by a group or setting: FAIL
         raise SettingMissing(gap["message"], dependency=gap["dependency"])
     raise ScriptError(gap["message"] + here(o) + " Repair the script.", o.diagnose())
 

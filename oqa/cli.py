@@ -95,6 +95,21 @@ def cmd_sitemap(a):
     return 0
 
 
+def cmd_form(a):
+    """Dry run of a form with Odoo's own onchange: what shows, what is required and what Odoo warns, after the given values."""
+    from .odoo import formsim, sitemap
+    rpc = _rpc(a.ws, a.profile)
+    screen = sitemap.screen(rpc, a.ws, a.profile, a.xmlid)
+    view = (screen.get("views") or {}).get("form")
+    if not view:
+        raise OqaError(f"{a.xmlid} has no form view for this profile.")
+    pairs = [item.partition("=") for item in a.set or []]
+    if any(not sep for _, sep, _ in pairs):
+        raise OqaError("--set takes field=value.")
+    _print(formsim.plan(rpc, screen["model"], view, [(name.strip(), value) for name, _, value in pairs], record_id=a.record))
+    return 0
+
+
 def status(sid):
     from .run.commands import summarize_commands
 
@@ -243,6 +258,16 @@ def main(argv=None):
             q.add_argument("xmlid")
             q.add_argument("--fields", nargs="*")
     p.set_defaults(fn=cmd_sitemap)
+
+    p = sub.add_parser("form", help="dry-run a form with Odoo's own onchange (reads only, nothing is saved)")
+    s = p.add_subparsers(dest="form_cmd", required=True)
+    q = s.add_parser("plan")
+    q.add_argument("xmlid", help="the window action that opens the form")
+    q.add_argument("--ws", required=True)
+    q.add_argument("--profile", default="admin")
+    q.add_argument("--set", action="append", metavar="FIELD=VALUE", help="a value to enter, in order; repeatable")
+    q.add_argument("--record", type=int, help="open this saved record instead of a new one")
+    p.set_defaults(fn=cmd_form)
 
     session_cmds.register(sub)
 

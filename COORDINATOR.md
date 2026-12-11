@@ -44,3 +44,8 @@ A case agent that needs a decision runs `session ask` (optional `--options "A|B"
 ## Cost rules
 
 The first message is paged (`session next --part N`, 24k chars a page) so a shell tool never cuts the approved steps; the case comes before the API reference. Each case has an agent-call budget of 16 (workspace `max_agent_calls`, 0 = no limit). Every command a case agent runs re-reads its whole conversation: start empty, pass only LAUNCHER, SID, CID, run only `oqa` commands, no `fork_turns=all`.
+
+## Hidden, locked or missing controls and form warnings
+
+- A control the approved testcase requires (`inputs`, `buttons`, `fields` of the step) that the view hides, locks or lacks ends the step as FAIL with the expression and values that cause it (`ProductDefect`, class PRODUCT, `verdict_source=view_proof`). No sub-agent is asked to repair it. If it is hidden only because a condition in the step's `when` is not set on screen, it is a script problem. Details: PLAN.md §4e.
+- `result.json` has `findings` (also per step): the form simulation's warnings (`set_hidden`, `set_readonly`, `not_selectable`, `onchange_warning`, `onchange_drift`, `required_missing`). They never change a verdict. `oqa form plan XMLID --ws W --set a=v` shows the same answers without a browser.

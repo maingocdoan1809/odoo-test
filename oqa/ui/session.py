@@ -8,13 +8,15 @@ from pathlib import Path
 from .. import OqaError
 from ..odoo import meta
 from . import js
-from .diagnostics import expression_values
+from .diagnostics import expression_values, hidden_button_reason  # noqa: F401
 from .controls import Controls, click_target, matches_label
 from .dialog import Dialog
 from .errors import Blocked, ExpectFailed, ToolError, _num, norm  # noqa: F401 - re-exported
 from .expect import Expects, FIND_S
 from .form_memory import FormMemory
 from .free import Free
+from .intent import Intent
+from .shadow import Shadow
 from .location import describe, where as locate
 from .notebook import Notebook
 from .navigation import open_window_action
@@ -24,8 +26,13 @@ SETTLE_S = 3.0          # max wait for Odoo to go quiet; then we act anyway and 
 
 
 class Odoo(FormMemory, Expects):
-    def __init__(self, page, rpc, *, evidence_dir, case="", under_test=(), setup_allowed=None, sitemap_screens=None):
+    intent = Intent()                                   # nothing required until a plan says so
+    shadow = None                                       # the form simulation, set by __init__
+
+    def __init__(self, page, rpc, *, evidence_dir, case="", under_test=(), setup_allowed=None, sitemap_screens=None, plan=None):
         self.page, self.rpc = page, rpc
+        self.intent = Intent(plan)                      # what the approved testcase requires on screen, per step
+        self.shadow = Shadow(self)                      # Odoo's Form replayed beside the run: warnings only
         self.evidence_dir = Path(evidence_dir)
         self.evidence_dir.mkdir(parents=True, exist_ok=True)
         self.case = case
@@ -296,6 +303,7 @@ class Odoo(FormMemory, Expects):
         self.shot("New", btn[:1])
         btn[0].click()
         self._wait_view(".o_form_view")
+        self.shadow and self.shadow.reset()
 
     def click(self, name=None, label=None, confirm=None):
         """A button or tab by its technical name (preferred) or its exact label. Exactly one visible match is required.
@@ -312,20 +320,7 @@ class Odoo(FormMemory, Expects):
                 self.list.open_import()
                 return
             hint = self.diagnose()
-            reason = ""
-            form = self._form_meta() if name else None
-            if form:
-                b = next((b for b in form["buttons"] if b["name"] == name or b.get("action") == name), None)
-                if b and b.get("invisible"):
-                    detail = meta.why({"name": name, "invisible": b["invisible"], "readonly": False},
-                                      expression_values(self, b["invisible"]))
-                    condition = detail or f"{name} is hidden when `{b['invisible']}`"
-                    reason = f" Live view condition: {condition}."
-            shown = [x for x in (hint.get("controls") or []) if not x.get("disabled")]
-            if shown:
-                reason += " Currently visible controls: " + ", ".join(
-                    f"{x.get('name') or x.get('role') or x.get('tag')} {x.get('label')!r}" for x in shown[:20]) + "."
-            raise ToolError(f"Button {name or label!r} is not visible here.{reason}", hint)
+            raise ToolError(f"Button {name or label!r} is not visible here.{hidden_button_reason(self, name, label, hint)}", hint)
         if len(found) > 1:
             raise ToolError(f"{len(found)} visible buttons match {name or label!r}: scope the step (dialog, record) first.", self.diagnose())
         self.shot(f"Click {label or name}", found)

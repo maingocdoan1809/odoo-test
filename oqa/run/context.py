@@ -215,6 +215,9 @@ def failure_text(res, *, diagnosis=True):
     moves = [f"  {c['name']} -> {c['at']}" for c in res.get("commands", []) if c.get("at") and c.get("step") == failed]
     if moves:
         lines.append(f"Where step {failed} took the browser (command -> screen after it):\n" + "\n".join(moves[-10:]))
+    notes = [f"- step {f.get('step')} {f['code']} ({f['field']}): {f['message']}" for f in res.get("findings", [])[:12]]
+    if notes:
+        lines.append("Form simulation warnings (Odoo's own onchange and view, not failures; use them when they explain the error):\n" + "\n".join(notes))
     if diagnosis and res.get("diagnosis"):
         lines.append("Tool diagnosis:\n" + json.dumps(res["diagnosis"], ensure_ascii=False, indent=1)[:6000])
     return "\n".join(lines)
