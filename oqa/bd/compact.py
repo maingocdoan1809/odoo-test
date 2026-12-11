@@ -2,9 +2,9 @@
 import re
 from pathlib import Path
 
-from .. import paths, workspace
+from .. import OqaError, paths, workspace
 from ..odoo import sitemap
-from . import excel, manifest as bd_manifest
+from . import excel, manifest as bd_manifest, source
 
 _HEADER_NOISE = re.compile(r"^(?:文書名|システム名|プロジェクト名|D040\d{2}_|No$|\d+$|ver\d)", re.I)
 _MSG_ID_RE = re.compile(r"\b(?:COM|ERR|WRN|INF|MSG)_\d{2,5}\b")
@@ -105,7 +105,7 @@ def _extract_topic_lines(sheets, kinds, limit=30):
 
 
 def build_screen_md(model, bd_entries, *, actions=None, views=None, sitemap_hash="", constraints=None,
-                    profile_diff=None, conflicts=None):
+                    profile_diff=None, conflicts=None, workbooks=None):
     """Merge List + New + Detail + Panel BD files of ONE model/action into a compact, topic-sliced Markdown doc."""
     overview, dyn_rules, variants, popups, shared_refs = [], [], set(), [], set()
     checks, msg_ids = [], set()
@@ -114,7 +114,9 @@ def build_screen_md(model, bd_entries, *, actions=None, views=None, sitemap_hash
 
     for entry in bd_entries:
         role = entry.get("role") or "screen"
-        sheets = excel.read_bd_file(entry["path"])
+        sheets = (workbooks or {}).get(entry["path"])
+        if sheets is None:
+            sheets = excel.read_bd_file(entry["path"])
         bd_sources.append({
             "id": entry["id"], "role": role, "file": entry.get("name") or Path(entry["path"]).name,
             "sha256": entry["sha256"],
@@ -225,11 +227,12 @@ def sync(ws, *, model_map=None, profile="admin", force=False):
     shared_dir = bd_manifest.knowledge_dir(ws) / "bd" / "shared"
     for doc_id, info in live_bd.items():
         if info["role"] == "shared_messages":
-            prev_hash = (manifest.get("shared") or {}).get(doc_id, {}).get("sha256")
+            previous = (manifest.get("shared") or {}).get(doc_id, {})
             out_file = shared_dir / "messages.md"
-            if force or prev_hash != info["sha256"] or not out_file.is_file():
+            if (force or previous.get("sha256") != info["sha256"] or not out_file.is_file()
+                    or previous.get("source_schema") != source.SCHEMA):
                 paths.write_text(out_file, build_shared_messages_md(info["path"]))
-                manifest.setdefault("shared", {})[doc_id] = {"file": "knowledge/bd/shared/messages.md", "sha256": info["sha256"]}
+                manifest.setdefault("shared", {})[doc_id] = {"file": "knowledge/bd/shared/messages.md", "sha256": info["sha256"], "source_schema": source.SCHEMA}
 
     # Group screen BD entries by model (from explicit model_map or existing manifest or doc_id fallback)
     by_model = {}
@@ -241,26 +244,41 @@ def sync(ws, *, model_map=None, profile="admin", force=False):
         if info["role"].startswith("shared_") or info["role"] == "batch":
             continue
         model = (model_map or {}).get(doc_id) or existing_model_of.get(doc_id) or doc_id
+        if model in (".", "..") or not re.fullmatch(r"[\w.-]+", model):
+            raise OqaError(f"Invalid BD model name: {model!r}")
         by_model.setdefault(model, []).append(info)
 
     updated, skipped = [], []
-    screens_dir = bd_manifest.knowledge_dir(ws) / "bd" / "screens"
+    knowledge_dir = bd_manifest.knowledge_dir(ws)
+    screens_dir = knowledge_dir / "bd" / "screens"
     for model, entries in sorted(by_model.items()):
         new_hashes = {e["id"]: e["sha256"] for e in entries}
         prev = (manifest.get("screens") or {}).get(model) or {}
         rel_file = f"knowledge/bd/screens/{model}.md"
         abs_file = paths.ws_dir(ws) / rel_file
+        excel_entries = [e["path"] for e in entries if Path(e["path"]).suffix.lower() in source.EXCEL]
         if (not force and abs_file.is_file()
+                and prev.get("source_schema") == source.SCHEMA
+                and (not excel_entries or source.cache_path(ws, model).is_file())
                 and prev.get("bd_hashes") == new_hashes
                 and (not smap_hash or prev.get("sitemap_hash") == smap_hash)):
             skipped.append(model)
             continue
         acts = [a["xmlid"] for a in smap.get("actions", []) if a.get("model") == model]
+        documents = {p: source.load_workbook(p, knowledge_dir / "bd" / "media") for p in excel_entries}
+        active_sheets = {p: [s for s in doc["sheets"] if not s["hidden"] and s["kind"] != "meta"]
+                         for p, doc in documents.items()}
         md, topics = build_screen_md(
             model, entries, actions=acts, sitemap_hash=smap_hash,
             constraints=constraints_all.get(model),
-            profile_diff=sitemap.profile_matrix(ws, model),
+            profile_diff=sitemap.profile_matrix(ws, model), workbooks=active_sheets,
         )
+        if documents:
+            marker = "\n## [Topic:"
+            title = f"\n## Excel source context\n- Full cell, formatting and visual context: ../sources/{model}.json\n"
+            start, found, rest = md.partition(marker)
+            md = start + title + found + rest
+        source.write_cache(ws, model, documents.values())
         paths.write_text(abs_file, md)
         manifest.setdefault("screens", {})[model] = {
             "file": rel_file,
@@ -270,8 +288,16 @@ def sync(ws, *, model_map=None, profile="admin", force=False):
             "sitemap_hash": smap_hash,
             "topics": topics,
             "status": "fresh",
+            "source_schema": source.SCHEMA,
         }
         updated.append(model)
+
+
+    for model in set(manifest.get("screens", {})) - set(by_model):
+        if model not in (".", "..") and re.fullmatch(r"[\w.-]+", model):
+            (screens_dir / f"{model}.md").unlink(missing_ok=True)
+            source.write_cache(ws, model, [])
+        del manifest["screens"][model]
 
     manifest["bd_files"] = live_bd
     if smap_hash:

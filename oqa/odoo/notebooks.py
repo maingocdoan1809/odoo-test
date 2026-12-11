@@ -4,6 +4,7 @@
 class NotebookLayout:
     def __init__(self):
         self.notebooks = []
+        self.main_fields = []
         self._notebooks = {}
         self._pages = {}
 
@@ -28,16 +29,5 @@ class NotebookLayout:
         page = self._enclosing_tab(parents)
         if page is not None:
             page["fields"].append(field)
-
-
-def describe_notebooks(notebooks, indent=""):
-    for i, notebook in enumerate(notebooks, 1):
-        name = notebook["name"]
-        yield f"{indent}- Notebook {i}" + (f" ({name})" if name else "")
-        for page in notebook["pages"]:
-            details = f" [{page['name']}]" if page["name"] else ""
-            if page["invisible"] not in (None, False, "", "0", "False", "false"):
-                details += f" (hidden if `{page['invisible']}`)"
-            fields = ", ".join(dict.fromkeys(f["name"] for f in page["fields"]))
-            yield f'{indent}  - "{page["label"]}"{details}: {fields or "no direct fields"}'
-            yield from describe_notebooks(page["notebooks"], indent + "    ")
+        else:
+            self.main_fields.append(field)

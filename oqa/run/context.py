@@ -24,10 +24,11 @@ def case_dir(sid, cid):
 
 def _case_query(c):
     a = c.get("analysis") or {}
-    parts = [c.get("raw", {}).get("title", ""), c.get("raw", {}).get("precondition", "")]
+    raw = c.get("raw") or {}
+    parts = [raw.get(k) for k in ("title", "precondition", "steps", "expected")]
     for s in a.get("steps", []):
-        parts.extend([s.get("action", ""), s.get("expected", "")])
-    return " ".join(p for p in parts if p)
+        parts.extend([s.get("action"), s.get("expected"), (s.get("oracle") or {}).get("ref")])
+    return " ".join(str(p) for p in parts if p)
 
 
 def _i18n_notes(ws, models, mention, limit=25):
@@ -95,25 +96,35 @@ def _pillar_lines(sid, ws, profile, models, screens, query_text, mention, rpc=No
     lines = []
     # Pillar 1: Sitemap (navigation + screen layouts + i18n labels)
     smap_parts = []
-    navigation = catalog.navigation_notes(sitemap.load(ws, profile) or {}, models, screens)
+    cached = sitemap.load(ws, profile) or {}
+    models = set(models) | {a["model"] for a in cached.get("actions", []) if a["xmlid"] in screens and a.get("model")}
+    navigation = catalog.navigation_notes(cached, models, screens, include_related_views=False)
     if navigation:
         smap_parts.append("## Relevant Odoo navigation\n" + navigation)
-    if rpc is not None:
-        described = {}
-        for x in screens:
-            try:
-                scr = sitemap.screen(rpc, ws, profile, x)
-                form_key = (scr.get("model"), (scr["views"].get("form") or {}).get("id"))
-                smap_parts.append(meta.describe(scr, mention, described.get(form_key) if form_key[1] else None))
-                described.setdefault(form_key, scr.get("name"))
-            except Exception as e:
-                smap_parts.append(f"## Screen {x}: cannot read ({e})")
+    described = {}
+    for x in screens:
+        try:
+            scr = sitemap.screen(rpc, ws, profile, x) if rpc is not None else cached.get("screens", {}).get(x)
+            if not scr:
+                continue
+            form_key = (scr.get("model"), (scr["views"].get("form") or {}).get("id"), tuple(scr.get("new_visible") or ()))
+            smap_parts.append(meta.describe(scr, mention, described.get(form_key) if form_key[1] else None))
+            described.setdefault(form_key, scr.get("name"))
+        except Exception as e:
+            smap_parts.append(f"## Screen {x}: cannot read ({e})")
     i18n = _i18n_notes(ws, models, mention)
     if i18n:
         smap_parts.append("## Field labels across installed languages (i18n)\n" + i18n)
     if smap_parts:
         smap_text = "\n\n".join(smap_parts)
-        lines.append("\n" + (smap_text[:SITEMAP_BUDGET] + "\n(cut: sitemap budget)" if len(smap_text) > SITEMAP_BUDGET else smap_text))
+        if len(smap_text) > SITEMAP_BUDGET:
+            smap_text = smap_text[:SITEMAP_BUDGET].rsplit("\n", 1)[0] + "\n\n(cut: sitemap budget)"
+        lines.append("\n" + smap_text)
+
+    # Give approved steps both UI metadata and their BD sources before optional workspace notes.
+    bd_text = bd_slice.slice_for_case(ws, models, query_text, max_chars=BD_BUDGET)
+    if bd_text:
+        lines.append("\n## Relevant Basic Design (BD)\n" + bd_text)
 
     # Pillar 2: Knowledge (topic-searched approved lessons + Setup Recipes + verified PASS patterns)
     know_text = retrieval.search_knowledge(ws, models=models, screens=screens, query_text=query_text, max_chars=KNOWLEDGE_BUDGET)
@@ -127,10 +138,6 @@ def _pillar_lines(sid, ws, profile, models, screens, query_text, mention, rpc=No
     if notes:
         lines.append("\n## Learned earlier in this session\n" + "\n".join(f"- {e['data'].get('text')}" for e in notes[-15:]))
 
-    # Pillar 3: BD (relevant Core + matched [Topic: ...] + referenced Message IDs)
-    bd_text = bd_slice.slice_for_case(ws, models, query_text, max_chars=BD_BUDGET)
-    if bd_text:
-        lines.append("\n## Relevant Basic Design (BD)\n" + bd_text)
     return lines
 
 
@@ -145,6 +152,8 @@ def build_context(sid, c, rpc=None):
     query_text = _case_query(c)
     mention = set()
     for s in a.get("steps", []):
+        mention.update(f for f in (s.get("fields") or []) if isinstance(f, str))
+        mention.update(s.get(key) or "" for key in ("action", "expected"))
         mention |= set(w.strip("'\".,:;()") for w in (s.get("action", "") + " " + s.get("expected", "")).split())
     lines.extend(_pillar_lines(sid, ws, profile, models, screens, query_text, mention, rpc=rpc, exclude_case=c["id"]))
     text = "\n".join(lines)
@@ -168,6 +177,7 @@ def build_group_base_context(sid, group_id, cases, rpc=None):
                 screens.append(sc)
         q = _case_query(c)
         queries.append(q)
+        mention.add(q)
         mention |= set(w.strip("'\".,:;()") for w in q.split())
     header = [f"# Group {group_id} shared context ({len(cases)} cases)", f"Profile: {profile}",
               "Queue: " + ", ".join(c["id"] for c in cases), ""]
@@ -183,6 +193,9 @@ def build_case_delta_context(sid, c):
     a = c.get("analysis") or {}
     lines, _ = _case_header_lines(sess, c)
     models = {m for m, _ in a.get("under_test", [])} | {s.get("model") for s in a.get("setup", [])}
+    if not any(models) and a.get("screens"):
+        cached = sitemap.load(ws, a.get("profile") or sess["data"].get("profile") or "admin") or {}
+        models = {x["model"] for x in cached.get("actions", []) if x["xmlid"] in a["screens"] and x.get("model")}
     bd_extra = bd_slice.slice_for_case(ws, models, _case_query(c), max_chars=4000)
     if bd_extra:
         lines.append("\n## Case-specific BD slice\n" + bd_extra)

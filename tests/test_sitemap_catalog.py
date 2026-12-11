@@ -80,9 +80,10 @@ def test_catalog_uses_original_inactive_view_arch_and_supplies_scoped_ai_context
     assert view["active"] is False
     assert view["views"]["form"]["fields"][0]["label"] == "Name"
     notes = catalog.navigation_notes(data, ["sample.wizard"], ["sample.orders"])
-    assert "Menu Archive/Wizard: inactive parent" in notes
-    assert "View sample.wizard_form (sample.wizard, form): no menu, linked actions sample.wizard" in notes
-    assert "inherits sample.order_form" in notes
+    assert "| Archive/Wizard | inactive parent | sample.wizard |" in notes
+    assert "| sample.wizard_form | sample.wizard / form | no menu | - | sample.wizard |" in notes
+    assert "| sample.order_extension | sample.order / form | extension | sample.order_form |" in notes
+    assert "| sample.default_order |" not in notes
     assert "sample.unused" not in notes
 
 

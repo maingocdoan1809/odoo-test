@@ -1,9 +1,6 @@
-"""Topic-aware BD slicing: feed only the Core + matched [Topic: ...] + referenced Message IDs for a case."""
+"""Give each case the relevant BD sections, Excel source context, and message IDs."""
 import re
-from pathlib import Path
-
-from .. import paths
-from . import manifest as bd_manifest
+from . import library as bd_library, manifest as bd_manifest, source
 
 _TOPIC_RE = re.compile(r"^## \[Topic:\s*([^\]]+)\]\s*$", re.M)
 _MSG_ID_RE = re.compile(r"\b(?:COM|ERR|WRN|INF|MSG)_\d{2,5}\b")
@@ -57,8 +54,8 @@ def _topic_matches(topic_name: str, topic_body: str, query_tokens: set[str]) -> 
 def lookup_messages(ws: str, msg_ids: set[str], max_items: int = 15) -> list[str]:
     if not msg_ids:
         return []
-    msg_file = bd_manifest.knowledge_dir(ws) / "bd" / "shared" / "messages.md"
-    if not msg_file.is_file():
+    msg_file = source.message_file(ws)
+    if msg_file is None:
         return []
     out = []
     for line in msg_file.read_text(encoding="utf-8-sig", errors="replace").splitlines():
@@ -69,18 +66,22 @@ def lookup_messages(ws: str, msg_ids: set[str], max_items: int = 15) -> list[str
     return out
 
 
-def slice_for_case(ws: str, models, query_text: str = "", *, max_chars: int = 10000) -> str:
+def slice_for_case(ws: str, models, query_text: str = "", *, max_chars: int = 10000, library=None) -> str:
     """Build the compact BD slice (Core + matched Topics + matched Message IDs) for the given models and query."""
     screens_dir = bd_manifest.knowledge_dir(ws) / "bd" / "screens"
-    if not screens_dir.is_dir():
-        return ""
+    model_names = sorted({m for m in (models or []) if m})
+    manifest = bd_manifest.load_manifest(ws)
+    lib = library if library is not None else bd_library.for_workspace(ws)
+    indexed = lib.context(model_names, query_text, max_chars=max_chars) if lib else ""
     qtoks = _tokens(query_text)
     chunks = []
     seen_msg_ids = set(_MSG_ID_RE.findall(query_text or ""))
 
-    for model in sorted(set(m for m in (models or []) if m)):
+    for model in model_names:
+        if not re.fullmatch(r"[\w.-]+", model):
+            continue
         md_file = screens_dir / f"{model}.md"
-        if not md_file.is_file():
+        if not md_file.is_file() or not source.usable_compact(manifest, model):
             continue
         raw = md_file.read_text(encoding="utf-8-sig", errors="replace")
         core, topics = parse_screen_md(raw)
@@ -97,7 +98,10 @@ def slice_for_case(ws: str, models, query_text: str = "", *, max_chars: int = 10
     if msgs:
         chunks.append("### Referenced BD Messages\n" + "\n".join(msgs))
 
-    text = "\n\n".join(c for c in chunks if c.strip())
+    original = source.context_for_case(ws, model_names, query_text, max_chars=max_chars * 3 // 5)
+    if original:
+        chunks.insert(0, "### Excel source context by cell\n" + original)
+    text = "\n\n".join(c for c in (indexed, *chunks) if c.strip())
     if len(text) > max_chars:
         text = text[:max_chars] + "\n(cut: BD slice budget)"
     return text

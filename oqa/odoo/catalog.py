@@ -3,6 +3,7 @@ import re
 from collections import defaultdict
 
 from .rpc import RpcError
+from .view_notes import table
 
 CATALOG_SCHEMA = 2
 MODELS = ("ir.ui.menu", "ir.actions.act_window", "ir.ui.view")
@@ -209,7 +210,7 @@ def entries(data, kind, text="", active="all", entry="all"):
             "total": len(rows), "notes": catalog["notes"]}
 
 
-def navigation_notes(data, models=(), screens=(), text=""):
+def navigation_notes(data, models=(), screens=(), text="", *, include_related_views=True):
     """Give the agent a bounded, relevant slice of the cached system inventory."""
     inventory = data.get("catalog") or {}
     if inventory.get("schema") != CATALOG_SCHEMA:
@@ -224,28 +225,33 @@ def navigation_notes(data, models=(), screens=(), text=""):
         names = set(sorted(candidates)[:6])
     if not names:
         return ""
-    relevant = sorted((a for a in actions if a["model"] in names and a["xmlid"]),
-                      key=lambda a: (a["xmlid"] not in screens, not a["menu_paths"], a["xmlid"]))
+    selected_models = {a["model"] for a in actions if a["xmlid"] in screens}
+    relevant = sorted((a for a in actions if a["model"] in names and a["xmlid"]
+                       and (a["xmlid"] in screens or a["model"] not in selected_models)),
+                      key=lambda a: (a["xmlid"] not in screens, not a["menu_paths"], a["xmlid"]))[:10]
+    if not relevant:
+        return ""
     by_xmlid = {a["xmlid"]: a for a in relevant}
-    lines = ["Sitemap navigation metadata for this profile. Use live UI evidence for testcase conclusions.",
-             "An action without a verified menu path can have another entry point. Standalone view XML IDs are not actions."]
-    for action in relevant[:10]:
-        route = "; ".join(action["menu_paths"][:3]) or "no verified normal menu path"
-        if action.get("debug_menu_paths"):
-            route += "; enable developer mode for " + "; ".join(action["debug_menu_paths"][:3])
-        lines.append(f"- Action {action['xmlid']} ({action['model']}): {route}.")
-    hidden_menus = [m for m in inventory["menus"] if m["action_xmlid"] in by_xmlid
-                    and m["entry"] in {"inactive", "inactive_parent", "hidden"}]
-    for menu in hidden_menus[:6]:
-        lines.append(f"- Menu {menu['path']}: {menu['entry'].replace('_', ' ')}; action {menu['action_xmlid']}.")
-    listed = [v for v in view_routes(inventory, data.get("screens") or {})
-              if v["model"] in names and v["entry"] != "menu"]
-    for view in sorted(listed, key=lambda v: (v["entry"] not in {"inactive", "no_menu"}, v["active"], v["name"]))[:10]:
-        key = view["xmlid"] or view["name"]
-        details = [view["entry"].replace("_", " ")]
-        if view["parent"]:
-            details.append(f"inherits {view['parent_xmlid'] or view['parent']}")
-        if view["actions"]:
-            details.append("linked actions " + ", ".join(a["xmlid"] or a["name"] for a in view["actions"][:3]))
-        lines.append(f"- View {key} ({view['model']}, {view['type']}): {', '.join(details)}.")
-    return "\n".join(lines) if len(lines) > 2 else ""
+    lines = ["Sitemap navigation metadata for this profile. Use live UI evidence for testcase conclusions.", "",
+             *table(("Action", "Model", "Menu path", "Debug path"), (
+                 (a["xmlid"], a["model"], ", ".join(a["menu_paths"][:3]) or "Unverified",
+                  ", ".join(a.get("debug_menu_paths", [])[:3]) or "-") for a in relevant))]
+    hidden = [m for m in inventory["menus"] if m["action_xmlid"] in by_xmlid
+              and m["entry"] in {"inactive", "inactive_parent", "hidden"}]
+    if hidden:
+        lines.extend(["", *table(("Menu", "Status", "Action"), (
+            (m["path"], m["entry"].replace("_", " "), m["action_xmlid"]) for m in hidden[:6]))])
+    routes = view_routes(inventory, data.get("screens") or {})
+    bound = {v["xmlid"] for v in routes if v["xmlid"] and any(a["xmlid"] in by_xmlid for a in v["actions"])}
+    listed = [v for v in routes if v["model"] in names and v["entry"] != "menu" and
+              (not screens or v["xmlid"] in bound or v["parent_xmlid"] and v["parent_xmlid"] in bound
+               or v["model"] not in selected_models)]
+    if not include_related_views:
+        listed = [v for v in listed if v["xmlid"] in bound]
+    listed.sort(key=lambda v: (v["entry"] not in {"inactive", "no_menu"}, v["active"], v["name"]))
+    if listed:
+        lines.extend(["", *table(("View", "Model / type", "Status", "Parent view", "Linked actions"), (
+            (v["xmlid"] or v["name"], f"{v['model']} / {v['type']}", v["entry"].replace("_", " "),
+             v["parent_xmlid"] or v["parent"] or "-", ", ".join(a["xmlid"] or a["name"] for a in v["actions"][:3]) or "-")
+            for v in listed[:10]))])
+    return "\n".join(lines)
