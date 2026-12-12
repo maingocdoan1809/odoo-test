@@ -75,6 +75,8 @@ def _field_rows(views, visible, mentioned):
             shadowed = bool(prefix and not parent_match and
                             (f["name"] in main_names or label.casefold() in main_labels))
             named = _matches(name, "" if shadowed else label, mentioned)
+            if not shadowed and f.get("selection"):
+                named = named or any(_matches("", option, mentioned) for _, option in f["selection"])
             if not shadowed and prefix:
                 named = named or _matches(f["name"], "", mentioned)
             form = path.startswith("Form")
@@ -86,6 +88,8 @@ def _field_rows(views, visible, mentioned):
             elif form and required and (not prefix or parent_match) and (
                     f["required"] in _TRUE or shown or visible is None or parent_match):
                 priority = 1
+            elif form and not prefix and f.get("selection") and f.get("invisible") not in _TRUE:
+                priority = 2
             elif parent_match and f.get("invisible") not in _TRUE and position < 6:
                 priority = 2
             elif path in ("List", "Search") and position < 8:

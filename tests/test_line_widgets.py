@@ -352,8 +352,8 @@ def test_date_activates_the_odoo_19_date_button_before_editing():
     widget.locator.side_effect = {"input:visible": inp, "button[data-field]:visible": button}.__getitem__
     inp.first.count.return_value = 0
     Form(o)._date(widget, "12/18/2026", "date")
-    o._click_target.assert_called_once_with(button.first)
-    inp.first.fill.assert_called_once_with("12/18/2026")
+    button.first.focus.assert_called_once_with(timeout=3000)
+    inp.first.fill.assert_called_once_with("12/18/2026", timeout=3000)
 
 
 def test_setting_an_existing_localized_date_does_not_reopen_the_date_picker():
@@ -448,3 +448,19 @@ def test_save_refusal_names_invalid_fields_alongside_odoo_notification():
         Form(o).save()
 
     assert str(refused.value) == "Save was refused: Invalid fields: resource_id, date_from | Missing required fields"
+
+
+def test_line_fill_reapplies_numeric_column_overwritten_by_async_onchange():
+    o = MagicMock()
+    form = Form(o)
+    form.lines._show_optional = MagicMock()
+    form.set = MagicMock()
+    form.read = MagicMock(side_effect=lambda name: {"quantity": "1.00", "price_unit": "1.00"}[name])
+    row = MagicMock()
+
+    form.lines._fill("invoice_line_ids", row, {"product_id": "Service A", "quantity": 1, "price_unit": 70}, None, new=True)
+
+    assert [call.kwargs for call in form.set.call_args_list] == [
+        {"product_id": "Service A", "quantity": 1, "price_unit": 70},
+        {"price_unit": 70},
+    ]

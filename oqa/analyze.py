@@ -65,8 +65,8 @@ def _rpc_setup_problems(item, *, use_ui=False):
 
 
 def normalize_intent(step):
-    """Keep `inputs`, `buttons`, `hidden` (lists of names) and `when` ({field: scalar}); drop anything else the agent sent."""
-    for key in ("inputs", "buttons", "hidden"):
+    """Normalize technical field and control names and simple preconditions."""
+    for key in ("fields", "inputs", "buttons", "hidden", "non_default_before"):
         names = [str(n).strip() for n in step.get(key) or [] if isinstance(n, (str, int)) and str(n).strip()] if isinstance(step.get(key), list) else []
         step.pop(key, None)
         if names:
@@ -88,7 +88,16 @@ def check(item, raw, refs, actions, *, generated=False, library=None):
     tc_text = _norm(" ".join(str(raw.get(k, "")) for k in ("title", "precondition", "steps", "expected", "data")))
     if generated:
         if not refs and library is None and not item.get("conflicts") and not any(s.get("database") is not None for s in item.get("steps", [])):
-            item["steps"] = _numbered_steps(raw) or item.get("steps", [])
+            numbered = _numbered_steps(raw)
+            if numbered:
+                steps = item.get("steps", [])
+                for step in numbered:
+                    matching = [s for s in steps if str(s.get("n")) == str(step["n"])
+                                and all(_norm(s.get(key)) == _norm(step[key]) for key in ("action", "expected"))]
+                    if len(matching) == 1:
+                        step.update({key: matching[0][key] for key in ("fields", "inputs", "buttons", "hidden", "when", "non_default_before")
+                                     if key in matching[0]})
+                item["steps"] = numbered
         sources = {"bd", "testcase", "gap"}
         kept, dropped = [], []
         for q in item.get("questions") or []:

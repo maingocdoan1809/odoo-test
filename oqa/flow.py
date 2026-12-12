@@ -2,8 +2,8 @@ import json
 import queue
 import threading
 import time
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from functools import partial
+from contextlib import suppress
 from itertools import count
 from pathlib import Path
 
@@ -12,18 +12,17 @@ from .agents import host
 from .odoo import sitemap
 from .odoo.rpc import Odoo as Rpc
 from . import replay
-from .run import lint, preflight, probe, prompts, repair, runlog, taxonomy
+from .run import dispatch, lint, preflight, probe, prompts, repair, runlog, taxonomy
 from .run.case import can_resume, prune_stale_evidence
 from .run.retry_quality import RetryHistory
 from .run.script_units import wrote_on_screen
 from .run.commands import command_counts
-from .run.context import CONTEXT_CHARS, build_context, case_dir, failure_text, session_dir  # noqa: F401
+from .run.context import CONTEXT_CHARS, _case_header_lines, build_context, case_dir, failure_text, session_dir  # noqa: F401
+from .run.deadline import Deadline, DeadlineExceeded
+from .run.runlog import digest_runs  # noqa: F401
 from .run.inspection import text_for_agent
 from .runner import LiveProc, _children, _run_subprocess, _stop, plan_of
 from .ui.intent import Intent
-
-PROMPTS = Path(__file__).parent / "agents" / "prompts"
-
 
 class _Budget(Exception):
     pass
@@ -38,13 +37,13 @@ def _limits(sess):
     return (int(ws["max_live_runs"]) if ws.get("max_live_runs") is not None else None), (int(calls) or None)    # 0 = no limit
 
 
-def _rpc(ws_data, env_name, profile):
+def _rpc(ws_data, env_name, profile, *, deadline=None):
     e = workspace.env(ws_data, env_name)
     login, pw = workspace.credentials(ws_data, env_name, profile)
-    return Rpc(e["url"], e["db"]).login(login, pw)
+    return Rpc(e["url"], e["db"], **({"deadline": deadline} if deadline is not None else {})).login(login, pw)
 
 
-def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
+def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None, deadline=None):
     sess = store.session(sid)
     c = store.case(sid, cid)
     plan = plan_of(c)
@@ -61,19 +60,19 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
     started = time.time()
     store.update_case(sid, cid, status="RUNNING", started=started, attempts=run_number, replay=None)
     store.event(sid, "case_started", cid)
-    context = build_context(sid, c, rpc)
+    context = build_context(sid, c, rpc, **({"sitemap_budget": 3500} if deadline is not None else {}))
     previous = c.get("result") or {}
     old_script = Path(c["script"]).read_text(encoding="utf-8-sig") if c.get("script") and Path(c["script"]).is_file() else ""
     write_prompt = prompts.write(context, previous, old_script)
     kept = getattr(ask, "kept", False)              # a Mailbox (sub-agent): first message in full, then only what is new
     if kept:
         from .run import briefs
-        briefs.write_common(sid)
+        if not (briefs.common_dir(sid) / "api.md").is_file():
+            briefs.write_common(sid)
         briefs.write_brief(sid, cid, rpc, context)                     # the files stay for the owner to read
-        write_prompt = ask.first_turn(briefs.bundle(context),
-                                      prompts._read("session.md").replace("{probe_menu}", repair.PROBE_MENU)
-                                      .replace("{rules}", "The repair rules are in the rules above.")
-                                      + "\nWrite the first script now, in one ```python block.")
+        session_text = prompts._read("session.md").replace("{probe_menu}", repair.PROBE_MENU).replace("{rules}", "Follow the shared rules below.")
+        case_text = "\n".join(_case_header_lines(sess, c)[0])
+        write_prompt = ask.first_turn(briefs.timed_bundle(sid, case_text, context) if deadline else briefs.bundle(context, session_text))
     fixes, rewrites, attempt, per_failure = 0, 0, 0, {}
     blocked = ""
     last_hint = 0
@@ -81,7 +80,7 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
     res = None
     live_mode = runner is _run_subprocess
     live_numbers = count(1)
-    resume, last_resumed = None, None
+    resume = None
     max_live, max_calls = _limits(sess)
     fresh, calls, total = 0, 0, 0                # fresh: browsers whose run did not pass; total: all of them
     fixture_case = {**c, "fixture_run": paths.run_id()}
@@ -91,15 +90,19 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
         return sitemap.screen(rpc, sess["ws"], profile, xmlid)
 
     def new_live():
-        nonlocal fixture_case
+        nonlocal fixture_case, warm_browser
+        if warm_browser is not None:
+            browser, warm_browser = warm_browser, None
+            return browser
         # Setup records are reused only while no run has written on the screen: once one has (an order for the reused
         # customer, an invoice), the next browser gets fresh setup records so lookups stay unique.
         if res and wrote_on_screen(res):
             fixture_case = {**c, "fixture_run": paths.run_id()}
             (d / "fixtures.json").unlink(missing_ok=True)
-        return LiveProc(sess, fixture_case, d / f"live{next(live_numbers)}", paths.run_id())
+        return LiveProc(sess, fixture_case, d / f"live{next(live_numbers)}", paths.run_id(),
+                        **({"deadline": deadline} if deadline is not None else {}))
 
-    live = None
+    live = warm_browser = None
     recent_failures = []
     retry_history = RetryHistory()
     ask_case = partial(store.ask_agent, sid, ask, case_id=cid, log_dir=d / "agent")
@@ -108,6 +111,8 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
 
     def ask_review(role, prompt, *, image=None):
         nonlocal fixes, last_hint, calls, told_hint
+        if deadline is not None:
+            deadline.check()
         if max_calls is not None and calls >= max_calls:
             raise _Budget(f"agent budget used: {calls} agent calls for this case")
         calls += 1
@@ -131,6 +136,9 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
 
     step = 0
     try:
+        if deadline is not None and live_mode:
+            with suppress(OSError):
+                warm_browser = new_live()
         draft = ask_review("write", write_prompt)
         from .run.code_mode import MAX_EXEC_TURNS, parse_exec
         exec_used = False
@@ -164,8 +172,10 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
             code = draft
         store.event(sid, "script_written", cid)
         while not _stop.is_set():
+            if deadline is not None:
+                deadline.check()
             attempt += 1
-            problems = lint.check(code, **rpc_rules)
+            problems = lint.check(code, session_id=sid, case_id=cid, **rpc_rules)
             blocker, dependency = "", None
             if not problems and rpc is not None:
                 blocker, dependency, problems = preflight.check(code, screen_of, rpc, intent=Intent(plan))
@@ -218,7 +228,6 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
                     resume = step
                 else:
                     resume = None
-                last_resumed = resume
             else:
                 checked = "preflight" if any("preflight:" in p for p in problems) else "script rules"
                 res = {"verdict": "ERROR", "error": f"{checked}: " + "; ".join(problems), "steps": [], "error_class": "SCRIPT"}
@@ -264,7 +273,7 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
             rewrites += 1
             per_failure[failure_key] = tries + 1
             if resume is not None and not can_resume(code, fixed, resume, res):
-                resume = last_resumed = None
+                resume = None
                 live.close(trace=True)
                 live = None
             elif live is not None and resume is None:
@@ -272,7 +281,7 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
                 live = None
             code = fixed
             store.event(sid, "script_fixed", cid, {"fix": rewrites, "step": step, "resumed_from": resume})
-    except _Budget as e:
+    except (_Budget, DeadlineExceeded) as e:
         res = res or {"verdict": "ERROR", "error": "", "steps": []}
         blocked = f"Budget reached ({e})"
         store.event(sid, "budget", cid, {"reason": str(e)})
@@ -283,8 +292,9 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
         store.event(sid, "agent_error", cid, {"error": str(e)})
         if "refused" in str(e):
             stop(sid, reason=str(e))
-    if live is not None:
-        live.close(trace=bool(res) and res.get("verdict") != "PASS")
+    browser = live or warm_browser
+    if browser is not None:
+        browser.close(trace=bool(res) and res.get("verdict") != "PASS")
     if _stop.is_set():
         return {"verdict": "STOPPED", "steps": []}
     res = res or {"verdict": "ERROR", "steps": [], "error": "No execution result was produced"}
@@ -305,16 +315,15 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None):
     if verdict == "PASS":
         runlog.require_review(sid, cid)
         prune_stale_evidence(case_dir(sid, cid), res)
-        _replay_queue.put((sid, cid, False))
+        if deadline is None:
+            _replay_queue.put((sid, cid, False))
     return res
 
 
 _replay_queue = queue.Queue()
 
-
 def _run_replay(*args, **options):
     return _run_subprocess(*args, **options)
-
 
 def replay_case(sid, cid):
     return replay.request(sid, cid, _replay_queue, _run_replay)
@@ -322,60 +331,62 @@ def replay_case(sid, cid):
 
 def run_session(sid, *, runner=_run_subprocess, workers=None):
     sess = analyze.require_confirmed(sid)
-    from .run import mailbox            # the case agents are sub-agents of the coordinating session, reached through files
+    from .run import briefs, mailbox
     mailbox.reset(sid, [c["id"] for c in store.cases(sid) if c["selected"] and c["status"] in ("QUEUED", "STOPPED")])
     ws = workspace.load(sess["ws"])
-    workers = workers or int(ws.get("workers", 4))
+    workers = workers or sess["data"].get("workers") or int(ws.get("workers", 4))
+    case_timeout, run_timeout = (sess["data"].get(key) for key in ("case_timeout", "run_timeout"))
+    run_deadline = Deadline(run_timeout, "Session", reserve=min(3, run_timeout / 10)) if run_timeout else None
+    bounded = bool(case_timeout or run_timeout)
+    review_deadlines = {}
+    briefs.write_common(sid)
     _stop.clear()
-    replay.start(_replay_queue, _run_replay)
-    for c in store.cases(sid) if sess["phase"] == "STOPPED" else []:
-        previous_replay = c["replay"] or {}
-        if c["selected"] and c["verdict"] == "PASS" and c["script"] and (not previous_replay or previous_replay.get("interrupted")):
-            _replay_queue.put((sid, c["id"], False))
+    unfinished = dispatch.unfinished_replays(sid, sess["phase"])
+    if not bounded:
+        replay.start(_replay_queue, _run_replay)
+        for cid in unfinished:
+            _replay_queue.put((sid, cid, False))
     rpc_cache = {}
 
     def one(cid):
         if _stop.is_set():
             return
+        start = time.monotonic()
+        deadline = (Deadline(case_timeout, "Case", run_deadline, reserve=min(5, case_timeout / 10))
+                    if case_timeout else run_deadline)
+        if deadline is not None:
+            review_deadlines[cid] = deadline
         c = store.case(sid, cid)
+        if c["verdict"] == "PASS" and cid in unfinished and bounded:
+            replay.run_bounded(sid, cid, partial(_run_replay, deadline=deadline))
+            return
         profile = (c["analysis"] or {}).get("profile") or "admin"
+        rpc = None
         try:
-            if profile not in rpc_cache:
-                rpc_cache[profile] = _rpc(ws, "main", profile) if runner is _run_subprocess else None
+            if runner is _run_subprocess:
+                if deadline is not None:
+                    rpc = _rpc(ws, "main", profile, deadline=deadline)
+                else:
+                    if profile not in rpc_cache:
+                        rpc_cache[profile] = _rpc(ws, "main", profile)
+                    rpc = rpc_cache[profile]
         except OqaError:
-            rpc_cache[profile] = None
-        box = mailbox.Mailbox(sid, cid, stop=_stop.is_set)
+            pass
+        box = mailbox.Mailbox(sid, cid, stop=_stop.is_set, deadline=deadline)
         result = {}
         try:
-            result = run_case(sid, cid, ask=box, runner=runner, rpc=rpc_cache[profile]) or {}
+            result = run_case(sid, cid, ask=box, runner=runner, rpc=rpc,
+                              **({"deadline": deadline} if deadline is not None else {})) or {}
         finally:
             box.finish(result)
+        if deadline is not None:
+            replay_result = replay.run_bounded(sid, cid, partial(_run_replay, deadline=deadline)) if result.get("verdict") == "PASS" else {}
+            store.event(sid, "case_timing", cid, {"seconds": round(time.monotonic() - start, 3),
+                                                 "replay": replay_result.get("status")})
 
-    store.set_phase(sid, "RUN")
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        active = {}
-        while not _stop.is_set():
-            running = set(active.values())
-            queued = [c["id"] for c in store.cases(sid)
-                      if c["selected"] and c["status"] in ("QUEUED", "STOPPED") and c["id"] not in running]
-            for cid in queued[:workers - len(active)]:
-                active[pool.submit(one, cid)] = cid
-            if active:
-                finished, _ = wait(active, timeout=1, return_when=FIRST_COMPLETED)
-                for future in finished:
-                    active.pop(future)
-                    future.result()
-                continue
-            _replay_queue.join()
-            if _stop.is_set():
-                break
-            if runlog.waiting_for_review(sid) or not store.advance_if_idle(sid, "RUN", "REPORT"):
-                continue
-            from . import report
-            report.write(sid)
-            if _stop.is_set() or store.advance_if_idle(sid, "REPORT", "DONE"):
-                break
-            store.set_phase(sid, "RUN")
+    dispatch.run(sid, workers, one, _stop.is_set, drain=(lambda: None) if bounded else _replay_queue.join,
+                 deadline=run_deadline, review_deadlines=review_deadlines if bounded else None,
+                 replay_again=unfinished if bounded else ())
 
 
 def stop(sid, reason="user"):
@@ -387,14 +398,3 @@ def stop(sid, reason="user"):
             store.update_case(sid, c["id"], status="STOPPED")
     store.set_phase(sid, "STOPPED")
     store.event(sid, "stopped", data={"reason": reason})
-
-
-def digest_runs(sid):
-    runs = []
-    for c in store.cases(sid):
-        r = c["result"] or {}
-        if r.get("fixes") or r.get("verdict") in ("FAIL", "BLOCKED"):
-            runs.append(f"{c['id']} {r.get('verdict')} fixes={r.get('fixes')} error={str(r.get('error'))[:300]}")
-    return runs
-
-

@@ -11,9 +11,14 @@ def test_invented_method_names_the_closest_real_ones():
 
 
 def test_unknown_keyword_and_missing_argument_are_reported_with_the_signature():
-    out = _problems(["o.expect_visible(label='Create')", "o.form.lines.remove('invoice_line_ids', row=1)"])
+    out = _problems(["o.expect_visible(label='Create')", "o.form.lines.remove(row=1)"])
     assert any("unexpected keyword argument 'label'" in p and "Signature:" in p for p in out)
-    assert any("row_text" in p for p in out)
+    assert any("missing a required argument: 'field'" in p and "Signature:" in p for p in out)
+
+
+def test_lines_remove_accepts_row_index_or_visible_text():
+    assert not _problems(["o.form.lines.remove('invoice_line_ids', row=1)",
+                          "o.form.lines.remove('invoice_line_ids', 'Consulting')"])
 
 
 def test_real_calls_and_star_arguments_pass():

@@ -100,7 +100,8 @@ def test_a_quotation_is_filled_in_the_order_a_user_would_and_odoo_answers_for_ev
     assert codes(sim.set("pricelist_id", "Public")) == ["set_hidden"]                           # a script setting it first is told
     out = sim.set("partner_id", "azure")
     assert out == [] and sim.values["partner_id"] == 7
-    assert sim.values["pricelist_id"] == 1 and sim.names[1] == "Public Pricelist" and sim.moved == {"pricelist_id", "payment_term_id"}
+    assert sim.values["pricelist_id"] == 1 and sim.names["product.pricelist", 1] == "Public Pricelist"
+    assert sim.moved == {"pricelist_id", "payment_term_id"}
     assert sim.state("pricelist_id", "invisible") is False and sim.state("origin", "invisible") is True
     assert sim.domain_of("partner_id") == [["customer_rank", ">", 0]]
     assert sim.missing_required() == []

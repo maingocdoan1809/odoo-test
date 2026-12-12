@@ -4,7 +4,7 @@ from .js import CELL_VALUE, KANBAN_CARDS, LIST_ROWS, ROW_CELLS
 from .controls import matches_label
 from .dialog import MODAL
 from .embedded_controls import DESCRIPTION_ROW, LINE_DESCRIPTION, EmbeddedControls
-from .errors import ExpectFailed
+from .errors import ExpectFailed, _num
 
 ADD = ".o_field_x2many_list_row_add > a"
 ROWS = f"{LIST_ROWS}:visible"
@@ -23,6 +23,8 @@ class Lines(EmbeddedControls):
 
     def _field(self, field):
         found = self.form.o.visible(f".o_field_widget[name='{field}']", self.form.o.scope())
+        if not found and self.form.row is None and self.form.o.notebook.reveal(field):      # the table is on a closed tab
+            found = self.form.o.visible(f".o_field_widget[name='{field}']", self.form.o.scope())
         if not found:
             raise ToolError(f"Table {field!r} is not visible on this screen.{self.form._why(field, 'invisible')}", self.form.o.diagnose())
         if len(found) != 1:
@@ -308,21 +310,33 @@ class Lines(EmbeddedControls):
         previous, self.form.row = self.form.row, row.first
         previous_table, self.form.row_table = self.form.row_table, field
         try:
-            selected = row.first
-            if "name" in values and selected.evaluate("(row, selector) => row.matches(selector)", DESCRIPTION_ROW):
-                source = selected.locator(f"{LINE_DESCRIPTION} :is(input, textarea):visible")
-                if source.count() == 1 and source.is_editable():
-                    values = dict(values)
-                    source.fill(str(values.pop("name")), timeout=3000)
-                    source.blur(timeout=3000)
-                    o.settle()
-            self.form.set(**values)
+            written = self._write_combined_description(row.first, values)
+            self.form.set(**written)
+            self._reapply_overwritten_numbers(written)
             for name, choices in (replace_tags or {}).items():
                 self._replace_tags(name, choices)
         finally:
             self.form.row, self.form.row_table = previous, previous_table
         self.form._shadow("after_line", field, values, new, index)          # warnings only: the simulation follows the row
         return self
+
+    def _reapply_overwritten_numbers(self, written):
+        """Re-apply explicit numeric columns when an earlier column's async onchange overwrote them."""
+        if len(written) < 2:
+            return
+        stale = {}
+        for name, value in written.items():
+            if type(value) not in (int, float):
+                continue
+            try:
+                actual = self.form.read(name)
+            except ToolError:
+                continue
+            parsed = _num(actual) if isinstance(actual, str) else None
+            if parsed is not None and abs(parsed - float(value)) > 1e-6:
+                stale[name] = value
+        if stale:
+            self.form.set(**stale)
 
     def _replace_tags(self, name, choices):
         """Replace tags after the other line fields have applied their defaults."""
@@ -358,13 +372,26 @@ class Lines(EmbeddedControls):
         widget = self._field(field)
         return len(self.cards(field)) if self._kind(widget) == "kanban" else len(self.rows(field))
 
-    def remove(self, field, row_text):
+    def remove(self, field, row_text=None, *, row=None):
+        """Remove one visible embedded row by distinctive text or zero-based position."""
         table = self._field(field)
+        o = self.form.o
         if self._kind(table) == "kanban":
             raise ToolError(f"{field!r} is rendered as kanban cards: remove one through the card's own dropdown menu "
-                            f"(open it on the live page) or unlink it on the parent form.", self.form.o.diagnose())
-        row = [r for r in table.locator(ROWS).all() if norm(row_text) in norm(r.inner_text())]
-        if len(row) != 1:
-            raise ToolError(f"{len(row)} rows of {field!r} contain {row_text!r}; need exactly one.", self.form.o.diagnose())
-        row[0].locator(".o_list_record_remove button, .o_list_record_remove").first.click()
-        self.form.o.settle()
+                            f"(open it on the live page) or unlink it on the parent form.", o.diagnose())
+        rows = table.locator(ROWS).all()
+        if (row_text is None) == (row is None):
+            raise ToolError("Specify exactly one distinctive row label or a zero-based row position.", o.diagnose())
+        if row is not None:
+            if type(row) is not int or not 0 <= row < len(rows):
+                raise ToolError(f"Position {row!r} is outside the {len(rows)} visible rows of {field!r}.", o.diagnose())
+            target = rows[row]
+        else:
+            shown = [norm(" ".join(cells)) for cells in row_values(table)]
+            matches = [item for item, text in zip(rows, shown) if norm(row_text) and norm(row_text) in text]
+            if len(matches) != 1:
+                raise ToolError(f"{len(matches)} rows of {field!r} contain {row_text!r}. Use a unique cell label as row_text "
+                                f"or verify a row with expect_line and use row=<index>. Rendered rows: {shown[:5]!r}.", o.diagnose())
+            target = matches[0]
+        target.locator(".o_list_record_remove button, .o_list_record_remove").first.click()
+        o.settle()

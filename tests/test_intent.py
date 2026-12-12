@@ -239,7 +239,19 @@ def test_preflight_does_not_block_a_required_field_the_view_hides_for_good():
     assert "always hidden" in blocker
     assert preflight.check(SCRIPT, lambda xmlid: screen, Rpc(), intent=Intent({"input_fields": {1: ["discount"]}})) == ("", None, [])
     other = Intent({"input_fields": {2: ["discount"]}})                 # required in another step only
-    assert "always hidden" in preflight.check(SCRIPT, lambda xmlid: screen, Rpc(), intent=other)[0]
+    blocker, dependency, problems = preflight.check(SCRIPT, lambda xmlid: screen, Rpc(), intent=other)
+    assert not blocker and dependency is None and "hidden field" in problems[0] and "name (name)" in problems[0]
+
+
+def test_preflight_corrects_button_visibility_arguments_before_running():
+    source = SCRIPT.replace('o.form.set(discount=10)', 'o.expect_visible(field="action_confirm")')
+    form = {"fields": [{"name": "name"}], "buttons": [{"name": "action_confirm"}]}
+    screen = {"model": "sale.order", "views": {"form": form}}
+    blocker, dependency, problems = preflight.check(source, lambda xmlid: screen, Rpc())
+    assert not blocker and dependency is None
+    assert len(problems) == 1 and "o.expect_visible(button='action_confirm')" in problems[0]
+    assert preflight.check(source.replace('field="action_confirm"', 'button="action_confirm"'),
+                           lambda xmlid: screen, Rpc()) == ("", None, [])
 
 
 def test_plan_carries_what_the_analysis_requires_per_step():

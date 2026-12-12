@@ -1,4 +1,4 @@
-"""Check every `o.*` call of a script against the real library before a browser opens.
+"""Check every `o.*` and `data.*` call against the real library before a browser opens.
 
 A model that invents `o.list.open` or passes a keyword a method does not have costs one whole repair round. The names and
 signatures are read from the live classes, so the check follows the library and needs no list to maintain."""
@@ -17,13 +17,13 @@ def _root():
 
 
 def _chain(node):
-    """['o', 'form', 'set'] for o.form.set; None when the call is not a plain attribute chain starting at `o`."""
+    """Return the public API root and attribute names for a plain attribute chain."""
     names = []
     while isinstance(node, ast.Attribute):
         names.append(node.attr)
         node = node.value
-    if isinstance(node, ast.Name) and node.id == "o" and names:
-        return ["o", *reversed(names)]
+    if isinstance(node, ast.Name) and node.id in ("o", "data") and names:
+        return [node.id, *reversed(names)]
     return None
 
 
@@ -53,7 +53,10 @@ def _signature_problem(fn, call):
 
 def check(tree, root=None):
     """Problems for calls whose attribute or arguments the library does not have. Unresolvable chains are left alone."""
+    from ..ui.data import Data
+
     root = root or _root()
+    fixture_api = Data.__new__(Data)
     problems = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -61,7 +64,8 @@ def check(tree, root=None):
         chain = _chain(node.func)
         if not chain or len(chain) < 2:
             continue
-        obj, label = root, "o"
+        label = chain[0]
+        obj = root if label == "o" else fixture_api
         for part in chain[1:]:
             if part.startswith("_"):
                 break

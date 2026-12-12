@@ -14,6 +14,7 @@ from time import time
 from .. import OqaError, analyze, flow, paths, replay, store, workspace
 from ..odoo import catalog, sitemap
 from ..run import regress
+from . import case_artifacts
 
 HERE = Path(__file__).parent
 
@@ -70,6 +71,9 @@ def state(sid):
     cases = [{**c, "result": None} if c["status"] in ("QUEUED", "RUNNING") and not c["verdict"] else c for c in store.cases(sid)]
     counts = Counter(c["verdict"] or c["status"] for c in cases)
     events = store.events(sid)
+    starts = {c["id"]: c["started"] for c in cases if c["status"] == "DONE" and c["started"] is not None}
+    case_timings = {e["case_id"]: e["data"]["seconds"] for e in events if e["kind"] == "case_timing"
+                    and e["case_id"] in starts and e["at"] >= starts[e["case_id"]]}
     activity = defaultdict(lambda: deque(maxlen=25))
     for event in events:
         if event["case_id"]:
@@ -77,7 +81,7 @@ def state(sid):
     return {"session": sess, "cases": cases, "counts": counts, "sha": analyze.strategy_hash(sid),
             "timing": (timing := _run_timing(sess, events, cases)), "stages": _stages(sess, events, timing),
             "blockers": analyze.ready_to_confirm(sid) if sess["phase"] == "REVIEW" else [],
-            "events": events[-80:], "case_activity": {cid: list(items) for cid, items in activity.items()},
+            "events": events[-80:], "case_activity": {cid: list(items) for cid, items in activity.items()}, "case_timings": case_timings,
             "hints": store.case_hints(sid), "questions": store.questions(sid), "pending_replays": replay.pending(sid),
             "pending_reviews": runlog.pending_reviews(sid)}
 
@@ -128,6 +132,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, store.events(q["session"], int(q.get("after", 0))))
             if route == "/api/case-activity":
                 return self._send(200, store.events(q["session"], int(q.get("after", 0)), q["case"]))
+            if route == "/api/case-artifacts":
+                return self._send(200, case_artifacts.read_case(q["session"], q["case"]))
             if route == "/api/sessions":
                 return self._send(200, store.sessions(q.get("ws")))
             if route == "/api/state":

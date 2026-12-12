@@ -28,6 +28,7 @@ SETTLE_S = 3.0          # max wait for Odoo to go quiet; then we act anyway and 
 class Odoo(FormMemory, Expects):
     intent = Intent()                                   # nothing required until a plan says so
     shadow = None                                       # the form simulation, set by __init__
+    compact_evidence = False
 
     def __init__(self, page, rpc, *, evidence_dir, case="", under_test=(), setup_allowed=None, sitemap_screens=None, plan=None):
         self.page, self.rpc = page, rpc
@@ -77,7 +78,9 @@ class Odoo(FormMemory, Expects):
 
     @contextmanager
     def step(self, n, title=""):
-        rec = {"n": n, "title": title, "status": "RUNNING", "evidence": [], "checks": [], "started": time.time(), "start_url": self.page.url}
+        unsaved = bool(self.visible(".o_form_dirty", self.page, timeout=0))
+        rec = {"n": n, "title": title, "status": "RUNNING", "evidence": [], "checks": [], "started": time.time(),
+               "start_url": self.page.url, "start_unsaved": unsaved}
         self.log["steps"].append(rec)
         self.current = rec
         self._publish_step(rec)
@@ -164,6 +167,8 @@ class Odoo(FormMemory, Expects):
 
     def shot(self, caption, targets=(), ok=True):
         """Screenshot with the targets outlined. Identical pictures are kept once."""
+        if self.compact_evidence and ok:
+            return None
         handles = []
         for t in targets:
             try:
@@ -202,7 +207,7 @@ class Odoo(FormMemory, Expects):
         if self.current is None:
             raise ToolError("Checks belong inside a step: with o.step(n, title): ...")
         self.current["checks"].append({"kind": kind, "detail": detail, "at": describe(self.where())})
-        if screenshot:
+        if screenshot and not self.compact_evidence:
             self.shot(detail, targets)
             if targets:
                 from .evidence_context import capture_form_header

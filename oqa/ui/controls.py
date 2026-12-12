@@ -3,7 +3,7 @@ import re
 
 from .downloads import capture_download
 from .errors import ToolError, norm
-from .js import LIST_RECORDS
+from .js import FORM_OPTIONS, LIST_RECORDS
 from .labeled_inputs import LabeledInputs
 from .navigation import Navigation
 
@@ -199,24 +199,33 @@ class Controls(LabeledInputs, Navigation):
 
     def options(self, field):
         """Read the choices rendered by the field's own menu."""
+        return self._read_options(field, lambda labels, _: labels)
+
+    def _read_options(self, field, consume, *, complete=False):
         widget = self._field(field)
         rendered = self.o.form._select_menu_choice(widget, field, inspect=True)
         if rendered is not None:
-            return rendered
+            return consume(rendered, [widget])
         choices = self._direct_choices(widget)
         if choices:
-            return [norm(choice.get_attribute("aria-label") or choice.get_attribute("title") or choice.inner_text())
-                    for choice in choices]
+            labels = [norm(choice.get_attribute("aria-label") or choice.get_attribute("title") or choice.inner_text())
+                      for choice in choices]
+            return consume(labels, choices)
         selects = self.o.visible("select", widget, timeout=0)
         if len(selects) == 1:
-            return selects[0].evaluate("e => [...e.options].filter(o => o.value && o.value !== '__None__').map(o => o.label)")
+            labels = selects[0].evaluate("e => [...e.options].filter(o => o.value && o.value !== '__None__').map(o => o.label)")
+            return consume(labels, selects)
         inp = self._input(field)
         inp.click(timeout=3000)
         try:
             self.o.settle()
-            return self.o.form._options()
+            if complete and self.o.visible(".o_m2o_dropdown_option_search_more", widget, timeout=0):
+                self.o.form.open_search_more(field)
+                return self.o.dialog._consume_choice_labels(consume)
+            return consume(self.o.form._options(), [widget, *self.o.visible(FORM_OPTIONS, self.o.page, timeout=0)])
         finally:
-            inp.press("Escape", timeout=3000)
+            if inp.get_attribute("aria-expanded") == "true":
+                inp.press("Escape", timeout=3000)
 
     def _direct_choices(self, widget):
         o = self.o

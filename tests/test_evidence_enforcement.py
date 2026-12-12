@@ -2,8 +2,40 @@
 from types import SimpleNamespace
 
 from oqa.run import lint, verdict_evidence
+
+
+def test_dropdown_and_list_cell_checks_count_as_field_evidence():
+    code = """def test(o, data):
+    with o.step(1):
+        o.expect_options("carrier_id", equals=["First", "Second"])
+    with o.step(2):
+        o.expect_list_row("Dispatch 001", name="Dispatch 001", carrier_id="First")
+"""
+    assert not lint.check(code, expected_fields={1: ["carrier_id"], 2: ["name", "carrier_id"]})
+    assert any("service_id" in p for p in lint.check(code, expected_fields={1: ["service_id"]}))
+
+
+def test_session_literals_are_rejected_before_creating_unreplayable_records():
+    code = """def test(o, data):
+    with o.step(1):
+        o.form.set(name="Contact 20261212-052930-9120")
+        o.expect_field("name", equals="Contact T-12 052930")
+"""
+    problems = lint.check(code, session_id="20261212-052930-9120", case_id="T-12")
+    assert len(problems) == 2 and all("data.key" in problem for problem in problems)
+    approved = 'Use "Contact 20261212-052930-9120" as the reference.'
+    assert len(lint.check(code, session_id="20261212-052930-9120", case_id="T-12", case_text=approved)) == 1
 from oqa.runner import plan_of
 from oqa.ui.evidence_context import capture_form_header
+
+
+def test_lint_recognizes_checks_on_an_embedded_column():
+    script = """def test(o, data):
+    with o.step(1, "Check the line discount"):
+        o.expect_line("line_ids", row=0, discount=25)
+"""
+    assert lint.check(script, expected_fields={1: ["discount"]}) == []
+    assert lint.check(script, expected_fields={1: ["discount_pct"]})
 
 
 def test_plan_of_extracts_expected_fields_per_step():

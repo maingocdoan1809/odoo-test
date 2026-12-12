@@ -135,6 +135,9 @@ class Data:
 
     def create(self, model, key=None, **vals):
         self._guard(model, "create")
+        if isinstance(key, dict):
+            vals = {**key, **vals}
+            key = None
         check_values(self.o.rpc, "create", model, vals)
         rid = self.fixtures.find(model, vals) if self.fixtures else None
         op = "reuse" if rid else "create"

@@ -82,7 +82,7 @@ def test_set_merges_what_onchange_moved():
     call = [c for c in s.rpc.calls if c[1] == "onchange"][-1]
     assert call[2][2] == ["kind"]
     assert call[2][3]["partner_id"] == {"fields": {"display_name": {}}}
-    assert s.values["discount"] == 5.0 and s.values["partner_id"] == 7 and s.names[7] == "Azure"
+    assert s.values["discount"] == 5.0 and s.values["partner_id"] == 7 and s.names["res.partner", 7] == "Azure"
     assert s.values["line_ids"].ids()[1] == 9 and len(s.values["line_ids"]) == 2 and s.moved == {"discount", "partner_id", "line_ids"}
     assert codes(out) == ["onchange_warning"] and "services need a partner" in out[0]["message"]
     assert s.state("discount", "invisible") is False
@@ -118,6 +118,25 @@ def test_many2one_is_resolved_by_name_inside_its_evaluated_domain_and_checked_ag
     assert not [f for f in sim(Rpc(count=1)).set("partner_id", 7) if f["code"] == "not_selectable"]
 
 
+def test_many2one_display_names_are_scoped_to_the_related_model():
+    class OrderRpc(Rpc):
+        def call(self, model, method, args=None, kwargs=None, write=False):
+            if method == "onchange" and args[2] == ["partner_id"]:
+                return {"value": {"currency_id": {"id": 1, "display_name": "USD"},
+                                  "pricelist_id": [1, "Lab USD Standard"]}}
+            return super().call(model, method, args, kwargs, write)
+
+    view = {"fields": [*VIEW["fields"],
+                       {"name": "currency_id", "type": "many2one", "relation": "res.currency"},
+                       {"name": "pricelist_id", "type": "many2one", "relation": "product.pricelist"}]}
+    s = FormSim(OrderRpc(), "x.order", view).open()
+    s.set("partner_id", "Azure")
+
+    assert s.drift({"currency_id": "USD", "pricelist_id": "Lab USD Standard"}) == []
+    [warning] = s.drift({"currency_id": "EUR", "pricelist_id": "Lab USD Standard"})
+    assert (warning["code"], warning["field"], warning["expected"]) == ("onchange_drift", "currency_id", "USD")
+
+
 def test_a_domain_the_tool_cannot_evaluate_is_not_judged():
     view = {"fields": [{**VIEW["fields"][3], "domain": "[('company_id', 'in', allowed_company_ids)]"}]}
     s = FormSim(Rpc(), "x.order", view).open()
@@ -138,6 +157,19 @@ def test_save_refuses_what_forms_save_refuses():
     s.values["note"] = "x"
     s.fields["note"] = {**s.fields["note"], "invisible": "kind == 'service'"}
     assert [f["field"] for f in s.missing_required()] == ["partner_id"]
+
+
+def test_save_validates_the_field_even_when_its_page_is_hidden():
+    arch = """<form><notebook><page invisible="hide_page">
+        <field name="ref" required="first" invisible="hide_first"/>
+        <field name="ref" required="second" invisible="hide_second"/>
+    </page></notebook></form>"""
+    sim = FormSim(Rpc(), "x.order", formsim.meta.parse_arch(arch))
+    sim.values.update(hide_page=True, first=False, second=True, hide_first=True, hide_second=False)
+    assert sim.state("ref", "invisible") is True
+    assert [(f["code"], f["field"]) for f in sim.missing_required()] == [("required_missing", "ref")]
+    sim.values["hide_second"] = True
+    assert sim.missing_required() == []
 
 
 def test_drift_compares_what_onchange_computed_with_what_the_screen_shows():
@@ -306,3 +338,36 @@ def test_name_search_takes_the_domain_the_way_the_servers_version_spells_it(majo
     s.set("partner_id", "Azure")
     searches = [c[3] for c in rpc.calls if c[1] == "name_search"]
     assert len(searches) == 1 and first in searches[0] and second not in searches[0] and s.values["partner_id"] == 7
+
+
+def test_the_shadow_opens_a_new_form_with_the_defaults_of_the_action_context():
+    """Seen on oqa_logic_lab: "Service Orders" (context {'default_kind': 'service'}) opened a form of kind goods in the
+    simulation, so every field shown for services was reported as hidden when the script set it."""
+    class ActionRpc(Rpc):
+        def action(self, xmlid):
+            return {"context": "{'default_kind': 'service', 'search_default_open': 1, 'uid': uid}"}
+
+    o = make_o(ActionRpc())
+    o.action_xmlid = "x.service_orders"
+    o.shadow.after_set("note", "ok")
+    first = [c for c in o.rpc.calls if c[1] == "onchange"][0]
+    assert first[3]["context"]["default_kind"] == "service" and "search_default_open" not in first[3]["context"]
+    o.shadow.reset()
+    o.action_xmlid = None                                              # no action known (opened by menu): no context, no error
+    o.shadow.after_set("note", "ok")
+    assert "default_kind" not in [c for c in o.rpc.calls if c[1] == "onchange"][-1][3]["context"]
+
+
+def test_a_name_the_domain_does_not_offer_is_reported_not_dropped_in_silence():
+    """Seen on oqa_logic_lab: choosing a partner that is not a customer (domain on the field) or a product that is not for sale
+    left the field unresolved with no finding, while the screen could never offer that record either."""
+    class Strict(Rpc):
+        def call(self, model, method, args=None, kwargs=None, write=False):
+            if method == "name_search" and (kwargs.get("domain") or kwargs.get("args")):
+                return []                                              # the domain of the field keeps it out of the choices
+            return super().call(model, method, args, kwargs, write)
+
+    s = sim(Strict())
+    found = s.set("partner_id", "Azure")
+    assert codes(found) == ["not_selectable"] and "partner_id" in s.unresolved and "Azure" in found[0]["message"]
+    assert codes(s.set("partner_id", "Nobody")) == []                  # a name that exists nowhere: nothing to say

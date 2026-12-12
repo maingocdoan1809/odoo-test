@@ -10,7 +10,8 @@ def test_short_message_is_returned_unchanged():
 
 
 def test_long_message_is_paged_and_every_page_says_what_follows():
-    text = "".join(f"line {i} " + "x" * 90 + "\n" for i in range(1000))
+    text = "snapshot=" + "x" * (mailbox.PAGE_CHARS + 100) + "\n"
+    text += "".join(f"line {i} " + "x" * 90 + "\n" for i in range(1000))
     first = mailbox.page(text, 1, "run next")
     assert len(first) < mailbox.PAGE_CHARS + 300 and "[part 1/" in first and "run next --part 2" in first
     pages, n = [], 1

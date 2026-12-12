@@ -139,6 +139,11 @@ def check(source, screen_of, rpc, intent=None):
             shown = set(fields) | (set(TOTALS) if "tax_totals" in fields else set())     # totals live in tax_totals
             target = _const(call.args[0])
             reason = gap(call.lineno, model, target, shown) or (None if required(target) else _always_hidden(model, target, fields))
+        elif name in {"o.expect_visible", "o.expect_absent"} and "field" in kwargs:
+            target = _const(kwargs["field"])
+            if target is not None and target not in fields and any(b["name"] == target for b in form.get("buttons", [])):
+                problems.append(f"Line {call.lineno}: preflight: {target!r} is a button on this screen. "
+                                f"Use {name}(button={target!r}).")
         elif name in {"o.form.lines.add", "o.form.lines.set", "o.expect_line"} and call.args and _const(call.args[0]):
             table = _const(call.args[0])
             reason = gap(call.lineno, model, table, set(fields)) or _always_hidden(model, table, fields)
@@ -150,5 +155,14 @@ def check(source, screen_of, rpc, intent=None):
                     if key not in SKIP_KW:
                         reason = reason or gap(call.lineno, relation, key, columns, parent=model, what=f"{table!r} table")
         if reason:
+            dependency = reason["dependency"] or {}
+            if intent is not None and dependency.get("kind") == "hidden":
+                visible = [f for f in fields.values() if f.get("invisible") not in HIDDEN and f.get("readonly") not in HIDDEN]
+                visible.sort(key=lambda f: not bool(f.get("selection")))
+                alternatives = ", ".join(f"{f['name']} ({f.get('label') or f['name']})" for f in visible[:18])
+                problems.append(f"Line {call.lineno}: preflight: {dependency['field']} is a hidden field in this view. "
+                                "Use the visible control that represents the approved operation. "
+                                f"Editable controls in this form: {alternatives}.")
+                continue
             return reason["message"], reason["dependency"], []
     return "", None, problems

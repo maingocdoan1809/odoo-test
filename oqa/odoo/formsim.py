@@ -6,27 +6,17 @@ Same engine as Odoo's server-side test helper, so every module's onchange, compu
     only and merges the answer, including the fields the onchange moved;
   - one2many / many2many rows are kept as Form keeps them (formlines.LineSet) and travel as create/update/link commands;
     a row is added or edited with `add_line` / `set_line`, and the parent's onchange answers (totals, row defaults);
-  - `missing_required` follows Form.save: an empty required field that is neither invisible nor a boolean, rows included.
+  - `missing_required` checks the field's own visibility at save, independently of its enclosing layout (web client).
 What Form leaves out and this adds: the domain of a many2one is evaluated and the chosen record is checked against it.
 Nothing is written: `onchange`, `web_read`, `read`, `name_search` and `search_count` are read calls. Every result is a finding
 (a warning for the human), never an exception: the run and its verdict do not depend on the simulation.
 """
-import re
-
 from . import meta
 from .formlines import LineSet
+from .formrow import _fold, fill_row, finding, same_display
 
 LISTS = ("one2many", "many2many")
 NUMBERS = ("integer", "float", "monetary")
-PLAIN = re.compile(r"-?\d+(\.\d+)?|-?\d{1,3}(,\d{3})+(\.\d+)?")
-
-
-def finding(code, field, message, **extra):
-    return {"code": code, "field": field, "message": message, **extra}
-
-
-def _fold(value):
-    return " ".join(str(value).split()).casefold()
 
 
 class FormSim:
@@ -36,7 +26,7 @@ class FormSim:
         self.context = dict(context or {})
         self.values, self.changed, self.moved = {}, set(), set()
         self.touched = set()                  # fields the script set (a new record marks every field changed, so `changed` cannot say)
-        self.names = {}                       # many2one id -> display name seen
+        self.names = {}                       # (comodel, record id) -> display name seen
         self.warnings = []                    # what onchange said to the user (title, message)
         self.unresolved = set()               # fields (or `table.field`) the script set that the simulation could not follow
 
@@ -47,6 +37,11 @@ class FormSim:
 
     def _meta(self, scope):
         return self._sub(scope) if scope else self.fields
+
+    @staticmethod
+    def _name_key(info, name, record_id, scope):
+        return (info.get("relation") or (scope, name), record_id)
+
     def _ctx(self):
         return {**(getattr(self.rpc, "user_context", None) or {}), **self.context}
 
@@ -81,7 +76,8 @@ class FormSim:
             if isinstance(value, dict):
                 value = [value.get("id"), value.get("display_name")]
             if isinstance(value, (list, tuple)) and value:
-                self.names[value[0]] = value[1] if len(value) > 1 else self.names.get(value[0])
+                if len(value) > 1 and isinstance(value[1], str):
+                    self.names[self._name_key(info, name, value[0], scope)] = value[1]
                 return value[0]
             return value or False
         if kind in LISTS and not scope:
@@ -175,12 +171,14 @@ class FormSim:
         if kind == "many2one":
             if isinstance(value, int) and not isinstance(value, bool):
                 return True, value
-            rows = self._search(info.get("relation"), str(value), self.domain_of(name, scope, vals) or [])
+            domain = self.domain_of(name, scope, vals) or []
+            rows = self._search(info.get("relation"), str(value), domain)
             exact = [r for r in rows if _fold(r[1]) == _fold(value)]
             pick = exact[0] if len(exact) == 1 else rows[0] if len(rows) == 1 else None
             if pick is None:
+                out += self._outside_domain(info, name, value, scope, domain) if not rows and domain else []
                 return False, None
-            self.names[pick[0]] = pick[1]
+            self.names[self._name_key(info, name, pick[0], scope)] = pick[1]
             return True, pick[0]
         if kind == "selection":
             options = info.get("selection") or []
@@ -198,6 +196,14 @@ class FormSim:
             except ValueError:
                 return False, None
         return True, value.isoformat() if hasattr(value, "isoformat") else value
+
+    def _outside_domain(self, info, name, value, scope, domain):
+        """The name matches one record only when the field's domain is left out: the choices the screen offers cannot show it."""
+        loose = self._search(info.get("relation"), str(value), [])
+        match = [r for r in loose if _fold(r[1]) == _fold(value)] or (loose if len(loose) == 1 else [])
+        label = f"{scope}.{name}" if scope else name
+        return [finding("not_selectable", label, f"{match[0][1]!r} exists but is not offered for {label} by its domain {domain!r} "
+                        "on the values held now.", domain=domain)] if len(match) == 1 else []
 
     def _search(self, relation, text, domain):
         """name_search takes the domain as `args` up to Odoo 18 and as `domain` from Odoo 19; the server's major version decides
@@ -243,14 +249,16 @@ class FormSim:
         domain = self.domain_of(name, scope, vals)
         if domain is None:
             return []
+        info = self._meta(scope).get(name) or {}
         try:
-            count = self.rpc.call((self._meta(scope).get(name) or {}).get("relation"), "search_count",
+            count = self.rpc.call(info.get("relation"), "search_count",
                                   [domain + [["id", "=", record]]], {"context": self._ctx()})
         except Exception:
             return []
         if count == 0:
             label = f"{scope}.{name}" if scope else name
-            return [finding("not_selectable", label, f"{self.names.get(record, record)!r} is not offered for {label} by its domain "
+            display = self.names.get(self._name_key(info, name, record, scope), record)
+            return [finding("not_selectable", label, f"{display!r} is not offered for {label} by its domain "
                             f"{domain!r} on the values held now.", domain=domain)]
         return []
 
@@ -293,7 +301,7 @@ class FormSim:
         before = len(self.warnings)
         if not isinstance(self.values.get(table), LineSet):
             self.values[table] = self._blank(table)
-        self.values[table].create(plain)
+        fill_row(self, table, self.values[table].create({}), plain)
         self.changed.add(table)
         self.touched.add(table)
         self._onchange(table)
@@ -310,7 +318,7 @@ class FormSim:
         rid = lines.ids()[index]
         out, plain = self._row(table, values, lines.vals(rid))
         before = len(self.warnings)
-        lines.update(rid, plain)
+        fill_row(self, table, rid, plain)
         self.changed.add(table)
         self.touched.add(table)
         self._onchange(table)
@@ -318,14 +326,18 @@ class FormSim:
 
     # -- checks ------------------------------------------------------------------------------------------------------
     def missing_required(self):
-        """Form._get_values('save') and O2MForm._get_save_values: empty required fields (not invisible, not booleans), rows too."""
+        """The web client validates field modifiers even inside a hidden page or group."""
         found = []
         for name, field in self.fields.items():
             value = self.values.get(name)
+            if not isinstance(value, LineSet) and (field.get("type") == "boolean" or value not in (False, None, "")):
+                continue
+            hidden = "save_invisible" if "save_invisible" in field else "invisible"
+            if self.state(name, hidden) is True or self.state(name, "column_invisible") is True:
+                continue
             if isinstance(value, LineSet):
                 found += self._missing_in_rows(name, value)
-            elif field.get("type") != "boolean" and value in (False, None, "") and self.state(name, "invisible") is not True \
-                    and self.state(name, "column_invisible") is not True and self.state(name, "required") is True:
+            elif self.state(name, "required") is True:
                 found.append(finding("required_missing", name, f"{name!r} is required ({field.get('required')}) and empty at save.",
                                      expression=field.get("required")))
         return found
@@ -337,7 +349,8 @@ class FormSim:
             for key, info in self._sub(table).items():
                 if info.get("type") in (*LISTS, "boolean") or vals.get(key) not in (False, None, ""):
                     continue
-                if (self._line_state(table, key, vals, "required") is True and self._line_state(table, key, vals, "invisible") is not True
+                hidden = "save_invisible" if "save_invisible" in info else "invisible"
+                if (self._line_state(table, key, vals, "required") is True and self._line_state(table, key, vals, hidden) is not True
                         and self._line_state(table, key, vals, "column_invisible") is not True):
                     found.append(finding("required_missing", f"{table}.{key}", f"Row {position + 1} of {table!r}: {key!r} is required "
                                          f"({info.get('required')}) and empty at save.", expression=info.get("required")))
@@ -359,22 +372,16 @@ class FormSim:
         return out
 
     def _display(self, name):
-        kind, value = self.fields[name].get("type"), self.values.get(name)
+        info = self.fields[name]
+        kind, value = info.get("type"), self.values.get(name)
         if kind in LISTS or kind in ("date", "datetime", "binary", "html", "image"):
             return None
         if kind == "many2one":
-            return self.names.get(value) if value else ""
+            return self.names.get(self._name_key(info, name, value, None)) if value else ""
         if kind == "selection":
             return next((label for key, label in self.fields[name].get("selection") or [] if key == value), "" if not value else None)
         return value if value not in (False, None) or kind == "boolean" else ""
 
     @staticmethod
     def _same(name, want, text):
-        if isinstance(want, bool):
-            return want == text
-        if isinstance(want, (int, float)):
-            if not isinstance(text, str) or not PLAIN.fullmatch(text.strip()):
-                return True                                    # a locale format we do not parse: no opinion
-            return abs(float(text.replace(",", "")) - float(want)) < 1e-6
-        a, b = _fold(want), _fold(text)
-        return a == b or (bool(a) and a in b)
+        return same_display(want, text)

@@ -4,7 +4,29 @@ from queue import Queue
 from threading import Event, Thread
 
 from oqa import analyze, paths, store
-from oqa.web import server
+from oqa.run.context import case_dir
+from oqa.web import case_artifacts, server
+
+
+def test_case_artifacts_show_the_live_retry_and_knowledge_in_its_mailbox(tmp_path, monkeypatch):
+    monkeypatch.setenv("OQA_HOME", str(tmp_path))
+    sid = store.new_session("test", "workbook.xlsx")
+    store.add_cases(sid, [{"id": "C1"}])
+    folder = case_dir(sid, "C1")
+    paths.write_text(folder / "brief.md", "## Known about this project (topic-matched)\n- Knowledge trong brief")
+    paths.write_text(folder / "script.py", "old script")
+    store.update_case(sid, "C1", status="RUNNING", attempts=2)
+    assert case_artifacts.read_case(sid, "C1")["script"] is None
+    paths.write_text(folder / "retry2" / "script.py", "# Script đang chạy")
+    paths.write_text(folder / "mail" / "turn-01.md", "## Known about this project (topic-matched)\n- Đúng knowledge\n\n"
+                     "## Unrelated\nignore me")
+    paths.write_text(folder / "mail" / "read-01.flag", "")
+    paths.write_text(folder / "mail" / "turn-02.md", "## Operator hints for this testcase\n- Gợi ý bổ sung")
+    data = case_artifacts.read_case(sid, "C1")
+    assert data["attempt"] == 2 and data["script"]["text"] == "# Script đang chạy"
+    assert data["brief"]["text"].endswith("Knowledge trong brief")
+    assert [(item["turn"], item["opened"], item["text"]) for item in data["knowledge"]] == [
+        (1, True, "- Đúng knowledge"), (2, False, "- Gợi ý bổ sung")]
 
 
 def test_session_timing_pauses_and_includes_replay_and_report(tmp_path, monkeypatch):

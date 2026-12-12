@@ -48,5 +48,11 @@ def extract_code(text):
         if py:
             return py[-1].strip() + "\n"
     if "def test(" in text:
+        lines = text.strip().splitlines()
+        if lines[0].startswith("REPAIR:"):
+            return "\n".join(lines[1:]).strip() + "\n"
+        if lines[0].startswith("SCRIPT:"):
+            lines[0] = lines[0].removeprefix("SCRIPT:").lstrip()
+            return "\n".join(lines).strip() + "\n"
         return text.strip() + "\n"
     raise HostError("The agent's answer has no script with def test(o, data).")

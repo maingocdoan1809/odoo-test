@@ -46,17 +46,21 @@ def resolve_action_buttons(odoo, buttons):
 
 
 class Odoo:
-    def __init__(self, url, db="", *, browser_request=None):
+    def __init__(self, url, db="", *, browser_request=None, deadline=None):
         self.url, self.db = url.rstrip("/"), db
         self.jar = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
         self.browser_request = browser_request
+        self.deadline = deadline
         self.uid = None
         self.version = None
         self.user_context = {}
         self._fields = {}
 
     def _post(self, route, params, timeout=60):
+        if self.deadline is not None:
+            self.deadline.check()
+            timeout = min(timeout, max(0.001, self.deadline.remaining()))
         body = json.dumps({"jsonrpc": "2.0", "method": "call", "params": params}, default=_json_value).encode()
         headers = {"Content-Type": "application/json"}
         try:

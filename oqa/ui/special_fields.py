@@ -50,11 +50,14 @@ class SpecialFields(DateRanges, Relations, SmartButtons, VisualFields, Propertie
 
     def field_state(self, name):
         """Read Odoo's field modifiers from the active form or edited line."""
-        states = []
-        for widget in self._state_widgets(name):
-            classes = (widget.get_attribute("class") or "").split()
-            states.append({"readonly": "o_readonly_modifier" in classes,
-                           "required": "o_required_modifier" in classes})
+        def read():
+            return [{"readonly": "o_readonly_modifier" in (widget.get_attribute("class") or "").split(),
+                     "required": "o_required_modifier" in (widget.get_attribute("class") or "").split()}
+                    for widget in self._state_widgets(name)]
+
+        states = read()
+        if not states and self.row is None and self.o.notebook.reveal(name):     # Odoo renders only the active tab
+            states = read()
         return {"visible": bool(states), "widgets": states}
 
     def _statusbar(self, name):

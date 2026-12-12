@@ -6,33 +6,17 @@ from pathlib import Path
 
 from . import OqaError, analyze, flow, intake, store, workbook, workspace
 from .run import mailbox
-
-
-def _print(obj):
-    print(json.dumps(obj, ensure_ascii=False, indent=1, default=str) if not isinstance(obj, str) else obj)
-
-
-def _load_json(path):
-    text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8-sig")
-    try:
-        return json.loads(text)
-    except ValueError as e:
-        raise OqaError(f"{path}: not valid JSON ({e})")
-
-
-def _text(path):
-    return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8-sig")
-
-
-def _ids(a):
-    return set(a.ids.split(",")) if getattr(a, "ids", None) else None
+from .session_cli import _ids, _load_json, _print, _text, cmd_knowledge, register as _register_cli  # noqa: F401
 
 
 def _new(a):
     from .odoo import sitemap
     if not sitemap.load(a.ws, a.profile):
         raise OqaError(f"No Odoo map for {a.ws}/{a.profile}: run `oqa sitemap build --ws {a.ws} --profile {a.profile}` first.")
-    sid = store.new_session(a.ws, str(Path(a.file).resolve()), {"profile": a.profile, "mode": "coordinator",
+    limits = {key: getattr(a, key) for key in ("workers", "case_timeout", "run_timeout") if getattr(a, key, None) is not None}
+    if any(value <= 0 for value in limits.values()):
+        raise OqaError("Worker count and time limits must be positive.")
+    sid = store.new_session(a.ws, str(Path(a.file).resolve()), {"profile": a.profile, "mode": "coordinator", **limits,
                             "refs": [str(Path(r).resolve()) for r in a.refs or []], "files_dir": str(Path(a.files).resolve()) if a.files else ""})
     try:
         cases = workbook.read(a.file, a.cases)
@@ -219,6 +203,37 @@ def _next(a):
     print(mailbox.page(text, part, _next_command(a)) if text is not None else f"WAIT: no message for {a.case} yet. Run the same command again.")
 
 
+def _reference(a):
+    from .run import prompts
+    text = prompts.api()
+    command = f"{mailbox.launcher()} session reference --session {a.session}"
+    if a.find:
+        terms = [part.strip().casefold() for part in a.find.split("|") if part.strip()]
+        text = "\n".join(line for line in text.splitlines() if any(term in line.casefold() for term in terms))
+        command += f' --find "{a.find}"'
+    print(mailbox.page(text or "No matching API entries.", a.part, command))
+
+
+def _claim(a):
+    end = time.monotonic() + a.wait
+    while True:
+        session = store.session(a.session)
+        if not session:
+            raise OqaError(f"No session {a.session}")
+        if session["phase"] in ("DONE", "STOPPED"):
+            return _print(f"DONE: session {session['phase']}")
+        case = store.claim_case(a.session, a.worker) if session["phase"] == "RUN" else None
+        if case:
+            a.case = case
+            _print(f"CLAIMED {case}")
+            _print(f"Keep the worker active: append --continue-as {a.worker} to each session reply command.")
+            text = mailbox.next_turn(a.session, case, wait=1)
+            return _print(mailbox.page(text, 1, _next_command(a)) if text else "WAIT: Run session next for the claimed case.")
+        if time.monotonic() >= end:
+            return _print("WAIT: No unclaimed work yet. Run the same command again.")
+        time.sleep(min(0.2, max(0, end - time.monotonic())))
+
+
 def _env_check(a):
     """Cases whose text names a field the profile cannot see: read before confirming the plan (no browser, no agent)."""
     from .flow import _rpc
@@ -240,6 +255,10 @@ def _reply(a):
     if a.wait <= 0:
         return _print({"answered": answered})
     text = mailbox.next_turn(a.session, a.case, wait=a.wait)
+    if text and text.startswith("DONE ") and a.continue_as:
+        _print(f"CASE DONE {a.case}: {text[5:]}")
+        a.worker = a.continue_as
+        return _claim(a)
     print(f"[answered {answered}]\n" + (mailbox.page(text, 1, _next_command(a)) if text is not None else f"WAIT: no message for {a.case} yet. Run `session next` again."))
 
 
@@ -336,8 +355,9 @@ def _requeue(a):
             continue
         if (wanted is None and c["verdict"] != "PASS") or (wanted is not None and c["id"] in wanted):
             store.update_case(a.session, c["id"], status="QUEUED", verdict=None, result=None, replay=None)
-            for png in case_dir(a.session, c["id"]).rglob("evidence/*.png"):
-                png.unlink(missing_ok=True)
+            if not a.keep_evidence:
+                for png in case_dir(a.session, c["id"]).rglob("evidence/*.png"):
+                    png.unlink(missing_ok=True)
             queued.append(c["id"])
         elif c["status"] in ("QUEUED", "STOPPED"):
             store.update_case(a.session, c["id"], status="SKIPPED")
@@ -348,114 +368,15 @@ def _requeue(a):
             "next": f"oqa session run --session {a.session}  (parked cases come back with `session requeue` and no --ids)"})
 
 
-def _knowledge_add(a):
-    sess = store.session(a.session) if a.session else None
-    kid = store.add_knowledge(a.ws or sess["ws"], a.text, model=a.model or "", screen=a.screen or "", kind=a.kind,
-                              evidence=f"{a.session or ''} {a.evidence or ''}".strip(), status="draft")
-    _print({"knowledge": kid, "status": "draft"})
-
-
-def _knowledge_list(a):
-    status = None if a.status == "all" else a.status
-    rows = store.knowledge(a.ws, status)
-    _print([{"id": r["id"], "status": r["status"], "model": r["model"], "screen": r["screen"], "text": r["text"]} for r in rows])
-
-
-def _knowledge_approve(a):
-    if a.all:
-        drafts = store.knowledge(a.ws, "draft")
-        for r in drafts:
-            store.set_knowledge(r["id"], status="approved")
-        _print({"approved": [r["id"] for r in drafts], "count": len(drafts)})
-        return
-    if not a.id:
-        raise OqaError("Pass --id <knowledge_id> or --all.")
-    store.set_knowledge(a.id, status="approved")
-    _print({"approved": [a.id], "count": 1})
-
-
 def cmd_session(a):
     {"new": _new, "cases": _cases, "patch-cases": _patch_cases, "drop-cases": _drop_cases, "dump": _dump, "read-layout": _read_layout, "import-cases": _import_cases,
      "prompt": lambda a: print(analyze.build_prompt(analyze._ctx(a.session), analyze.pending(a.session, _ids(a)))[0]),
      "import-analysis": lambda a: _print(analyze.import_answer(a.session, _load_json(a.json), ids=list(_ids(a) or []))),
-     "briefs": _briefs, "run": _run, "watch": _watch, "wait": _wait, "ready": _ready, "next": _next, "reply": _reply, "ask": _ask, "answer": _answer,
+     "briefs": _briefs, "run": _run, "watch": _watch, "wait": _wait, "ready": _ready, "next": _next, "claim": _claim, "reference": _reference, "reply": _reply, "ask": _ask, "answer": _answer,
      "digest": _digest, "summary": _summary, "advise": _advise, "review-packet": _review_packet, "hint": _hint,
      "approve-pass": _approve_pass, "reject-pass": _reject_pass, "requeue": _requeue, "env-check": _env_check}[a.se_cmd](a)
     return 0
 
 
-def cmd_knowledge(a):
-    {"add": _knowledge_add, "list": _knowledge_list, "approve": _knowledge_approve}[a.kn_cmd](a)
-    return 0
-
-
 def register(sub):
-    p = sub.add_parser("session", help="steps for a coordinating Claude session (no agent CLI is started)")
-    s = p.add_subparsers(dest="se_cmd", required=True)
-    q = s.add_parser("new")
-    q.add_argument("--file", required=True)
-    q.add_argument("--ws", required=True)
-    q.add_argument("--cases")
-    q.add_argument("--refs", nargs="*")
-    q.add_argument("--files")
-    q.add_argument("--profile", default="admin")
-    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "briefs", "run", "wait", "ready", "watch", "next", "reply", "ask", "answer", "digest", "summary", "advise", "review-packet", "hint", "approve-pass", "reject-pass", "requeue", "env-check"):
-        q = s.add_parser(name)
-        q.add_argument("--session", required=True)
-        if name in ("import-cases", "import-analysis", "patch-cases", "read-layout"):
-            q.add_argument("json", help="JSON file, or - for stdin")
-        if name == "drop-cases":
-            q.add_argument("--ids", required=True)
-        if name in ("prompt", "import-analysis", "briefs", "requeue"):
-            q.add_argument("--ids", help="comma-separated case ids (default: all selected)")
-        if name == "briefs":
-            q.add_argument("--env", default="main")
-        if name == "run":
-            q.add_argument("--workers", type=int)
-        if name == "wait":
-            q.add_argument("--timeout", type=int, default=600)
-        if name == "watch":
-            q.add_argument("--after", type=int, default=-1, help="last event seen: the number printed by the previous call (default 0: everything so far)")
-            q.add_argument("--timeout", type=int, default=900)
-            q.add_argument("--follow", action="store_true", help="keep watching after the session is DONE or STOPPED: a dashboard click can restart it")
-            q.add_argument("--stream", action="store_true", help="for the Monitor tool: print one line per event as it happens, never exit with --follow")
-        if name in ("next", "reply", "ask", "answer", "advise", "review-packet", "hint", "approve-pass", "reject-pass"):
-            q.add_argument("--case", required=True)
-        if name == "next":
-            q.add_argument("--wait", type=int, default=120)
-            q.add_argument("--part", type=int, default=1, help="page of a long message (the footer says when more follows)")
-        if name == "reply":
-            q.add_argument("file", help="file with the reply, or - for stdin")
-            q.add_argument("--wait", type=int, default=120, help="seconds to wait for the next message and print it (0: do not wait)")
-        if name == "ask":
-            q.add_argument("question")
-            q.add_argument("--options", help="quick answers shown as buttons on the dashboard, separated by | (the user can still type another answer)")
-            q.add_argument("--wait", type=int, default=540, help="seconds to wait for the user's answer on the dashboard before returning NO ANSWER YET")
-        if name == "answer":
-            q.add_argument("--wait", type=int, default=540)
-        if name == "hint":
-            q.add_argument("text")
-        if name == "reject-pass":
-            q.add_argument("--reason", required=True)
-        if name == "approve-pass":
-            q.add_argument("--reason", help="what the screenshots prove (kept in the event log)")
-    p.set_defaults(fn=cmd_session)
-
-    p = sub.add_parser("knowledge", help="notes learned about this Odoo")
-    s = p.add_subparsers(dest="kn_cmd", required=True)
-    q = s.add_parser("add", help="save a draft note; the owner approves it later")
-    q.add_argument("text")
-    q.add_argument("--session")
-    q.add_argument("--ws")
-    q.add_argument("--model")
-    q.add_argument("--screen")
-    q.add_argument("--kind", default="quirk")
-    q.add_argument("--evidence")
-    q = s.add_parser("list", help="list workspace knowledge (draft/approved/all)")
-    q.add_argument("--ws", required=True)
-    q.add_argument("--status", default="all", choices=("draft", "approved", "all"))
-    q = s.add_parser("approve", help="approve one draft note (--id) or all drafts (--all)")
-    q.add_argument("--ws", required=True)
-    q.add_argument("--id")
-    q.add_argument("--all", action="store_true")
-    p.set_defaults(fn=cmd_knowledge)
+    return _register_cli(sub, cmd_session)

@@ -60,7 +60,7 @@ def pgadmin_config(ws_data, env_name):
 
 class Live:
     def __init__(self, ws, env_name, profile, out, *, case="", plan=None, headless=True, run_id=None, files_dir=None,
-                 fixture_run=None, fixtures=None):
+                 fixture_run=None, fixtures=None, compact_evidence=False):
         from playwright.sync_api import sync_playwright
 
         from ..ui.data import Data
@@ -91,7 +91,7 @@ class Live:
                 screens[x] = sitemap.screen(self.rpc, ws, profile, x)
             except Exception:
                 pass
-        self.context.tracing.start(screenshots=True, snapshots=True)
+        self.context.tracing.start(screenshots=not compact_evidence, snapshots=not compact_evidence)
         self.page = self.context.new_page()
         self.page.set_default_timeout(10000)
         if not headless:
@@ -99,6 +99,7 @@ class Live:
         self.o = Odoo(self.page, self.rpc, evidence_dir=self.out / "evidence", case=case,
                       under_test=self.plan.get("under_test", []), setup_allowed=self.plan.get("setup_allowed"),
                       sitemap_screens=screens, plan=self.plan)
+        self.o.compact_evidence = compact_evidence
         self.o.profile, self.o.ws, self.o.env_name, self.o.pgadmin_config = profile, ws, env_name, pgadmin_config(ws_data, env_name)
         from ..ui.fixtures import FixtureCache
         self.data = Data(self.o, prefix=ws_data.get("test_prefix", "AUTO_TEST_"), case=case, run_id=run_id, files_dir=files_dir,
@@ -218,10 +219,12 @@ def prune_stale_evidence(case_root, result):
     return removed
 
 
-def run(ws, env_name, profile, script, out, *, case="", plan=None, headless=True, run_id=None, files_dir=None):
+def run(ws, env_name, profile, script, out, *, case="", plan=None, headless=True, run_id=None, files_dir=None,
+        compact_evidence=False):
     out = Path(out)
     try:
-        live = Live(ws, env_name, profile, out, case=case, plan=plan, headless=headless, run_id=run_id, files_dir=files_dir)
+        live = Live(ws, env_name, profile, out, case=case, plan=plan, headless=headless, run_id=run_id, files_dir=files_dir,
+                    compact_evidence=compact_evidence)
     except OqaError as err:
         result = {"case": case, "script": str(script), "verdict": "BLOCKED", "error": str(err), "steps": []}
         paths.write_json(out / "result.json", result)
@@ -281,12 +284,14 @@ def main(argv=None):
     ap.add_argument("--fixture-run")
     ap.add_argument("--fixtures")
     ap.add_argument("--headed", action="store_true")
+    ap.add_argument("--compact-evidence", action="store_true")
     ap.add_argument("--serve", action="store_true")
     a = ap.parse_args(argv)
     plan = json.loads(Path(a.plan).read_text(encoding="utf-8")) if a.plan else {}
     if a.serve:
         return serve(a, plan)
-    res = run(a.ws, a.env, a.profile, a.script, a.out, case=a.case, plan=plan, headless=not a.headed, run_id=a.run_id, files_dir=a.files)
+    res = run(a.ws, a.env, a.profile, a.script, a.out, case=a.case, plan=plan, headless=not a.headed, run_id=a.run_id,
+              files_dir=a.files, compact_evidence=a.compact_evidence)
     print(json.dumps({"verdict": res["verdict"], "error": res["error"], "seconds": res.get("seconds")}, ensure_ascii=False))
     sys.exit(0 if res["verdict"] == "PASS" else 1)
 

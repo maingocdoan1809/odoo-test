@@ -7,6 +7,8 @@ ROWS = f"{LIST_ROWS}:visible"
 HANDLE = ".o_handle_cell:has(.o_row_handle:not(.o_disabled))"
 LINE_DESCRIPTION = ".o_field_product_label_section_and_note_cell"
 DESCRIPTION_ROW = ".o_is_line_note, .o_is_line_section, .o_is_line_subsection"
+DESCRIPTION_TOGGLE = ".o_field_product_label_section_and_note_cell button.fa-bars"
+PRODUCT_DESCRIPTION = f"{LINE_DESCRIPTION} > :is(textarea, div.o_input.fst-italic):visible"
 
 
 def drop_row(source, ref, *, before):
@@ -16,6 +18,30 @@ def drop_row(source, ref, *, before):
 
 
 class EmbeddedControls:
+    def _write_combined_description(self, row, values):
+        """Write a description rendered inside the product cell instead of a separate name column."""
+        if "name" not in values:
+            return values
+        container = row.locator(LINE_DESCRIPTION)
+        if container.count() != 1:
+            return values
+        section = row.evaluate("(row, selector) => row.matches(selector)", DESCRIPTION_ROW)
+        if not section and row.locator(".o_field_widget[name=name]:visible").count():
+            return values
+        values = dict(values)
+        if not section and "product_id" in values:
+            self.form.set(product_id=values.pop("product_id"))
+        editor = container.locator(":is(input, textarea):visible" if section else "textarea:visible")
+        toggles = row.locator(f"{DESCRIPTION_TOGGLE}:visible")
+        if not editor.count() and toggles.count() == 1:
+            self.form.o._click_target(toggles.first)
+            self.form.o.settle()
+        if editor.count() == 1 and editor.is_editable():
+            editor.fill(str(values.pop("name")), timeout=3000)
+            editor.blur(timeout=3000)
+            self.form.o.settle()
+        return values
+
     def _line_pager(self, widget):
         o = self.form.o
         pagers = o.visible(PAGER, widget, timeout=0)

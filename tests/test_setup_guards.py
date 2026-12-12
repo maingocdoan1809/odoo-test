@@ -9,7 +9,7 @@ from oqa.run import lint, preflight
 from oqa.ui import field_reasons
 from oqa.ui.data import Data
 from oqa.ui.embedded_controls import drop_row
-from oqa.ui.errors import FixtureNeeded, ScriptError
+from oqa.ui.errors import FixtureNeeded, ScriptError, ToolError
 from oqa.ui.setup_values import check_values, refused
 
 FIELDS = {
@@ -33,6 +33,19 @@ def test_setup_values_name_real_fields_and_link_by_id():
     with pytest.raises(ScriptError, match="partner_id links to res.partner and needs a record id"):
         check_values(Rpc(), "create", "sale.order", {"partner_id": "Công ty ABC"})
     check_values(Rpc(), "create", "sale.order", {"partner_id": 7})
+
+
+def test_setup_create_reads_a_values_mapping_through_the_same_whitelist():
+    calls = []
+    rpc = Rpc()
+    rpc.call = lambda model, method, args, **kwargs: calls.append((model, method, args)) or 7
+    o = SimpleNamespace(rpc=rpc, in_setup=True, current=None, under_test=set(),
+                        setup_allowed={("product.template", "create")}, log={"rpc_writes": []})
+    data = Data(o, case="C1")
+    assert data.create("product.template", {"name": "Service sample", "type": "service"}) == 7
+    assert calls == [("product.template", "create", [{"name": "Service sample", "type": "service"}])]
+    with pytest.raises(ToolError, match="was not approved"):
+        data.create("res.partner", {"name": "Not approved"})
 
 
 def test_odoo_refusals_of_setup_values_are_script_errors_but_access_errors_stay():

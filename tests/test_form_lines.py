@@ -161,7 +161,8 @@ def test_a_saved_order_reads_its_rows_and_updates_them_by_id():
     rpc = Saved()
     rpc.rows[31] = {"product_id": 11}
     s = FormSim(rpc, "sale.order", VIEW, record_id=5).open()
-    assert s.values["order_line"].ids() == [31] and s.values["order_line"].vals(31)["product_id"] == 11 and s.names[11] == "Desk"
+    assert s.values["order_line"].ids() == [31] and s.values["order_line"].vals(31)["product_id"] == 11
+    assert s.names["product.product", 11] == "Desk"
     assert [c for c in rpc.calls if c[1] == "web_read"][0][3]["specification"]["order_line"]["fields"]["product_id"] == {"fields": {"display_name": {}}}
     s.set_line("order_line", 0, {"product_uom_qty": 3})
     sent = [c for c in rpc.calls if c[1] == "onchange"][-1][2]

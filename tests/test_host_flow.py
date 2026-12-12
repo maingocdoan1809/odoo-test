@@ -15,6 +15,8 @@ def test_extract_json_and_code():
     assert host.extract_json('Here:\n```json\n[{"a": 1}]\n```') == [{"a": 1}]
     assert host.extract_json('ok {"a": "}"} tail') == {"a": "}"}
     assert "def test(o, data)" in host.extract_code("x\n```python\ndef test(o, data):\n    pass\n```")
+    assert host.extract_code("SCRIPT: def test(o, data):\n    pass") == "def test(o, data):\n    pass\n"
+    assert host.extract_code("SCRIPT:\ndef test(o, data):\n    pass") == "def test(o, data):\n    pass\n"
     with pytest.raises(host.HostError):
         host.extract_code("no code")
 

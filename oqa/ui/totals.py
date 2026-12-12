@@ -15,5 +15,8 @@ def totals_cell(form, name):
     selector = TOTALS.get(name)
     if not selector:
         return None
-    found = form.o.visible(selector, form.o.scope(), timeout=0)
+    o = form.o
+    found = o.visible(selector, o.scope(), timeout=0)
+    if not found and o.notebook.reveal("tax_totals"):
+        found = o.visible(selector, o.scope())
     return found[0] if len(found) == 1 else None

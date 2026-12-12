@@ -103,7 +103,10 @@ def cmd_form(a):
     view = (screen.get("views") or {}).get("form")
     if not view:
         raise OqaError(f"{a.xmlid} has no form view for this profile.")
-    _print(formplan.plan(rpc, screen["model"], view, [_form_step(option, text) for option, text in a.steps or []], record_id=a.record))
+    from .ui.shadow import action_defaults
+    steps = [_form_step(option, text) for option, text in a.steps or []]
+    _print(formplan.plan(rpc, screen["model"], view, steps, record_id=a.record,
+                         context=None if a.record else action_defaults(rpc, a.xmlid)))
     return 0
 
 

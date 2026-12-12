@@ -752,7 +752,11 @@ const fmtDur = s => {
   return s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s"
     : Math.floor(s / 3600) + "h " + String(Math.floor(s / 60) % 60).padStart(2, "0") + "m";
 };
-const caseDuration = c => Number.isFinite(c.started) && Number.isFinite(c.finished) && c.finished >= c.started ? fmtDur(c.finished - c.started) : "";
+const caseDuration = (c, state) => {
+  const complete = state.case_timings?.[c.id];
+  if (Number.isFinite(complete)) return fmtDur(complete);
+  return Number.isFinite(c.started) && Number.isFinite(c.finished) && c.finished >= c.started ? fmtDur(c.finished - c.started) : "";
+};
 function renderStages(st) {
   if (!st) return "";
   const parts = [["analysis", "Phân tích"], ["review", "Chờ duyệt"], ["run", "Thực thi"], ["total", "Tổng"]].filter(([k]) => st[k] != null);
@@ -884,13 +888,14 @@ function updateCaseColumns() {
   list.innerHTML = cases.map(c => `<div class="case-row ${c.id === current?.id ? "active" : ""}">
     ${reviewing && s.session.phase === "REVIEW" ? `<input type="checkbox" ${c.selected ? "checked" : ""} aria-label="Chọn case ${esc(c.id)}" onchange="sel(${arg(c.id)},this.checked)">` : ""}
     <button class="case-pick" type="button" data-case-pick="${esc(c.id)}" ${c.id === current?.id ? 'aria-current="true"' : ""}>
-      <strong>${esc(c.raw.title || c.id)}</strong><span class="row"><span><code class="mut">${esc(c.id)}</code>${caseDuration(c) ? `<span class="mut case-dur">${caseDuration(c)}</span>` : ""}</span>${(s.questions || []).some(q => q.case_id === c.id && !q.answer) ? '<span class="v BLOCKED" title="AI đang chờ bạn trả lời">Cần trả lời</span>' : ""}${caseBadge(caseStatus(c, reviewing))}</span>
+      <strong>${esc(c.raw.title || c.id)}</strong><span class="row"><span><code class="mut">${esc(c.id)}</code>${caseDuration(c, s) ? `<span class="mut case-dur">${caseDuration(c, s)}</span>` : ""}</span>${(s.questions || []).some(q => q.case_id === c.id && !q.answer) ? '<span class="v BLOCKED" title="AI đang chờ bạn trả lời">Cần trả lời</span>' : ""}${caseBadge(caseStatus(c, reviewing))}</span>
     </button></div>`).join("") || '<p class="session-empty">Không tìm thấy case.</p>';
   list.scrollTop = scroll;
   if (focused) list.querySelector(`[data-case-pick="${CSS.escape(focused)}"]`)?.focus({preventScroll: true});
   $("#case-count").textContent = `${cases.length}/${s.cases.length}`;
   const key = JSON.stringify([s.session.id, current?.id]);
   const board = reader.dataset.caseKey === key ? reader.querySelector(".case-timeline") : null;
+  const artifacts = reader.dataset.caseKey === key ? reader.querySelector(".case-artifacts") : null;
   renderSessionControls(s, current, reviewing);
   const html = sessionNotes(s) + (current ? caseTitle(current) +
     (reviewing ? reviewDetail(s, current) + progressDetail(s, current) : progressDetail(s, current) + reviewDetail(s, current)) : '<p class="mut">Chọn một testcase để xem chi tiết.</p>');
@@ -916,12 +921,14 @@ function updateCaseColumns() {
       reader.querySelector("[data-timeline-slot]")?.append(board);
       if (graphScroll) viewport.scrollTo(...graphScroll);
     }
+    if (artifacts) reader.querySelector("[data-artifacts-slot]")?.replaceChildren(artifacts);
     if (focus && board?.contains(focus)) focus.focus({preventScroll: true});
     else if (focus?.id) reader.querySelector(`#${CSS.escape(focus.id)}`)?.focus({preventScroll: true});
     else if (disclosure) reader.querySelector(`[data-disclosure="${CSS.escape(disclosure)}"] summary`)?.focus({preventScroll: true});
     if (sameCase && top !== window.scrollY) window.scrollTo(0, top);
   }
   if (current) renderCaseTimeline(s, current);
+  loadCaseArtifacts();
   updateAnswerControls();
 }
 
@@ -1054,6 +1061,65 @@ function caseSource(c) {
     .filter(([, value]) => value).map(([label, value]) => `<strong class="small">${label}</strong><p class="case-text">${esc(value)}</p>`).join("");
 }
 
+const KNOWLEDGE_LABELS = {
+  "Known about this project (topic-matched)": "Knowledge theo nội dung case",
+  "Verified patterns from earlier PASS cases on this screen": "Cách làm đã kiểm chứng ở các case PASS",
+  "Learned earlier in this session": "Bài học từ các case trước trong phiên",
+  "Additional Knowledge & Patterns (auto-added after stall)": "Knowledge bổ sung khi AI chờ lâu",
+  "Operator hints for this testcase": "Gợi ý cho AI"
+};
+
+function caseArtifacts() {
+  return `<div data-artifacts-slot><details class="case-artifacts card" data-disclosure="artifacts">
+    <summary>Brief, script và knowledge</summary>
+    <div class="case-artifacts-body" aria-busy="false">
+      <p class="small mut" data-artifact-status role="status"></p>
+      <details><summary>Brief</summary><pre data-artifact="brief" tabindex="0"></pre></details>
+      <details><summary>Script Python</summary><pre data-artifact="script" tabindex="0"></pre></details>
+      <details><summary>Knowledge và gợi ý đã gửi cho AI</summary><div data-artifact="knowledge"></div></details>
+    </div></details></div>`;
+}
+
+async function loadCaseArtifacts() {
+  const reader = $("#case-reader");
+  const panel = reader?.querySelector(".case-artifacts[open]");
+  if (!panel || panel._loading) return;
+  const session = S.sid, id = CASES.id;
+  if (reader.dataset.caseKey !== JSON.stringify([session, id])) return;
+  const status = panel.querySelector("[data-artifact-status]");
+  panel._loading = true;
+  panel.querySelector(".case-artifacts-body").setAttribute("aria-busy", String(!panel._loaded));
+  if (!panel._loaded) status.textContent = "Đang tải…";
+  try {
+    const query = new URLSearchParams({session, case: id});
+    const data = await api("/api/case-artifacts?" + query);
+    if (!panel.isConnected || S.sid !== session || CASES.id !== id) return;
+    const brief = data.brief?.text || "Brief sẽ hiện khi runner chuẩn bị ngữ cảnh cho case.";
+    const script = data.script?.text || "Chưa có script để chạy trong lượt này.";
+    for (const [kind, text] of [["brief", brief], ["script", script]]) {
+      const element = panel.querySelector(`[data-artifact="${kind}"]`);
+      if (element.textContent !== text) element.textContent = text;
+    }
+    const knowledge = panel.querySelector('[data-artifact="knowledge"]');
+    const html = data.knowledge.length ? data.knowledge.map(item => `<section class="case-knowledge-entry">
+      <strong>${esc(KNOWLEDGE_LABELS[item.heading] || item.heading)}</strong>
+      <small class="mut">${item.turn === null ? "Từ brief lưu trong phiên" : `Lượt ${item.turn} · ${item.opened ? "AI đã mở" : "Đang chờ AI mở"}`}</small>
+      <pre tabindex="0">${esc(item.text)}</pre></section>`).join("") : '<p class="small mut">Chưa có knowledge hoặc gợi ý được ghi lại cho case này.</p>';
+    if (knowledge._html !== html) {
+      knowledge.innerHTML = html;
+      knowledge._html = html;
+    }
+    const updated = data.script && new Date(data.script.updated * 1000).toLocaleTimeString("vi-VN");
+    status.textContent = data.attempt ? `Lượt chạy ${data.attempt}${updated ? ` · Script cập nhật lúc ${updated}` : ""}` : "";
+    panel._loaded = true;
+  } catch {
+    status.textContent = "Chưa tải được tài liệu của case. Đóng rồi mở lại để thử lại.";
+  } finally {
+    panel._loading = false;
+    panel.querySelector(".case-artifacts-body").setAttribute("aria-busy", "false");
+  }
+}
+
 function renderSessionControls(s, current, reviewing) {
   const controls = $("#session-controls");
   const phase = s.session.phase, editable = phase === "REVIEW";
@@ -1125,10 +1191,10 @@ function progressDetail(s, x) {
   const replay = x.replay || {}, replayPending = (s.pending_replays || []).includes(x.id);
   const finished = ["DONE", "STOPPED"].includes(ph) && x.selected && x.status !== "SKIPPED";
   const replayable = finished && x.status === "DONE" && x.verdict === "PASS" && x.script;
-  const seconds = x.started && x.finished && x.status !== "RUNNING" ? Math.round(x.finished - x.started) + "s" :
-    x.status === "RUNNING" ? "Đang chạy" : "—";
+  const seconds = x.status === "RUNNING" ? "Đang chạy" : caseDuration(x, s) || "—";
+  const timeLabel = Number.isFinite(s.case_timings?.[x.id]) ? "Thời gian gồm replay" : "Thời gian";
   return caseQuestions(s, x) + `<article class="card"><div class="toolbar"><h3>Thực thi</h3><div class="row small mut">
-      <span>Thời gian ${seconds}</span><span>Sửa script ${r.fixes ?? "—"}</span>
+      <span>${timeLabel} ${seconds}</span><span>Sửa script ${r.fixes ?? "—"}</span>
       <span role="status">Replay ${replayPending ? "đang chờ hoặc chạy" : (replay.status ? caseBadge(replay.status) : "—")}</span></div>
       <div class="row">
         ${replayable ? labeledButton("play", "Replay script", `title="Mở trình duyệt để theo dõi replay" onclick="replayScript(this,${id})" ${replayPending ? "disabled" : ""}`, "pri") : ""}
@@ -1142,7 +1208,7 @@ function progressDetail(s, x) {
         ${replay.evidence.map((path, index) => `<li><a href="${img(path)}" target="_blank">Ảnh ${index + 1}</a></li>`).join("")}</ul></details>` : ""}
       ${!replayPending && (replay.error || replay.detail?.length) ? `<p class="warn case-text">${esc(replay.error || replay.detail.join("\n"))}</p>` : ""}
       ${(r.rpc_writes || []).length ? `<div class="small">Chuẩn bị qua RPC: ${r.rpc_writes.map(w => esc(`${w.op} ${w.model}`)).join(", ")}</div>` : ""}
-    </article><div data-timeline-slot></div>${hintPanel(s, x)}`;
+    </article>${caseArtifacts()}<div data-timeline-slot></div>${hintPanel(s, x)}`;
 }
 
 const BASE_TITLE = document.title;
@@ -1730,6 +1796,13 @@ function renderView() {
   }).join("");
 }
 setInterval(drawSessionClock, 1000);
+$("#main").addEventListener("toggle", event => {
+  if (event.target.matches(".case-artifacts[open]")) loadCaseArtifacts();
+}, true);
+setInterval(() => {
+  const item = CASES.state?.cases.find(c => c.id === CASES.id);
+  if (item?.status === "RUNNING" || item?.status === "QUEUED") loadCaseArtifacts();
+}, 2000);
 boot().catch(e => showContent(`<div class="card warn">${esc(e.message)}</div>`));
 </script>
 </body>
