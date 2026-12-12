@@ -151,6 +151,22 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(404, {"error": "not found"})
                 content_type = mimetypes.guess_type(p.name)[0] if route == "/api/image" else "text/plain; charset=utf-8"
                 return self._send(200, p.read_bytes(), content_type or "application/octet-stream")
+            if route == "/api/report-download":
+                from .. import report
+                sess = store.session(q["session"])
+                saved = Path(sess["data"]["report"]).resolve() if sess and (sess.get("data") or {}).get("report") else None
+                p = saved if (q.get("existing") == "1" and saved and saved.is_file()) else Path(report.write(q["session"])).resolve()
+                if not p.is_file():
+                    return self._send(404, {"error": "Không tìm thấy file báo cáo."})
+                data = p.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{urllib.parse.quote(p.name)}")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if route == "/api/scripts":
                 ws = q["ws"]
                 return self._send(200, {"scripts": regress.scripts(ws), "results": store.regressions(ws)})
