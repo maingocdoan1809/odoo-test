@@ -1,4 +1,4 @@
-from threading import Barrier, Lock
+from threading import Barrier, Event, Lock
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -76,6 +76,49 @@ def test_parallel_workers_claim_each_published_attempt_once(tmp_path, monkeypatc
     assert results.count(None) == 1
 
 
+def test_standby_worker_claims_without_monitor_and_recovers_its_turn(tmp_path, monkeypatch, capsys):
+    session = _session(tmp_path, monkeypatch, ["A", "B"], workers=1)
+    store.set_phase(session, "REVIEW")
+    waiting = Event()
+    original_session = store.session
+
+    def get_session(sid):
+        result = original_session(sid)
+        if result["phase"] == "REVIEW":
+            waiting.set()
+        return result
+
+    monkeypatch.setattr(store, "session", get_session)
+    box = mailbox.Mailbox(session, "A", timeout=5, poll=0.01)
+    claim = ["session", "claim", "--session", session, "--worker", "W1", "--wait", "4"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        worker = pool.submit(cli.main, claim)
+        assert waiting.wait(timeout=2)
+        store.set_phase(session, "RUN")
+        store.update_case(session, "A", attempts=1, status="RUNNING")
+        first = pool.submit(box, "write", "Original case brief for A")
+        assert worker.result(timeout=3) == 0
+        assert "CLAIMED A" in capsys.readouterr().out
+        mailbox.reply(session, "A", "first answer")
+        assert first.result(timeout=2) == "first answer"
+
+        store.update_case(session, "B", attempts=1, status="RUNNING")
+        store.event(session, "agent_waiting", "B", {"attempt": 1})
+        second = pool.submit(box, "fix", "Repair requested for A")
+        assert cli.main([*claim, "--recover"]) == 0
+        recovered = capsys.readouterr().out
+        assert "CLAIMED A" in recovered and "reply-02.txt" in recovered
+        assert "Repair requested for A" in recovered and "Original case brief for A" in recovered
+        mailbox.reply(session, "A", "fixed")
+        assert second.result(timeout=2) == "fixed"
+
+    events = store.events(session, case_id="A")
+    assert sum(e["kind"] == "agent_claimed" for e in events) == 1
+    ready = next(e for e in events if e["kind"] == "agent_turn_ready")
+    assert ready["data"]["turn"] == 2 and ready["data"]["role"] == "fix"
+    assert store.claim_case(session, "W2") == "B"
+
+
 def test_timed_case_prepares_its_browser_before_requesting_the_script(tmp_path, monkeypatch):
     session = _session(tmp_path, monkeypatch, ["A"])
     events = []
@@ -116,3 +159,12 @@ def test_worker_reply_can_continue_without_a_separate_claim_command(tmp_path, mo
     assert cli.main(["session", "reply", "--session", "S", "--case", "A", "--continue-as", "worker-A", str(answer)]) == 0
     assert "CASE DONE A" in capsys.readouterr().out
     assert claims == [("S", "worker-A")]
+
+
+def test_worker_can_continue_if_done_arrives_after_reply_wait(monkeypatch, capsys):
+    monkeypatch.setattr(mailbox, "next_turn", lambda *_, **__: 'DONE {"verdict":"PASS"}')
+    claims = []
+    monkeypatch.setattr(session_cmds, "_claim", lambda args: claims.append((args.session, args.worker)))
+    assert cli.main(["session", "next", "--session", "S", "--case", "A", "--continue-as", "W1"]) == 0
+    assert "CASE DONE A" in capsys.readouterr().out
+    assert claims == [("S", "W1")]

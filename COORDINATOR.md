@@ -6,8 +6,8 @@ Steps to run a workbook: `skills/odoo-test/SKILL.md`. This file is the process: 
 
 | Role | Does | Never does |
 |---|---|---|
-| Coordinator (the AI session you are in) | reads the workbook, analyses cases, tells the user which case agent waits on a question (the user answers on the dashboard), starts and wakes agents, reports | start `claude`/`codex`/`copilot` (`store.ask_agent` refuses it in a `mode: coordinator` session) |
-| `oqa-case` sub-agent (agents/oqa-case.md), one per case, starts empty | `session next` → writes the script or a PROBE → `session reply`, until DONE | read files, call Odoo, edit the repo |
+| Coordinator (the AI session you are in) | reads the workbook, analyses cases, starts standby workers before approval, monitors their claims and restarts stopped workers, reports | start `claude`/`codex`/`copilot` (`store.ask_agent` refuses it in a `mode: coordinator` session) |
+| `oqa-case` worker (agents/oqa-case.md), one case at a time | waits in `session claim`, writes the script or a PROBE, then uses `session reply` or `session next` with `--continue-as` to keep receiving work | read files outside its case, call Odoo directly, edit the repo |
 | `oqa-advisor` (read-only) | one fix when a case repeated the same error twice (`advisor_needed`) | edit anything |
 | `oqa-reviewer` (read-only, independent) | APPROVE/REJECT a PASS from its checks and screenshots | trust the case agent's own verdict |
 | `oqa` (Python) | browser, checks, evidence, lint, preflight, error class (ENV/SCRIPT/UI/PRODUCT), replay, Excel | decide a verdict from RPC data |
@@ -20,7 +20,7 @@ Steps to run a workbook: `skills/odoo-test/SKILL.md`. This file is the process: 
 | 1 | Read (`session new`, `cases`) | every case has id, title, steps; doubts printed by `oqa` are resolved |
 | 2 | Analyse (`session prompt` → `import-analysis`) | no missing/unknown ids; each step has a basis (BD > testcase); `under_test` and `setup` listed |
 | 3 | Approve (dashboard) | `session env-check` shown to the user first; the user confirms; the plan hash must match. Never `--yes` on your own |
-| 4 | Run (one sub-agent per case, `workers` at a time) | lint → preflight (fields/columns exist for this profile, no browser yet) → browser run |
+| 4 | Run (up to `workers` cases at a time) | a standby worker claims the case as soon as the runner publishes its first turn, then lint → preflight → browser run |
 | 5 | Verdict | PASS needs a UI check per approved expectation; ENV/SCRIPT/UI errors are never FAIL; ERROR is BLOCKED |
 | 6 | Independent review | PASS flagged `uses_free` / `uses_debug_data` / `default_value_after_cron` emits `review_required`; the session stays in RUN (no report) until `oqa-reviewer`'s answer is recorded: APPROVE → `approve-pass`, REJECT → `reject-pass` (the case runs again) |
 | 7 | Replay | script passes a second time with new data, in the background; otherwise it is not kept |

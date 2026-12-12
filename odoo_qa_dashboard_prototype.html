@@ -1,0 +1,2727 @@
+<!doctype html>
+<html lang="vi" data-theme="linear-dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>oqa · Odoo QA Execution &amp; Triage Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    /* =====================================================================
+       Linear Craft (Precision Minimal) — Semantic Design Tokens
+       Obsidian #08090A, 1px specular hairlines, #5E6AD2 indigo, -0.03em type
+       ===================================================================== */
+    :root {
+      --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+      --r-card: 8px;
+      --r-ctrl: 6px;
+      --r-modal: 10px;
+      --ease: 120ms cubic-bezier(0.16, 1, 0.3, 1);
+
+      /* Linear Craft Dark */
+      --bg: #08090A;
+      --surface: #101114;
+      --elevated: #181A1F;
+      --elevated-2: #20232A;
+      --primary: #5E6AD2;
+      --primary-hover: #6B77E0;
+      --on-primary: #FFFFFF;
+      --accent: #8B95F2;
+      --text: #F7F8F8;
+      --muted: #8A8F98;
+      --subtle: #666B75;
+
+      --hairline: rgba(255, 255, 255, 0.08);
+      --hairline-soft: rgba(255, 255, 255, 0.05);
+      --hairline-hover: rgba(255, 255, 255, 0.16);
+      --top-light: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      --btn-top-light: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+      --focus: #8B95F2;
+
+      --success: #4CC38A;
+      --success-bg: rgba(76, 195, 138, 0.12);
+      --danger: #F26D7D;
+      --danger-bg: rgba(242, 109, 125, 0.12);
+      --warning: #E5B567;
+      --warning-bg: rgba(229, 181, 103, 0.12);
+      --indigo-bg: rgba(94, 106, 210, 0.14);
+
+      --hero-glow: radial-gradient(60% 120% at 18% 0%, rgba(94, 106, 210, 0.11), transparent 70%);
+      --modal-bg: rgba(16, 17, 20, 0.90);
+      --shadow-overlay: 0 20px 50px rgba(0, 0, 0, 0.62);
+    }
+
+    html[data-theme="linear-light"] {
+      /* Porcelain Light paired with Linear Indigo */
+      --bg: #F6F7F9;
+      --surface: #FFFFFF;
+      --elevated: #F0F2F6;
+      --elevated-2: #E6E9F0;
+      --primary: #4E5AC4;
+      --primary-hover: #424DB3;
+      --on-primary: #FFFFFF;
+      --accent: #4E5AC4;
+      --text: #14161B;
+      --muted: #5A6070;
+      --subtle: #788091;
+
+      --hairline: rgba(20, 22, 27, 0.09);
+      --hairline-soft: rgba(20, 22, 27, 0.06);
+      --hairline-hover: rgba(20, 22, 27, 0.18);
+      --top-light: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+      --btn-top-light: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+      --focus: #4E5AC4;
+
+      --success: #1D7A4E;
+      --success-bg: rgba(29, 122, 78, 0.10);
+      --danger: #B92B3E;
+      --danger-bg: rgba(185, 43, 62, 0.09);
+      --warning: #92600A;
+      --warning-bg: rgba(146, 96, 10, 0.10);
+      --indigo-bg: rgba(78, 90, 196, 0.10);
+
+      --hero-glow: radial-gradient(60% 120% at 18% 0%, rgba(78, 90, 196, 0.07), transparent 70%);
+      --modal-bg: rgba(255, 255, 255, 0.92);
+      --shadow-overlay: 0 20px 50px rgba(20, 22, 27, 0.16);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    button, input, select, textarea {
+      font-family: inherit;
+      font-size: inherit;
+      color: inherit;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    :is(button, a, select, textarea, input[type="checkbox"], [tabindex="0"]):focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
+    }
+
+    .theme-switching *, .theme-switching *::before, .theme-switching *::after {
+      transition: none !important;
+    }
+
+    /* =====================================================================
+       App Shell — 3-Pane Linear Workspace (220px Sidebar | Main | 430px Drawer)
+       ===================================================================== */
+    .shell {
+      min-height: 100vh;
+      display: grid;
+      grid-template-columns: 224px minmax(0, 1fr);
+    }
+
+    /* Left Navigation Rail */
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      background: var(--surface);
+      border-right: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      padding: 12px 10px;
+      gap: 14px;
+      overflow-y: auto;
+    }
+
+    .ws-brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 6px;
+      gap: 8px;
+    }
+
+    .ws-logo {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .logo-glyph {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: linear-gradient(180deg, var(--primary) 0%, color-mix(in srgb, var(--primary) 72%, #000) 100%);
+      box-shadow: var(--btn-top-light), 0 0 0 1px rgba(255,255,255,0.12);
+      color: var(--on-primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    .ws-name {
+      font-weight: 600;
+      font-size: 13px;
+      letter-spacing: -0.015em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ws-sub {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+      font-weight: 400;
+    }
+
+    .cmd-trigger {
+      width: 100%;
+      height: 32px;
+      padding: 0 9px;
+      border-radius: var(--r-ctrl);
+      border: 1px solid var(--hairline);
+      background: var(--bg);
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color var(--ease), color var(--ease), background var(--ease);
+    }
+
+    .cmd-trigger:hover {
+      border-color: var(--hairline-hover);
+      color: var(--text);
+      background: var(--elevated);
+    }
+
+    .cmd-trigger-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .nav-section {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-label {
+      padding: 4px 8px 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--subtle);
+    }
+
+    .nav-item {
+      width: 100%;
+      height: 30px;
+      padding: 0 8px;
+      border-radius: var(--r-ctrl);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+      transition: background var(--ease), color var(--ease);
+    }
+
+    .nav-item:hover {
+      background: var(--elevated);
+      color: var(--text);
+    }
+
+    .nav-item[aria-current="page"] {
+      background: var(--elevated);
+      border-color: var(--hairline);
+      box-shadow: var(--top-light);
+      color: var(--text);
+    }
+
+    .nav-item-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .nav-count {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .nav-count.alert { color: var(--danger); font-weight: 600; }
+
+    /* Environment Lock Card in Sidebar */
+    .env-card {
+      margin-top: auto;
+      padding: 10px;
+      border-radius: var(--r-card);
+      background: var(--bg);
+      border: 1px solid var(--hairline);
+      box-shadow: var(--top-light);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 11px;
+    }
+
+    .env-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-size: 10px;
+    }
+
+    .live-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--success);
+      font-family: var(--font-mono);
+      text-transform: none;
+      letter-spacing: 0;
+    }
+
+    .live-dot::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--success);
+      box-shadow: 0 0 8px var(--success);
+    }
+
+    .env-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--muted);
+    }
+
+    .env-row strong {
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-weight: 500;
+    }
+
+    /* Right Main Area */
+    .content-area {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Slim Top Utility Bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 25;
+      height: 50px;
+      padding: 0 18px;
+      background: color-mix(in srgb, var(--bg) 86%, transparent);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .mobile-menu-btn {
+      display: none;
+    }
+
+    .breadcrumb {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .breadcrumb strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .segmented {
+      display: inline-flex;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-ctrl);
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .segmented button {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 4px 10px;
+      min-height: 24px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background var(--ease), color var(--ease);
+    }
+
+    .segmented button[aria-pressed="true"] {
+      background: var(--elevated-2);
+      color: var(--text);
+      box-shadow: var(--top-light);
+    }
+
+    .segmented button:hover:not([aria-pressed="true"]) {
+      color: var(--text);
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Buttons — Linear Craft 6px radius + specular top edge */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: var(--r-ctrl);
+      border: 1px solid var(--hairline);
+      background: var(--elevated);
+      box-shadow: var(--top-light);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background var(--ease), border-color var(--ease), transform var(--ease);
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--elevated-2);
+      border-color: var(--hairline-hover);
+    }
+
+    .btn:active:not(:disabled) { transform: translateY(0.5px); }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: color-mix(in srgb, var(--primary) 75%, #fff);
+      color: var(--on-primary);
+      box-shadow: var(--btn-top-light), 0 1px 2px rgba(0, 0, 0, 0.25);
+      font-weight: 600;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+      border-color: color-mix(in srgb, var(--primary-hover) 70%, #fff);
+    }
+
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      box-shadow: none;
+      color: var(--muted);
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--elevated);
+      color: var(--text);
+    }
+
+    .btn-sm { height: 27px; padding: 0 9px; font-size: 11.5px; }
+
+    .btn.mobile-menu-btn { display: none; }
+
+    .btn svg, .icon {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+      stroke-width: 1.75;
+    }
+
+    .kbd {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      line-height: 1;
+      padding: 3px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--hairline);
+      color: var(--muted);
+      background: var(--surface);
+      box-shadow: 0 1px 0 rgba(0,0,0,0.2);
+      flex-shrink: 0;
+    }
+
+    /* Main + Right Inspector Split */
+    .workspace-split {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 432px;
+      align-items: start;
+    }
+
+    .workspace-split.drawer-closed {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .main-col {
+      min-width: 0;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* =====================================================================
+       Asymmetric Hero Gate Canvas (Focal Anchor + Telemetry Sparkline)
+       ===================================================================== */
+    .hero-gate {
+      background: var(--hero-glow), var(--surface);
+      border: 1px solid var(--hairline);
+      box-shadow: var(--top-light);
+      border-radius: var(--r-card);
+      display: grid;
+      grid-template-columns: minmax(250px, 1.05fr) minmax(0, 1.35fr);
+      overflow: hidden;
+    }
+
+    .hero-left {
+      padding: 18px 20px;
+      border-right: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .gauge-wrap {
+      position: relative;
+      width: 78px;
+      height: 78px;
+      flex-shrink: 0;
+    }
+
+    .gauge-svg {
+      width: 78px;
+      height: 78px;
+      transform: rotate(-90deg);
+    }
+
+    .gauge-track {
+      fill: none;
+      stroke: var(--elevated-2);
+      stroke-width: 4.5;
+    }
+
+    .gauge-fill {
+      fill: none;
+      stroke: var(--success);
+      stroke-width: 4.5;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 280ms cubic-bezier(0.16, 1, 0.3, 1), stroke var(--ease);
+    }
+
+    .gauge-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .gauge-pct {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .gauge-cap {
+      font-size: 9.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .hero-verdict-col {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .hero-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .hero-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      line-height: 1.2;
+    }
+
+    .gate-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      border: 1px solid transparent;
+    }
+
+    .gate-pill.nogo { background: var(--danger-bg); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+    .gate-pill.caution { background: var(--warning-bg); color: var(--warning); border-color: color-mix(in srgb, var(--warning) 55%, transparent); }
+    .gate-pill.go { background: var(--success-bg); color: var(--success); border-color: color-mix(in srgb, var(--success) 55%, transparent); }
+
+    .hero-reason {
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    .hero-meta-line {
+      font-size: 11px;
+      color: var(--subtle);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 2px;
+    }
+
+    .hero-right {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .kpi-trio {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr 1fr;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .kpi-box {
+      padding: 13px 16px;
+      border-right: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .kpi-box:last-child { border-right: 0; }
+
+    .kpi-label {
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .kpi-val {
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+    }
+
+    .kpi-delta {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .c-danger { color: var(--danger); }
+    .c-warning { color: var(--warning); }
+    .c-success { color: var(--success); }
+    .c-accent { color: var(--accent); }
+
+    /* Run Velocity Sparkline (10 runs) */
+    .velocity-strip {
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex: 1;
+    }
+
+    .velocity-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .velocity-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .velocity-sub {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .spark-bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 5px;
+      height: 30px;
+    }
+
+    .spark-col {
+      width: 10px;
+      border-radius: 2px 2px 1px 1px;
+      background: var(--elevated-2);
+      position: relative;
+      cursor: default;
+      transition: background var(--ease), transform var(--ease);
+    }
+
+    .spark-col:hover {
+      background: var(--accent);
+      transform: scaleY(1.06);
+      transform-origin: bottom;
+    }
+
+    .spark-col.current {
+      background: var(--primary);
+      box-shadow: 0 0 10px color-mix(in srgb, var(--primary) 45%, transparent);
+    }
+
+    .spark-col.dip {
+      background: var(--danger);
+      box-shadow: 0 0 10px color-mix(in srgb, var(--danger) 40%, transparent);
+    }
+
+    /* =====================================================================
+       Module Health + Filter Toolbar
+       ===================================================================== */
+    .controls-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .module-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .mod-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 27px;
+      padding: 0 9px;
+      border-radius: var(--r-ctrl);
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 12px;
+      cursor: pointer;
+      transition: background var(--ease), border-color var(--ease), color var(--ease);
+    }
+
+    .mod-pill:hover {
+      background: var(--elevated);
+      color: var(--text);
+    }
+
+    .mod-pill[aria-pressed="true"] {
+      background: var(--indigo-bg);
+      border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+      color: var(--text);
+      font-weight: 500;
+    }
+
+    .mod-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--success);
+    }
+
+    .mod-dot.err { background: var(--danger); }
+    .mod-dot.warn { background: var(--warning); }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Composite Search Input — Wrapper owns border & :focus-within */
+    .search-field {
+      display: inline-flex;
+      align-items: center;
+      height: 32px;
+      flex: 1 1 260px;
+      max-width: 380px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-ctrl);
+      padding-inline: 10px 6px;
+      gap: 8px;
+      transition: border-color var(--ease), box-shadow var(--ease);
+    }
+
+    .search-field:hover { border-color: var(--hairline-hover); }
+
+    .search-field:focus-within {
+      border-color: var(--focus);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 26%, transparent);
+    }
+
+    .search-field svg { width: 14px; height: 14px; color: var(--muted); flex-shrink: 0; pointer-events: none; }
+
+    .search-field input {
+      border: 0;
+      outline: 0;
+      background: transparent;
+      width: 100%;
+      min-width: 0;
+      height: 100%;
+      font-size: 12.5px;
+    }
+
+    .search-field input::placeholder { color: var(--subtle); }
+
+    .search-clear {
+      width: 22px;
+      height: 22px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .search-clear:hover { background: var(--elevated); color: var(--text); }
+    .search-clear:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+    .search-clear[hidden] { display: none; }
+
+    .filter-select {
+      height: 32px;
+      padding: 0 9px;
+      border-radius: var(--r-ctrl);
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .filter-select:hover { border-color: var(--hairline-hover); }
+
+    .filter-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: var(--r-ctrl);
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      font-size: 12px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .filter-toggle input { margin: 0; accent-color: var(--primary); }
+
+    /* Bulk Bar */
+    .bulk-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: var(--r-ctrl);
+      background: var(--indigo-bg);
+      border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);
+      font-size: 12px;
+    }
+
+    .bulk-bar[hidden] { display: none; }
+
+    /* =====================================================================
+       Dense Precision Testcase Table
+       ===================================================================== */
+    .table-surface {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      box-shadow: var(--top-light);
+      border-radius: var(--r-card);
+      overflow-x: auto;
+    }
+
+    table.tc-table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 720px;
+    }
+
+    .tc-table th {
+      text-align: left;
+      padding: 9px 10px;
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--subtle);
+      border-bottom: 1px solid var(--hairline);
+      white-space: nowrap;
+    }
+
+    .tc-table td {
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--hairline-soft);
+      vertical-align: middle;
+    }
+
+    .tc-table tbody tr {
+      cursor: pointer;
+      transition: background var(--ease);
+    }
+
+    .tc-table tbody tr:last-child td { border-bottom: 0; }
+    .tc-table tbody tr:hover { background: var(--elevated); }
+
+    .tc-table tbody tr[aria-selected="true"] {
+      background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+      box-shadow: inset 2px 0 0 var(--primary);
+    }
+
+    .col-check { width: 34px; text-align: center; }
+    .col-id { width: 64px; }
+    .col-mod { width: 130px; }
+    .col-role { width: 104px; }
+    .col-trend { width: 76px; }
+    .col-status { width: 112px; }
+    .col-dur { width: 58px; text-align: right; }
+
+    .tc-title {
+      font-weight: 500;
+      font-size: 13px;
+      color: var(--text);
+      display: block;
+      letter-spacing: -0.005em;
+    }
+
+    .tc-sub {
+      font-size: 11px;
+      color: var(--muted);
+      display: block;
+      margin-top: 1px;
+    }
+
+    .prio {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 4px;
+      border-radius: 3px;
+      margin-right: 6px;
+      background: var(--elevated);
+      color: var(--muted);
+      border: 1px solid var(--hairline);
+    }
+
+    .prio.p0 {
+      background: var(--danger-bg);
+      color: var(--danger);
+      border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+    }
+
+    /* Micro-bar Trend (5 runs) */
+    .trend-bars {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+
+    .tbar {
+      width: 6px;
+      height: 14px;
+      border-radius: 2px;
+      background: var(--elevated-2);
+    }
+
+    .tbar.P { background: var(--success); opacity: 0.85; }
+    .tbar.F { background: var(--danger); }
+    .tbar.R { background: var(--warning); }
+    .tbar.E { background: var(--subtle); }
+
+    /* Status Pill */
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+
+    .status-pill.PASS, .status-pill.FIXED { background: var(--success-bg); color: var(--success); }
+    .status-pill.NEW_FAIL { background: var(--danger-bg); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, transparent); }
+    .status-pill.FAIL { background: var(--danger-bg); color: var(--danger); }
+    .status-pill.REVIEW { background: var(--warning-bg); color: var(--warning); }
+    .status-pill.BLOCKED, .status-pill.KNOWN_BUG { background: var(--elevated); color: var(--muted); border-color: var(--hairline); }
+    .status-pill.RUNNING { background: var(--indigo-bg); color: var(--accent); border-color: color-mix(in srgb, var(--primary) 45%, transparent); }
+
+    .empty-state {
+      padding: 36px 20px;
+      text-align: center;
+      color: var(--muted);
+    }
+
+    /* =====================================================================
+       Right Inspection & Triage Drawer
+       ===================================================================== */
+    .drawer {
+      position: sticky;
+      top: 50px;
+      height: calc(100vh - 50px);
+      background: var(--surface);
+      border-left: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .drawer[hidden] { display: none; }
+
+    .drawer-head {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .drawer-title-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    .drawer-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.35;
+      letter-spacing: -0.015em;
+    }
+
+    .drawer-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .drawer-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .tabs {
+      display: flex;
+      padding: 0 12px;
+      gap: 4px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .tab-btn {
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      padding: 9px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: color var(--ease), border-color var(--ease);
+    }
+
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn[aria-selected="true"] {
+      color: var(--text);
+      border-bottom-color: var(--primary);
+      font-weight: 600;
+    }
+
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Steps */
+    .step-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .step-item {
+      padding: 9px 11px;
+      border-radius: var(--r-ctrl);
+      background: var(--bg);
+      border: 1px solid var(--hairline);
+    }
+
+    .step-item.fail {
+      border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+      background: color-mix(in srgb, var(--danger) 4%, var(--bg));
+    }
+
+    .step-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .step-diff {
+      margin-top: 7px;
+      padding-top: 7px;
+      border-top: 1px solid var(--hairline-soft);
+      font-size: 11.5px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    /* Realistic Mini Odoo Evidence Frame */
+    .evidence-card {
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-card);
+      overflow: hidden;
+      background: var(--bg);
+    }
+
+    .evidence-head {
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .evidence-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 1px;
+      background: var(--hairline);
+    }
+
+    .evidence-grid.compare { grid-template-columns: 1fr 1fr; }
+
+    .odoo-frame {
+      background: var(--surface);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 11px;
+    }
+
+    .odoo-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--hairline-soft);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--muted);
+    }
+
+    .odoo-pipeline {
+      display: flex;
+      gap: 4px;
+      font-size: 9.5px;
+      font-family: var(--font-mono);
+    }
+
+    .odoo-stage {
+      padding: 2px 6px;
+      border-radius: 3px;
+      background: var(--elevated);
+      color: var(--muted);
+    }
+
+    .odoo-stage.active {
+      background: var(--indigo-bg);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .odoo-stage.done {
+      background: var(--success-bg);
+      color: var(--success);
+      font-weight: 600;
+    }
+
+    .assert-box {
+      position: relative;
+      border: 1px dashed var(--danger);
+      background: var(--danger-bg);
+      border-radius: 4px;
+      padding: 8px;
+    }
+
+    .assert-box.ok {
+      border-style: solid;
+      border-color: color-mix(in srgb, var(--success) 55%, transparent);
+      background: var(--success-bg);
+    }
+
+    .assert-tag {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      margin-bottom: 3px;
+      color: var(--danger);
+    }
+
+    .assert-box.ok .assert-tag { color: var(--success); }
+
+    .kv-list {
+      margin: 0;
+      display: grid;
+      grid-template-columns: 68px minmax(0, 1fr);
+      gap: 4px 10px;
+      padding: 10px;
+      background: var(--bg);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-ctrl);
+      font-size: 11px;
+    }
+
+    .kv-list dt { color: var(--muted); font-weight: 500; }
+    .kv-list dd { margin: 0; font-family: var(--font-mono); word-break: break-all; }
+
+    .code-block {
+      margin: 0;
+      padding: 10px;
+      background: var(--bg);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-ctrl);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.55;
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    .triage-form {
+      border-top: 1px solid var(--hairline);
+      padding-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .field-label {
+      display: block;
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .text-input, .text-area {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-ctrl);
+      padding: 7px 9px;
+      font-size: 12px;
+    }
+
+    .text-input:focus, .text-area:focus {
+      outline: none;
+      border-color: var(--focus);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 26%, transparent);
+    }
+
+    .text-area { min-height: 60px; resize: vertical; }
+
+    .triage-row { display: flex; gap: 8px; align-items: flex-end; }
+    .triage-row > div { flex: 1; }
+
+    /* =====================================================================
+       Frosted Glass Command Palette (Ctrl+K / ⌘K)
+       ===================================================================== */
+    .cmd-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      background: rgba(0, 0, 0, 0.56);
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding-top: 12vh;
+    }
+
+    .cmd-backdrop[hidden] { display: none; }
+
+    .cmd-modal {
+      width: min(560px, 92vw);
+      background: var(--modal-bg);
+      backdrop-filter: blur(18px);
+      border: 1px solid var(--hairline-hover);
+      border-radius: var(--r-modal);
+      box-shadow: var(--shadow-overlay), var(--top-light);
+      overflow: hidden;
+    }
+
+    .cmd-input-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .cmd-input-row input {
+      border: 0;
+      outline: 0;
+      background: transparent;
+      width: 100%;
+      font-size: 14px;
+      color: var(--text);
+    }
+
+    .cmd-list {
+      max-height: 320px;
+      overflow-y: auto;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .cmd-item {
+      width: 100%;
+      padding: 8px 10px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .cmd-item:hover, .cmd-item[aria-selected="true"] {
+      background: var(--elevated);
+    }
+
+    .cmd-item-sub {
+      font-size: 11px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+    }
+
+    .toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 90;
+      background: var(--elevated-2);
+      color: var(--text);
+      border: 1px solid var(--hairline-hover);
+      box-shadow: var(--shadow-overlay), var(--top-light);
+      border-radius: var(--r-ctrl);
+      padding: 8px 12px;
+      font-size: 12px;
+    }
+
+    .toast[hidden] { display: none; }
+
+    /* =====================================================================
+       Responsive
+       ===================================================================== */
+    @media (max-width: 1240px) {
+      .workspace-split { grid-template-columns: minmax(0, 1fr); }
+      .drawer {
+        position: fixed;
+        top: 0;
+        right: 0;
+        width: min(450px, 100vw);
+        height: 100vh;
+        z-index: 60;
+        box-shadow: var(--shadow-overlay);
+      }
+    }
+
+    @media (max-width: 960px) {
+      .shell { grid-template-columns: minmax(0, 1fr); }
+      .sidebar {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 248px;
+        z-index: 70;
+        transform: translateX(-100%);
+        transition: transform var(--ease);
+        box-shadow: var(--shadow-overlay);
+      }
+      .sidebar.open { transform: translateX(0); }
+      .btn.mobile-menu-btn { display: inline-flex; }
+      .hero-gate { grid-template-columns: 1fr; }
+      .hero-left { border-right: 0; border-bottom: 1px solid var(--hairline); }
+    }
+
+    @media (max-width: 680px) {
+      .topbar { height: auto; padding: 10px 12px; flex-wrap: wrap; }
+      .topbar-left, .topbar-right { flex-wrap: wrap; width: 100%; }
+      .main-col { padding: 12px; }
+      .kpi-trio { grid-template-columns: 1fr 1fr; }
+      .kpi-box:last-child { grid-column: 1 / -1; border-top: 1px solid var(--hairline); }
+      .btn, .filter-select, .search-field, .mod-pill { min-height: 44px; }
+      .tc-table td { padding: 12px 10px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <!-- Left Navigation Sidebar -->
+    <aside class="sidebar" id="sidebar" aria-label="Điều hướng không gian làm việc">
+      <div class="ws-brand">
+        <div class="ws-logo">
+          <span class="logo-glyph" aria-hidden="true">oq</span>
+          <div style="min-width:0;">
+            <span class="ws-name">ERP_CustomerA</span>
+            <span class="ws-sub">Odoo 17.0 Enterprise</span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm mobile-menu-btn" id="btn-close-sidebar" aria-label="Đóng menu">✕</button>
+      </div>
+
+      <button type="button" class="cmd-trigger" id="btn-open-cmd" aria-label="Mở bảng lệnh nhanh">
+        <span class="cmd-trigger-left">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <span>Lệnh nhanh...</span>
+        </span>
+        <span class="kbd">Ctrl K</span>
+      </button>
+
+      <nav class="nav-section" aria-label="Chế độ xem">
+        <span class="nav-label">Đợt test hiện tại</span>
+        <button type="button" class="nav-item" data-nav="all" aria-current="page">
+          <span class="nav-item-left">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></svg>
+            <span>Tất cả Testcase</span>
+          </span>
+          <span class="nav-count" id="nav-count-all">10</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="regressions">
+          <span class="nav-item-left">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+            <span>Regression mới</span>
+          </span>
+          <span class="nav-count alert" id="nav-count-reg">2</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="review">
+          <span class="nav-item-left">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+            <span>Cần QA duyệt</span>
+          </span>
+          <span class="nav-count" id="nav-count-rev">1</span>
+        </button>
+        <button type="button" class="nav-item" data-nav="blocked">
+          <span class="nav-item-left">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg>
+            <span>Blocked / Env</span>
+          </span>
+          <span class="nav-count" id="nav-count-blk">1</span>
+        </button>
+      </nav>
+
+      <div class="nav-section" aria-label="Lịch sử chạy gần đây">
+        <span class="nav-label">Recent Runs</span>
+        <button type="button" class="nav-item" aria-current="false" onclick="showToast('Đang xem Run #42 (hiện tại)')">
+          <span class="mono">#42 · 8f3a1c2</span>
+          <span class="nav-count alert">50%</span>
+        </button>
+        <button type="button" class="nav-item" onclick="showToast('Baseline #41 đang được dùng làm mốc so sánh')">
+          <span class="mono">#41 · 7c2e9b0</span>
+          <span class="nav-count">80%</span>
+        </button>
+        <button type="button" class="nav-item" onclick="showToast('Run #40 · 10/12 · 90% PASS')">
+          <span class="mono">#40 · 5a1d4f8</span>
+          <span class="nav-count">90%</span>
+        </button>
+      </div>
+
+      <div class="env-card">
+        <div class="env-head">
+          <span>Environment Lock</span>
+          <span class="live-dot">4/4 workers</span>
+        </div>
+        <div class="env-row"><span>DB</span><strong>prod_clone_1212</strong></div>
+        <div class="env-row"><span>Branch</span><strong>release/17.0-q4</strong></div>
+        <div class="env-row"><span>Commit</span><strong>8f3a1c2</strong></div>
+        <div class="env-row"><span>Baseline</span><strong>#41 (main)</strong></div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <div class="content-area">
+      <header class="topbar" role="banner">
+        <div class="topbar-left">
+          <button type="button" class="btn btn-ghost btn-sm mobile-menu-btn" id="btn-open-sidebar" aria-label="Mở menu">☰</button>
+          <div class="breadcrumb">
+            <span>ERP_CustomerA</span>
+            <span aria-hidden="true">/</span>
+            <strong id="crumb-title">Regression Run #42</strong>
+          </div>
+          <div class="segmented" role="group" aria-label="Chế độ đợt test">
+            <button type="button" id="mode-maint" aria-pressed="true">Maintenance</button>
+            <button type="button" id="mode-newdev" aria-pressed="false">New Dev</button>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="btn btn-ghost" id="theme-toggle" aria-label="Chuyển giao diện sáng hoặc tối">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path></svg>
+            <span id="theme-label">Obsidian</span>
+          </button>
+
+          <button type="button" class="btn" id="btn-export">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>Export Excel</span>
+          </button>
+
+          <button type="button" class="btn btn-primary" id="btn-primary-run">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+            <span id="primary-run-label">Rerun Failed (4)</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="workspace-split" id="workspace">
+        <main class="main-col">
+          <!-- Asymmetric Hero Gate Canvas -->
+          <section class="hero-gate" aria-labelledby="hero-title">
+            <div class="hero-left">
+              <div class="gauge-wrap" aria-hidden="true">
+                <svg class="gauge-svg" viewBox="0 0 78 78">
+                  <circle class="gauge-track" cx="39" cy="39" r="33"></circle>
+                  <circle class="gauge-fill" id="gauge-fill" cx="39" cy="39" r="33" stroke-dasharray="207.35" stroke-dashoffset="103.67"></circle>
+                </svg>
+                <div class="gauge-center">
+                  <span class="gauge-pct" id="gauge-pct">50%</span>
+                  <span class="gauge-cap" id="gauge-cap">PASS</span>
+                </div>
+              </div>
+
+              <div class="hero-verdict-col">
+                <div class="hero-title-row">
+                  <h1 class="hero-title" id="hero-title">Regression Run #42</h1>
+                  <span class="gate-pill nogo" id="gate-pill" role="status">! NO-GO</span>
+                </div>
+                <span class="hero-reason" id="hero-reason">2 P0 Regression chưa xử lý · chặn merge vào release/17.0-q4</span>
+                <div class="hero-meta-line mono">
+                  <span id="hero-counts">5/10 pass · +1 fixed</span>
+                  <span>03m 48s</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="hero-right">
+              <div class="kpi-trio" id="kpi-trio"></div>
+              <div class="velocity-strip">
+                <div class="velocity-info">
+                  <span class="velocity-title" id="velocity-title">Xu hướng 10 lần chạy gần nhất (#33 → #42)</span>
+                  <span class="velocity-sub" id="velocity-sub">Pass rate giảm 30% so với Baseline #41 sau PR #88</span>
+                </div>
+                <div class="spark-bars" id="spark-bars" role="img" aria-label="Biểu đồ cột tỷ lệ pass 10 lần chạy gần nhất"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Module Health + Filter Controls -->
+          <section class="controls-stack" aria-label="Bộ lọc và sức khỏe module">
+            <div class="module-row" id="module-bar"></div>
+
+            <div class="toolbar">
+              <div class="search-field">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                <label for="search-input" class="sr-only">Tìm testcase theo ID, tên hoặc ticket</label>
+                <input type="text" id="search-input" placeholder="Tìm ID, tên testcase, ticket..." autocomplete="off" />
+                <button type="button" class="search-clear" id="search-clear" aria-label="Xóa từ khóa tìm kiếm" hidden>✕</button>
+                <span class="kbd" aria-hidden="true">/</span>
+              </div>
+
+              <label class="sr-only" for="filter-status">Lọc theo trạng thái</label>
+              <select id="filter-status" class="filter-select">
+                <option value="ALL">Trạng thái: Tất cả</option>
+                <option value="NEW_FAIL">New Fail (Regression)</option>
+                <option value="FAIL">Fail (Lỗi cũ)</option>
+                <option value="REVIEW">Needs Review</option>
+                <option value="BLOCKED">Blocked / Env</option>
+                <option value="PASS">Pass</option>
+                <option value="FIXED">Fixed</option>
+                <option value="KNOWN_BUG">Known Bug</option>
+              </select>
+
+              <label class="sr-only" for="filter-role">Lọc theo Role Odoo</label>
+              <select id="filter-role" class="filter-select">
+                <option value="ALL">Role: Tất cả</option>
+                <option value="Salesperson">Salesperson</option>
+                <option value="WH Manager">WH Manager</option>
+                <option value="Accountant">Accountant</option>
+                <option value="Buyer">Buyer</option>
+                <option value="Admin">Admin</option>
+              </select>
+
+              <label class="filter-toggle">
+                <input type="checkbox" id="filter-changed" />
+                <span id="filter-changed-label">Chỉ case đổi trạng thái</span>
+              </label>
+            </div>
+          </section>
+
+          <!-- Bulk Action Bar -->
+          <div class="bulk-bar" id="bulk-bar" hidden>
+            <span id="bulk-count">Đã chọn 0 testcase</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm" id="bulk-rerun">Rerun đã chọn</button>
+              <button type="button" class="btn btn-sm" id="bulk-known">Đánh dấu Known Bug</button>
+              <button type="button" class="btn btn-sm btn-ghost" id="bulk-clear">Bỏ chọn</button>
+            </div>
+          </div>
+
+          <!-- Dense Hairline Testcase Table -->
+          <section class="table-surface" aria-label="Danh sách testcase">
+            <table class="tc-table">
+              <thead>
+                <tr>
+                  <th class="col-check"><input type="checkbox" id="select-all" aria-label="Chọn tất cả testcase đang hiển thị" /></th>
+                  <th class="col-id">ID</th>
+                  <th>Testcase</th>
+                  <th class="col-mod">Module</th>
+                  <th class="col-role">Role</th>
+                  <th class="col-trend">Trend</th>
+                  <th class="col-status">Trạng thái</th>
+                  <th class="col-dur">Time</th>
+                </tr>
+              </thead>
+              <tbody id="tc-tbody"></tbody>
+            </table>
+            <div class="empty-state" id="empty-state" hidden>
+              <p style="margin:0 0 10px;">Không có testcase nào khớp bộ lọc hiện tại.</p>
+              <button type="button" class="btn btn-sm" id="btn-reset-filters">Xóa toàn bộ bộ lọc</button>
+            </div>
+          </section>
+        </main>
+
+        <!-- Right Inspection & Triage Drawer -->
+        <aside class="drawer" id="drawer" aria-label="Chi tiết và phân loại testcase">
+          <div class="drawer-head">
+            <div class="drawer-title-row">
+              <h2 class="drawer-title" id="d-title"></h2>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-close-drawer" aria-label="Đóng panel chi tiết">✕</button>
+            </div>
+            <div class="drawer-meta" id="d-meta"></div>
+            <div class="drawer-actions">
+              <button type="button" class="btn btn-sm btn-primary" id="d-rerun">▶ Rerun</button>
+              <button type="button" class="btn btn-sm" id="d-approve">✓ Duyệt PASS</button>
+              <button type="button" class="btn btn-sm" id="d-known">⚑ Known Bug</button>
+              <button type="button" class="btn btn-sm" id="d-copy-jira">Copy Jira</button>
+            </div>
+          </div>
+
+          <div class="tabs" role="tablist">
+            <button type="button" class="tab-btn" role="tab" id="tab-evidence" aria-selected="true" aria-controls="panel-evidence">Steps &amp; Evidence</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-log" aria-selected="false" aria-controls="panel-log">Traceback</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-script" aria-selected="false" aria-controls="panel-script">Replay Script</button>
+          </div>
+
+          <div class="drawer-body">
+            <div id="panel-evidence" role="tabpanel" aria-labelledby="tab-evidence"></div>
+            <div id="panel-log" role="tabpanel" aria-labelledby="tab-log" hidden></div>
+            <div id="panel-script" role="tabpanel" aria-labelledby="tab-script" hidden></div>
+
+            <form class="triage-form" id="triage-form">
+              <div>
+                <label class="field-label" for="triage-note">Ghi chú Triage</label>
+                <textarea id="triage-note" class="text-area" placeholder="Nguyên nhân nghi ngờ, PR liên quan..."></textarea>
+              </div>
+              <div class="triage-row">
+                <div>
+                  <label class="field-label" for="triage-ticket">Link Ticket</label>
+                  <input type="text" id="triage-ticket" class="text-input mono" placeholder="ERP-1042" />
+                </div>
+                <button type="submit" class="btn btn-sm">Lưu triage</button>
+              </div>
+            </form>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- Frosted Glass Command Palette (Ctrl+K) -->
+  <div class="cmd-backdrop" id="cmd-backdrop" hidden>
+    <div class="cmd-modal" role="dialog" aria-modal="true" aria-label="Bảng lệnh nhanh">
+      <div class="cmd-input-row">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        <input type="text" id="cmd-input" placeholder="Gõ lệnh hoặc mã testcase (VD: TC04, New Dev, Porcelain)..." autocomplete="off" />
+        <span class="kbd">Esc</span>
+      </div>
+      <div class="cmd-list" id="cmd-list" role="listbox"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script>
+    const initialCases = [
+      {
+        id: "TC04",
+        title: "Xuất kho âm khi bật Allow Negative trên kho WH/Stock",
+        spec: "REQ-STK-12 · PR #88",
+        module: "stock",
+        role: "WH Manager",
+        priority: "P0",
+        trend: ["P", "P", "P", "P", "F"],
+        status: "NEW_FAIL",
+        changed: true,
+        duration: "28s",
+        note: "Nghi do PR #88 sửa hàm _action_done ở custom_stock chưa check cờ allow_negative_stock.",
+        ticket: "ERP-1042",
+        odooContext: {
+          url: "/web#id=142&model=stock.picking&view_type=form",
+          rpc: "POST /web/dataset/call_kw/stock.picking/button_validate",
+          record: "stock.picking(142) · WH/OUT/00089",
+          user: "wh_manager (uid=14)"
+        },
+        steps: [
+          { name: "Mở kho WH/Stock, bật cờ Allow Negative Stock", status: "PASS", time: "2.1s" },
+          { name: "Tạo Delivery Order cho SP-001 (SL: 10, Tồn: 0)", status: "PASS", time: "4.5s" },
+          {
+            name: "Bấm Validate trên phiếu xuất kho",
+            status: "FAIL",
+            time: "3.2s",
+            expected: "Trạng thái chuyển Done, tồn kho SP-001 = -10",
+            actual: "UserError: 'Không đủ số lượng tồn tại WH/Stock cho SP-001'"
+          }
+        ],
+        evCur: { nav: "Inventory / WH/OUT/00089", stages: ["Draft", "Ready*", "Done"], tag: 'assert_field("state", "Done") FAILED', ok: false, body: "Validation Error: Không đủ số lượng tồn tại WH/Stock cho [SP-001] Thép cuộn." },
+        evBase: { nav: "Inventory / WH/OUT/00089", stages: ["Draft", "Ready", "Done+"], tag: "Run #41 · PASS", ok: true, body: "Phiếu xuất đã Done · Tồn kho SP-001: -10.00 Units." },
+        traceback: `odoo.exceptions.UserError: Không đủ số lượng tồn tại WH/Stock cho sản phẩm [SP-001]
+  File "/opt/odoo/addons_custom/custom_stock/models/stock_quant.py", line 94, in _update_available_quantity
+    raise UserError(_("Không đủ số lượng tồn tại %s") % location_id.display_name)
+  File "/opt/odoo/odoo/addons/stock/models/stock_move.py", line 1412, in _action_done
+    quant._update_available_quantity(move.product_id, move.location_id, -qty)`,
+        script: `def test_tc04_allow_negative_stock(o):
+    o.login("wh_manager")
+    o.open_menu("Inventory / Operations / Transfers")
+    o.create_record({"partner_id": "Khách hàng A", "picking_type_id": "Delivery Orders"})
+    o.add_line("move_ids_without_package", {"product_id": "SP-001", "product_uom_qty": 10})
+    o.click_button("Validate")
+    o.assert_field("state", "Done")`
+      },
+      {
+        id: "TC12",
+        title: "Phát hành hóa đơn điện tử có chiết khấu dòng 5% và thuế 8%",
+        spec: "REQ-EINV-04 · Sprint 14",
+        module: "custom_vn_einvoice",
+        role: "Accountant",
+        priority: "P0",
+        trend: ["P", "P", "P", "P", "F"],
+        status: "NEW_FAIL",
+        changed: true,
+        duration: "34s",
+        note: "",
+        ticket: "",
+        odooContext: {
+          url: "/web#id=881&model=account.move&view_type=form",
+          rpc: "POST /web/dataset/call_kw/account.move/action_issue_einvoice",
+          record: "account.move(881) · INV/2026/00412",
+          user: "accountant_vn (uid=9)"
+        },
+        steps: [
+          { name: "Tạo Customer Invoice 2 dòng, chiết khấu 5%, thuế GTGT 8%", status: "PASS", time: "5.2s" },
+          { name: "Post hóa đơn và kiểm tra tổng tiền trước/sau thuế", status: "PASS", time: "2.8s" },
+          {
+            name: "Bấm Phát hành HĐĐT (VNPT Sandbox)",
+            status: "FAIL",
+            time: "4.1s",
+            expected: "Trạng thái HĐĐT = 'Đã phát hành', có mã CQT",
+            actual: "Lệch làm tròn 1 VND giữa payload XML (10.260.001) và Odoo (10.260.000)"
+          }
+        ],
+        evCur: { nav: "Accounting / INV/2026/00412", stages: ["Draft", "Posted*", "E-Inv"], tag: "VNPT API 422 · XML MISMATCH", ok: false, body: "Tổng tiền thanh toán XML (10,260,001) không khớp tổng dòng (10,260,000)." },
+        evBase: { nav: "Accounting / INV/2026/00412", stages: ["Draft", "Posted", "E-Inv+"], tag: "Run #41 · PASS", ok: true, body: "Số HĐĐT: 0000182 · Mã CQT: M1-26-8F912A" },
+        traceback: `ValueError: E-Invoice payload mismatch: xml_total=10260001 != move.amount_total=10260000
+  File "/opt/odoo/addons_custom/custom_vn_einvoice/models/account_move.py", line 218, in _build_vnpt_xml`,
+        script: `def test_tc12_einvoice_discount_8pct(o):
+    o.login("accountant_vn")
+    o.open_menu("Accounting / Customers / Invoices")
+    o.click_button("Phát hành HĐĐT")
+    o.assert_field("einvoice_state", "Đã phát hành")`
+      },
+      {
+        id: "TC19",
+        title: "Chốt sổ kỳ kế toán cuối tháng bằng Scheduled Action (cron)",
+        spec: "REQ-ACC-09",
+        module: "account",
+        role: "Admin",
+        priority: "P1",
+        trend: ["P", "P", "P", "P", "R"],
+        status: "REVIEW",
+        changed: true,
+        duration: "19s",
+        note: "oqa-reviewer yêu cầu xác nhận: lock_date khớp nhưng có cảnh báo mềm 2 bút toán Draft.",
+        ticket: "",
+        odooContext: { url: "/web#id=31&model=ir.cron&view_type=form", rpc: "ir.cron/method_direct_trigger", record: "ir.cron(31)", user: "admin (uid=2)" },
+        steps: [
+          { name: "Kích hoạt thủ công cron 'Auto Lock Fiscal Month'", status: "PASS", time: "3.4s" },
+          { name: "Kiểm tra Lock Date trên màn hình Settings", status: "PASS", time: "1.9s" }
+        ],
+        evCur: { nav: "Accounting / Settings", stages: ["Cron OK", "Review*"], tag: "NEEDS QA REVIEW", ok: true, body: "Lock Date: 2026-11-30 · Banner lưu ý: Còn 2 bút toán Draft trong tháng 11." },
+        evBase: { nav: "Accounting / Settings", stages: ["Cron OK", "Done+"], tag: "Run #41 · PASS", ok: true, body: "Lock Date: 2026-11-30 · Không có bút toán Draft." },
+        traceback: "# Không có Python traceback. Cần QA xác nhận ảnh evidence để tránh PASS giả.",
+        script: `def test_tc19_monthly_lock_cron(o):
+    o.login("admin")
+    o.trigger_cron("Auto Lock Fiscal Month")
+    o.assert_field("fiscalyear_lock_date", "2026-11-30")`
+      },
+      {
+        id: "TC25",
+        title: "Import 500 dòng tồn kho đầu kỳ từ file Excel mẫu",
+        spec: "REQ-STK-21",
+        module: "stock",
+        role: "WH Manager",
+        priority: "P1",
+        trend: ["P", "P", "P", "P", "E"],
+        status: "BLOCKED",
+        changed: true,
+        duration: "61s",
+        note: "Timeout 60s khi DB đang backup song song — không phải lỗi nghiệp vụ.",
+        ticket: "",
+        odooContext: { url: "/web#action=stock.action_view_inventory_tree", rpc: "POST /base_import/execute_import", record: "base_import.import(19)", user: "wh_manager (uid=14)" },
+        steps: [
+          { name: "Upload fixture inventory_500_rows.xlsx", status: "PASS", time: "1.8s" },
+          { name: "Chờ hoàn tất import", status: "FAIL", time: "60.0s", expected: "Hoàn tất dưới 45s", actual: "Playwright TimeoutError (60000ms)" }
+        ],
+        evCur: { nav: "Inventory / Import", stages: ["Upload", "Importing*"], tag: "ENV TIMEOUT 60s", ok: false, body: "Spinner vẫn xoay khi chờ /base_import/execute_import." },
+        evBase: { nav: "Inventory / Import", stages: ["Upload", "Done+"], tag: "Run #41 · PASS", ok: true, body: "500 records successfully imported (18.4s)." },
+        traceback: `playwright._impl._errors.TimeoutError: Timeout 60000ms exceeded waiting for /base_import/execute_import`,
+        script: `def test_tc25_import_500_quants(o):
+    o.login("wh_manager")
+    o.import_file("fixtures/inventory_500_rows.xlsx")`
+      },
+      {
+        id: "TC09",
+        title: "Áp dụng bảng giá đại lý cấp 2 khi tạo Sales Order trên 50 triệu",
+        spec: "REQ-SALE-07",
+        module: "sale",
+        role: "Salesperson",
+        priority: "P1",
+        trend: ["P", "F", "P", "F", "F"],
+        status: "FAIL",
+        changed: false,
+        duration: "22s",
+        note: "Flaky / lỗi cũ từ #40 khi chưa reload pricelist sau đổi partner.",
+        ticket: "ERP-1019",
+        odooContext: { url: "/web#id=309&model=sale.order&view_type=form", rpc: "sale.order/onchange", record: "sale.order(309) · S00309", user: "sales_rep (uid=11)" },
+        steps: [
+          { name: "Chọn khách hàng Đại lý Miền Bắc", status: "PASS", time: "2.0s" },
+          { name: "Thêm dòng hàng trị giá 55.000.000 VND", status: "FAIL", time: "3.1s", expected: "Áp chiết khấu 7% (Đại lý Cấp 2)", actual: "Giữ nguyên Public Pricelist (VND)" }
+        ],
+        evCur: { nav: "Sales / S00309", stages: ["Quotation*", "SO"], tag: "PRICELIST MISMATCH", ok: false, body: "Pricelist: Public Pricelist (VND) thay vì Đại lý Cấp 2." },
+        evBase: { nav: "Sales / S00309", stages: ["Quotation*", "SO"], tag: "Run #41 · FAIL", ok: false, body: "Cùng lỗi như lần #41." },
+        traceback: "# AssertionError: Expected pricelist_id='Đại lý Cấp 2', got 'Public Pricelist (VND)'",
+        script: `def test_tc09_pricelist_tier2(o):
+    o.login("sales_rep")
+    o.assert_field("pricelist_id", "Đại lý Cấp 2")`
+      },
+      {
+        id: "TC31",
+        title: "Chặn sửa đơn giá trên Purchase Order đã chuyển trạng thái Locked",
+        spec: "REQ-PUR-03",
+        module: "purchase",
+        role: "Buyer",
+        priority: "P1",
+        trend: ["F", "F", "F", "F", "P"],
+        status: "FIXED",
+        changed: true,
+        duration: "14s",
+        note: "Đã fix ở commit 8f3a1c2.",
+        ticket: "ERP-1028",
+        odooContext: { url: "/web#id=77&model=purchase.order&view_type=form", rpc: "purchase.order/web_read", record: "purchase.order(77) · P00077", user: "buyer_01 (uid=16)" },
+        steps: [
+          { name: "Mở PO P00077 ở trạng thái Locked", status: "PASS", time: "1.9s" },
+          { name: "Kiểm tra Unit Price readonly", status: "PASS", time: "1.2s" }
+        ],
+        evCur: { nav: "Purchase / P00077", stages: ["PO", "Locked+"], tag: "FIXED IN #42", ok: true, body: "Unit Price ở chế độ readonly, không thể chỉnh sửa." },
+        evBase: { nav: "Purchase / P00077", stages: ["PO", "Locked*"], tag: "Run #41 · FAIL", ok: false, body: "Unit Price vẫn cho nhập giá mới." },
+        traceback: "# Không có lỗi.",
+        script: `def test_tc31_po_locked_readonly(o):
+    o.login("buyer_01")
+    o.assert_readonly("order_line.price_unit")`
+      },
+      {
+        id: "TC01",
+        title: "Tạo Quotation → Confirm thành Sales Order → Tự sinh Delivery Order",
+        spec: "REQ-SALE-01",
+        module: "sale",
+        role: "Salesperson",
+        priority: "P0",
+        trend: ["P", "P", "P", "P", "P"],
+        status: "PASS",
+        changed: false,
+        duration: "18s",
+        note: "",
+        ticket: "",
+        odooContext: { url: "/web#id=301&model=sale.order&view_type=form", rpc: "sale.order/action_confirm", record: "sale.order(301)", user: "sales_rep (uid=11)" },
+        steps: [
+          { name: "Tạo Quotation cho khách hàng B", status: "PASS", time: "3.0s" },
+          { name: "Confirm và kiểm tra smart button Delivery = 1", status: "PASS", time: "2.4s" }
+        ],
+        evCur: { nav: "Sales / S00301", stages: ["Quotation", "Sales Order+"], tag: "PASS", ok: true, body: "Smart button Delivery: 1 · Trạng thái: Sales Order." },
+        evBase: { nav: "Sales / S00301", stages: ["Quotation", "Sales Order+"], tag: "Run #41 · PASS", ok: true, body: "Khớp hoàn toàn." },
+        traceback: "# Không có lỗi.",
+        script: `def test_tc01_so_to_do(o):
+    o.login("sales_rep")
+    o.assert_smart_button("Delivery", 1)`
+      },
+      {
+        id: "TC02",
+        title: "Salesperson không thấy báo giá của phòng kinh doanh khác (Record Rule)",
+        spec: "REQ-SEC-02",
+        module: "sale",
+        role: "Salesperson",
+        priority: "P0",
+        trend: ["P", "P", "P", "P", "P"],
+        status: "PASS",
+        changed: false,
+        duration: "11s",
+        note: "",
+        ticket: "",
+        odooContext: { url: "/web#model=sale.order&view_type=list", rpc: "sale.order/web_search_read", record: "domain=[('team_id','=',1)]", user: "sales_rep (uid=11)" },
+        steps: [
+          { name: "Đăng nhập sales_rep (Team Hà Nội)", status: "PASS", time: "1.4s" },
+          { name: "Tìm mã đơn S00288 (Team HCM)", status: "PASS", time: "1.8s" }
+        ],
+        evCur: { nav: "Sales / Quotations", stages: ["List View+"], tag: "RECORD RULE OK", ok: true, body: "0 records found cho đơn thuộc Team HCM." },
+        evBase: { nav: "Sales / Quotations", stages: ["List View+"], tag: "Run #41 · PASS", ok: true, body: "Khớp hoàn toàn." },
+        traceback: "# Không có lỗi.",
+        script: `def test_tc02_record_rule_team(o):
+    o.login("sales_rep")
+    o.assert_row_count(0)`
+      },
+      {
+        id: "TC15",
+        title: "Đối soát thanh toán từng phần (Partial Payment) trên Vendor Bill",
+        spec: "REQ-ACC-14",
+        module: "account",
+        role: "Accountant",
+        priority: "P1",
+        trend: ["P", "P", "P", "P", "P"],
+        status: "PASS",
+        changed: false,
+        duration: "24s",
+        note: "",
+        ticket: "",
+        odooContext: { url: "/web#id=902&model=account.move&view_type=form", rpc: "account.payment.register/action_create_payments", record: "account.move(902)", user: "accountant_vn (uid=9)" },
+        steps: [
+          { name: "Register Payment 40% giá trị Vendor Bill", status: "PASS", time: "4.1s" },
+          { name: "Kiểm tra Ribbon Partial và Amount Due = 60%", status: "PASS", time: "1.5s" }
+        ],
+        evCur: { nav: "Accounting / BILL/2026/0118", stages: ["Posted", "Partial+"], tag: "PASS", ok: true, body: "Amount Due: 6,000,000 VND (60%)." },
+        evBase: { nav: "Accounting / BILL/2026/0118", stages: ["Posted", "Partial+"], tag: "Run #41 · PASS", ok: true, body: "Khớp hoàn toàn." },
+        traceback: "# Không có lỗi.",
+        script: `def test_tc15_partial_payment(o):
+    o.login("accountant_vn")
+    o.assert_field("payment_state", "Partial")`
+      },
+      {
+        id: "TC28",
+        title: "Hủy hóa đơn điện tử và xuất hóa đơn thay thế kèm biên bản",
+        spec: "REQ-EINV-09 · Sprint 14",
+        module: "custom_vn_einvoice",
+        role: "Accountant",
+        priority: "P1",
+        trend: ["P", "P", "P", "P", "P"],
+        status: "PASS",
+        changed: false,
+        duration: "31s",
+        note: "",
+        ticket: "",
+        odooContext: { url: "/web#id=879&model=account.move&view_type=form", rpc: "account.move/action_replace_einvoice", record: "account.move(879)", user: "accountant_vn (uid=9)" },
+        steps: [
+          { name: "Chọn lý do thay thế và tạo hóa đơn thay thế", status: "PASS", time: "5.0s" },
+          { name: "Xác nhận sinh hóa đơn mới có tham chiếu HĐ gốc", status: "PASS", time: "3.2s" }
+        ],
+        evCur: { nav: "Accounting / INV/2026/00413", stages: ["Posted", "Replaced+"], tag: "PASS", ok: true, body: "Thay thế cho HĐ số 0000179 thành công." },
+        evBase: { nav: "Accounting / INV/2026/00413", stages: ["Posted", "Replaced+"], tag: "Run #41 · PASS", ok: true, body: "Khớp hoàn toàn." },
+        traceback: "# Không có lỗi.",
+        script: `def test_tc28_replace_einvoice(o):
+    o.login("accountant_vn")
+    o.assert_field("einvoice_state", "Đã phát hành")`
+      }
+    ];
+
+    const RUN_HISTORY = [
+      { id: "#33", pct: 82 }, { id: "#34", pct: 85 }, { id: "#35", pct: 80 },
+      { id: "#36", pct: 88 }, { id: "#37", pct: 90 }, { id: "#38", pct: 86 },
+      { id: "#39", pct: 92 }, { id: "#40", pct: 90 }, { id: "#41", pct: 80 }
+    ];
+
+    const state = {
+      mode: "maintenance",
+      theme: "linear-dark",
+      cases: structuredClone(initialCases),
+      selectedId: "TC04",
+      drawerOpen: true,
+      activeTab: "evidence",
+      compareBaseline: false,
+      activeNav: "all",
+      checkedIds: new Set(),
+      filters: { module: "ALL", status: "ALL", role: "ALL", changedOnly: false, query: "" },
+      cmdOpen: false,
+      cmdIdx: 0
+    };
+
+    const STATUS_META = {
+      NEW_FAIL:  { label: "NEW FAIL", sym: "✕" },
+      FAIL:      { label: "FAIL", sym: "✕" },
+      REVIEW:    { label: "REVIEW", sym: "?" },
+      BLOCKED:   { label: "BLOCKED", sym: "!" },
+      PASS:      { label: "PASS", sym: "✓" },
+      FIXED:     { label: "FIXED", sym: "↑" },
+      KNOWN_BUG: { label: "KNOWN BUG", sym: "⚑" },
+      RUNNING:   { label: "RUNNING", sym: "…" }
+    };
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.hidden = true; }, 2500);
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function copyText(text, msg) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast(msg)).catch(() => showToast(msg));
+      } else showToast(msg);
+    }
+
+    function computeStats() {
+      const total = state.cases.length;
+      const pass = state.cases.filter(c => c.status === "PASS" || c.status === "FIXED").length;
+      const fixed = state.cases.filter(c => c.status === "FIXED").length;
+      const newFail = state.cases.filter(c => c.status === "NEW_FAIL").length;
+      const failTotal = state.cases.filter(c => c.status === "NEW_FAIL" || c.status === "FAIL").length;
+      const p0Fail = state.cases.filter(c => (c.status === "NEW_FAIL" || c.status === "FAIL") && c.priority === "P0").length;
+      const review = state.cases.filter(c => c.status === "REVIEW").length;
+      const blocked = state.cases.filter(c => c.status === "BLOCKED").length;
+      return { total, pass, fixed, newFail, failTotal, p0Fail, review, blocked };
+    }
+
+    function getFilteredCases() {
+      const q = state.filters.query.trim().toLowerCase();
+      return state.cases.filter(c => {
+        if (state.filters.module !== "ALL" && c.module !== state.filters.module) return false;
+        if (state.filters.status !== "ALL" && c.status !== state.filters.status) return false;
+        if (state.filters.role !== "ALL" && c.role !== state.filters.role) return false;
+        if (state.filters.changedOnly && !c.changed) return false;
+        if (q) {
+          const hay = `${c.id} ${c.title} ${c.module} ${c.spec} ${c.ticket} ${c.role}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderHeroAndNav() {
+      const s = computeStats();
+      const isMaint = state.mode === "maintenance";
+      const pct = Math.round((s.pass / s.total) * 100);
+
+      // Sidebar counts
+      document.getElementById("nav-count-all").textContent = s.total;
+      document.getElementById("nav-count-reg").textContent = s.newFail;
+      document.getElementById("nav-count-rev").textContent = s.review;
+      document.getElementById("nav-count-blk").textContent = s.blocked;
+      document.querySelectorAll(".sidebar .nav-item[data-nav]").forEach(btn => {
+        btn.setAttribute("aria-current", btn.dataset.nav === state.activeNav ? "page" : "false");
+      });
+
+      // Topbar mode
+      document.getElementById("mode-maint").setAttribute("aria-pressed", String(isMaint));
+      document.getElementById("mode-newdev").setAttribute("aria-pressed", String(!isMaint));
+      document.getElementById("crumb-title").textContent = isMaint ? "Regression Run #42" : "Sprint 14 · Feature UAT";
+      document.getElementById("hero-title").textContent = isMaint ? "Regression Run #42" : "Sprint 14 · Feature UAT";
+      document.getElementById("primary-run-label").textContent = isMaint
+        ? `Rerun Failed (${s.failTotal + s.blocked})`
+        : `Chạy lại chưa PASS (${s.total - s.pass})`;
+      document.getElementById("filter-changed-label").textContent = isMaint
+        ? "Chỉ case đổi trạng thái"
+        : "Chỉ case Sprint 14";
+
+      // Radial Gauge
+      const circ = 207.35;
+      const gaugePct = isMaint ? pct : 88;
+      const gaugeEl = document.getElementById("gauge-fill");
+      gaugeEl.style.strokeDashoffset = String(circ * (1 - gaugePct / 100));
+      gaugeEl.style.stroke = s.p0Fail > 0 ? "var(--danger)" : (s.review > 0 ? "var(--warning)" : "var(--success)");
+      document.getElementById("gauge-pct").textContent = `${gaugePct}%`;
+      document.getElementById("gauge-cap").textContent = isMaint ? "PASS" : "SPEC";
+
+      // Verdict Pill
+      const pill = document.getElementById("gate-pill");
+      const reason = document.getElementById("hero-reason");
+      if (s.p0Fail > 0) {
+        pill.className = "gate-pill nogo";
+        pill.textContent = "! NO-GO";
+        reason.textContent = isMaint
+          ? `${s.p0Fail} P0 Regression chưa xử lý · chặn merge vào release/17.0-q4`
+          : `${s.p0Fail} case P0 đang Fail · chưa đủ điều kiện bàn giao UAT`;
+      } else if (s.failTotal > 0 || s.review > 0 || s.blocked > 0) {
+        pill.className = "gate-pill caution";
+        pill.textContent = "• CẦN XEM XÉT";
+        reason.textContent = `${s.failTotal} Fail P1 · ${s.review} Needs Review · ${s.blocked} Blocked`;
+      } else {
+        pill.className = "gate-pill go";
+        pill.textContent = "✓ GO";
+        reason.textContent = "Tất cả case trọng yếu đã PASS hoặc đã có quyết định Triage";
+      }
+      document.getElementById("hero-counts").textContent = `${s.pass}/${s.total} pass · +${s.fixed} fixed`;
+
+      // Right 3 KPIs
+      const kpis = isMaint ? [
+        { label: "New Fail (Regression)", val: s.newFail, cls: s.newFail ? "c-danger" : "", delta: `${s.p0Fail} P0 · tổng ${s.failTotal} Fail` },
+        { label: "Needs Review", val: s.review, cls: s.review ? "c-warning" : "", delta: "Chống PASS giả" },
+        { label: "Blocked / Env", val: s.blocked, cls: "", delta: "Timeout / Data" }
+      ] : [
+        { label: "UAT Pass", val: `${s.pass}/${s.total}`, cls: "c-success", delta: `${pct}% sẵn sàng` },
+        { label: "Open Defects", val: s.failTotal, cls: s.failTotal ? "c-danger" : "", delta: `${s.p0Fail} P0 chặn` },
+        { label: "Chờ QA duyệt", val: s.review, cls: s.review ? "c-warning" : "", delta: "Xác nhận ảnh" }
+      ];
+      document.getElementById("kpi-trio").innerHTML = kpis.map(k => `
+        <div class="kpi-box">
+          <span class="kpi-label">${k.label}</span>
+          <span class="kpi-val ${k.cls}">${k.val}</span>
+          <span class="kpi-delta">${k.delta}</span>
+        </div>
+      `).join("");
+
+      // 10-Run Velocity Sparkline
+      const bars = [...RUN_HISTORY, { id: "#42", pct, current: true }];
+      document.getElementById("spark-bars").innerHTML = bars.map(b => {
+        const cls = b.current ? (s.p0Fail > 0 ? "spark-col dip" : "spark-col current") : "spark-col";
+        return `<div class="${cls}" style="height:${Math.max(18, Math.round(b.pct * 0.3))}px" title="Run ${b.id}: ${b.pct}% PASS"></div>`;
+      }).join("");
+    }
+
+    function renderModuleBar() {
+      const mods = ["ALL", ...new Set(state.cases.map(c => c.module))];
+      const bar = document.getElementById("module-bar");
+      bar.innerHTML = mods.map(m => {
+        const list = m === "ALL" ? state.cases : state.cases.filter(c => c.module === m);
+        const passed = list.filter(c => c.status === "PASS" || c.status === "FIXED").length;
+        const hasFail = list.some(c => c.status === "NEW_FAIL" || c.status === "FAIL");
+        const hasWarn = !hasFail && list.some(c => c.status === "REVIEW" || c.status === "BLOCKED");
+        const active = state.filters.module === m;
+        return `
+          <button type="button" class="mod-pill" data-mod="${m}" aria-pressed="${active}">
+            ${m !== "ALL" ? `<span class="mod-dot ${hasFail ? "err" : (hasWarn ? "warn" : "")}" aria-hidden="true"></span>` : ""}
+            <span>${m === "ALL" ? "Tất cả module" : m}</span>
+            <span class="mono" style="font-size:11px;opacity:0.85;">${passed}/${list.length}</span>
+          </button>
+        `;
+      }).join("");
+      bar.querySelectorAll(".mod-pill").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.filters.module = btn.dataset.mod;
+          renderAll();
+        });
+      });
+    }
+
+    function renderTable() {
+      const list = getFilteredCases();
+      const tbody = document.getElementById("tc-tbody");
+      const empty = document.getElementById("empty-state");
+
+      if (!list.length) {
+        tbody.innerHTML = "";
+        empty.hidden = false;
+      } else {
+        empty.hidden = true;
+        tbody.innerHTML = list.map(c => {
+          const st = STATUS_META[c.status] || { label: c.status, sym: "·" };
+          const selected = state.drawerOpen && state.selectedId === c.id;
+          const checked = state.checkedIds.has(c.id);
+          return `
+            <tr data-id="${c.id}" aria-selected="${selected}" tabindex="0">
+              <td class="col-check"><input type="checkbox" class="row-check" data-id="${c.id}" ${checked ? "checked" : ""} aria-label="Chọn ${c.id}" /></td>
+              <td class="col-id mono" style="font-weight:600;color:var(--muted);">${c.id}</td>
+              <td>
+                <span class="tc-title"><span class="prio ${c.priority === "P0" ? "p0" : ""}">${c.priority}</span>${c.title}</span>
+                <span class="tc-sub mono">${c.spec}${c.ticket ? " · " + c.ticket : ""}</span>
+              </td>
+              <td class="col-mod mono" style="font-size:11.5px;color:var(--muted);">${c.module}</td>
+              <td class="col-role" style="font-size:12px;color:var(--muted);">${c.role}</td>
+              <td class="col-trend">
+                <span class="trend-bars" aria-label="5 lần chạy gần nhất: ${c.trend.join(' ')}">
+                  ${c.trend.map(t => `<span class="tbar ${t}" title="${t}"></span>`).join("")}
+                </span>
+              </td>
+              <td class="col-status">
+                <span class="status-pill ${c.status}"><span aria-hidden="true">${st.sym}</span><span>${st.label}</span></span>
+              </td>
+              <td class="col-dur mono" style="font-size:11.5px;color:var(--muted);">${c.duration}</td>
+            </tr>
+          `;
+        }).join("");
+      }
+
+      tbody.querySelectorAll("tr").forEach(tr => {
+        tr.addEventListener("click", e => {
+          if (e.target.closest("input[type='checkbox']")) return;
+          state.selectedId = tr.dataset.id;
+          state.drawerOpen = true;
+          renderAll();
+        });
+        tr.addEventListener("keydown", e => {
+          if ((e.key === "Enter" || e.key === " ") && !e.target.closest("input")) {
+            e.preventDefault();
+            state.selectedId = tr.dataset.id;
+            state.drawerOpen = true;
+            renderAll();
+          }
+        });
+      });
+
+      tbody.querySelectorAll(".row-check").forEach(cb => {
+        cb.addEventListener("change", () => {
+          if (cb.checked) state.checkedIds.add(cb.dataset.id);
+          else state.checkedIds.delete(cb.dataset.id);
+          renderBulkBar();
+        });
+      });
+
+      document.getElementById("select-all").checked = list.length > 0 && list.every(c => state.checkedIds.has(c.id));
+      renderBulkBar();
+    }
+
+    function renderBulkBar() {
+      const n = state.checkedIds.size;
+      document.getElementById("bulk-bar").hidden = n === 0;
+      document.getElementById("bulk-count").textContent = `Đã chọn ${n} testcase`;
+    }
+
+    function renderOdooMiniFrame(ev, label) {
+      const stages = ev.stages.map(s => {
+        if (s.endsWith("+")) return `<span class="odoo-stage done">${s.slice(0, -1)}</span>`;
+        if (s.endsWith("*")) return `<span class="odoo-stage active">${s.slice(0, -1)}</span>`;
+        return `<span class="odoo-stage">${s}</span>`;
+      }).join("");
+      return `
+        <div class="odoo-frame">
+          <div class="odoo-bar"><span>${ev.nav}</span><span>${label}</span></div>
+          <div class="odoo-pipeline">${stages}</div>
+          <div class="assert-box ${ev.ok ? "ok" : ""}">
+            <span class="assert-tag">${ev.tag}</span>
+            <div>${ev.body}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderDrawer() {
+      const ws = document.getElementById("workspace");
+      const drawer = document.getElementById("drawer");
+      const c = state.cases.find(x => x.id === state.selectedId);
+
+      if (!state.drawerOpen || !c) {
+        drawer.hidden = true;
+        ws.classList.add("drawer-closed");
+        return;
+      }
+
+      drawer.hidden = false;
+      ws.classList.remove("drawer-closed");
+
+      const st = STATUS_META[c.status] || { label: c.status, sym: "·" };
+      document.getElementById("d-title").textContent = `${c.id}: ${c.title}`;
+      document.getElementById("d-meta").innerHTML = `
+        <span class="status-pill ${c.status}"><span aria-hidden="true">${st.sym}</span><span>${st.label}</span></span>
+        <span class="mono">${c.priority}</span>
+        <span class="mono">${c.module}</span>
+        <span>${c.role}</span>
+        <span class="mono">${c.duration}</span>
+      `;
+
+      const stepsHtml = c.steps.map((stItem, i) => `
+        <li class="step-item ${stItem.status === "FAIL" ? "fail" : ""}">
+          <div class="step-head">
+            <span>${i + 1}. ${stItem.name}</span>
+            <span class="mono ${stItem.status === "FAIL" ? "c-danger" : "c-success"}">${stItem.status} · ${stItem.time}</span>
+          </div>
+          ${stItem.expected ? `
+            <div class="step-diff">
+              <div class="c-success"><strong>Expected:</strong> ${stItem.expected}</div>
+              <div class="c-danger"><strong>Actual:</strong> ${stItem.actual}</div>
+            </div>
+          ` : ""}
+        </li>
+      `).join("");
+
+      const evHtml = state.compareBaseline
+        ? `<div class="evidence-grid compare">${renderOdooMiniFrame(c.evBase, "#41 Baseline")}${renderOdooMiniFrame(c.evCur, "#42 Current")}</div>`
+        : `<div class="evidence-grid">${renderOdooMiniFrame(c.evCur, "#42 Current")}</div>`;
+
+      document.getElementById("panel-evidence").innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <ul class="step-list">${stepsHtml}</ul>
+          <div class="evidence-card">
+            <div class="evidence-head">
+              <span>Evidence UI Capture</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-compare-baseline" aria-pressed="${state.compareBaseline}">
+                ${state.compareBaseline ? "Đang so sánh #41 vs #42" : "So sánh #41"}
+              </button>
+            </div>
+            ${evHtml}
+          </div>
+          <div>
+            <span class="field-label">Odoo Context</span>
+            <dl class="kv-list">
+              <dt>URL</dt><dd>${c.odooContext.url}</dd>
+              <dt>RPC</dt><dd>${c.odooContext.rpc}</dd>
+              <dt>Record</dt><dd>${c.odooContext.record}</dd>
+              <dt>User</dt><dd>${c.odooContext.user}</dd>
+            </dl>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("btn-compare-baseline").addEventListener("click", () => {
+        state.compareBaseline = !state.compareBaseline;
+        renderDrawer();
+      });
+
+      document.getElementById("panel-log").innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="field-label" style="margin:0;">Odoo Server Traceback</span>
+            <button type="button" class="btn btn-sm" id="btn-copy-log">Copy Log</button>
+          </div>
+          <pre class="code-block">${escapeHtml(c.traceback)}</pre>
+        </div>
+      `;
+      document.getElementById("btn-copy-log").addEventListener("click", () => copyText(c.traceback, "Đã copy Traceback"));
+
+      document.getElementById("panel-script").innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="field-label" style="margin:0;">Python Replay Script (oqa)</span>
+            <button type="button" class="btn btn-sm" id="btn-copy-script">Copy Script</button>
+          </div>
+          <pre class="code-block">${escapeHtml(c.script)}</pre>
+        </div>
+      `;
+      document.getElementById("btn-copy-script").addEventListener("click", () => copyText(c.script, "Đã copy Replay Script"));
+
+      ["evidence", "log", "script"].forEach(t => {
+        document.getElementById(`tab-${t}`).setAttribute("aria-selected", String(state.activeTab === t));
+        document.getElementById(`panel-${t}`).hidden = state.activeTab !== t;
+      });
+
+      document.getElementById("triage-note").value = c.note || "";
+      document.getElementById("triage-ticket").value = c.ticket || "";
+    }
+
+    /* =====================================================================
+       Command Palette Logic (Real Ctrl+K / ⌘K)
+       ===================================================================== */
+    function getCommands(q) {
+      const query = q.trim().toLowerCase();
+      const actions = [
+        { label: "Chuyển sang chế độ New Dev (Sprint UAT)", sub: "Mode", run: () => { state.mode = "newdev"; renderAll(); } },
+        { label: "Chuyển sang chế độ Maintenance (Regression)", sub: "Mode", run: () => { state.mode = "maintenance"; renderAll(); } },
+        { label: "Đổi giao diện Obsidian Dark ↔ Porcelain Light", sub: "Theme", run: () => toggleTheme() },
+        { label: "Lọc nhanh: Chỉ xem P0 / New Fail Regression", sub: "Filter", run: () => { state.activeNav = "regressions"; state.filters.status = "NEW_FAIL"; document.getElementById("filter-status").value = "NEW_FAIL"; renderAll(); } },
+        { label: "Xóa toàn bộ bộ lọc", sub: "Filter", run: () => resetFilters() },
+        ...state.cases.map(c => ({
+          label: `${c.id}: ${c.title}`,
+          sub: `${c.module} · ${c.status}`,
+          run: () => { state.selectedId = c.id; state.drawerOpen = true; renderAll(); }
+        }))
+      ];
+      return query ? actions.filter(a => `${a.label} ${a.sub}`.toLowerCase().includes(query)) : actions.slice(0, 8);
+    }
+
+    function openCmd() {
+      state.cmdOpen = true;
+      state.cmdIdx = 0;
+      const bd = document.getElementById("cmd-backdrop");
+      const inp = document.getElementById("cmd-input");
+      bd.hidden = false;
+      inp.value = "";
+      renderCmdList("");
+      inp.focus();
+    }
+
+    function closeCmd() {
+      state.cmdOpen = false;
+      document.getElementById("cmd-backdrop").hidden = true;
+    }
+
+    function renderCmdList(q) {
+      const items = getCommands(q);
+      const list = document.getElementById("cmd-list");
+      state.cmdIdx = Math.min(state.cmdIdx, Math.max(0, items.length - 1));
+      list.innerHTML = items.map((it, idx) => `
+        <button type="button" class="cmd-item" role="option" aria-selected="${idx === state.cmdIdx}" data-idx="${idx}">
+          <span>${escapeHtml(it.label)}</span>
+          <span class="cmd-item-sub">${escapeHtml(it.sub)}</span>
+        </button>
+      `).join("") || `<div style="padding:14px;color:var(--muted);font-size:12px;">Không tìm thấy lệnh phù hợp.</div>`;
+
+      list.querySelectorAll(".cmd-item").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.dataset.idx);
+          items[idx].run();
+          closeCmd();
+        });
+      });
+    }
+
+    function toggleTheme() {
+      document.documentElement.classList.add("theme-switching");
+      state.theme = state.theme === "linear-dark" ? "linear-light" : "linear-dark";
+      document.documentElement.setAttribute("data-theme", state.theme);
+      document.getElementById("theme-label").textContent = state.theme === "linear-dark" ? "Obsidian" : "Porcelain";
+      requestAnimationFrame(() => document.documentElement.classList.remove("theme-switching"));
+    }
+
+    function resetFilters() {
+      state.activeNav = "all";
+      state.filters = { module: "ALL", status: "ALL", role: "ALL", changedOnly: false, query: "" };
+      document.getElementById("search-input").value = "";
+      document.getElementById("search-clear").hidden = true;
+      document.getElementById("filter-status").value = "ALL";
+      document.getElementById("filter-role").value = "ALL";
+      document.getElementById("filter-changed").checked = false;
+      renderAll();
+    }
+
+    function renderAll() {
+      renderHeroAndNav();
+      renderModuleBar();
+      renderTable();
+      renderDrawer();
+    }
+
+    /* =====================================================================
+       Wiring
+       ===================================================================== */
+    document.getElementById("mode-maint").addEventListener("click", () => { state.mode = "maintenance"; renderAll(); });
+    document.getElementById("mode-newdev").addEventListener("click", () => { state.mode = "newdev"; renderAll(); });
+    document.getElementById("theme-toggle").addEventListener("click", toggleTheme);
+    document.getElementById("btn-export").addEventListener("click", () => showToast("Đã xuất báo cáo Excel kèm ảnh evidence (mô phỏng)."));
+
+    document.getElementById("btn-open-cmd").addEventListener("click", openCmd);
+    document.getElementById("cmd-backdrop").addEventListener("click", e => { if (e.target.id === "cmd-backdrop") closeCmd(); });
+    document.getElementById("cmd-input").addEventListener("input", e => { state.cmdIdx = 0; renderCmdList(e.target.value); });
+    document.getElementById("cmd-input").addEventListener("keydown", e => {
+      const items = getCommands(e.target.value);
+      if (e.key === "ArrowDown") { e.preventDefault(); state.cmdIdx = Math.min(items.length - 1, state.cmdIdx + 1); renderCmdList(e.target.value); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); state.cmdIdx = Math.max(0, state.cmdIdx - 1); renderCmdList(e.target.value); }
+      else if (e.key === "Enter" && items[state.cmdIdx]) { e.preventDefault(); items[state.cmdIdx].run(); closeCmd(); }
+      else if (e.key === "Escape") { e.preventDefault(); closeCmd(); }
+    });
+
+    // Sidebar nav filters
+    document.querySelectorAll(".sidebar .nav-item[data-nav]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.nav;
+        state.activeNav = key;
+        const map = { all: "ALL", regressions: "NEW_FAIL", review: "REVIEW", blocked: "BLOCKED" };
+        state.filters.status = map[key];
+        document.getElementById("filter-status").value = map[key];
+        document.getElementById("sidebar").classList.remove("open");
+        renderAll();
+      });
+    });
+
+    document.getElementById("btn-open-sidebar").addEventListener("click", () => document.getElementById("sidebar").classList.add("open"));
+    document.getElementById("btn-close-sidebar").addEventListener("click", () => document.getElementById("sidebar").classList.remove("open"));
+
+    document.getElementById("btn-primary-run").addEventListener("click", () => {
+      const targets = state.cases.filter(c => c.status === "NEW_FAIL" || c.status === "FAIL" || c.status === "BLOCKED");
+      if (!targets.length) { showToast("Không còn case Fail/Blocked để chạy lại."); return; }
+      targets.forEach(c => { c.status = "RUNNING"; });
+      renderAll();
+      showToast(`Đang rerun ${targets.length} case trên 4 worker...`);
+      setTimeout(() => {
+        targets.forEach(c => {
+          c.status = c.id === "TC25" ? "PASS" : (c.id === "TC04" ? "NEW_FAIL" : "FAIL");
+          if (c.status === "PASS") c.trend = [...c.trend.slice(1), "P"];
+        });
+        renderAll();
+        showToast("Hoàn tất rerun: TC25 đã PASS, TC04 vẫn FAIL.");
+      }, 850);
+    });
+
+    const searchInput = document.getElementById("search-input");
+    const searchClear = document.getElementById("search-clear");
+    searchInput.addEventListener("input", () => {
+      state.filters.query = searchInput.value;
+      searchClear.hidden = searchInput.value.length === 0;
+      renderTable();
+    });
+    searchClear.addEventListener("click", () => {
+      searchInput.value = "";
+      state.filters.query = "";
+      searchClear.hidden = true;
+      searchInput.focus();
+      renderTable();
+    });
+
+    document.getElementById("filter-status").addEventListener("change", e => { state.filters.status = e.target.value; renderTable(); });
+    document.getElementById("filter-role").addEventListener("change", e => { state.filters.role = e.target.value; renderTable(); });
+    document.getElementById("filter-changed").addEventListener("change", e => { state.filters.changedOnly = e.target.checked; renderTable(); });
+    document.getElementById("btn-reset-filters").addEventListener("click", resetFilters);
+
+    document.getElementById("select-all").addEventListener("change", e => {
+      const list = getFilteredCases();
+      if (e.target.checked) list.forEach(c => state.checkedIds.add(c.id));
+      else list.forEach(c => state.checkedIds.delete(c.id));
+      renderTable();
+    });
+    document.getElementById("bulk-clear").addEventListener("click", () => { state.checkedIds.clear(); renderTable(); });
+    document.getElementById("bulk-known").addEventListener("click", () => {
+      state.cases.forEach(c => { if (state.checkedIds.has(c.id)) c.status = "KNOWN_BUG"; });
+      const n = state.checkedIds.size;
+      state.checkedIds.clear();
+      renderAll();
+      showToast(`Đã đánh dấu Known Bug cho ${n} testcase.`);
+    });
+    document.getElementById("bulk-rerun").addEventListener("click", () => {
+      const ids = [...state.checkedIds];
+      state.checkedIds.clear();
+      state.cases.forEach(c => { if (ids.includes(c.id)) c.status = "RUNNING"; });
+      renderAll();
+      setTimeout(() => {
+        state.cases.forEach(c => { if (ids.includes(c.id)) { c.status = "PASS"; c.trend = [...c.trend.slice(1), "P"]; } });
+        renderAll();
+        showToast(`Đã rerun xong ${ids.length} testcase.`);
+      }, 750);
+    });
+
+    document.getElementById("btn-close-drawer").addEventListener("click", () => { state.drawerOpen = false; renderAll(); });
+    ["evidence", "log", "script"].forEach(t => {
+      document.getElementById(`tab-${t}`).addEventListener("click", () => { state.activeTab = t; renderDrawer(); });
+    });
+
+    document.getElementById("d-rerun").addEventListener("click", () => {
+      const c = state.cases.find(x => x.id === state.selectedId);
+      if (!c) return;
+      const prev = c.status;
+      c.status = "RUNNING";
+      renderAll();
+      setTimeout(() => {
+        c.status = prev === "BLOCKED" ? "PASS" : prev;
+        if (c.status === "PASS") c.trend = [...c.trend.slice(1), "P"];
+        renderAll();
+        showToast(`Rerun ${c.id} hoàn tất (${c.status}).`);
+      }, 700);
+    });
+    document.getElementById("d-approve").addEventListener("click", () => {
+      const c = state.cases.find(x => x.id === state.selectedId);
+      if (!c) return;
+      c.status = "PASS";
+      c.trend = [...c.trend.slice(1), "P"];
+      renderAll();
+      showToast(`Đã duyệt PASS cho ${c.id}. Release Gate đã cập nhật.`);
+    });
+    document.getElementById("d-known").addEventListener("click", () => {
+      const c = state.cases.find(x => x.id === state.selectedId);
+      if (!c) return;
+      c.status = "KNOWN_BUG";
+      renderAll();
+      showToast(`Đã chuyển ${c.id} sang Known Bug.`);
+    });
+    document.getElementById("d-copy-jira").addEventListener("click", () => {
+      const c = state.cases.find(x => x.id === state.selectedId);
+      if (!c) return;
+      const fs = c.steps.find(s => s.status === "FAIL");
+      const report = `[${c.module}] ${c.id}: ${c.title}\nEnv: Odoo 17.0 | DB: prod_clone_1212 | Commit: 8f3a1c2 | Role: ${c.role}\nRecord: ${c.odooContext.record}\nRPC: ${c.odooContext.rpc}\n${fs ? `Expected: ${fs.expected}\nActual: ${fs.actual}` : `Status: ${c.status}`}`;
+      copyText(report, `Đã copy Bug Report cho ${c.id}`);
+    });
+    document.getElementById("triage-form").addEventListener("submit", e => {
+      e.preventDefault();
+      const c = state.cases.find(x => x.id === state.selectedId);
+      if (!c) return;
+      c.note = document.getElementById("triage-note").value.trim();
+      c.ticket = document.getElementById("triage-ticket").value.trim();
+      renderTable();
+      showToast(`Đã lưu ghi chú triage cho ${c.id}.`);
+    });
+
+    document.addEventListener("keydown", e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        state.cmdOpen ? closeCmd() : openCmd();
+        return;
+      }
+      if (state.cmdOpen) return;
+
+      const tag = document.activeElement?.tagName;
+      const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if (e.key === "/" && !typing) { e.preventDefault(); searchInput.focus(); return; }
+      if (e.key === "Escape" && state.drawerOpen && !typing) { state.drawerOpen = false; renderAll(); return; }
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !typing) {
+        const list = getFilteredCases();
+        if (!list.length) return;
+        e.preventDefault();
+        const idx = list.findIndex(x => x.id === state.selectedId);
+        const next = e.key === "ArrowDown" ? Math.min(list.length - 1, idx + 1) : Math.max(0, idx - 1);
+        state.selectedId = list[next].id;
+        state.drawerOpen = true;
+        renderAll();
+      }
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

@@ -329,12 +329,16 @@ def replay_case(sid, cid):
     return replay.request(sid, cid, _replay_queue, _run_replay)
 
 
+def worker_count(sess, ws, workers=None):
+    return workers or sess["data"].get("workers") or int(ws.get("workers", 4))
+
+
 def run_session(sid, *, runner=_run_subprocess, workers=None):
     sess = analyze.require_confirmed(sid)
     from .run import briefs, mailbox
     mailbox.reset(sid, [c["id"] for c in store.cases(sid) if c["selected"] and c["status"] in ("QUEUED", "STOPPED")])
     ws = workspace.load(sess["ws"])
-    workers = workers or sess["data"].get("workers") or int(ws.get("workers", 4))
+    workers = worker_count(sess, ws, workers)
     case_timeout, run_timeout = (sess["data"].get(key) for key in ("case_timeout", "run_timeout"))
     run_deadline = Deadline(run_timeout, "Session", reserve=min(3, run_timeout / 10)) if run_timeout else None
     bounded = bool(case_timeout or run_timeout)

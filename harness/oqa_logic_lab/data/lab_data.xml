@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <!-- Pricelists: two in USD, one in EUR (R13 domain depends on currency). -->
+    <record id="pricelist_usd_std" model="oqa.lab.pricelist">
+        <field name="name">Lab USD Standard</field>
+        <field name="currency_id" ref="base.USD"/>
+    </record>
+    <record id="pricelist_usd_vip" model="oqa.lab.pricelist">
+        <field name="name">Lab USD VIP</field>
+        <field name="currency_id" ref="base.USD"/>
+    </record>
+    <record id="pricelist_eur_std" model="oqa.lab.pricelist">
+        <field name="name">Lab EUR Standard</field>
+        <field name="currency_id" ref="base.EUR"/>
+    </record>
+
+    <!-- Partners -->
+    <record id="partner_azure" model="res.partner">
+        <field name="name">Azure Interior</field>
+        <field name="lab_is_customer" eval="True"/>
+        <field name="lab_requires_po" eval="True"/>
+        <field name="lab_pricelist_id" ref="pricelist_usd_std"/>
+    </record>
+    <record id="partner_blocked" model="res.partner">
+        <field name="name">Blocked Co</field>
+        <field name="lab_is_customer" eval="True"/>
+        <field name="lab_blocked" eval="True"/>
+        <field name="lab_pricelist_id" ref="pricelist_usd_vip"/>
+    </record>
+    <record id="partner_plain" model="res.partner">
+        <field name="name">Plain Customer</field>
+        <field name="lab_is_customer" eval="True"/>
+        <field name="lab_pricelist_id" ref="pricelist_usd_std"/>
+    </record>
+    <record id="partner_prospect" model="res.partner">
+        <field name="name">Prospect Ltd</field>
+    </record>
+    <record id="contact_azure_1" model="res.partner">
+        <field name="name">Azure Contact One</field>
+        <field name="parent_id" ref="partner_azure"/>
+        <field name="type">contact</field>
+    </record>
+    <record id="contact_azure_2" model="res.partner">
+        <field name="name">Azure Contact Two</field>
+        <field name="parent_id" ref="partner_azure"/>
+        <field name="type">contact</field>
+    </record>
+
+    <!-- Categories: three per kind -->
+    <record id="cat_goods_hardware" model="oqa.lab.category">
+        <field name="name">Hardware</field><field name="kind">goods</field>
+    </record>
+    <record id="cat_goods_furniture" model="oqa.lab.category">
+        <field name="name">Furniture</field><field name="kind">goods</field>
+    </record>
+    <record id="cat_goods_supplies" model="oqa.lab.category">
+        <field name="name">Supplies</field><field name="kind">goods</field>
+    </record>
+    <record id="cat_service_consulting" model="oqa.lab.category">
+        <field name="name">Consulting</field><field name="kind">service</field>
+    </record>
+    <record id="cat_service_training" model="oqa.lab.category">
+        <field name="name">Training</field><field name="kind">service</field>
+    </record>
+    <record id="cat_service_support" model="oqa.lab.category">
+        <field name="name">Support</field><field name="kind">service</field>
+    </record>
+    <record id="cat_sub_basic" model="oqa.lab.category">
+        <field name="name">Basic Plan</field><field name="kind">subscription</field>
+    </record>
+    <record id="cat_sub_pro" model="oqa.lab.category">
+        <field name="name">Pro Plan</field><field name="kind">subscription</field>
+    </record>
+    <record id="cat_sub_enterprise" model="oqa.lab.category">
+        <field name="name">Enterprise Plan</field><field name="kind">subscription</field>
+    </record>
+
+    <!-- Products: one is not for sale, kinds differ -->
+    <record id="product_chair" model="oqa.lab.product">
+        <field name="name">Lab Chair</field><field name="kind">goods</field><field name="price">120</field>
+    </record>
+    <record id="product_desk" model="oqa.lab.product">
+        <field name="name">Lab Desk</field><field name="kind">goods</field><field name="price">450</field>
+    </record>
+    <record id="product_lamp_retired" model="oqa.lab.product">
+        <field name="name">Lab Retired Lamp</field><field name="kind">goods</field>
+        <field name="price">30</field><field name="active_sale" eval="False"/>
+    </record>
+    <record id="product_consulting_hour" model="oqa.lab.product">
+        <field name="name">Lab Consulting Hour</field><field name="kind">service</field>
+        <field name="price">100</field>
+    </record>
+    <record id="product_workshop_day" model="oqa.lab.product">
+        <field name="name">Lab Workshop Day</field><field name="kind">service</field>
+        <field name="price">800</field>
+    </record>
+    <record id="product_cloud_plan" model="oqa.lab.product">
+        <field name="name">Lab Cloud Plan</field><field name="kind">subscription</field>
+        <field name="price">60</field>
+    </record>
+
+    <!-- Tags: kind empty fits every kind (R09) -->
+    <record id="tag_urgent" model="oqa.lab.tag"><field name="name">Urgent</field></record>
+    <record id="tag_warehouse" model="oqa.lab.tag">
+        <field name="name">Warehouse</field><field name="kind">goods</field>
+    </record>
+    <record id="tag_onsite" model="oqa.lab.tag">
+        <field name="name">On-site</field><field name="kind">service</field>
+    </record>
+    <record id="tag_annual" model="oqa.lab.tag">
+        <field name="name">Annual</field><field name="kind">subscription</field>
+    </record>
+</odoo>

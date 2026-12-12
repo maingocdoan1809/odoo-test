@@ -1,7 +1,7 @@
 """PreToolUse guard (Claude Code / AGY / Codex):
 1. Block destructive Odoo database commands (dropdb/createdb/pg_restore/DROP DATABASE/web/database/*).
 2. Keep read-only agents (`oqa-advisor`, `oqa-reviewer`) strictly read-only.
-3. Restrict `oqa-case` writes to its mailbox `reply.txt` file only (never edit repository files).
+3. Restrict `oqa-case` writes to mailbox reply files (never edit repository files).
 Pure stdlib (< 15ms); unexpected errors fail open so a hook never breaks a session.
 """
 import json
@@ -59,11 +59,11 @@ def check_event(data):
         if tool in SHELL_TOOLS and BASH_WRITE.search(cmd):
             return f"Blocked by oqa PreToolUse guard: {agent} is read-only and cannot run write shell commands."
 
-    # 3. Restrict oqa-case file writes to its mailbox reply.txt only
+    # 3. Keep the legacy reply.txt and the current per-turn reply-NN.txt names.
     if agent == "oqa-case" and tool in EDIT_TOOLS and target:
         p = Path(target.replace("\\", "/"))
-        if not (p.name == "reply.txt" and p.parent.name == "mail"):
-            return f"Blocked by oqa PreToolUse guard: oqa-case may only write to mail/reply.txt, not {target!r}."
+        if not (p.parent.name == "mail" and re.fullmatch(r"reply(?:-[0-9]{2,})?\.txt", p.name)):
+            return f"Blocked by oqa PreToolUse guard: oqa-case may only write mailbox reply files ({target!r})."
 
     return None
 

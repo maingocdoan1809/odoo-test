@@ -31,6 +31,10 @@ def test_pre_tool_blocks_db_destruction_readonly_writes_and_case_repo_edits():
     assert pre_tool.check_event({"tool_name": "write_file", "agent_type": "oqa-case", "tool_input": {"Path": "/repo/oqa/flow.py"}})
     assert pre_tool.check_event({"tool_name": "write_file", "agent_type": "oqa-case",
                                  "tool_input": {"Path": "/home/u/.odoo-test-v2/workspaces/w/sessions/s/cases/1/mail/reply.txt"}}) is None
+    assert pre_tool.check_event({"tool_name": "Write", "agent_type": "oqa-case",
+                                "tool_input": {"file_path": r"C:\oqa\cases\1\mail\reply-02.txt"}}) is None
+    assert pre_tool.check_event({"tool_name": "Write", "agent_type": "oqa-case",
+                                "tool_input": {"file_path": r"C:\oqa\cases\1\mail\turn-02.md"}})
 
 
 def test_post_tool_logs_only_oqa_commands(tmp_path):

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_lab_root" name="OQA Logic Lab" sequence="900"/>
+    <menuitem id="menu_lab_orders" name="Orders" parent="menu_lab_root"
+              action="action_orders" sequence="10"/>
+    <menuitem id="menu_lab_service_orders" name="Service Orders" parent="menu_lab_root"
+              action="action_service_orders" sequence="20"/>
+    <menuitem id="menu_lab_dispatch" name="Phiếu điều phối giao hàng" parent="menu_lab_root"
+              action="action_dispatch" sequence="30"/>
+    <menuitem id="menu_lab_config" name="Configuration" parent="menu_lab_root" sequence="90"/>
+    <menuitem id="menu_lab_categories" name="Categories" parent="menu_lab_config"
+              action="action_categories" sequence="10"/>
+    <menuitem id="menu_lab_products" name="Products" parent="menu_lab_config"
+              action="action_products" sequence="20"/>
+</odoo>

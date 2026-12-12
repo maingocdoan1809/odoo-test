@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- R12: group that the admin profile is not in, so manager_note is hidden for it. -->
+    <record id="group_lab_manager" model="res.groups">
+        <field name="name">OQA Lab Manager</field>
+    </record>
+</odoo>
