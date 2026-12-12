@@ -1721,27 +1721,10 @@ async function sendHint(event) {
   }
 }
 async function post(p){return api(p,{session:S.sid}).then(r=>{render();return r}).catch(e=>alert(e.message))}
-async function exportReport(){
-  const btn = $("#export-session");
-  if (btn) btn.disabled = true;
-  showToast("Đang xuất báo cáo Excel…");
-  try {
-    const result = await api("/api/report", {session: S.sid});
-    if (result?.path) {
-      const a = document.createElement("a");
-      a.href = "/api/report-download?session=" + encodeURIComponent(S.sid) + "&existing=1";
-      a.download = String(result.path).split(/[\\/]/).pop() || "report.xlsx";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      showToast("Đã tải xuống: " + a.download);
-    }
-    render();
-  } catch (e) {
-    alert(e.message);
-  } finally {
-    if (btn) btn.disabled = false;
-  }
+function exportReport(){
+  if (!S.sid) return;
+  showToast("Đang xuất và tải file Excel…");
+  window.location.assign("/api/report-download?session=" + encodeURIComponent(S.sid));
 }
 async function rerun(id){try{await api("/api/rerun",{session:S.sid,case:id});showToast(`Đã xếp hàng chạy lại ${id} — cần agent oqa-case nhận lượt.`);render()}catch(e){alert(e.message)}}
 async function rerunFailed(){
