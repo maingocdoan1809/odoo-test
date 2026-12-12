@@ -4,6 +4,23 @@ from collections import defaultdict
 from difflib import SequenceMatcher
 
 
+_INLINE_MARKER = re.compile(r"[ \t]+(?=CHECK \d+ \[[^\]\r\n]+\]:|AUDIT (?:SETUP|ACTION|CHECK):)")
+
+
+def separate_reply_markers(answer):
+    """Accept structured verdict replies that a terminal or agent wrapped onto one line."""
+    lines = []
+    fenced = False
+    for line in answer.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced and line.startswith(("VERDICT ", "VERDICT:", "CHECK ", "AUDIT ")):
+            lines.extend(_INLINE_MARKER.split(line))
+            continue
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def approved_expectations(steps):
     return {step["n"]: step["expected"] for step in steps if isinstance(step.get("expected"), str)
             and step["expected"].strip()}
@@ -134,7 +151,9 @@ def validate(answer, status, expectations, checks, *, expected_fields=None, non_
     if status == "PASS" and set(claims) != set(expectations):
         return {}, "Provide CHECK evidence for every approved expectation before PASS."
     if status == "FAIL" and not any(f"S{n}.FAIL" in claim["checks"] for n, claim in claims.items()):
-        return {}, "Cite the failed check that contradicts the approved expectation before FAIL."
+        failed = next((n for n, items in checks.items() if any(key == f"S{n}.FAIL" for key, _ in items)), None)
+        example = f" Use CHECK {failed} [S{failed}.FAIL]: <observed contradiction>." if failed is not None else ""
+        return {}, "Cite the failed check that contradicts the approved expectation before FAIL." + example
     return claims, ""
 
 

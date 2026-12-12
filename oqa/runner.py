@@ -10,6 +10,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from . import OqaError, paths, store
+from .run.deadline import DeadlineExceeded
 
 def plan_of(c):
     a = c["analysis"] or {}
@@ -50,12 +51,22 @@ def _launch_case(sess, c, out, run_id, env_name, headless, *args, **streams):
                             env={**os.environ, "PYTHONUTF8": "1"}, **streams, **paths.popen_group())
 
 
-def _run_subprocess(sess, c, script, out, run_id, env_name="main", headless=True):
-    proc = _launch_case(sess, c, out, run_id, env_name, headless, "--script", str(script),
+def _run_subprocess(sess, c, script, out, run_id, env_name="main", headless=True, *, deadline=None):
+    if deadline is not None:
+        deadline.check()
+    args = ["--script", str(script)]
+    if deadline is not None and headless:
+        args.append("--compact-evidence")
+    proc = _launch_case(sess, c, out, run_id, env_name, headless, *args,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     _children.add(proc)
     try:
-        _, err = proc.communicate(timeout=900)
+        _, err = proc.communicate(timeout=deadline.remaining() if deadline is not None else 900)
+    except subprocess.TimeoutExpired:
+        paths.kill_tree(proc)
+        if deadline is not None:
+            raise DeadlineExceeded(f"{deadline.label} time limit reached during replay") from None
+        err = "timeout"
     except Exception:
         paths.kill_tree(proc)
         err = "timeout"
@@ -70,16 +81,24 @@ _stop = threading.Event()
 
 
 class LiveProc:
-    def __init__(self, sess, c, out, run_id, env_name="main", headless=True):
+    def __init__(self, sess, c, out, run_id, env_name="main", headless=True, *, deadline=None):
         """c["fixture_run"]: setup records are reused across the attempts of this case run (fixtures.json beside the runs)."""
         self.out = out
         self.session, self.case = sess["id"], c["id"]
         self.execution = None
+        self.deadline = deadline
+        if deadline is not None:
+            deadline.check()
         reuse = (["--fixture-run", c["fixture_run"], "--fixtures", str(Path(out).parent / "fixtures.json")]
                  if c.get("fixture_run") else [])
         self.proc = _launch_case(sess, c, out, run_id, env_name, headless, "--serve", *reuse, stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         _children.add(self.proc)
+        self.timer = None
+        if deadline is not None:
+            self.timer = threading.Timer(deadline.remaining(), paths.kill_tree, (self.proc,))
+            self.timer.daemon = True
+            self.timer.start()
         self.ready = None
 
     def _activity(self, kind, **data):
@@ -150,7 +169,10 @@ class LiveProc:
         try:
             self.proc.stdin.write(json.dumps({"op": "close", "trace": trace}) + "\n")
             self.proc.stdin.flush()
-            self.proc.wait(timeout=30)
+            self.proc.wait(timeout=min(30, self.deadline.remaining()) if self.deadline is not None else 30)
         except Exception:
             paths.kill_tree(self.proc)
+        finally:
+            if self.timer is not None:
+                self.timer.cancel()
         _children.discard(self.proc)

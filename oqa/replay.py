@@ -82,6 +82,13 @@ def work(tasks, run):
             tasks.task_done()
 
 
+def run_bounded(sid, cid, run):
+    result, kind, data = _run(sid, cid, False, run)
+    store.update_case(sid, cid, replay=result)
+    store.event(sid, kind, cid, data)
+    return result
+
+
 def _run(sid, cid, manual, run):
     try:
         sess, c = store.session(sid), store.case(sid, cid)

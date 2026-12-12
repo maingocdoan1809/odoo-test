@@ -222,6 +222,69 @@ def test_error_classes(result, kind):
     assert taxonomy.classify(result) == kind
 
 
+def test_a_verified_check_can_supply_the_verdict_reason_without_another_reply():
+    result = {"verdict": "PASS", "steps": [{"n": 1, "status": "PASS",
+                                              "checks": [{"detail": "The visible form is Draft."}]}]}
+    calls = []
+
+    def ask(role, prompt, **kwargs):
+        calls.append(role)
+        return "VERDICT PASS [RUN]:\nCHECK 1 [S1.C1]: The visible form is Draft."
+
+    assert repair.review(result, "", 1, "", ask, lambda *_: None, can_repair=True,
+                         expectations={1: "The form is Draft."}) == (None, "")
+    assert calls == ["verify"]
+    assert result["agent_judgement"] == "VERDICT PASS: The visible form is Draft."
+
+
+def test_a_failed_check_citation_disambiguates_the_generic_run_marker():
+    result = {"verdict": "FAIL", "steps": [{"n": 1, "status": "FAIL", "error": "Amount was 900."}]}
+    answer = "VERDICT FAIL [RUN]: The amount changed to 900.\nCHECK 1 [S1.FAIL]: Amount was 900."
+    assert repair.review(result, "", 1, "", lambda *_: answer, lambda *_: None, can_repair=True,
+                         expectations={1: "Amount is 450."}) == (None, "")
+    assert result["verified_evidence"] == "FAILED_STEP"
+
+
+def test_fail_header_without_colon_still_requires_audit_and_check_evidence():
+    result = {"verdict": "FAIL", "steps": [{"n": 1, "status": "FAIL", "error": "Amount was 900."}]}
+    reply = "VERDICT FAIL [FAILED_STEP]\nCHECK 1 [S1.FAIL]: Amount was 900."
+    audit = "\nAUDIT SETUP: Used the approved record.\nAUDIT ACTION: Changed quantity.\nAUDIT CHECK: Amount was 900."
+    answers = iter([reply, reply + audit])
+    assert repair.review(result, "", 1, "", lambda *_: next(answers), lambda *_: None, can_repair=True,
+                         expectations={1: "Amount is 450."}, audit_context="Approved quantity change.") == (None, "")
+    assert result["agent_judgement"] == "VERDICT FAIL: Amount was 900."
+    assert len(result["fail_audit"]) == 3
+
+
+def test_complete_fail_audit_can_arrive_with_the_verdict():
+    result = {"verdict": "FAIL", "steps": [{"n": 1, "status": "FAIL", "error": "Amount was 900."}]}
+    reply = ("VERDICT FAIL [FAILED_STEP]: Amount was 900.\nCHECK 1 [S1.FAIL]: Amount was 900.\n"
+             "AUDIT SETUP: Used approved record.\nAUDIT ACTION: Changed quantity.\nAUDIT CHECK: Amount was 900.")
+    calls = []
+
+    def ask(role, prompt):
+        calls.append(prompt)
+        return reply
+
+    assert repair.review(result, "", 1, "", ask, lambda *_: None, can_repair=True,
+                         expectations={1: "Amount is 450."}, audit_context="Approved quantity change.") == (None, "")
+    assert len(calls) == 1 and "CHECK 1 [S1.FAIL]" in calls[0]
+    assert len(result["fail_audit"]) == 3
+
+
+@pytest.mark.parametrize("header", ["VERDICT PASS [RUN]:", "VERDICT: PASS —"])
+def test_verdict_accepts_check_markers_on_the_same_line(header):
+    result = {"verdict": "PASS", "steps": [
+        {"n": 1, "status": "PASS", "checks": [{"detail": "field name shows First"}]},
+        {"n": 2, "status": "PASS", "checks": [{"detail": "field name shows Second"}]},
+    ]}
+    reply = f"{header} Updated name. CHECK 1 [S1.C1]: First. CHECK 2 [S2.C1]: Second."
+    assert repair.review(result, "", 2, "", lambda *_: reply, lambda *_: None, can_repair=True,
+                         expectations={1: "Name is First", 2: "Name is Second"}) == (None, "")
+    assert result["agent_judgement"] == "VERDICT PASS: Updated name."
+    assert set(result["verified_expectations"]) == {1, 2}
+
+
 def test_failed_step_evidence_names_the_record_the_check_ran_on():
     evidence, detail = repair._evidence({"verdict": "FAIL", "steps": [
         {"n": 3, "status": "FAIL", "error": "Field state: expected = 'Draft'", "at": "sale.order #165 form 'S00153'"}]}, [3])

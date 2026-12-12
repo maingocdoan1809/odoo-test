@@ -231,6 +231,9 @@ def nothing_saved(calls, error):
 
 def can_resume(previous, fixed, step, result=None):
     """Reuse the page only when the failed unit performed checks and the fix preserves its inputs."""
+    if any(s.get("n") == step and s.get("start_unsaved") for s in (result or {}).get("steps", [])):
+        # Rewind discards the form, including unsaved inputs set by earlier steps.
+        return False
     try:
         old, new = units(previous), units(fixed)
         index = next(i for i, (n, _) in enumerate(old) if n == step)

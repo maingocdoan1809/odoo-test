@@ -68,9 +68,15 @@ def _verdict(answer):
         if line.lstrip().startswith("```"):
             fenced = not fenced
         elif not fenced:
-            match = re.fullmatch(r"VERDICT (PASS|FAIL|BLOCKED)(?: \[([^\]]+)\])?:\s*(\S.*)", line.strip())
+            match = re.fullmatch(
+                r"VERDICT(?::\s*|\s+)(PASS|FAIL|BLOCKED)(?:\s+\[([^\]]+)\])?(?:\s*[:—–-]\s*(.*))?",
+                line.strip(),
+            )
             if match:
-                return match.groups()
+                status, evidence, reason = match.groups()
+                return status, evidence, reason or ""
+            if line.strip() in ("PASS", "FAIL"):
+                return line.strip(), None, ""
     return None
 
 
@@ -118,57 +124,7 @@ def _repair_problem(code, candidate, step, result):
     return "", ""
 
 
-def failure_key(step, result):
-    """Keep separate repair budgets for different failures within a single step."""
-    error = (result.get("error") or "").split(" (script line", 1)[0]
-    for key in sorted(result.get("run_keys") or (), key=len, reverse=True):
-        if key:
-            error = error.replace(key, "<run value>")
-    error = re.sub(r"\b(?:202\d{5}-\d{6}-[0-9a-f]+|[A-Z]{2,8}\d{5,})\b", "<run value>", error)
-    command = next((c for c in reversed(result.get("commands", [])) if c.get("status") != "ok"), {})
-    if "selectmenu" in error.casefold() or "no choice matches" in error.casefold():
-        error = re.split(r"\b(?:for|matches)\b", error, maxsplit=1)[0]
-    return step, result["verdict"], command.get("name"), error.casefold().split("\n", 1)[0]
-
-
-class _NormalizeChoice(ast.NodeTransformer):
-    def visit_Constant(self, node):
-        if isinstance(node.value, str):
-            return ast.copy_location(ast.Constant(node.value.casefold()), node)
-        return node
-
-
-def _repeats_choice(code, candidate, result):
-    error = result.get("error", "").casefold()
-    if "selectmenu" not in error and "no choice matches" not in error:
-        return False
-    try:
-        return ast.dump(_NormalizeChoice().visit(ast.parse(code))) == ast.dump(
-            _NormalizeChoice().visit(ast.parse(candidate)))
-    except SyntaxError:
-        return False
-
-
-def _same_operations_before_failure(previous, candidate, step):
-    def operations(source):
-        observed = []
-        for n, statements in units(source):
-            if n is not None and n > step:
-                break
-            for stmt in statements:
-                for node in ast.walk(stmt):
-                    if isinstance(node, ast.Call):
-                        name = ast.unparse(node.func)
-                        if name.startswith(("o.", "data.")) and not name.startswith("o.expect_") and name not in {
-                            "o.step", "o.observe",
-                        }:
-                            observed.append(ast.dump(node))
-        return observed
-
-    try:
-        return operations(previous) == operations(candidate)
-    except (SyntaxError, OqaError):
-        return False
+from .repair_check import _repeats_choice, _same_operations_before_failure, failure_key  # noqa: E402, F401
 
 
 def _fail_audit(context, code, result, step):
@@ -236,7 +192,7 @@ def review(result, code, step, prompt, ask, event, *, can_repair, approved=(), p
     checks = verdict_evidence.catalog(result, expectations)
     coverage = verdict_evidence.instructions(expectations, checks)
     if coverage:
-        prompt += "\n" + coverage
+        prompt = coverage + "\n\n" + prompt if stateful else prompt + "\n" + coverage
     required = set()
     feedback = ""
     probes = rejected = 0
@@ -248,6 +204,11 @@ def review(result, code, step, prompt, ask, event, *, can_repair, approved=(), p
         if evidence_id == "FAILED_STEP":
             prompt += ("\nA verified contradiction of an approved expectation is FAIL. Later steps are unnecessary for "
                        "that verdict. If the script checked the wrong record, screen or criterion, repair it instead.")
+            if audit_context is not None:
+                prompt += (f"\nTo finish FAIL in this reply, use VERDICT FAIL [FAILED_STEP]: <reason>, "
+                           f"CHECK {step} [S{step}.FAIL]: <observed contradiction>, and three separate lines "
+                           "AUDIT SETUP: <observed prerequisites>, AUDIT ACTION: <observed action and record>, "
+                           "AUDIT CHECK: <comparison with the approved expectation>.")
     else:
         prompt += ("\nThis attempt has no evidence for a final verdict. Diagnose the problem using the available "
                    "evidence, then provide a corrected script without changing the approved checks.")
@@ -306,33 +267,39 @@ def review(result, code, step, prompt, ask, event, *, can_repair, approved=(), p
                          ("\nNow provide the corrected script." if probes == PROBE_ATTEMPTS else ""))
             continue
 
+        answer = verdict_evidence.separate_reply_markers(answer)
         verdict = _verdict(answer)
         if verdict:
             status, cited, reason = verdict
             claims, coverage_problem = verdict_evidence.validate(answer, status, expectations, checks,
                                                                  expected_fields=expected_fields,
                                                                  non_default_before=non_default_before)
+            if not reason and not claims and not coverage_problem:
+                coverage_problem = "Add a concrete reason on the VERDICT line, or provide the required CHECK evidence."
             if (status == "BLOCKED" and audit_context is not None and can_repair
                     and not (result.get("dependency") or result.get("env_dependency"))):
                 coverage_problem = ("No required dependency has been verified. Find a different way to execute the "
                                     "approved step. Use a focused PROBE if available, then submit the full repaired script.")
             if (not coverage_problem and status == candidate_verdict and evidence_id
                     and not (result.get("probe_navigation") or result.get("probe_edit"))
-                    and (cited is None or cited == evidence_id)):
-                if status == "FAIL" and audit_context is not None and not auditing:
+                    and (cited is None or cited == evidence_id or (cited == "RUN" and evidence_id == "FAILED_STEP" and claims))):
+                audit = _audit_lines(answer) if status == "FAIL" and audit_context is not None else []
+                if status == "FAIL" and audit_context is not None and not auditing and not audit:
                     auditing = True
                     event("fail_audit_requested", {"step": step})
                     feedback += _fail_audit(audit_context, code, result, step)
                     continue
-                audit = _audit_lines(answer) if auditing else []
                 if auditing and not audit:
-                    problem = ("verdict", "Complete all three AUDIT lines with observed evidence, or return a repair.")
+                    problem = ("verdict", "Complete all three AUDIT lines with observed evidence, or return a repair. "
+                               "Use AUDIT SETUP:, AUDIT ACTION:, and AUDIT CHECK: alongside the VERDICT and CHECK lines.")
                 else:
+                    if not reason:
+                        reason = " ".join(claim["reason"] for claim in claims.values())
                     result["agent_judgement"] = f"VERDICT {status}: {reason}"
                     result["verified_evidence"] = evidence_id
                     if claims:
                         result["verified_expectations"] = claims
-                    if auditing:
+                    if audit:
                         result["fail_audit"] = audit
                     event("browser_verified", {"verdict": status, "observed": f"[{evidence_id}] {detail}"})
                     return None, ""

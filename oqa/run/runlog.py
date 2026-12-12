@@ -50,6 +50,15 @@ def read_log(sid):
     return out
 
 
+def digest_runs(sid):
+    notes = []
+    for c in store.cases(sid):
+        result = c["result"] or {}
+        if result.get("fixes") or result.get("verdict") in ("FAIL", "BLOCKED"):
+            notes.append(f"{c['id']} {result.get('verdict')} fixes={result.get('fixes')} error={str(result.get('error'))[:300]}")
+    return notes
+
+
 def _case_flags(c):
     r = c.get("result") or {}
     flags = []

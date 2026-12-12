@@ -257,11 +257,16 @@ def parse_arch(arch, fields_info=None, view_type="form", *, related_fields=None)
             name = el.get("name")
             info = fields_info.get(name, {})
             mods = _legacy_attrs(el)
+            own_hidden = el.get("invisible", mods.get("invisible", False))
+            column_hidden = el.get("column_invisible", mods.get("column_invisible", False))
+            save_hidden = combine(own_hidden, [column_hidden])
             item = {"name": name, "label": el.get("string") or info.get("string") or name, "type": info.get("type", ""),
                     "relation": info.get("relation", ""), "widget": el.get("widget", ""), "domain": el.get("domain") or info.get("domain") or "",
                     "required": el.get("required", mods.get("required", info.get("required", False))),
                     "readonly": el.get("readonly", mods.get("readonly", info.get("readonly", False))),
-                    "invisible": combine(el.get("invisible", mods.get("invisible", el.get("column_invisible", False))), hidden_by(parents))}
+                    "invisible": combine(save_hidden, hidden_by(parents))}
+            if item["invisible"] != save_hidden:
+                item["save_invisible"] = save_hidden
             if info.get("selection"):
                 item["selection"] = info["selection"]
             if item["relation"] and item["type"] in ("one2many", "many2many"):
@@ -282,8 +287,10 @@ def parse_arch(arch, fields_info=None, view_type="form", *, related_fields=None)
                 if item.get("subviews"):
                     merged["subviews"] = {**item["subviews"], **old.get("subviews", {})}
                 merged["invisible"] = _all(old["invisible"], item["invisible"])
+                if "save_invisible" in old or "save_invisible" in item:
+                    merged["save_invisible"] = _all(old.get("save_invisible", old["invisible"]), item.get("save_invisible", item["invisible"]))
                 merged["readonly"] = _all(old["readonly"], item["readonly"])
-                merged["required"] = old["required"] if _true(old["required"]) else item["required"] if _true(item["required"]) else (old["required"] or item["required"])
+                merged["required"] = combine(old["required"], [item["required"]])
                 fields[seen[name]] = merged
         elif el.tag == "button":
             buttons.append({"name": el.get("name", ""), "type": el.get("type", ""), "label": el.get("string") or el.get("title") or "",

@@ -5,6 +5,7 @@ import time
 from .. import OqaError
 from ..odoo import meta
 from . import js
+from .date_ranges import PICKER
 from .errors import FixtureNeeded
 from .field_reasons import never_created, selection_label
 from .session import FIND_S, ToolError, norm
@@ -16,7 +17,8 @@ class Choices:
     def _options(self):
         entries = self.o.page.locator(js.FORM_OPTIONS).evaluate_all(
             "els => els.filter(e => (e.offsetWidth || e.offsetHeight) && !e.querySelector('.o_loading')).map(e => [(e.innerText || '').trim().replace(/\\s+/g, ' '), e.className])")
-        return [text for text, cls in entries if text and text != "__None__" and "o_m2o_dropdown_option" not in cls
+        return [text for text, cls in entries if text and text != "__None__"
+                and not any(part in cls for part in ("o_m2o_dropdown_option", "o_m2o_no_result", "o_m2o_start_typing"))
                 and not re.match(r"^(Search More|Create|Start typing|Tìm thêm|Tạo|もっと検索|作成)", text, re.I)]
 
     def _click_option(self, text):
@@ -166,9 +168,9 @@ class Choices:
         if not inp.count():
             button = w.locator("button[data-field]:visible").first
             if button.count():
-                self.o._click_target(button)
-        inp.click(timeout=3000)
-        inp.fill(str(value))
+                button.focus(timeout=3000)  # Odoo 19 renders its date input on focus.
+        inp.fill(str(value), timeout=3000)
+        open_pickers = self.o.visible(PICKER, self.o.page, timeout=0)
         inp.press("Enter")
-        if self.o.visible(".o_popover .o_datetime_picker, .o_datetime_picker_popover", self.o.page, timeout=0):
-            self.o.page.keyboard.press("Escape")
+        for picker in open_pickers:
+            picker.wait_for(state="hidden", timeout=3000)

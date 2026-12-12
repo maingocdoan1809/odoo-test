@@ -64,6 +64,16 @@ def test_nothing_saved_accepts_a_click_that_never_happened():
     assert not nothing_saved([], "")
 
 
+def test_repair_restarts_when_rewind_would_discard_inputs_from_an_earlier_step():
+    draft = SOURCE.replace("        o.form.save()\n", "")
+    fixed = draft.replace('o.click(name="action_confirm")', 'o.click(name="action_confirm", confirm=True)')
+    result = {
+        "steps": [{"n": 1, "status": "PASS"}, {"n": 2, "status": "ERROR", "start_unsaved": True}],
+        "commands": [{"step": 2, "name": "o.form.set", "status": "error"}],
+    }
+    assert not can_resume(draft, fixed, 2, result)
+
+
 def test_rewind_closes_dialogs_discards_and_returns_to_the_step_start():
     calls = []
     closes = [[SimpleNamespace(click=lambda: calls.append("close"))], []]

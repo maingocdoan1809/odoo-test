@@ -173,6 +173,21 @@ a { color: var(--accent); }
 .panel-header { border-bottom: 1px solid var(--line); }
 .card, .case-reader .card, .config .card { background: transparent; border: 0; border-radius: 0; box-shadow: none; padding: 20px 0; margin: 0; }
 .card + .card, .case-reader .card + .card, .config .card + .card { border-top: 1px solid var(--line); }
+.case-artifacts { border-top: 1px solid var(--line); }
+.case-artifacts-body { margin-top: 10px; }
+.case-artifacts-body > details { border-top: 1px solid var(--line); padding: 8px 0; }
+.case-artifacts pre {
+  margin: 8px 0 0;
+  padding: 12px;
+  max-height: 26rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--soft);
+  border-radius: var(--r-md);
+}
+.case-knowledge-entry { margin-top: 12px; }
+.case-knowledge-entry small { display: block; }
 .card.row, .toolbar + .card { padding-top: 6px; }
 .case-browser { border: 0; background: var(--soft); border-radius: var(--r-lg); }
 .case-browser-head { border-bottom: 0; }

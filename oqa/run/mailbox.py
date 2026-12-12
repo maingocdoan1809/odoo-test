@@ -8,6 +8,7 @@ is a file, and each later turn carries only what is new.
 import json
 import os
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from .. import store
@@ -30,9 +31,27 @@ def folder(sid, cid):
 def _write(path, text):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    for attempt in range(10):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.01 * (attempt + 1))
+
+
+def _read(path, encoding="utf-8"):
+    path = Path(path)
+    for attempt in range(10):
+        try:
+            return path.read_text(encoding=encoding)
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.01 * (attempt + 1))
 
 
 def clear_mailbox(sid, cid):
@@ -45,10 +64,11 @@ def clear_mailbox(sid, cid):
 class Mailbox:
     kept = True                   # run_case treats it like a kept conversation: first turn in full, then only news
 
-    def __init__(self, sid, cid, *, run_id="", timeout=WAIT_FOR_ANSWER, stall_after=STALL_AFTER, poll=0.5, stop=None):
+    def __init__(self, sid, cid, *, run_id="", timeout=WAIT_FOR_ANSWER, stall_after=STALL_AFTER, poll=0.5, stop=None, deadline=None):
         self.sid, self.cid, self.run_id = sid, cid, run_id
         self.timeout, self.stall_after, self.poll = timeout, stall_after, poll
         self.stop = stop or (lambda: False)
+        self.deadline = deadline
         self.dir, self.n = folder(sid, cid), 0
         clear_mailbox(sid, cid)
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -59,9 +79,13 @@ class Mailbox:
         """One new file per turn: the Write tool refuses to overwrite a file it has not read, which made agents resend the old script."""
         return self.dir / f"reply-{n:02d}.txt"
 
-    def first_turn(self, bundle, session_text):
+    def first_turn(self, bundle):
         raw_oqa, reply = launcher(), self.dir / "reply-NN.txt"
         oqa = f'"{raw_oqa}"' if " " in raw_oqa and not raw_oqa.startswith(('"', "'", "python ")) else raw_oqa
+        if self.deadline is not None:
+            return (f"Case {self.cid}. Write your answer to the file in this turn's header, then run "
+                    f'`{oqa} session reply --session {self.sid} --case {self.cid} "<that file>"`. '
+                    "Continue until DONE. Only run oqa commands and write the reply file.\n\n" + bundle)
         return "\n".join([
             f"Session {self.sid}, case {self.cid}. This message holds everything you need: how to answer, the rules, the API and your case.",
             "", "How to answer every message (this one and the later ones):",
@@ -74,7 +98,10 @@ class Mailbox:
             f"- to ask the user a decision, run `{oqa} session ask --session {self.sid} --case {self.cid} \"question\"` (Bash timeout 600000 ms): it shows the question "
             "on the user's dashboard and waits for the answer; it prints `ANSWER from the user: ...`. On `NO ANSWER YET` run "
             f"`{oqa} session answer --session {self.sid} --case {self.cid}` until the answer comes. Never end your turn to ask.", "",
-            session_text, "", bundle])
+            "Write a complete script for the approved case below. Use its screen XML IDs and check every approved step.",
+            "Before a script has run, PROBE screen or sitemap can retrieve metadata. Browser inspection needs a live browser.",
+            "Use technical names with expect_visible(button=...) and expect_absent(button=...). Use expect_control_state for labels.",
+            "", bundle])
 
     def __call__(self, role, text, *, image=None, **_):
         self.n += 1
@@ -84,13 +111,16 @@ class Mailbox:
         body = head + "\n\n" + text
         _write(turn_path, body)
         if self.n == 1:                                   # the coordinator's watch sees it and starts a sub-agent for this case
-            store.event(self.sid, "agent_waiting", self.cid, {"launcher": launcher()})
+            case = store.case(self.sid, self.cid)
+            store.event(self.sid, "agent_waiting", self.cid, {"launcher": launcher(), "attempt": case["attempts"]})
         answer = self.dir / f"answer-{self.n:02d}.txt"
         started, stalled = time.time(), False
         read_flag = self.dir / f"read-{self.n:02d}.flag"      # written by next_turn: the agent has the turn in hand
         while not answer.is_file():
             if self.stop():
                 raise host.HostError("the run was stopped")
+            if self.deadline is not None:
+                self.deadline.check()
             elapsed = time.time() - started
             if not stalled and self.stall_after is not None and elapsed >= self.stall_after and not read_flag.is_file():
                 stalled = True
@@ -108,8 +138,10 @@ class Mailbox:
                 })
             if elapsed > self.timeout:
                 raise host.HostError(f"the sub-agent of {self.cid} did not answer in {self.timeout // 60} min")
-            time.sleep(self.poll)
-        return answer.read_text(encoding="utf-8-sig")
+            time.sleep(min(self.poll, self.deadline.remaining()) if self.deadline is not None else self.poll)
+        if self.deadline is not None:
+            self.deadline.check()
+        return _read(answer, "utf-8-sig")
 
     def finish(self, result):
         payload = {"verdict": result.get("verdict"), "error": str(result.get("error") or "")[:500]}
@@ -132,13 +164,17 @@ def format_review_feedback(reason, *, target_step=None, patch_mode="extend"):
     return f"AI Reviewer rejected the candidate result:\nReason: {reason}\n\nReturn a corrected script."
 
 
-PAGE_CHARS = 24000             # a shell tool cuts what it shows near 30k characters; a cut middle once hid the approved steps
+PAGE_CHARS = 16000             # leave room for the continuation marker in shell output
 
 
 def page(text, part=1, command=""):
     """One page of a long message, always with a footer saying whether more follows, so nothing is ever cut unseen."""
     chunks, current = [], ""
     for line in text.splitlines(keepends=True):
+        while len(line) > PAGE_CHARS:
+            room = PAGE_CHARS - len(current)
+            chunks.append(current + line[:room])
+            current, line = "", line[room:]
         if current and len(current) + len(line) > PAGE_CHARS:
             chunks.append(current)
             current = ""
@@ -160,12 +196,14 @@ def next_turn(sid, cid, wait=120, poll=0.5, run_id=None):
         turns = sorted(box.glob("turn-*.md")) if box.is_dir() else []
         for turn in turns:
             if not (box / turn.name.replace("turn-", "answer-").replace(".md", ".txt")).is_file():
-                text = turn.read_text(encoding="utf-8")
-                _write(box / turn.name.replace("turn-", "read-").replace(".md", ".flag"), "")
+                text = _read(turn)
+                read_flag = box / turn.name.replace("turn-", "read-").replace(".md", ".flag")
+                with suppress(FileExistsError):
+                    read_flag.touch(exist_ok=False)
                 return text
         done_file = box / "done.json"
         if done_file.is_file():
-            raw = done_file.read_text(encoding="utf-8")
+            raw = _read(done_file)
             if run_id:
                 try:
                     if json.loads(raw).get("run_id") not in (None, run_id):

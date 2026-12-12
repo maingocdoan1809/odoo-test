@@ -1,4 +1,5 @@
 """expect_*: every check reads the screen and takes the evidence picture (PLAN.md §4b: no check ever reads RPC)."""
+import datetime as dt
 import re
 import time
 
@@ -14,26 +15,6 @@ VIEWS.update({mode: f".o_{mode}_view{TOP_LEVEL}" for mode in ("list", "kanban", 
 
 
 class Expects(ViewChecks):
-    def expect_import_feedback(self, text, *, column=None):
-        """Check import preview/validation text, optionally in one mapping row."""
-        messages = self.list._import_feedback(column)
-        matches = [message for message in messages if norm(text).casefold() in norm(message.inner_text()).casefold()]
-        if not matches:
-            actual = [norm(message.inner_text()) for message in messages]
-            raise ExpectFailed(f"Import feedback did not show {text!r}.", text, actual)
-        self._check("import_feedback", f"Import feedback contains {text!r}", matches)
-
-    def expect_export_columns(self, fields):
-        """Verify the technical export field order shown in the active dialog."""
-        actual = self.dialog.export_columns()
-        expected = list(fields)
-        targets = self.visible(".o_right_field_panel", self.scope(), timeout=0)
-        if actual != expected:
-            detail = f"Export columns: expected {expected}, got {actual}"
-            self.shot(detail, targets, ok=False)
-            raise ExpectFailed(detail, expected, actual)
-        self._check("export_columns", f"Export columns: {actual}", targets)
-
     def expect_menu(self, path, *, visible=True):
         """Check a live Odoo menu path in the current profile and mode."""
         matches = self.control._menu_path(path)
@@ -113,24 +94,35 @@ class Expects(ViewChecks):
         item = file_shot(self, path, caption or f"Content of {path}")
         return item and item["path"]
 
-    def expect_column(self, field, *, visible=True, sort=None):
-        """Check a main list column and optionally its visible sort direction."""
+    def expect_column(self, field, *, visible=True, sort=None, table=None):
+        """Check a column in the main list or a named table on the active form."""
         if sort is not None and (not visible or sort not in {"ascending", "descending"}):
             raise ToolError("Sort checks require a visible column and an ascending or descending direction.")
         self.settle()
-        root = self.scope()
-        views = self.visible(VIEWS["list"], root, timeout=0)
-        if len(views) != 1:
-            raise ToolError("Column checks require one active main list.", self.diagnose())
-        present = field in self.list.columns()
-        targets = [self.list._header(field)] if present else views
+        if table is None:
+            views = self.visible(VIEWS["list"], self.scope(), timeout=0)
+            if len(views) != 1:
+                raise ToolError("Column checks require one active main list or a named embedded table.", self.diagnose())
+            present = field in self.list.columns()
+            targets = [self.list._header(field)] if present else views
+        else:
+            widget = self.form.lines._field(table)
+            if self.form.lines._kind(widget) != "list":
+                raise ToolError(f"{table!r} does not render an embedded list.", self.diagnose())
+            headers = self.visible("thead th[data-name]", widget, timeout=0)
+            targets = [header for header in headers if header.get_attribute("data-name") == field]
+            if len(targets) > 1:
+                raise ToolError(f"Table {table!r} has multiple visible columns named {field!r}.", self.diagnose())
+            present = bool(targets)
+            targets = targets or [widget]
         actual = self.list._sort_direction(targets[0]) if present and sort is not None else present
         expected = sort if sort is not None else visible
-        detail = f"Column {field!r}: expected {expected!r}, got {actual!r}"
+        name = f"{table}.{field}" if table else field
+        detail = f"Column {name!r}: expected {expected!r}, got {actual!r}"
         if actual != expected:
             self.shot(detail, targets, ok=False)
             raise ExpectFailed(detail, expected, actual)
-        self._check("column", f"Column {field!r}: {actual!r}", targets)
+        self._check("column", f"Column {name!r}: {actual!r}", targets)
 
     def expect_control_state(self, label, *, scope="active", role="button", visible=True, enabled=None):
         """Check a control by its visible label, title, or accessible name."""
@@ -179,8 +171,16 @@ class Expects(ViewChecks):
         ok, want = True, ""
         if equals is not None:
             want = f"= {equals!r}"
-            amount = self._number(actual) if type(equals) in (int, float) else _num(actual)
-            ok = actual == norm(equals) or (amount is not None and amount == _num(equals))
+            if isinstance(equals, (list, tuple)) and "o_field_many2many_tags" in (w.get_attribute("class") or ""):
+                badges = self.visible(".o_tag, .badge:not(.o_tag *)", w, timeout=0)
+                actual = [norm(tag.inner_text()) for tag in badges]
+                ok = sorted(actual) == sorted(norm(label) for label in equals)
+            elif isinstance(equals, dt.date) and hasattr(self, "data"):
+                formatted = self.data.format_date(equals, with_time=isinstance(equals, dt.datetime))
+                ok = actual in (norm(formatted), norm(equals))
+            else:
+                amount = self._number(actual) if type(equals) in (int, float) else _num(actual)
+                ok = actual == norm(equals) or (amount is not None and amount == _num(equals))
         elif contains is not None:
             want = f"contains {contains!r}"
             ok = norm(contains).lower() in actual.lower()
@@ -224,11 +224,12 @@ class Expects(ViewChecks):
             self.page.wait_for_timeout(100)
         raise ExpectFailed(f"No message containing {contains!r}. Visible messages: {seen[-3:] or 'none'}", contains, seen[-3:])
 
-    def expect_count(self, n):
-        """Number of records the current list/kanban shows in total (pager), or rows when there is no pager."""
+    def expect_count(self, n, *, current_page=False):
+        """Check the result total, or just records rendered on the page with current_page=True."""
         self.settle()
         root = self.scope()
-        pager = self.visible(".o_control_panel .o_pager_counter:not(.o_form_view *, .o_field_x2many *)", root, timeout=1)
+        pager = [] if current_page else self.visible(
+            ".o_control_panel .o_pager_counter:not(.o_form_view *, .o_field_x2many *)", root, timeout=1)
         total = None
         if pager:
             text = norm(pager[0].locator("xpath=..").inner_text())
@@ -332,10 +333,12 @@ class Expects(ViewChecks):
                         else f"td[name='{field}']:visible")
             cell = line.locator(selector)
             if not kanban and field == "name" and cell.count() == 0:
-                from .embedded_controls import DESCRIPTION_ROW, LINE_DESCRIPTION
+                from .embedded_controls import DESCRIPTION_ROW, LINE_DESCRIPTION, PRODUCT_DESCRIPTION
 
                 if line.evaluate("(row, selector) => row.matches(selector)", DESCRIPTION_ROW):
                     cell = line.locator(f"{LINE_DESCRIPTION}:visible")
+                else:
+                    cell = line.locator(PRODUCT_DESCRIPTION)
             if cell.count() != 1:
                 if kanban:
                     raise ToolError(f"The {table!r} kanban card does not render {field!r} as a named field: its template shows "

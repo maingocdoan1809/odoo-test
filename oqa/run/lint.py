@@ -9,9 +9,11 @@ READ_RPC_OPS = {"search", "search_read", "search_count", "read", "fields_get"}
 VACUOUS_MATCHES = {"", ".*", "^.*$"}
 
 
-def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=(), case_text="", expected_fields=None):
+def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=(), case_text="", expected_fields=None,
+          session_id="", case_id=""):
     """Reject test-specific literals, disallowed script calls and RPC writes outside approved setup."""
     problems = []
+    session_clock = session_id.split("-")[1] if session_id.count("-") == 2 else ""
     try:
         tree = ast.parse(source)
     except SyntaxError as e:
@@ -68,6 +70,9 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
                 if fn.attr == "call" and op in READ_RPC_OPS:
                     pass  # read-only RPC inside setup is allowed without explicit approval
                 else:
+                    if fn.attr == "call" and op == "create":
+                        problems.append(f"Line {node.lineno}: use data.create({model!r}, key='label', field=value) "
+                                        "inside o.setup() for the approved record creation.")
                     if model and ((model, op) in under_test or (model, "*") in under_test):
                         problems.append(f"Line {node.lineno}: {op} on {model} is what the testcase checks: do it on the screen, not over RPC.")
                     if setup_allowed is not None and model and (model, op) not in setup_allowed:
@@ -107,6 +112,10 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
             for k in run_keys:
                 if k and k in v:
                     problems.append(f"Line {node.lineno}: {v!r} contains a value of this run ({k}); use data.key(...).")
+            if session_id and (session_id in v or (case_id and case_id in v and session_clock and session_clock in v)):
+                if v not in case_text:
+                    problems.append(f"Line {node.lineno}: {v!r} is tied to the current session. "
+                                    "Use data.key('descriptive name') for new records and reuse the variable in searches and checks.")
             for k in observed:
                 if k and len(str(k)) >= 4 and str(k) in v:
                     problems.append(f"Line {node.lineno}: {v!r} repeats a value the app showed during the run ({k}); "
@@ -163,10 +172,13 @@ def _missing_expected_fields(step, expected_fields):
         if not isinstance(call, ast.Call):
             continue
         fn = ast.unparse(call.func)
-        if fn in {"o.expect_field", "o.expect_record_data", "o.expect_field_help", "o.expect_tooltip", "o.expect_line", "o.expect_state",
+        if fn in {"o.expect_field", "o.expect_field_state", "o.expect_record_data", "o.expect_field_help", "o.expect_tooltip",
+                  "o.expect_line", "o.expect_state", "o.expect_options",
                   "o.debug_data.expect", "o.debug_data.expect_help", "o.debug_data.expect_tooltip"}:
             if call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str):
                 checked.add(call.args[0].value)
+        if fn in {"o.expect_line", "o.expect_list_row"}:
+            checked.update(kw.arg for kw in call.keywords if kw.arg and (fn != "o.expect_line" or kw.arg != "row"))
         if fn.startswith("o.expect_") or fn.startswith("o.debug_data.expect"):
             for kw in call.keywords:
                 if kw.arg in {"name", "field"} and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
@@ -174,7 +186,7 @@ def _missing_expected_fields(step, expected_fields):
     missing = [f for f in want if f not in checked]
     if not missing:
         return []
-    return [f"Step {n} (line {step.lineno}) must check approved field(s) {missing} with o.expect_field / o.expect_record_data "
+    return [f"Step {n} (line {step.lineno}) must check approved field(s) {missing} on the form, record data, or an embedded row "
             "(do not substitute a different field name)."]
 
 

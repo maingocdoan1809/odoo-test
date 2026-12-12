@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS cases(session TEXT, id TEXT, seq INTEGER, raw TEXT, a
     selected INTEGER DEFAULT 1, attempts INTEGER DEFAULT 0, result TEXT, script TEXT, replay TEXT, started REAL, finished REAL,
     PRIMARY KEY(session, id));
 CREATE TABLE IF NOT EXISTS events(rowid INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT, at REAL, kind TEXT, case_id TEXT, data TEXT);
+CREATE INDEX IF NOT EXISTS events_session_case_kind ON events(session, case_id, kind);
 CREATE TABLE IF NOT EXISTS knowledge(id TEXT PRIMARY KEY, ws TEXT, scope TEXT, model TEXT, screen TEXT, kind TEXT, text TEXT,
     evidence TEXT, status TEXT, created REAL);
 CREATE TABLE IF NOT EXISTS regressions(ws TEXT, env TEXT, script TEXT, case_id TEXT, status TEXT, detail TEXT, at REAL, seconds REAL,
@@ -215,6 +216,26 @@ def events(sid, after=0, case_id=None):
         q = "SELECT rowid, * FROM events WHERE session=? AND rowid>?" + (" AND case_id=?" if case_id else "") + " ORDER BY rowid"
         args = (sid, after, case_id) if case_id else (sid, after)
         return [_row(r) for r in c.execute(q, args).fetchall()]
+
+
+def claim_case(sid, worker):
+    """Claim one published case attempt for a waiting case agent."""
+    with conn() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("""
+            SELECT id, attempts FROM cases AS case_row
+            WHERE session=? AND selected=1 AND status='RUNNING'
+              AND EXISTS (SELECT 1 FROM events WHERE session=case_row.session AND case_id=case_row.id
+                  AND kind='agent_waiting' AND json_extract(data, '$.attempt')=case_row.attempts)
+              AND NOT EXISTS (SELECT 1 FROM events WHERE session=case_row.session AND case_id=case_row.id
+                  AND kind='agent_claimed' AND json_extract(data, '$.attempt')=case_row.attempts)
+            ORDER BY seq LIMIT 1
+        """, (sid,)).fetchone()
+        if row:
+            c.execute("INSERT INTO events(session,at,kind,case_id,data) VALUES(?,?,?,?,?)",
+                      (sid, time.time(), "agent_claimed", row["id"], _j({"worker": worker, "attempt": row["attempts"]})))
+        c.execute("COMMIT")
+        return row["id"] if row else None
 
 
 def questions(sid, case_id=None):

@@ -54,6 +54,9 @@ def _case_header_lines(sess, c):
     a = c["analysis"] or {}
     profile = a.get("profile") or sess["data"].get("profile") or "admin"
     lines = [f"# Case {c['id']}: {c['raw'].get('title', '')}", f"Profile: {profile}", ""]
+    screens = [screen for screen in a.get("screens", []) if isinstance(screen, str)]
+    if screens:
+        lines += ["Approved screen actions (XML IDs): " + ", ".join(screens), ""]
     if c["raw"].get("precondition"):
         lines += ["## Precondition (workbook)", c["raw"]["precondition"], ""]
     if a.get("answers"):
@@ -68,6 +71,10 @@ def _case_header_lines(sess, c):
     for s in a.get("steps", []):
         o = s.get("oracle") or {}
         lines.append(f"{s['n']}. {s.get('action', '')}\n   expected: {s.get('expected', '')}\n   basis: {o.get('source', '')} {o.get('ref', '')}: \"{o.get('quote', '')}\"")
+        for key, label in (("inputs", "inputs"), ("fields", "fields to verify"), ("buttons", "buttons"), ("hidden", "must be hidden")):
+            values = [value for value in s[key] if isinstance(value, str)] if isinstance(s.get(key), list) else []
+            if values:
+                lines.append(f"   {label}: {', '.join(values)}")
         if s.get("database") is not None:
             lines.append(f"   database rows expected (PgAdmin): {json.dumps(s['database'], ensure_ascii=False)}")
     if a.get("conflicts"):
@@ -80,6 +87,10 @@ def _case_header_lines(sess, c):
         setup = [s for s in a.get("setup", []) if s.get("via") == via]
         if setup:
             lines += [f"\n## {title}", *[f"- {s.get('model', '')}.{s.get('op', '')}: {s.get('what')} ({s.get('why') or 'approved preparation'})" for s in setup]]
+            if via == "rpc" and (models := [s["model"] for s in setup if s.get("model") and s.get("op") == "create"]):
+                lines.append("An approved create uses `data.create(" + repr(models[0])
+                             + ", key='fixture', field=value)` inside `with o.setup():`. "
+                             "Replace field/value with the approved fixture fields. Use data.key for its unique visible name.")
     if a.get("files"):
         lines.append("\n## Case files (data.file)\n" + "\n".join(f"- {f}" for f in a["files"]))
         supplied_dir = sess["data"].get("files_dir")
@@ -92,7 +103,7 @@ def _case_header_lines(sess, c):
     return lines, profile
 
 
-def _pillar_lines(sid, ws, profile, models, screens, query_text, mention, rpc=None, exclude_case=None):
+def _pillar_lines(sid, ws, profile, models, screens, query_text, mention, rpc=None, exclude_case=None, sitemap_budget=SITEMAP_BUDGET):
     lines = []
     # Pillar 1: Sitemap (navigation + screen layouts + i18n labels)
     smap_parts = []
@@ -117,8 +128,8 @@ def _pillar_lines(sid, ws, profile, models, screens, query_text, mention, rpc=No
         smap_parts.append("## Field labels across installed languages (i18n)\n" + i18n)
     if smap_parts:
         smap_text = "\n\n".join(smap_parts)
-        if len(smap_text) > SITEMAP_BUDGET:
-            smap_text = smap_text[:SITEMAP_BUDGET].rsplit("\n", 1)[0] + "\n\n(cut: sitemap budget)"
+        if len(smap_text) > sitemap_budget:
+            smap_text = smap_text[:sitemap_budget].rsplit("\n", 1)[0] + "\n\n(cut: sitemap budget)"
         lines.append("\n" + smap_text)
 
     # Give approved steps both UI metadata and their BD sources before optional workspace notes.
@@ -141,7 +152,7 @@ def _pillar_lines(sid, ws, profile, models, screens, query_text, mention, rpc=No
     return lines
 
 
-def build_context(sid, c, rpc=None):
+def build_context(sid, c, rpc=None, *, sitemap_budget=SITEMAP_BUDGET):
     sess = store.session(sid)
     ws = sess["ws"]
     a = c["analysis"] or {}
@@ -155,7 +166,8 @@ def build_context(sid, c, rpc=None):
         mention.update(f for f in (s.get("fields") or []) if isinstance(f, str))
         mention.update(s.get(key) or "" for key in ("action", "expected"))
         mention |= set(w.strip("'\".,:;()") for w in (s.get("action", "") + " " + s.get("expected", "")).split())
-    lines.extend(_pillar_lines(sid, ws, profile, models, screens, query_text, mention, rpc=rpc, exclude_case=c["id"]))
+    lines.extend(_pillar_lines(sid, ws, profile, models, screens, query_text, mention, rpc=rpc,
+                               exclude_case=c["id"], sitemap_budget=sitemap_budget))
     text = "\n".join(lines)
     text = text[:CONTEXT_CHARS] + "\n(cut: context limit)" if len(text) > CONTEXT_CHARS else text
     paths.write_text(case_dir(sid, c["id"]) / "context.md", text)

@@ -315,6 +315,16 @@ class ViewChecks:
         actual = choice.get_attribute("aria-label") or choice.get_attribute("title") or choice.inner_text()
         return self._expect_view_value(f"Choice {field!r}", actual, label, [choice])
 
+    def expect_options(self, field, *, equals):
+        """Verify the exact set of labels rendered in a field's choice menu."""
+        expected = sorted(norm(label) for label in equals)
+
+        def check(labels, targets):
+            return self._expect_view_value(f"Options for {field!r}", sorted(norm(label) for label in labels),
+                                           expected, targets)
+
+        return self.control._read_options(field, check, complete=True)
+
     def expect_panel_option(self, section, label, *, enabled=True):
         """Check a sidebar option's selected state."""
         option = self.list._panel_option(section, label)
@@ -340,3 +350,23 @@ class ViewChecks:
         else:
             raise ToolError("The activity cell has no recognizable visible state.", self.diagnose())
         return self._expect_view_value(f"Activity grid {record!r} / {activity_type!r}", actual, state, [cell])
+
+    def expect_import_feedback(self, text, *, column=None):
+        """Check import preview/validation text, optionally in one mapping row."""
+        messages = self.list._import_feedback(column)
+        matches = [message for message in messages if norm(text).casefold() in norm(message.inner_text()).casefold()]
+        if not matches:
+            actual = [norm(message.inner_text()) for message in messages]
+            raise ExpectFailed(f"Import feedback did not show {text!r}.", text, actual)
+        self._check("import_feedback", f"Import feedback contains {text!r}", matches)
+
+    def expect_export_columns(self, fields):
+        """Verify the technical export field order shown in the active dialog."""
+        actual = self.dialog.export_columns()
+        expected = list(fields)
+        targets = self.visible(".o_right_field_panel", self.scope(), timeout=0)
+        if actual != expected:
+            detail = f"Export columns: expected {expected}, got {actual}"
+            self.shot(detail, targets, ok=False)
+            raise ExpectFailed(detail, expected, actual)
+        self._check("export_columns", f"Export columns: {actual}", targets)

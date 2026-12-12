@@ -2,7 +2,7 @@ import datetime as dt
 import time
 from . import js
 from .field_reasons import explain_absent, why_hidden
-from .totals import totals_cell
+from .totals import TOTALS, totals_cell
 from .lines import CARDS, Lines, row_values
 from .navigation import active_record_id
 from .session import ToolError, norm
@@ -30,15 +30,18 @@ class Form(Choices, SpecialFields):
     def widget(self, name, for_read=False):
         """The one visible widget of field `name` (in the top dialog if any). A field rendered twice: the visible, editable one."""
         root = self.row or self.o.scope()
-        found = self.o.visible(f".o_field_widget[name='{name}']", root)
+        selector = f".o_field_widget[name='{name}']"
+        totals_alias = for_read and self.row is None and root is self.o.page and name in TOTALS
+        found = self.o.visible(selector, root, timeout=0) if totals_alias else self.o.visible(selector, root)
+        if not found and totals_alias:
+            total = totals_cell(self, name)
+            if total is not None:
+                return total
         if not found and self.row is None and root is self.o.page and self.o.notebook.reveal(name):   # on a closed tab
-            found = self.o.visible(f".o_field_widget[name='{name}']", root)
+            found = self.o.visible(selector, root)
         if not found:
             if self.row is None and root is not self.o.page:
                 raise ToolError(f"Field {name!r} is not visible in the active dialog.", self.o.diagnose())
-            total = totals_cell(self, name) if for_read and self.row is None else None
-            if total is not None:
-                return total
             if self.row is None:
                 self.o.intent.field(self.o, name, "invisible")      # a field the testcase requires, hidden by the view: FAIL
             explain_absent(self, name)

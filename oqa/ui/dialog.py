@@ -38,6 +38,42 @@ class Dialog(ExportConfiguration):
         """Read visible rows in the active record selector."""
         return [norm(row.inner_text()) for row in self.o.visible(".o_data_row", self._record_list(), timeout=0)]
 
+    def _consume_choice_labels(self, consume):
+        """Read record labels from every picker page, leaving the parent field unchanged."""
+        o = self.o
+        dialog = self._record_list()
+        labels = []
+        previous = 0
+        try:
+            while True:
+                rows = o.visible(".o_data_row", dialog, timeout=0)
+                for row in rows:
+                    cells = o.visible("td[name=display_name]", row, timeout=0)
+                    cells = cells or o.visible("td[name=name]", row, timeout=0)
+                    cells = cells or o.visible("td.o_data_cell", row, timeout=0)
+                    if len(cells) != 1:
+                        raise ToolError("The record picker does not expose a unique name column.", o.diagnose())
+                    labels.append(norm(cells[0].inner_text()))
+
+                if not o.visible(".o_pager", dialog, timeout=0):
+                    break
+                _, last, total = self.page_range(exact=True)
+                if last == total:
+                    break
+                if last <= previous:
+                    raise ToolError("The record picker did not advance to the next page.", o.diagnose())
+                previous = last
+                o.shot(f"Available field choices through row {last} of {total}", rows[:5])
+                self.page("next")
+            return consume(labels, rows[:5] or [dialog])
+        finally:
+            close = o.visible(".modal-header .btn-close", dialog, timeout=0)
+            if len(close) == 1:
+                o._click_target(close[0])
+            else:
+                o.page.keyboard.press("Escape")
+            dialog.wait_for(state="hidden", timeout=3000)
+
     def _record_pager(self):
         return self.o.list._pager(self._record_list())
 

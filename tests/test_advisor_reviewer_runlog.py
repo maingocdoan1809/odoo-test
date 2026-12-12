@@ -137,3 +137,36 @@ def test_mailbox_no_stall_when_agent_already_read_the_turn(tmp_path):
     mailbox.reply(sid, "C2", "VERDICT PASS [RUN]: ok")
     t.join(timeout=2)
     assert out == ["VERDICT PASS [RUN]: ok"]
+
+
+def test_mailbox_retries_transient_windows_permission_errors(tmp_path, monkeypatch):
+    from pathlib import Path
+    from oqa.run import mailbox
+
+    p = tmp_path / "answer-01.txt"
+    replace_calls = {"n": 0}
+    real_replace = mailbox.os.replace
+
+    def flaky_replace(src, dst):
+        replace_calls["n"] += 1
+        if replace_calls["n"] < 3:
+            raise PermissionError("locked by reader")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(mailbox.os, "replace", flaky_replace)
+    mailbox._write(p, "VERDICT PASS [RUN]: ok")
+    assert replace_calls["n"] == 3
+
+    read_calls = {"n": 0}
+    real_read_text = Path.read_text
+
+    def flaky_read_text(self, *args, **kwargs):
+        if self == p:
+            read_calls["n"] += 1
+            if read_calls["n"] < 3:
+                raise PermissionError("locked by writer")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky_read_text)
+    assert mailbox._read(p, "utf-8-sig") == "VERDICT PASS [RUN]: ok"
+    assert read_calls["n"] == 3

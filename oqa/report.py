@@ -23,6 +23,8 @@ def write(sid, out=None):
 
     sess = store.session(sid)
     cases = [c for c in store.cases(sid) if c["selected"]]
+    events = store.events(sid)
+    elapsed = {e["case_id"]: e["data"]["seconds"] for e in events if e["kind"] == "case_timing"}
     results = {}
     for c in cases:
         r = c["result"] or {}
@@ -40,14 +42,15 @@ def write(sid, out=None):
     wrap = Alignment(wrap_text=True, vertical="top")
     fills = {"PASS": "C6EFCE", "FAIL": "FFC7CE", "BLOCKED": "FFEB9C", "ERROR": "FFEB9C"}
     summary = wb.create_sheet(_sheet_name(wb, "oqa summary"), 0)
-    summary.append(["Case", "Title", "Verdict", "Replay (new data)", "Seconds", "Fixes", "Note"])
+    summary.append(["Case", "Title", "Verdict", "Replay (new data)", "Seconds", "Fixes", "Note"]
+                   + (["Seconds incl. replay"] if elapsed else []))
     for cell in summary[1]:
         cell.font = bold
     for c in cases:
         r = c["result"] or {}
         secs = round((c["finished"] or 0) - (c["started"] or 0), 1) if c["finished"] and c["started"] else ""
         summary.append([c["id"], c["raw"].get("title", ""), c["verdict"] or "", (c["replay"] or {}).get("status", ""), secs,
-                        r.get("fixes", ""), results[c["id"]]["note"][:300]])
+                        r.get("fixes", ""), results[c["id"]]["note"][:300]] + ([elapsed.get(c["id"])] if elapsed else []))
         v = c["verdict"]
         if v in fills:
             summary.cell(summary.max_row, 3).fill = PatternFill("solid", fgColor=fills[v])
@@ -56,7 +59,7 @@ def write(sid, out=None):
     summary.append([])
     summary.append(["Phase", "Commands", "Command errors", "Error %", "Expectation failures", "Blocked commands",
                     "Fixture gaps", "Execution errors outside commands", "Attempts without measurements"])
-    for phase, counts in summarize_commands(store.events(sid)).items():
+    for phase, counts in summarize_commands(events).items():
         summary.append([phase, counts["total"], counts.get("error", 0), counts["error_pct"],
                         counts.get("expectation_failed", 0), counts.get("blocked", 0),
                         counts.get("fixture_needed", 0), counts.get("execution_errors", 0), counts.get("unmeasured_attempts", 0)])

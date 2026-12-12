@@ -66,7 +66,8 @@
   for (const e of document.querySelectorAll('.o_form_view .o_field_widget[name]')) {
     const n = e.getAttribute('name'); if (n in out) continue;
     const i = e.querySelector('input:not([type=checkbox]),textarea,select'); const cb = e.querySelector('input[type=checkbox]');
-    const v = cb ? cb.checked : (i ? i.value : (e.innerText || '').trim());
+    const stage = e.querySelector('.o_arrow_button_current, [aria-current=step]');   // a statusbar reads as its current stage, not all of them
+    const v = cb ? cb.checked : (i ? i.value : (stage ? stage.innerText.trim() : (e.innerText || '').trim()));
     out[n] = (v === '__None__' || v === 'false') ? '' : v;
   }
   return out;
@@ -74,7 +75,9 @@
 
   cellValue: cell => {
         const text = cell.innerText.trim();
-        const values = [...cell.querySelectorAll('input, textarea, select')]
+        const selector = 'input, textarea, select';
+        const editors = cell.matches(selector) ? [cell] : [...cell.querySelectorAll(selector)];
+        const values = editors
             .filter(input => input.getClientRects().length && !['checkbox', 'radio', 'hidden'].includes(input.type))
             .map(input => input.tagName === 'SELECT' ? input.selectedOptions[0]?.text : input.value)
             .filter(value => value && !['false', '__None__', text].includes(value));

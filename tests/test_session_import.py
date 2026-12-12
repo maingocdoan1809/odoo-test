@@ -55,7 +55,21 @@ def test_brief_files_and_the_first_message_carry_the_whole_api(tmp_path):
     assert first.index(context) < first.index(prompts.api())          # the case comes before the long reference
 
 
+def test_numbered_workbook_steps_keep_intent_from_the_matching_analysis():
+    raw = {"id": "C1", "steps": "1. Click Confirm\n2. Check the status",
+           "expected": "1. Confirm is available\n2. State is Confirmed"}
+    item = {"steps": [
+        {"n": 1, "action": "Click Confirm", "expected": "Confirm is available", "buttons": ["action_confirm"]},
+        {"n": 2, "action": "Check the status", "expected": "State is Draft", "fields": ["unused"]},
+    ]}
+    assert analyze.check(item, raw, [], [], generated=True) == []
+    assert item["steps"][0]["buttons"] == ["action_confirm"]
+    assert item["steps"][1]["expected"] == "State is Confirmed"
+    assert "fields" not in item["steps"][1]
+
+
 def test_mailbox_turns_reach_a_sub_agent_through_the_cli(tmp_path, capsys):
+    import os
     import threading
     from oqa.run import mailbox
     sid = _session(tmp_path)
@@ -65,6 +79,10 @@ def test_mailbox_turns_reach_a_sub_agent_through_the_cli(tmp_path, capsys):
     worker.start()
     assert cli.main(["session", "next", "--session", sid, "--case", "C1", "--wait", "5"]) == 0
     assert "write the script" in capsys.readouterr().out
+    marker = box.dir / "read-01.flag"
+    os.utime(marker, (100, 100))
+    assert "write the script" in mailbox.next_turn(sid, "C1", wait=0)
+    assert marker.stat().st_mtime == 100
     reply = tmp_path / "r.txt"
     reply.write_text("```python\npass\n```", encoding="utf-8")
     assert cli.main(["session", "reply", "--session", sid, "--case", "C1", "--wait", "0", str(reply)]) == 0
@@ -99,10 +117,13 @@ def test_mailbox_quotes_paths_with_spaces(tmp_path, monkeypatch):
     sid = _session(tmp_path)
     monkeypatch.setenv("OQA_LAUNCHER", r"C:\Users\My Name\oqa\bin\oqa.cmd")
     box = mailbox.Mailbox(sid, "C1")
-    text = box.first_turn("BUNDLE", "SESSION")
+    from oqa.run import briefs
+    context = "## Approved steps\n1. Open the only approved action.\n" + "x" * mailbox.PAGE_CHARS
+    text = box.first_turn(briefs.bundle(context, "SESSION"))
     assert '"C:\\Users\\My Name\\oqa\\bin\\oqa.cmd" session reply' in text
     assert str(box.dir / "reply-NN.txt") in text and "<that file>" in text
     assert box.answer_file(3).name == "reply-03.txt"           # every turn has its own new file (Write refuses to overwrite an unread one)
+    assert "Open the only approved action." in mailbox.page(text, 1)
 
 
 def test_watch_reports_error_detail_and_exits_when_done(tmp_path, capsys):
