@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_lab_dispatch_list" model="ir.ui.view">
+        <field name="name">oqa.lab.dispatch.list</field>
+        <field name="model">oqa.lab.dispatch</field>
+        <field name="arch" type="xml">
+            <list default_order="name" limit="80">
+                <field name="name"/>
+                <field name="active" column_invisible="True"/>
+                <field name="mode"/>
+                <field name="region_id"/>
+                <field name="carrier_id"/>
+                <field name="service_id"/>
+                <field name="slot_id"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_lab_dispatch_form" model="ir.ui.view">
+        <field name="name">oqa.lab.dispatch.form</field>
+        <field name="model">oqa.lab.dispatch</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <group>
+                        <group string="Tuyến giao nhận">
+                            <field name="name"/>
+                            <field name="active" invisible="1"/>
+                            <field name="mode"/>
+                            <field name="region_id" required="mode" domain="[('kind', '=', 'region')]"
+                                   options="{'no_create': True, 'no_open': True}"/>
+                            <field name="carrier_id" required="mode and region_id"
+                                   domain="[('kind', '=', 'carrier'), ('parent_id', '=', region_id), ('mode', '=', mode)]"
+                                   options="{'no_create': True, 'no_open': True}"/>
+                            <field name="service_id" required="carrier_id"
+                                   domain="[('kind', '=', 'service'), ('parent_id', '=', carrier_id)]"
+                                   options="{'no_create': True, 'no_open': True}"/>
+                            <field name="scheduled" invisible="1"/>
+                            <field name="slot_id" invisible="not scheduled" required="scheduled"
+                                   domain="[('kind', '=', 'slot'), ('parent_id', '=', service_id)]"
+                                   options="{'no_create': True, 'no_open': True}"/>
+                        </group>
+                        <group string="Thông tin bổ sung">
+                            <field name="delivery_address" invisible="mode != 'door'" required="mode == 'door'"/>
+                            <field name="pickup_reference" invisible="mode != 'pickup'" required="mode == 'pickup'"/>
+                            <field name="cold_chain" invisible="1"/>
+                            <field name="temperature_note" invisible="not cold_chain" required="cold_chain"/>
+                            <field name="payment"/>
+                            <field name="cod_amount" invisible="payment != 'cod'" required="payment == 'cod'"/>
+                            <field name="cod_contact" invisible="payment != 'cod' or cod_amount &lt;= 0"
+                                   required="payment == 'cod' and cod_amount &gt; 0"/>
+                            <field name="supporting_filename" invisible="1"/>
+                            <field name="supporting_file" filename="supporting_filename"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_lab_dispatch_search" model="ir.ui.view">
+        <field name="name">oqa.lab.dispatch.search</field>
+        <field name="model">oqa.lab.dispatch</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <filter name="archived" string="Archived" domain="[('active', '=', False)]"/>
+            </search>
+        </field>
+    </record>
+    <record id="action_dispatch" model="ir.actions.act_window">
+        <field name="name">Phiếu điều phối giao hàng</field>
+        <field name="res_model">oqa.lab.dispatch</field>
+        <field name="view_mode">list,form</field>
+    </record>
+</odoo>

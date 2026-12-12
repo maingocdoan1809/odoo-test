@@ -110,9 +110,10 @@ class Mailbox:
         turn_path = self.dir / f"turn-{self.n:02d}.md"
         body = head + "\n\n" + text
         _write(turn_path, body)
-        if self.n == 1:                                   # the coordinator's watch sees it and starts a sub-agent for this case
-            case = store.case(self.sid, self.cid)
-            store.event(self.sid, "agent_waiting", self.cid, {"launcher": launcher(), "attempt": case["attempts"]})
+        case = store.case(self.sid, self.cid)
+        kind = "agent_waiting" if self.n == 1 else "agent_turn_ready"
+        store.event(self.sid, kind, self.cid, {"launcher": launcher(), "attempt": case["attempts"],
+                                               "turn": self.n, "role": role})
         answer = self.dir / f"answer-{self.n:02d}.txt"
         started, stalled = time.time(), False
         read_flag = self.dir / f"read-{self.n:02d}.flag"      # written by next_turn: the agent has the turn in hand
@@ -188,7 +189,7 @@ def page(text, part=1, command=""):
     return f"{chunks[part - 1]}\n[part {part}/{len(chunks)}]{more}"
 
 
-def next_turn(sid, cid, wait=120, poll=0.5, run_id=None):
+def next_turn(sid, cid, wait=120, poll=0.5, run_id=None, recover=False):
     """Text of the oldest turn without an answer; 'DONE ...' when the case ended; None when `wait` seconds pass."""
     box = folder(sid, cid)
     end = time.time() + wait
@@ -200,6 +201,11 @@ def next_turn(sid, cid, wait=120, poll=0.5, run_id=None):
                 read_flag = box / turn.name.replace("turn-", "read-").replace(".md", ".flag")
                 with suppress(FileExistsError):
                     read_flag.touch(exist_ok=False)
+                first = box / "turn-01.md"
+                if recover and turn != first and first.is_file():
+                    brief = _read(first).partition("\n\n")[2]
+                    return (text + "\n\n## Original case brief for recovery (reference only)\n"
+                            "Reply to the current turn at the top. Do not answer the original request again.\n\n" + brief)
                 return text
         done_file = box / "done.json"
         if done_file.is_file():

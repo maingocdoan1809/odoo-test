@@ -103,9 +103,12 @@ def register(sub, cmd_session):
         if name == "claim":
             q.add_argument("--worker", required=True)
             q.add_argument("--wait", type=int, default=60)
+        if name in ("claim", "next"):
+            q.add_argument("--recover", action="store_true", help="include the case brief with an outstanding repair or verification turn")
         if name == "reply":
             q.add_argument("file", help="file with the reply, or - for stdin")
             q.add_argument("--wait", type=int, default=120, help="seconds to wait for the next message and print it (0: do not wait)")
+        if name in ("next", "reply"):
             q.add_argument("--continue-as", help="claim the next case for this worker when the current case finishes")
         if name == "ask":
             q.add_argument("question")

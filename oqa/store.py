@@ -219,9 +219,20 @@ def events(sid, after=0, case_id=None):
 
 
 def claim_case(sid, worker):
-    """Claim one published case attempt for a waiting case agent."""
+    """Return this worker's active claim or atomically claim a published case attempt."""
     with conn() as c:
         c.execute("BEGIN IMMEDIATE")
+        owned = c.execute("""
+            SELECT id FROM cases AS case_row
+            WHERE session=? AND selected=1 AND status='RUNNING'
+              AND EXISTS (SELECT 1 FROM events WHERE session=case_row.session AND case_id=case_row.id
+                  AND kind='agent_claimed' AND json_extract(data, '$.attempt')=case_row.attempts
+                  AND json_extract(data, '$.worker')=?)
+            ORDER BY seq LIMIT 1
+        """, (sid, worker)).fetchone()
+        if owned:
+            c.execute("COMMIT")
+            return owned["id"]
         row = c.execute("""
             SELECT id, attempts FROM cases AS case_row
             WHERE session=? AND selected=1 AND status='RUNNING'

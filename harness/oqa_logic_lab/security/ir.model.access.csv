@@ -1,0 +1,9 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_oqa_lab_order,oqa.lab.order,model_oqa_lab_order,base.group_user,1,1,1,1
+access_oqa_lab_order_line,oqa.lab.order.line,model_oqa_lab_order_line,base.group_user,1,1,1,1
+access_oqa_lab_category,oqa.lab.category,model_oqa_lab_category,base.group_user,1,1,1,1
+access_oqa_lab_product,oqa.lab.product,model_oqa_lab_product,base.group_user,1,1,1,1
+access_oqa_lab_tag,oqa.lab.tag,model_oqa_lab_tag,base.group_user,1,1,1,1
+access_oqa_lab_pricelist,oqa.lab.pricelist,model_oqa_lab_pricelist,base.group_user,1,1,1,1
+access_oqa_lab_dispatch,oqa.lab.dispatch,model_oqa_lab_dispatch,base.group_user,1,1,1,1
+access_oqa_lab_dispatch_option,oqa.lab.dispatch.option,model_oqa_lab_dispatch_option,base.group_user,1,0,0,0

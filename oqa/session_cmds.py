@@ -111,17 +111,24 @@ def _wait(a):
 
 
 def _ready(a):
-    """Cases whose browser run is waiting for an agent: what the coordinator spawns sub-agents for."""
+    """Show worker capacity and cases with an open mailbox."""
+    sess = store.session(a.session)
+    if not sess:
+        raise OqaError(f"No session {a.session}")
     out = []
-    for c in store.cases(a.session):
+    cases = store.cases(a.session)
+    for c in cases:
         box = mailbox.folder(a.session, c["id"])
         if c["selected"] and box.is_dir() and not (box / "done.json").is_file():
             out.append({"case": c["id"], "status": c["status"], "question": (box / "question.md").read_text(encoding="utf-8") if (box / "question.md").is_file() else None})
-    _print({"phase": store.session(a.session)["phase"], "waiting": out})
+    _print({"phase": sess["phase"], "workers": flow.worker_count(sess, workspace.load(sess["ws"])),
+            "cases": len(cases), "waiting": out})
 
 
 WATCHED = {"confirmed": "the user confirmed on the dashboard: the run starts", "ready_for_review": "analysis stored: the user can review",
-           "agent_waiting": "start an oqa-case sub-agent for this case",
+           "agent_waiting": "work published; standby workers claim it directly; in single-case mode, start an oqa-case sub-agent for this case",
+           "agent_claimed": "a standby worker claimed this case",
+           "agent_turn_ready": "a new turn is ready; wake its current worker now if it is idle",
            "agent_stalled": "sub-agent has not picked up its turn yet (knowledge added to it): start or wake the oqa-case agent",
            "agent_question": "a sub-agent asked the USER on the dashboard and waits there for the answer: do not answer it yourself; if the user is not on the dashboard, tell them in one line which case waits and what it asks",
            "review_required": "a PASS carries a review flag and is not final until reviewed: run oqa-reviewer (`session review-packet`), then `session approve-pass` or `session reject-pass`",
@@ -138,10 +145,14 @@ def _describe(e):
         detail = " ".join(str(data[k]) for k in ("route", "case", "cases", "text", "delete") if data.get(k) not in (None, ""))
     if e["kind"] == "review_required":
         detail = ", ".join(data.get("flags") or [])
+    if e["kind"] == "agent_claimed":
+        detail = f"worker={data.get('worker')} attempt={data.get('attempt')}"
+    if e["kind"] == "agent_turn_ready":
+        detail = f"turn={data.get('turn')} role={data.get('role')} attempt={data.get('attempt')}"
     if not detail and e["kind"] == "agent_stalled":
         detail = f"turn={data.get('turn')} waited={data.get('waited_s')}s knowledge_added={data.get('knowledge_added')}"
     line = f"{e['kind']}" + (f" {e['case_id']}" if e.get("case_id") else "") + f": {WATCHED[e['kind']]}"
-    if detail and e["kind"] in ("case_done", "review_required", "agent_question", "agent_stalled", "advisor_needed", "user_hint", "error", "stopped", "dashboard_action"):
+    if detail and e["kind"] != "agent_waiting":
         line += f" | {detail}"
     return line
 
@@ -199,8 +210,8 @@ def _watch(a):
 
 def _next(a):
     part = getattr(a, "part", 1)
-    text = mailbox.next_turn(a.session, a.case, wait=a.wait if part == 1 else 5)
-    print(mailbox.page(text, part, _next_command(a)) if text is not None else f"WAIT: no message for {a.case} yet. Run the same command again.")
+    text = mailbox.next_turn(a.session, a.case, wait=a.wait if part == 1 else 5, recover=getattr(a, "recover", False))
+    return _continue_turn(a, text, part=part)
 
 
 def _reference(a):
@@ -226,9 +237,10 @@ def _claim(a):
         if case:
             a.case = case
             _print(f"CLAIMED {case}")
-            _print(f"Keep the worker active: append --continue-as {a.worker} to each session reply command.")
-            text = mailbox.next_turn(a.session, case, wait=1)
-            return _print(mailbox.page(text, 1, _next_command(a)) if text else "WAIT: Run session next for the claimed case.")
+            _print(f"Keep the worker active: append --continue-as {a.worker} to each session next and reply command.")
+            a.continue_as = a.worker
+            text = mailbox.next_turn(a.session, case, wait=1, recover=getattr(a, "recover", False))
+            return _continue_turn(a, text)
         if time.monotonic() >= end:
             return _print("WAIT: No unclaimed work yet. Run the same command again.")
         time.sleep(min(0.2, max(0, end - time.monotonic())))
@@ -246,7 +258,25 @@ def _env_check(a):
 
 
 def _next_command(a):
-    return f"{mailbox.launcher()} session next --session {a.session} --case {a.case}"
+    command = f"{mailbox.launcher()} session next --session {a.session} --case {a.case}"
+    worker = getattr(a, "continue_as", None)
+    if worker:
+        command += f" --continue-as {worker}"
+    if getattr(a, "recover", False):
+        command += " --recover"
+    return command
+
+
+def _continue_turn(a, text, *, part=1, answered=None):
+    worker = getattr(a, "continue_as", None)
+    if text and text.startswith("DONE ") and worker:
+        _print(f"CASE DONE {a.case}: {text[5:]}")
+        a.worker = worker
+        a.recover = False
+        return _claim(a)
+    message = (mailbox.page(text, part, _next_command(a)) if text is not None else
+               f"WAIT: no message for {a.case} yet. Run `{_next_command(a)}` again.")
+    print((f"[answered {answered}]\n" if answered else "") + message)
 
 
 def _reply(a):
@@ -255,11 +285,7 @@ def _reply(a):
     if a.wait <= 0:
         return _print({"answered": answered})
     text = mailbox.next_turn(a.session, a.case, wait=a.wait)
-    if text and text.startswith("DONE ") and a.continue_as:
-        _print(f"CASE DONE {a.case}: {text[5:]}")
-        a.worker = a.continue_as
-        return _claim(a)
-    print(f"[answered {answered}]\n" + (mailbox.page(text, 1, _next_command(a)) if text is not None else f"WAIT: no message for {a.case} yet. Run `session next` again."))
+    return _continue_turn(a, text, answered=answered)
 
 
 def _wait_answer(sid, cid, qid, wait):

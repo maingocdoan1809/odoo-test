@@ -3,7 +3,7 @@ const Activity = (() => {
   const LABEL = {
     confirmed: "Bạn xác nhận chạy", dashboard_action: "Thao tác trên dashboard", user_hint: "Bạn gửi gợi ý", user_answer: "Bạn trả lời AI",
     reviewed: "Bạn sửa nội dung duyệt", stopped: "Dừng phiên", requeued: "Xếp lại hàng đợi",
-    agent_waiting: "Case chờ agent", agent_stalled: "Agent chưa nhận turn", agent_question: "Agent hỏi bạn", agent_call: "Agent trả lời",
+    agent_waiting: "Case sẵn sàng để nhận", agent_claimed: "Worker đã nhận case", agent_turn_ready: "Có yêu cầu mới cho agent", agent_stalled: "Agent chưa nhận turn", agent_question: "Agent hỏi bạn", agent_call: "Agent trả lời",
     agent_error: "Lỗi agent", hint_read_by_agent: "Agent đã đọc gợi ý", script_written: "Agent viết script", script_fixed: "Agent sửa script",
     repair_attempt: "Agent gỡ lỗi", repair_ready: "Agent nêu lý do sửa", repair_rejected: "Bản sửa bị loại", verdict_rejected: "VERDICT bị loại",
     browser_probe: "Agent thăm dò UI", code_exec: "Agent chạy EXEC", map_lookup: "Agent tra sitemap", advisor_needed: "Cần advisor",
@@ -14,7 +14,7 @@ const Activity = (() => {
     ready_for_review: "Chờ bạn duyệt", analyzed: "Đã phân tích", hint_retry: "Thử lại theo gợi ý",
   };
   const USER = new Set(["confirmed", "dashboard_action", "user_hint", "user_answer", "reviewed", "stopped", "requeued", "replay_requested"]);
-  const AGENT = new Set(["agent_waiting", "agent_stalled", "agent_question", "agent_call", "agent_error", "hint_read_by_agent", "script_written",
+  const AGENT = new Set(["agent_waiting", "agent_claimed", "agent_turn_ready", "agent_stalled", "agent_question", "agent_call", "agent_error", "hint_read_by_agent", "script_written",
     "script_fixed", "repair_attempt", "repair_ready", "repair_rejected", "verdict_rejected", "browser_probe", "code_exec", "map_lookup",
     "advisor_needed", "alternate_strategy_requested"]);
   const lane = kind => USER.has(kind) ? 0 : AGENT.has(kind) ? 1 : 2;
