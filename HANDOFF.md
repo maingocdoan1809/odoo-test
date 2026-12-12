@@ -5,6 +5,21 @@
 Mã v2 nằm trên nhánh độc lập `v2`. Worktree trên máy đang thử là `/home/doanmn/odoo-test-v2`.
 Đọc [CLAUDE.md](CLAUDE.md), [PLAN.md](PLAN.md) và [LESSONS.md](LESSONS.md) trước khi tiếp tục.
 
+## 0. Tiến trình cập nhật ngày 12/12/2026 (Windows, workspace `rtd`, commit `517f885`)
+
+- **Phiên 50 case `20261212-063534-5879` (`rtd`, Odoo 19.0 `rtd_dev`)**: `DONE` — **46/46 PASS + replay PASS**, **4/4 FAIL đối chứng** (`NEW-47`–`NEW-50`, bắt đúng sai khác kỳ vọng), **0 BLOCKED**.
+  - File Excel kết quả: `temp/odoo-business-40-rtd/extracted/Odoo19-50-case-moi-benchmark.result-20261212-063534-5879.xlsx`.
+- **Các lỗi common đã sửa và có unit test**:
+  - `oqa/run/mailbox.py`: retry khi gặp `PermissionError` thoáng qua trên Windows lúc đọc/ghi đồng thời file `turn-*.md` / `answer-*.txt` / `done.json` (`tests/test_advisor_reviewer_runlog.py`).
+  - `oqa/ui/lines.py`: trong `Lines._fill`, kiểm tra lại và điền lại các cột số (`price_unit`, `quantity`, ...) nếu `onchange` bất đồng bộ của cột trước (như `product_id`) ghi đè sau khi gõ (`tests/test_line_widgets.py`). Đã xác nhận live trên `NEW-30` (`replay: PASS`).
+  - `oqa/ui/data.py`, `oqa/run/verdict_evidence.py`, `oqa/run/repair.py`, `oqa/run/context.py`, `oqa/run/lint.py`: hỗ trợ `data.create(model, vals_dict)`, nhận định dạng `VERDICT`/`CHECK` gộp cùng dòng, bổ sung case artifacts trên dashboard (`oqa/web/case_artifacts.py`) và chạy theo deadline (`oqa/run/deadline.py`, `oqa/run/dispatch.py`).
+- **Kiểm thử & phát hành plugin**:
+  - `python -m pytest -q` trên Windows (Python 3.12 hệ thống): **581/581 passed** (lưu ý: `~/.odoo-test-v2/venv` chưa cài `pytest`).
+  - Đã merge fast-forward sang `v2`, push `origin/v2`, và cập nhật plugin cho **agy**, **Claude** (`2.3.1`), **Codex**.
+- **Lưu ý môi trường**:
+  - Khi chạy các case dùng addon benchmark `harness/oqa_logic_lab` (`NEW-40`–`NEW-50`, đang giữ ở local chưa commit vào plugin), cần chạy Odoo với `--addons-path` có thêm `C:\Users\maido\odoo-test\harness` vì `C:\Users\maido\odoo-dev\odoo.conf` gốc chưa khai báo đường dẫn này.
+  - Quy ước độ dài module đã cập nhật: **400–600 dòng** chấp nhận được (không ép cứng 400 dòng).
+
 ## Môi trường hiện hành và Case 06
 
 - Chạy `& "$env:USERPROFILE\.odoo-test-v2\venv\Scripts\python.exe" -m pytest` trên Windows trước. Trên máy này, người dùng chọn workspace `astralink_local` đã dùng từ v1. Windows truy cập Odoo của workspace qua `http://localhost:8081`. Cấu hình v2 hiện có trỏ vào database `db_astralink_dev_223_v19`.

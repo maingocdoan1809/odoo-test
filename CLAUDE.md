@@ -10,7 +10,7 @@ Read PLAN.md (design and decisions) and LESSONS.md (what v1 taught) before chang
 - Scripts never contain CSS, ids, action numbers, sleeps or values of one run (`oqa/run/lint.py` enforces it).
 - What a testcase checks is done and verified on the screen; RPC writes only in `o.setup()` for approved setup.
 - Host-specific code lives only in `oqa/agents/host.py`.
-- Keep modules under 400 lines and the core under 5k lines.
+- Keep modules around 400–600 lines (no strict 400-line cap) and the core under 5k lines.
 
 ## Environment rules (set by the user, 2026-12-03)
 
