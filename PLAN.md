@@ -12,7 +12,7 @@ Bài học và lỗi của v1: [LESSONS.md](LESSONS.md). Mã v1 vẫn ở nhánh
 | Script chạy được ở môi trường khác, ngày khác | Script đạt khi chạy lại lần 2 với dữ liệu mới, và đạt trên môi trường thứ hai: từ 90% |
 | Dùng cho nhiều dự án Odoo | Không có tên module, model hay nhãn riêng của dự án trong code lõi. Bộ test chạy trên Odoo 17, 18, 19 |
 | Cài được trên máy người dùng không cần sửa tay | `oqa doctor --fix` chạy được trên Windows (Store Python, python.org, không có Python), WSL, macOS |
-| Code gọn, test đáng tin | Lõi Python dưới 5k dòng, mỗi file dưới 400 dòng. Mỗi lỗi ở LESSONS.md có một test |
+| Code gọn, test đáng tin | Lõi Python dưới 5k dòng, mỗi file khoảng 400–600 dòng. Mỗi lỗi ở LESSONS.md có một test |
 
 ## 2. Nguyên tắc thiết kế
 
