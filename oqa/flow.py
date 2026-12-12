@@ -356,7 +356,7 @@ def run_session(sid, *, runner=_run_subprocess, workers=None):
         if _stop.is_set():
             return
         start = time.monotonic()
-        deadline = (Deadline(case_timeout, "Case", run_deadline, reserve=min(5, case_timeout / 10))
+        deadline = (Deadline(case_timeout, "Case", run_deadline, reserve=min(5, case_timeout / 10), deferred=True)
                     if case_timeout else run_deadline)
         if deadline is not None:
             review_deadlines[cid] = deadline

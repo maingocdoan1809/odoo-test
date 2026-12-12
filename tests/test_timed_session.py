@@ -168,3 +168,24 @@ def test_worker_can_continue_if_done_arrives_after_reply_wait(monkeypatch, capsy
     assert cli.main(["session", "next", "--session", "S", "--case", "A", "--continue-as", "W1"]) == 0
     assert "CASE DONE A" in capsys.readouterr().out
     assert claims == [("S", "W1")]
+
+
+def test_deferred_case_deadline_starts_when_agent_reads_turn(tmp_path, monkeypatch):
+    import time
+    session = _session(tmp_path, monkeypatch, ["A"])
+    deadline = Deadline(0.15, "Case", deferred=True)
+    time.sleep(0.2)
+    assert deadline.remaining() == 0.15
+    box = mailbox.Mailbox(session, "A", deadline=deadline, timeout=5, poll=0.02)
+
+    def agent():
+        time.sleep(0.05)
+        mailbox.next_turn(session, "A", wait=1)
+        time.sleep(0.02)
+        mailbox.reply(session, "A", "ok")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        fut = pool.submit(agent)
+        assert box("write", "ready") == "ok"
+        fut.result(timeout=2)
+    assert deadline.end is not None and 0 < deadline.remaining() < 0.15

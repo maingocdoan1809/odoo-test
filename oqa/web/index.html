@@ -422,9 +422,15 @@ body:has(#workflow-expanded[open]) { overflow: hidden; }
 <body>
 <div class="app">
   <aside id="sidebar" class="sidebar" aria-label="Điều hướng">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">✓</span>Odoo Test</div>
-    <label class="nav-label" for="ws">Workspace</label>
+    <div class="brand"><span class="brand-mark" aria-hidden="true">oq</span>Odoo Test · oqa</div>
+    <div class="ws-head">
+      <label class="nav-label" for="ws">Workspace</label>
+      <button type="button" class="link-mini" id="ws-manage-btn">Quản lý</button>
+    </div>
     <select id="ws"></select>
+    <button type="button" class="cmd-trigger" id="cmd-trigger" aria-label="Mở bảng lệnh nhanh">
+      <span>Tìm nhanh / Lệnh…</span><span class="kbd" aria-hidden="true">Ctrl K</span>
+    </button>
     <section class="nav-group desktop-sessions">
       <h2 class="nav-label" id="session-label">Phiên kiểm thử</h2>
       <nav id="sessions" class="session-list" aria-labelledby="session-label"></nav>
@@ -437,17 +443,25 @@ body:has(#workflow-expanded[open]) { overflow: hidden; }
       <h2 class="nav-label" id="tools-label">Công cụ</h2>
       <nav id="tools" class="nav-list" aria-labelledby="tools-label"></nav>
     </section>
+    <div id="sidebar-env" class="sidebar-env" hidden></div>
   </aside>
   <div class="panel">
     <header class="panel-header">
-      <div class="panel-title">
-        <div><h1 id="view-title">Phiên kiểm thử</h1><p id="view-context" hidden></p></div>
-        <div class="header-actions"><span id="phase" class="v" hidden></span>
-          <button class="btn action-btn" id="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true">Thu gọn sidebar</button>
-          <button class="btn" id="theme" type="button">Giao diện tối</button></div>
+      <div class="topbar-left">
+        <button class="btn icon-btn" id="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true" title="Thu gọn sidebar" aria-label="Thu gọn sidebar"></button>
+        <div class="topbar-crumb">
+          <span id="view-context" hidden></span>
+          <span id="crumb-sep" aria-hidden="true" hidden>/</span>
+          <h1 id="view-title">Phiên kiểm thử</h1>
+          <span id="phase" class="v" hidden></span>
+        </div>
+        <nav id="workflow" class="workflow" aria-label="Luồng kiểm thử"></nav>
       </div>
-      <nav id="workflow" class="workflow" aria-label="Luồng kiểm thử"></nav>
-      <div id="session-controls-home"><section id="session-controls" class="session-controls" aria-label="Điều khiển phiên" hidden></section></div>
+      <div class="header-actions">
+        <span id="session-elapsed" class="small mut session-elapsed" role="timer" aria-label="Thời gian chạy phiên" hidden></span>
+        <div id="session-controls-home"><section id="session-controls" class="session-controls" aria-label="Điều khiển phiên" hidden></section></div>
+        <button class="btn" id="theme" type="button">Giao diện tối</button>
+      </div>
     </header>
     <main id="main"></main>
   </div>
@@ -469,17 +483,27 @@ body:has(#workflow-expanded[open]) { overflow: hidden; }
     <figcaption aria-live="polite"></figcaption>
   </figure>
 </dialog>
+<div class="cmd-backdrop" id="cmd-backdrop" hidden>
+  <div class="cmd-modal" role="dialog" aria-modal="true" aria-label="Bảng lệnh nhanh">
+    <div class="cmd-input-row">
+      <input id="cmd-input" type="text" placeholder="Chuyển workspace, mở testcase, mở công cụ, đổi giao diện…" autocomplete="off">
+      <span class="kbd" aria-hidden="true">Esc</span>
+    </div>
+    <div id="cmd-list" class="cmd-list" role="listbox"></div>
+  </div>
+</div>
+<div id="oqa-toast" class="oqa-toast" role="status" aria-live="polite" hidden></div>
 <script src="/case-timeline.js"></script>
 <script src="/activity.js"></script>
 <script>
 const WORKFLOW = {cases: "Duyệt và tiến độ", events: "Sự kiện", graph: "Sơ đồ agent"};
-const TOOLS = {scripts: "Scripts", knowledge: "Knowledge", workspace: "Cấu hình workspace", screens: "Sitemap Odoo"};
+const TOOLS = {workspace: "Danh sách workspace", scripts: "Scripts", knowledge: "Knowledge", screens: "Sitemap Odoo"};
 const PHASES = {ANALYZE: "Đang phân tích", REVIEW: "Chờ duyệt", RUN: "Đang chạy", REPORT: "Đang xuất báo cáo", DONE: "Hoàn tất", STOPPED: "Đã dừng"};
 const params = new URLSearchParams(location.search);
 const initialTab = params.get("tab");
 const S = {tab: Object.hasOwn({...WORKFLOW, ...TOOLS}, initialTab) ? initialTab : "cases",
   ws: params.get("ws") || "", sid: params.get("session") || "", sessions: [], content: "", answerDrafts: new Map(), hintDrafts: new Map()};
-const CASES = {id: params.get("case") || "", query: "", filter: "all", state: null, activity: new Map()};
+const CASES = {id: params.get("case") || "", query: "", filter: "all", state: null, activity: new Map(), artifacts: new Map(), drawerOpen: true, drawerWide: false, drawerTab: "exec"};
 const $=s=>document.querySelector(s), esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const api=async(p,b)=>{const r=await fetch(p,b?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}:{});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j};
 const arg=value=>esc(JSON.stringify(value));
@@ -516,8 +540,11 @@ function setSidebar(collapsed) {
   $(".app").classList.toggle("sidebar-collapsed", collapsed);
   $("#sidebar").hidden = collapsed;
   const button = $("#sidebar-toggle");
+  const label = collapsed ? "Mở sidebar" : "Thu gọn sidebar";
   button.setAttribute("aria-expanded", String(!collapsed));
-  button.innerHTML = `${icon("sidebar")}<span>${collapsed ? "Mở sidebar" : "Thu gọn sidebar"}</span>`;
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  button.innerHTML = icon("sidebar");
 }
 const sidebarToggle = $("#sidebar-toggle");
 const sidebarPreference = localStorage.getItem("oqa-sidebar");
@@ -530,12 +557,39 @@ sidebarToggle.addEventListener("click", () => {
 
 function setTheme(theme) {
   const dark = theme === "dark";
+  document.documentElement.classList.add("theme-switching");
   document.documentElement.dataset.theme = theme;
   const button = $("#theme"), label = dark ? "Giao diện sáng" : "Giao diện tối";
   button.innerHTML = icon(dark ? "sun" : "moon");
   button.classList.add("icon-btn");
   button.title = label;
   button.setAttribute("aria-label", label);
+  requestAnimationFrame(() => document.documentElement.classList.remove("theme-switching"));
+}
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = $("#oqa-toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
+}
+
+function renderSidebarEnv() {
+  const box = $("#sidebar-env");
+  const w = (S.workspaces || []).find(x => x.name === S.ws);
+  if (!box || !w) { if (box) box.hidden = true; return; }
+  const mainEnv = w.envs?.main || Object.values(w.envs || {})[0] || {};
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="sidebar-env-head"><span>Environment Lock</span><span class="live-workers">${esc(w.workers || 4)} workers</span></div>
+    <div class="sidebar-env-row"><span>URL</span><strong title="${esc(mainEnv.url || "")}">${esc(mainEnv.url || "—")}</strong></div>
+    <div class="sidebar-env-row"><span>DB</span><strong>${esc(mainEnv.db || "—")}</strong></div>
+    <div class="sidebar-env-row"><span>Prefix</span><strong>${esc(w.test_prefix || "—")}</strong></div>
+    <div class="sidebar-env-row"><span>Profiles</span><strong>${Object.keys(w.profiles || {}).length} tài khoản</strong></div>
+  `;
 }
 
 const zoomDialog = $("#zoom");
@@ -556,7 +610,7 @@ function showZoom(index) {
 }
 
 function openZoom(button) {
-  const images = [...button.closest("[data-evidence-gallery]").querySelectorAll(".shots button img")];
+  const images = [...button.closest("[data-evidence-gallery]").querySelectorAll(".shots button img, .ev-thumb-btn img")];
   zoomImages = images.map(({src, alt}) => ({src, alt}));
   showZoom(images.indexOf(button.querySelector("img")));
   zoomDialog.showModal();
@@ -580,10 +634,11 @@ window.addEventListener("keydown", event => {
   showZoom(zoomIndex + offset);
 }, true);
 
-function showContent(html) {
-  if (S.content === html) return;
-  S.content = html;
-  $("#main").innerHTML = html;
+function showContent(html, flush = false) {
+  const wrapped = flush || !html ? html : `<div class="main-pad">${html}</div>`;
+  if (S.content === wrapped) return;
+  S.content = wrapped;
+  $("#main").innerHTML = wrapped;
 }
 
 function setPhase(phase) {
@@ -600,8 +655,10 @@ function showContext() {
   $("#session-controls").hidden = !inSession || CASES.state?.session.id !== S.sid;
   $("#view-title").textContent = inSession ? (active ? workbook(active) : "Phiên kiểm thử") : TOOLS[S.tab];
   const context = $("#view-context");
-  context.textContent = [S.ws, inSession ? S.sid : ""].filter(Boolean).join(" · ");
+  context.textContent = S.ws || "";
   context.hidden = !context.textContent;
+  const sep = $("#crumb-sep");
+  if (sep) sep.hidden = !context.textContent;
   setPhase(inSession && active ? active.phase : "");
   for (const button of document.querySelectorAll("[data-tab]")) {
     const current = button.dataset.tab === S.tab;
@@ -678,10 +735,14 @@ async function boot(){
   if (!wss.some(w => w.name === S.ws)) S.ws = wss[0]?.name || "";
   $("#ws").innerHTML = wss.map(w => `<option value="${esc(w.name)}">${esc(w.name)}</option>`).join("") + '<option value="">+ workspace mới</option>';
   $("#ws").value = S.ws;
+  renderSidebarEnv();
+  $("#ws-manage-btn").onclick = () => { S.editingWs = S.ws; openView("workspace"); };
   $("#ws").onchange = async e => {
     S.ws = e.target.value;
     S.sid = "";
+    S.editingWs = S.ws;
     Object.assign(CASES, {id: "", query: "", filter: "all", state: null});
+    renderSidebarEnv();
     await loadSessions();
     openView(S.ws ? "cases" : "workspace");
   };
@@ -872,63 +933,231 @@ function caseStatus(c, reviewing) {
   return c.analysis?.verdict || c.status;
 }
 
+function renderHeroGate(s, reviewing) {
+  const slot = $("#hero-gate-slot");
+  if (!slot) return;
+  const selected = s.cases.filter(c => c.selected);
+  const pass = selected.filter(c => (c.verdict || c.status) === "PASS").length;
+  const fail = selected.filter(c => (c.verdict || c.status) === "FAIL").length;
+  const blocked = selected.filter(c => (c.verdict || c.status) === "BLOCKED").length;
+  const running = selected.filter(c => ["RUNNING", "QUEUED"].includes(c.verdict || c.status)).length;
+  const pendingRev = Object.keys(s.pending_reviews || {}).length;
+  const pct = selected.length ? Math.round((pass / selected.length) * 100) : 0;
+  const circ = 194.78;
+  let gateCls = "go", gateTxt = "✓ GO", gateReason = "";
+  if (reviewing) {
+    gateCls = s.blockers?.length ? "caution" : "review";
+    gateTxt = s.blockers?.length ? `• CHỜ XỬ LÝ (${s.blockers.length})` : "CHỜ DUYỆT";
+    gateReason = s.blockers?.length
+      ? `Có ${s.blockers.length} mục cần xử lý trước khi bấm Xác nhận và chạy.`
+      : "Phân tích đã sẵn sàng, bấm Xác nhận và chạy.";
+  } else if (fail > 0) {
+    gateCls = "nogo";
+    gateTxt = "! NO-GO";
+  } else if (blocked > 0 || pendingRev > 0 || running > 0) {
+    gateCls = "caution";
+    gateTxt = "• CẦN XEM XÉT";
+  }
+  const strokeColor = gateCls === "nogo" ? "var(--fail)" : gateCls === "caution" ? "var(--blk)" : gateCls === "review" ? "var(--blue)" : "var(--pass)";
+  const html = `<section class="hero-gate" aria-label="Tổng quan phiên kiểm thử">
+    <div class="hero-left">
+      <div class="gauge-wrap" aria-hidden="true">
+        <svg class="gauge-svg" viewBox="0 0 74 74">
+          <circle class="gauge-track" cx="37" cy="37" r="31"></circle>
+          <circle class="gauge-fill" cx="37" cy="37" r="31" stroke-dasharray="${circ}" stroke-dashoffset="${circ * (1 - pct / 100)}" style="stroke:${strokeColor}"></circle>
+        </svg>
+        <div class="gauge-center">
+          <span class="gauge-pct">${reviewing ? selected.length : `${pct}%`}</span>
+          <span class="gauge-cap">${reviewing ? "CHỌN" : "PASS"}</span>
+        </div>
+      </div>
+      <div style="min-width:0;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <h2 class="hero-title">${esc(workbook(s.session))}</h2>
+          <span class="gate-pill ${gateCls}" role="status">${gateTxt}</span>
+        </div>
+        ${gateReason ? `<div class="hero-reason">${esc(gateReason)}</div>` : ""}
+        ${renderStages(s.stages)}
+      </div>
+    </div>
+    <div class="hero-right">
+      <div class="kpi-trio">
+        <div class="kpi-box"><span class="kpi-label">Fail</span><span class="kpi-val ${fail ? "c-fail" : ""}">${fail}</span><span class="kpi-sub">Lỗi nghiệp vụ / UI</span></div>
+        <div class="kpi-box"><span class="kpi-label">Chờ chấm lại</span><span class="kpi-val ${pendingRev ? "c-warn" : ""}">${pendingRev}</span><span class="kpi-sub">PASS nhạy cảm</span></div>
+        <div class="kpi-box"><span class="kpi-label">Blocked</span><span class="kpi-val">${blocked}</span><span class="kpi-sub">Timeout / cần hint</span></div>
+      </div>
+      <div class="velocity-strip">
+        <div>
+          <div style="font-size:12px;font-weight:600;">Tiến độ phiên · ${selected.length}/${s.cases.length} case được chọn</div>
+          <div class="mono" style="font-size:11px;color:var(--mut);">Phase: ${esc(s.session.phase)} · ID: ${esc(s.session.id)}</div>
+        </div>
+        <div class="row" style="gap:6px;">
+          <span class="v PASS">PASS ${pass}</span>
+          ${running ? `<span class="v RUNNING">Đang chạy ${running}</span>` : ""}
+        </div>
+      </div>
+    </div>
+  </section>`;
+  if (slot._html !== html) {
+    slot.innerHTML = html;
+    slot._html = html;
+  }
+}
+
 function updateCaseColumns() {
   const s = CASES.state, reviewing = ["ANALYZE", "REVIEW"].includes(s?.session.phase);
   const list = $("#case-list"), reader = $("#case-reader");
   if (!s || !list || !reader) return;
+  const pendingMap = s.pending_reviews || {};
   const query = caseKey(CASES.query);
-  const cases = s.cases.filter(c => caseKey(`${c.id} ${c.raw.title || ""}`).includes(query) &&
-    (CASES.filter !== "selected" || c.selected) &&
-    (CASES.filter !== "attention" || ["attention", "needs_info", "ANALYSIS_MISSING", "FAIL", "BLOCKED"].includes(caseStatus(c, reviewing))
-      || ["BLOCKED", "FAIL"].includes(c.replay?.status)));
+  const cases = s.cases.filter(c => {
+    if (!caseKey(`${c.id} ${c.raw.title || ""}`).includes(query)) return false;
+    const st = caseStatus(c, reviewing);
+    if (CASES.filter === "selected") return Boolean(c.selected);
+    if (CASES.filter === "attention") return ["attention", "needs_info", "ANALYSIS_MISSING", "FAIL", "BLOCKED"].includes(st)
+      || ["BLOCKED", "FAIL"].includes(c.replay?.status) || Object.hasOwn(pendingMap, c.id);
+    if (CASES.filter === "FAIL") return st === "FAIL";
+    if (CASES.filter === "BLOCKED") return st === "BLOCKED";
+    if (CASES.filter === "PASS") return st === "PASS";
+    if (CASES.filter === "pending_review") return Object.hasOwn(pendingMap, c.id);
+    return true;
+  });
   const current = cases.find(c => c.id === CASES.id) || cases[0];
   if (current) CASES.id = current.id;
-  const scroll = list.scrollTop;
   const focused = document.activeElement?.dataset.casePick;
-  list.innerHTML = cases.map(c => `<div class="case-row ${c.id === current?.id ? "active" : ""}">
-    ${reviewing && s.session.phase === "REVIEW" ? `<input type="checkbox" ${c.selected ? "checked" : ""} aria-label="Chọn case ${esc(c.id)}" onchange="sel(${arg(c.id)},this.checked)">` : ""}
-    <button class="case-pick" type="button" data-case-pick="${esc(c.id)}" ${c.id === current?.id ? 'aria-current="true"' : ""}>
-      <strong>${esc(c.raw.title || c.id)}</strong><span class="row"><span><code class="mut">${esc(c.id)}</code>${caseDuration(c, s) ? `<span class="mut case-dur">${caseDuration(c, s)}</span>` : ""}</span>${(s.questions || []).some(q => q.case_id === c.id && !q.answer) ? '<span class="v BLOCKED" title="AI đang chờ bạn trả lời">Cần trả lời</span>' : ""}${caseBadge(caseStatus(c, reviewing))}</span>
-    </button></div>`).join("") || '<p class="session-empty">Không tìm thấy case.</p>';
-  list.scrollTop = scroll;
+  list.innerHTML = cases.map(c => {
+    const st = caseStatus(c, reviewing);
+    const hasPending = Object.hasOwn(pendingMap, c.id);
+    const hasQ = (s.questions || []).some(q => q.case_id === c.id && !q.answer);
+    const a = c.analysis || {};
+    const meta = [
+      a.clarity?.score != null ? `Rõ ràng ${a.clarity.score}/5` : "",
+      a.sufficiency?.score != null ? `Đủ TT ${a.sufficiency.score}/5` : "",
+      hasQ ? "AI đang chờ trả lời" : "",
+      hasPending ? "Cần chấm lại PASS" : "",
+      (a.conflicts || []).length ? `${a.conflicts.length} mâu thuẫn BD` : ""
+    ].filter(Boolean).join(" · ");
+    return `<tr class="${c.id === current?.id ? "active" : ""}" data-case-pick="${esc(c.id)}" tabindex="0">
+      <td><input type="checkbox" ${c.selected ? "checked" : ""} ${s.session.phase === "REVIEW" ? "" : "disabled"} aria-label="Chọn case ${esc(c.id)}" onchange="sel(${arg(c.id)},this.checked)"></td>
+      <td class="mono" style="font-weight:600;color:var(--mut);">${esc(c.id)}</td>
+      <td><span class="tc-name">${esc(c.raw.title || c.id)}</span>${meta ? `<span class="tc-meta">${esc(meta)}</span>` : ""}</td>
+      <td class="mono" style="font-size:11.5px;color:var(--mut);">${esc(a.profile || "—")}</td>
+      <td>${hasPending ? '<span class="v BLOCKED" title="PASS có cờ nhạy cảm, cần chấm lại">Chờ chấm lại</span>' : caseBadge(st)}</td>
+      <td class="mono" style="text-align:right;color:var(--mut);font-size:11.5px;">${esc(caseDuration(c, s) || "—")}</td>
+    </tr>`;
+  }).join("") || '<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--mut);">Không tìm thấy testcase phù hợp.</td></tr>';
   if (focused) list.querySelector(`[data-case-pick="${CSS.escape(focused)}"]`)?.focus({preventScroll: true});
-  $("#case-count").textContent = `${cases.length}/${s.cases.length}`;
-  const key = JSON.stringify([s.session.id, current?.id]);
+
+  // Update chip counts
+  const allCases = s.cases;
+  const cnts = {
+    all: allCases.length,
+    attention: allCases.filter(c => ["attention", "needs_info", "ANALYSIS_MISSING", "FAIL", "BLOCKED"].includes(caseStatus(c, reviewing)) || Object.hasOwn(pendingMap, c.id)).length,
+    FAIL: allCases.filter(c => caseStatus(c, reviewing) === "FAIL").length,
+    pending_review: Object.keys(pendingMap).length,
+    BLOCKED: allCases.filter(c => caseStatus(c, reviewing) === "BLOCKED").length,
+    PASS: allCases.filter(c => caseStatus(c, reviewing) === "PASS").length,
+  };
+  const chips = $("#case-chips");
+  if (chips) {
+    const labels = {all: "Tất cả", attention: "Cần xử lý", FAIL: "Fail", pending_review: "Chờ chấm lại", BLOCKED: "Blocked", PASS: "Pass"};
+    chips.querySelectorAll("[data-chip-filter]").forEach(btn => {
+      const k = btn.dataset.chipFilter;
+      btn.setAttribute("aria-pressed", String(k === CASES.filter));
+      btn.textContent = `${labels[k]} (${cnts[k] ?? 0})`;
+    });
+  }
+
+  renderHeroGate(s, reviewing);
+  renderSessionControls(s, current, reviewing);
+
+  const split = $("#cases-split");
+  const showDrawer = Boolean(CASES.drawerOpen && current);
+  if (split) {
+    split.classList.toggle("drawer-closed", !showDrawer);
+    split.classList.toggle("drawer-wide", showDrawer && CASES.drawerWide);
+  }
+  reader.hidden = !showDrawer;
+  if (!showDrawer) return;
+
+  const key = JSON.stringify([s.session.id, current.id, CASES.drawerTab]);
   const board = reader.dataset.caseKey === key ? reader.querySelector(".case-timeline") : null;
   const artifacts = reader.dataset.caseKey === key ? reader.querySelector(".case-artifacts") : null;
-  renderSessionControls(s, current, reviewing);
-  const html = sessionNotes(s) + (current ? caseTitle(current) +
-    (reviewing ? reviewDetail(s, current) + progressDetail(s, current) : progressDetail(s, current) + reviewDetail(s, current)) : '<p class="mut">Chọn một testcase để xem chi tiết.</p>');
+
+  const ph = s.session.phase;
+  const r = current.result || {}, id = arg(current.id);
+  const replay = current.replay || {}, replayPending = (s.pending_replays || []).includes(current.id);
+  const finished = ["DONE", "STOPPED"].includes(ph) && current.selected && current.status !== "SKIPPED";
+  const replayable = finished && current.status === "DONE" && current.verdict === "PASS" && current.script;
+  const tab = CASES.drawerTab;
+  let tabBody = "";
+  if (tab === "exec") {
+    tabBody = (s.blockers?.length ? `<details class="review-blockers small" data-disclosure="blockers"><summary>${s.blockers.length} mục cần xử lý trước khi chạy</summary><ul>${s.blockers.map(b => `<li>${esc(b)}</li>`).join("")}</ul></details>` : "")
+      + caseQuestions(s, current)
+      + progressExecBody(s, current)
+      + caseInputsSummary(s, current)
+      + hintPanel(s, current);
+  } else if (tab === "review") {
+    tabBody = reviewDetail(s, current);
+  } else if (tab === "artifacts") {
+    tabBody = caseArtifacts(true);
+  } else {
+    tabBody = `<div data-timeline-slot></div>`;
+  }
+
+  const html = `
+    <div class="case-drawer-head">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+        <h2 class="case-drawer-title">${esc(current.id)}: ${esc(current.raw.title || current.id)}</h2>
+        <div class="row" style="gap:4px;flex-wrap:nowrap;">
+          <button type="button" class="btn icon-btn" id="drawer-wide-btn" aria-label="${CASES.drawerWide ? "Thu gọn chiều rộng" : "Mở rộng chiều rộng"}" title="${CASES.drawerWide ? "Thu gọn" : "Mở rộng detail"}">${icon(CASES.drawerWide ? "shrink" : "expand")}</button>
+          <button type="button" class="btn icon-btn" id="drawer-close-btn" aria-label="Đóng panel chi tiết" title="Đóng (Esc)">✕</button>
+        </div>
+      </div>
+      <div class="row small mut" style="gap:8px;">
+        ${Object.hasOwn(pendingMap, current.id) ? '<span class="v BLOCKED">Chờ chấm lại</span>' : caseBadge(caseStatus(current, reviewing))}
+        <span class="mono">Profile: ${esc(current.analysis?.profile || "—")}</span>
+        <span class="mono">${esc(caseDuration(current, s) || "—")}</span>
+        ${r.fixes != null ? `<span class="mono">Sửa script: ${esc(r.fixes)}</span>` : ""}
+      </div>
+      <div class="row" style="gap:6px;">
+        ${replayable ? labeledButton("play", "Replay script", `onclick="replayScript(this,${id})" ${replayPending ? "disabled" : ""}`, "pri") : ""}
+        ${finished ? labeledButton("reload", "Chạy lại với AI", `onclick="rerun(${id})" ${(s.pending_replays || []).length ? "disabled" : ""}`, replayable ? "" : "pri") : ""}
+        ${labeledButton("list", "Copy Bug Report", `type="button" onclick="copyBugReport(${id})"`)}
+      </div>
+    </div>
+    <div class="drawer-tabs" role="tablist">
+      ${[["exec", "Tổng quan & Evidence"], ["review", "Phân tích"], ["artifacts", "Script & Brief"], ["timeline", "Timeline"]].map(([k, lbl]) =>
+        `<button type="button" class="drawer-tab" role="tab" data-drawer-tab="${k}" aria-selected="${tab === k}">${lbl}</button>`
+      ).join("")}
+    </div>
+    <div class="case-drawer-body">${tabBody}</div>`;
+
   if (reader._html !== html || reader.dataset.caseKey !== key) {
     const sameCase = reader.dataset.caseKey === key;
-    const top = window.scrollY;
     const viewport = board?.querySelector(".timeline-viewport");
     const graphScroll = viewport ? [viewport.scrollLeft, viewport.scrollTop] : null;
     const open = new Set(sameCase ? [...reader.querySelectorAll("details[data-disclosure][open]")].map(el => el.dataset.disclosure) : []);
     const focus = sameCase && document.activeElement;
-    const disclosure = focus && focus.closest("details[data-disclosure]")?.dataset.disclosure;
-    const drafts = new Map(sameCase ? [...reader.querySelectorAll("details[data-disclosure] textarea[id]")]
-      .filter(field => field.value !== field.defaultValue).map(field => [field.id, field.value]) : []);
     reader.innerHTML = html;
     reader._html = html;
     reader.dataset.caseKey = key;
     reader.querySelectorAll("details[data-disclosure]").forEach(el => { el.open = open.has(el.dataset.disclosure); });
-    for (const [id, value] of drafts) {
-      const field = reader.querySelector(`#${CSS.escape(id)}`);
-      if (field) field.value = value;
-    }
     if (board) {
       reader.querySelector("[data-timeline-slot]")?.append(board);
       if (graphScroll) viewport.scrollTo(...graphScroll);
     }
     if (artifacts) reader.querySelector("[data-artifacts-slot]")?.replaceChildren(artifacts);
-    if (focus && board?.contains(focus)) focus.focus({preventScroll: true});
-    else if (focus?.id) reader.querySelector(`#${CSS.escape(focus.id)}`)?.focus({preventScroll: true});
-    else if (disclosure) reader.querySelector(`[data-disclosure="${CSS.escape(disclosure)}"] summary`)?.focus({preventScroll: true});
-    if (sameCase && top !== window.scrollY) window.scrollTo(0, top);
+    if (focus?.id) reader.querySelector(`#${CSS.escape(focus.id)}`)?.focus({preventScroll: true});
+    $("#drawer-wide-btn")?.addEventListener("click", () => { CASES.drawerWide = !CASES.drawerWide; updateCaseColumns(); });
+    $("#drawer-close-btn")?.addEventListener("click", () => { CASES.drawerOpen = false; updateCaseColumns(); });
+    reader.querySelectorAll("[data-drawer-tab]").forEach(btn => {
+      btn.onclick = () => { CASES.drawerTab = btn.dataset.drawerTab; updateCaseColumns(); loadCaseActivity(); };
+    });
   }
-  if (current) renderCaseTimeline(s, current);
-  loadCaseArtifacts();
+  if (tab === "timeline") renderCaseTimeline(s, current);
+  if (tab === "artifacts") loadCaseArtifacts();
+  if (tab === "exec") loadCaseArtifactsSummary(s.session.id, current.id);
   updateAnswerControls();
 }
 
@@ -937,20 +1166,48 @@ async function caseView(key) {
   if (!s) return;
   CASES.state = s;
   if (!$("#case-reader")) {
-    showContent(`<div id="question-panel" aria-live="polite"></div><div class="case-workspace"><section class="case-browser" aria-label="Danh sách testcase">
-      <div class="case-browser-head"><div class="row"><h2>Testcase</h2><span id="case-count" class="mut small"></span></div>
-        <input id="case-search" type="search" placeholder="Tìm tên hoặc mã case" aria-label="Tìm testcase" value="${esc(CASES.query)}">
-        <select id="case-filter" aria-label="Lọc testcase"><option value="all">Tất cả</option><option value="selected">Đã chọn chạy</option><option value="attention">Cần xử lý</option></select>
-      </div><div id="case-list" class="case-list"></div></section>
-      <section id="case-reader" class="case-reader" aria-label="Chi tiết testcase"></section></div>`);
+    showContent(`<div id="cases-split" class="cases-split">
+      <div class="main-pad">
+        <div id="hero-gate-slot"></div>
+        <div id="question-panel" aria-live="polite"></div>
+        <div class="cases-toolbar">
+          <div id="case-chips" class="case-chips" role="group" aria-label="Lọc nhanh">
+            <button type="button" class="case-chip" data-chip-filter="all" aria-pressed="true">Tất cả</button>
+            <button type="button" class="case-chip" data-chip-filter="attention" aria-pressed="false">Cần xử lý</button>
+            <button type="button" class="case-chip" data-chip-filter="FAIL" aria-pressed="false">Fail</button>
+            <button type="button" class="case-chip" data-chip-filter="pending_review" aria-pressed="false">Chờ chấm lại</button>
+            <button type="button" class="case-chip" data-chip-filter="BLOCKED" aria-pressed="false">Blocked</button>
+            <button type="button" class="case-chip" data-chip-filter="PASS" aria-pressed="false">Pass</button>
+          </div>
+          <input id="case-search" class="cases-search" type="search" placeholder="Tìm mã hoặc tên testcase (/)" aria-label="Tìm testcase" value="${esc(CASES.query)}">
+        </div>
+        <section class="cases-table-wrap" aria-label="Danh sách testcase">
+          <table class="cases-table">
+            <thead><tr>
+              <th style="width:56px;">Chọn</th><th style="width:74px;">Mã</th><th>Testcase</th>
+              <th style="width:104px;">Profile</th><th style="width:126px;">Trạng thái</th><th style="width:92px;text-align:right;">Thời lượng</th>
+            </tr></thead>
+            <tbody id="case-list"></tbody>
+          </table>
+        </section>
+      </div>
+      <aside id="case-reader" class="case-drawer" aria-label="Chi tiết testcase"></aside>
+    </div>`, true);
     $("#case-search").oninput = e => { CASES.query = e.target.value; updateCaseColumns(); loadCaseActivity(); };
-    $("#case-filter").value = CASES.filter;
-    $("#case-filter").onchange = e => { CASES.filter = e.target.value; updateCaseColumns(); loadCaseActivity(); };
+    $("#case-chips").onclick = e => {
+      const btn = e.target.closest("[data-chip-filter]");
+      if (!btn) return;
+      CASES.filter = btn.dataset.chipFilter;
+      updateCaseColumns();
+      loadCaseActivity();
+    };
     $("#case-list").onclick = e => {
-      const button = e.target.closest("[data-case-pick]");
-      if (!button || button.dataset.casePick === CASES.id) return;
-      selectDashboardCase(button.dataset.casePick);
-      $(`[data-case-pick="${CSS.escape(CASES.id)}"]`)?.focus({preventScroll: true});
+      if (e.target.closest("input")) return;
+      const row = e.target.closest("[data-case-pick]");
+      if (!row) return;
+      CASES.drawerOpen = true;
+      if (row.dataset.casePick !== CASES.id) selectDashboardCase(row.dataset.casePick);
+      else updateCaseColumns();
     };
   }
   renderQuestions(s);
@@ -962,8 +1219,9 @@ function selectDashboardCase(id) {
   if (!id || id === CASES.id || !CASES.state?.cases.some(c => c.id === id)) return;
   CASES.id = id;
   if (!$(`[data-case-pick="${CSS.escape(id)}"]`)) {
-    CASES.query = $("#case-search").value = "";
-    CASES.filter = $("#case-filter").value = "all";
+    CASES.query = "";
+    if ($("#case-search")) $("#case-search").value = "";
+    CASES.filter = "all";
   }
   history.replaceState(null, "", locationFor(S.sid, S.tab));
   updateCaseColumns();
@@ -1061,6 +1319,11 @@ function caseSource(c) {
     .filter(([, value]) => value).map(([label, value]) => `<strong class="small">${label}</strong><p class="case-text">${esc(value)}</p>`).join("");
 }
 
+function caseSourceCompact(c) {
+  return [["Tiền điều kiện", c.raw.precondition], ["Thao tác", c.raw.steps], ["Kỳ vọng", c.raw.expected]]
+    .filter(([, value]) => value).map(([label, value]) => `<div class="d-kv-item"><strong>${label}:</strong> <span class="case-text">${esc(value)}</span></div>`).join("") || '<span class="mut">Chưa có mô tả gốc.</span>';
+}
+
 const KNOWLEDGE_LABELS = {
   "Known about this project (topic-matched)": "Knowledge theo nội dung case",
   "Verified patterns from earlier PASS cases on this screen": "Cách làm đã kiểm chứng ở các case PASS",
@@ -1069,13 +1332,13 @@ const KNOWLEDGE_LABELS = {
   "Operator hints for this testcase": "Gợi ý cho AI"
 };
 
-function caseArtifacts() {
-  return `<div data-artifacts-slot><details class="case-artifacts card" data-disclosure="artifacts">
+function caseArtifacts(openByDefault = false) {
+  return `<div data-artifacts-slot><details class="case-artifacts card" data-disclosure="artifacts" ${openByDefault ? "open" : ""}>
     <summary>Brief, script và knowledge</summary>
     <div class="case-artifacts-body" aria-busy="false">
       <p class="small mut" data-artifact-status role="status"></p>
+      <details open><summary>Script Python</summary><pre data-artifact="script" tabindex="0"></pre></details>
       <details><summary>Brief</summary><pre data-artifact="brief" tabindex="0"></pre></details>
-      <details><summary>Script Python</summary><pre data-artifact="script" tabindex="0"></pre></details>
       <details><summary>Knowledge và gợi ý đã gửi cho AI</summary><div data-artifact="knowledge"></div></details>
     </div></details></div>`;
 }
@@ -1085,7 +1348,7 @@ async function loadCaseArtifacts() {
   const panel = reader?.querySelector(".case-artifacts[open]");
   if (!panel || panel._loading) return;
   const session = S.sid, id = CASES.id;
-  if (reader.dataset.caseKey !== JSON.stringify([session, id])) return;
+  if (!reader.dataset.caseKey?.startsWith(JSON.stringify([session, id]).slice(0, -1))) return;
   const status = panel.querySelector("[data-artifact-status]");
   panel._loading = true;
   panel.querySelector(".case-artifacts-body").setAttribute("aria-busy", String(!panel._loaded));
@@ -1124,21 +1387,15 @@ function renderSessionControls(s, current, reviewing) {
   const controls = $("#session-controls");
   const phase = s.session.phase, editable = phase === "REVIEW";
   const selected = s.cases.filter(c => c.selected);
-  const counts = ["PASS", "FAIL", "BLOCKED", "RUNNING", "QUEUED"].map(status =>
-    [status, selected.filter(c => (c.verdict || c.status) === status).length]);
+  const failedCount = selected.filter(c => ["FAIL", "BLOCKED"].includes(c.verdict || c.status)).length;
   setSessionClock(s);
-  const html = `<div class="session-summary">
-    <span class="small mut">${selected.length}/${s.cases.length} case được chọn</span>
-    ${sessionClock ? '<span id="session-elapsed" class="small mut session-elapsed" role="timer" aria-label="Thời gian chạy phiên" title="Gồm chạy kiểm thử, replay và xuất báo cáo"></span>' : ""}
-    ${s.session.data.confirmed ? `<div class="case-progress-counts" aria-label="Tổng quan kết quả">${counts.map(([status, count]) =>
-      `<span class="v ${status}">${CASE_LABELS[status] || status} ${count}</span>`).join("")}</div>` : ""}
-    ${renderStages(s.stages)}
-    ${current ? `<span class="session-current" aria-label="Testcase đang xem"><code>${esc(current.id)}</code>${caseBadge(caseStatus(current, reviewing))}</span>` : ""}
-    </div>
-    <div class="session-actions" aria-label="Thao tác phiên">
+  const timerEl = $("#session-elapsed");
+  if (timerEl) timerEl.hidden = !sessionClock;
+  const html = `<div class="session-actions" aria-label="Thao tác phiên">
       ${editable ? labeledButton("play", "Xác nhận và chạy", `id="confirm-review" data-blocked="${!!s.blockers.length}" onclick="confirmRun('${s.sha}')"`, "pri") : ""}
       ${phase === "RUN" ? labeledButton("stop", "Dừng phiên", `id="stop-session" onclick="post('/api/stop')"`, "red") : ""}
       ${phase === "STOPPED" ? labeledButton("play", "Chạy tiếp phiên", `id="resume-session" onclick="post('/api/resume')"`, "pri") : ""}
+      ${["DONE", "STOPPED"].includes(phase) && s.session.data.confirmed && failedCount > 0 ? labeledButton("reload", `Chạy lại lỗi (${failedCount})`, `id="rerun-failed-session" onclick="rerunFailed()" ${(s.pending_replays || []).length ? "disabled" : ""}`, "pri") : ""}
       ${s.session.data.confirmed ? labeledButton("download", "Xuất Excel", 'id="export-session" onclick="exportReport()"') : ""}
     </div>`;
   controls.hidden = false;
@@ -1185,30 +1442,171 @@ async function decide(id,i,f){await api("/api/review",{session:S.sid,case:id,dec
 async function saveA(id){try{await api("/api/review",{session:S.sid,case:id,analysis:JSON.parse($("#ed-"+CSS.escape(id)).value)});render()}catch(e){alert(e.message)}}
 async function confirmRun(sha){if(!confirm("Xác nhận phân tích và bắt đầu chạy?"))return;try{await api("/api/confirm",{session:S.sid,sha});render()}catch(e){alert(e.message)}}
 
-function progressDetail(s, x) {
-  const ph = s.session.phase;
+function collectCaseEvidence(x) {
+  const r = x.result || {}, replay = x.replay || {}, items = [];
+  for (const step of (r.steps || [])) {
+    for (const ev of (step.evidence || [])) {
+      if (!ev?.path) continue;
+      items.push({
+        path: ev.path,
+        badge: `B${step.n} · ${ev.ok === false || step.status === "FAIL" ? "✕" : "✓"}`,
+        cls: ev.ok === false || step.status === "FAIL" ? "fail" : "pass",
+        caption: ev.caption || step.title || `Bước ${step.n}`,
+        at: ev.at || step.at || ""
+      });
+    }
+  }
+  if (r.inspection?.image) {
+    items.push({path: r.inspection.image, badge: "Inspect", cls: "", caption: "Ảnh Odoo để AI đối chiếu", at: ""});
+  }
+  (replay.evidence || []).forEach((path, i) => {
+    items.push({path, badge: `Replay #${i + 1}`, cls: replay.status === "FAIL" ? "fail" : "pass", caption: `Ảnh replay ${i + 1}`, at: ""});
+  });
+  return items;
+}
+
+function waitingAgentBanner(s, x) {
+  if (!["RUNNING", "QUEUED"].includes(x.status)) return "";
+  const evs = s.case_activity?.[x.id] || [];
+  let waitEv = null;
+  for (let i = evs.length - 1; i >= 0; i--) {
+    const k = evs[i].kind;
+    if (["agent_call", "script_written", "case_done", "step_started"].includes(k)) break;
+    if (k === "agent_stalled" || k === "agent_waiting") { waitEv = evs[i]; break; }
+  }
+  if (!waitEv) return "";
+  const stalled = waitEv.kind === "agent_stalled";
+  const launcher = waitEv.data?.launcher || "oqa";
+  const cmd = `${launcher} session next --session ${s.session.id} --case ${x.id}`;
+  return `<div class="review-pass-box" role="status">
+    <div class="small"><strong>${stalled ? `Chưa có agent oqa-case nhận lượt (đã chờ ${esc(waitEv.data?.waited_s ?? 60)}s)` : "Đang chờ agent oqa-case nhận lượt"}</strong></div>
+    <div class="small mut">Đồng hồ giới hạn thời gian của case chỉ bắt đầu tính khi agent nhận lượt. Nếu chưa có worker trực, hãy chạy lệnh sau trong phiên agent:</div>
+    <div class="row" style="justify-content:space-between;gap:8px;">
+      <code class="small" style="overflow-wrap:anywhere;">${esc(cmd)}</code>
+      <button type="button" class="btn" onclick="navigator.clipboard?.writeText(${arg(cmd)});showToast('Đã copy lệnh chạy agent')">Copy lệnh</button>
+    </div>
+  </div>`;
+}
+
+function progressExecBody(s, x) {
   const r = x.result || {}, id = arg(x.id);
   const replay = x.replay || {}, replayPending = (s.pending_replays || []).includes(x.id);
-  const finished = ["DONE", "STOPPED"].includes(ph) && x.selected && x.status !== "SKIPPED";
-  const replayable = finished && x.status === "DONE" && x.verdict === "PASS" && x.script;
-  const seconds = x.status === "RUNNING" ? "Đang chạy" : caseDuration(x, s) || "—";
-  const timeLabel = Number.isFinite(s.case_timings?.[x.id]) ? "Thời gian gồm replay" : "Thời gian";
-  return caseQuestions(s, x) + `<article class="card"><div class="toolbar"><h3>Thực thi</h3><div class="row small mut">
-      <span>${timeLabel} ${seconds}</span><span>Sửa script ${r.fixes ?? "—"}</span>
-      <span role="status">Replay ${replayPending ? "đang chờ hoặc chạy" : (replay.status ? caseBadge(replay.status) : "—")}</span></div>
-      <div class="row">
-        ${replayable ? labeledButton("play", "Replay script", `title="Mở trình duyệt để theo dõi replay" onclick="replayScript(this,${id})" ${replayPending ? "disabled" : ""}`, "pri") : ""}
-        ${finished ? labeledButton("reload", "Chạy lại với AI", `onclick="rerun(${id})" ${(s.pending_replays || []).length ? "disabled" : ""}`) : ""}
-      </div></div>
-      ${r.error ? `<p class="warn case-text">${esc(r.error)}</p>` : ""}${r.agent_judgement ? `<p class="mut small">${esc(r.agent_judgement)}</p>` : ""}
-      ${x.script ? `<a class="small" href="/api/file?path=${encodeURIComponent(x.script)}" target="_blank">Xem script</a>` : ""}
-      ${r.inspection?.image ? `<a class="small" href="${img(r.inspection.image)}" target="_blank">Ảnh Odoo để AI đối chiếu</a>` : ""}
-      ${replay.result_file ? `<a class="small" href="/api/file?path=${encodeURIComponent(replay.result_file)}" target="_blank">Chi tiết replay</a>` : ""}
-      ${(replay.evidence || []).length ? `<details data-disclosure="replay-evidence"><summary>Ảnh replay</summary><ul class="small">
-        ${replay.evidence.map((path, index) => `<li><a href="${img(path)}" target="_blank">Ảnh ${index + 1}</a></li>`).join("")}</ul></details>` : ""}
-      ${!replayPending && (replay.error || replay.detail?.length) ? `<p class="warn case-text">${esc(replay.error || replay.detail.join("\n"))}</p>` : ""}
-      ${(r.rpc_writes || []).length ? `<div class="small">Chuẩn bị qua RPC: ${r.rpc_writes.map(w => esc(`${w.op} ${w.model}`)).join(", ")}</div>` : ""}
-    </article>${caseArtifacts()}<div data-timeline-slot></div>${hintPanel(s, x)}`;
+  const evidence = collectCaseEvidence(x);
+  const steps = r.steps || [];
+
+  const galleryHtml = evidence.length ? `
+    <section class="d-box" data-evidence-gallery>
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span class="d-box-label">Evidence chụp màn hình (${evidence.length})</span>
+        <span class="small mut">Bấm ảnh để phóng to · ←/→ duyệt</span>
+      </div>
+      <div class="ev-grid">
+        ${evidence.map(ev => `
+          <figure class="ev-card ${ev.cls === "fail" ? "ev-fail" : ""}">
+            <button type="button" class="ev-thumb-btn" onclick="openZoom(this)">
+              <img src="${img(ev.path)}" alt="${esc(`${ev.badge} — ${ev.caption}${ev.at ? ` (${ev.at})` : ""}`)}" loading="lazy">
+              <span class="ev-badge ${ev.cls}">${esc(ev.badge)}</span>
+            </button>
+            <figcaption class="ev-cap">
+              <strong title="${esc(ev.caption)}">${esc(ev.caption)}</strong>
+              ${ev.at ? `<span title="${esc(ev.at)}">${esc(ev.at)}</span>` : ""}
+            </figcaption>
+          </figure>
+        `).join("")}
+      </div>
+    </section>` : "";
+
+  const stepsHtml = steps.length ? `
+    <section class="d-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span class="d-box-label">Kết quả từng bước (${steps.length})</span>
+        <span class="small mut">Replay: ${replayPending ? "đang chờ" : (replay.status ? caseBadge(replay.status) : "—")}</span>
+      </div>
+      <div class="exec-steps">
+        ${steps.map(st => `
+          <div class="exec-step ${esc(st.status || "")}">
+            <div class="exec-step-top">
+              <span>B${esc(st.n)}. ${esc(st.title || `Bước ${st.n}`)}</span>
+              <span class="mono ${st.status === "FAIL" ? "c-fail" : st.status === "PASS" ? "c-pass" : ""}">${esc(st.status || "—")}${st.seconds != null ? ` · ${st.seconds.toFixed(1)}s` : ""}</span>
+            </div>
+            ${st.at ? `<div class="exec-step-meta">@ ${esc(st.at)}</div>` : ""}
+            ${st.error ? `<div class="mono c-fail" style="font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;">${esc(st.error)}</div>` : ""}
+            ${(st.checks || []).length ? `<ul class="exec-checks">${st.checks.map(ch => `<li>${ch.ok === false ? "✕" : "✓"} ${esc(ch.detail || ch.kind || "")}</li>`).join("")}</ul>` : ""}
+          </div>
+        `).join("")}
+      </div>
+    </section>` : "";
+
+  return `
+    ${waitingAgentBanner(s, x)}
+    ${r.error ? `<div class="d-box err"><span class="d-box-label">Lỗi ghi nhận</span><div class="mono" style="font-size:11.5px;white-space:pre-wrap;overflow-wrap:anywhere;">${esc(r.error)}</div></div>` : ""}
+    ${r.agent_judgement ? `<div class="d-box"><span class="d-box-label">Nhận định Agent / Reviewer</span><div>${esc(r.agent_judgement)}</div></div>` : ""}
+    ${(s.pending_reviews || {})[x.id] ? `<div class="review-pass-box"><div class="small"><strong>PASS có cờ nhạy cảm cần chấm lại:</strong> <code>${esc((s.pending_reviews[x.id] || []).join(", "))}</code></div>
+      <div class="row">${labeledButton("check", "Xác nhận PASS", `type="button" onclick="reviewPass(${id},'APPROVE')"`, "pri")}${labeledButton("close", "Từ chối PASS", `type="button" onclick="reviewPass(${id},'REJECT')"`, "red")}</div></div>` : ""}
+    ${galleryHtml}
+    ${stepsHtml}
+    ${!replayPending && (replay.error || replay.detail?.length) ? `<div class="d-box err"><span class="d-box-label">Lỗi Replay</span><div class="mono" style="font-size:11.5px;white-space:pre-wrap;">${esc(replay.error || replay.detail.join("\n"))}</div></div>` : ""}`;
+}
+
+function caseInputsSummary(s, c) {
+  const a = c.analysis || {}, r = c.result || {};
+  const screens = a.screens || [], files = a.files || [], setup = a.setup || [], rpcWrites = r.rpc_writes || [];
+  const artKey = JSON.stringify([s.session.id, c.id]);
+  const cached = CASES.artifacts.get(artKey);
+  const kbItems = cached?.knowledge || [];
+
+  return `<section class="d-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <span class="d-box-label">Nội dung cung cấp cho Testcase</span>
+      <button type="button" class="link-mini" onclick="CASES.drawerTab='artifacts';updateCaseColumns();">Xem full Brief &amp; Script →</button>
+    </div>
+    <div class="d-kv">${caseSourceCompact(c)}</div>
+    ${(screens.length || files.length || setup.length || rpcWrites.length) ? `
+      <div style="border-top:1px solid var(--line);padding-top:8px;margin-top:4px;display:flex;flex-direction:column;gap:6px;">
+        ${screens.length ? `<div><div class="small mut" style="margin-bottom:3px;">Màn hình liên quan</div><div class="ctx-tags">${screens.map(sc => `<span class="ctx-tag">${esc(sc)}</span>`).join("")}</div></div>` : ""}
+        ${(setup.length || rpcWrites.length) ? `<div><div class="small mut" style="margin-bottom:3px;">Chuẩn bị dữ liệu (Setup / RPC)</div><div class="ctx-tags">
+          ${setup.map(x => `<span class="ctx-tag">${x.via === "rpc" ? "RPC" : "UI"}: ${esc(x.what || [x.model, x.op].filter(Boolean).join(" "))}</span>`).join("")}
+          ${rpcWrites.map(w => `<span class="ctx-tag">RPC ${esc(w.op)} ${esc(w.model)}</span>`).join("")}
+        </div></div>` : ""}
+        ${files.length ? `<div><div class="small mut" style="margin-bottom:3px;">Tệp đính kèm</div><div class="ctx-tags">${files.map(f => `<span class="ctx-tag">${esc(f)}</span>`).join("")}</div></div>` : ""}
+      </div>` : ""}
+    <div id="case-kb-summary" style="border-top:1px solid var(--line);padding-top:8px;margin-top:4px;">
+      ${cached ? renderKbSummaryHtml(kbItems, c) : '<span class="small mut">Đang tải Knowledge &amp; Brief đã gửi cho AI…</span>'}
+    </div>
+  </section>`;
+}
+
+function renderKbSummaryHtml(kbItems, c) {
+  const links = c.script ? `<a href="/api/file?path=${encodeURIComponent(c.script)}" target="_blank">Mở script.py</a>` : "";
+  if (!kbItems.length) {
+    return `<div style="display:flex;justify-content:space-between;align-items:center;"><span class="small mut">Chưa có mục Knowledge/Hint riêng trong brief.</span><span class="small">${links}</span></div>`;
+  }
+  return `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+      <span class="small mut">Knowledge &amp; Gợi ý đã bơm cho AI (${kbItems.length})</span>
+      <span class="small">${links}</span>
+    </div>
+    <div class="kb-mini-list">${kbItems.slice(0, 3).map(item => `
+      <div class="kb-mini-item">
+        <strong>${esc(KNOWLEDGE_LABELS[item.heading] || item.heading)}</strong>
+        <pre>${esc(item.text)}</pre>
+      </div>`).join("")}</div>`;
+}
+
+async function loadCaseArtifactsSummary(session, id) {
+  const artKey = JSON.stringify([session, id]);
+  if (CASES.artifacts.has(artKey)) return;
+  try {
+    const data = await api("/api/case-artifacts?" + new URLSearchParams({session, case: id}));
+    CASES.artifacts.set(artKey, data);
+    if (S.sid === session && CASES.id === id && CASES.drawerTab === "exec") {
+      const box = $("#case-kb-summary");
+      const current = CASES.state?.cases.find(x => x.id === id);
+      if (box && current) box.innerHTML = renderKbSummaryHtml(data.knowledge || [], current);
+    }
+  } catch {
+    const box = $("#case-kb-summary");
+    if (box) box.innerHTML = '<span class="small mut">Không tải được tóm tắt Knowledge.</span>';
+  }
 }
 
 const BASE_TITLE = document.title;
@@ -1327,7 +1725,39 @@ async function exportReport(){
   const result = await post("/api/report");
   if (result) alert("Đã ghi: " + result.path);
 }
-async function rerun(id){try{await api("/api/rerun",{session:S.sid,case:id});render()}catch(e){alert(e.message)}}
+async function rerun(id){try{await api("/api/rerun",{session:S.sid,case:id});showToast(`Đã xếp hàng chạy lại ${id} — cần agent oqa-case nhận lượt.`);render()}catch(e){alert(e.message)}}
+async function rerunFailed(){
+  if (!confirm("Chạy lại tất cả case FAIL và BLOCKED trong phiên này?")) return;
+  try { await api("/api/rerun-failed", {session: S.sid}); showToast("Đã xếp hàng chạy lại các case lỗi — cần agent oqa-case nhận lượt."); render(); }
+  catch(e) { alert(e.message); }
+}
+async function reviewPass(id, action) {
+  let reason = "";
+  if (action === "REJECT") {
+    reason = prompt(`Lý do từ chối PASS của ${id} (sẽ đưa về hàng đợi chạy lại):`) || "";
+    if (!reason.trim()) return;
+  }
+  try {
+    await api("/api/review-pass", {session: S.sid, case: id, action, reason});
+    showToast(action === "APPROVE" ? `Đã xác nhận PASS cho ${id}.` : `Đã từ chối PASS và xếp hàng chạy lại ${id}.`);
+    render();
+  } catch (e) { alert(e.message); }
+}
+
+function copyBugReport(id) {
+  const s = CASES.state, c = s?.cases.find(x => x.id === id);
+  if (!c) return;
+  const r = c.result || {};
+  const lines = [
+    `[${S.ws}] ${c.id}: ${c.raw.title || c.id}`,
+    `Session: ${s.session.id} | Workbook: ${workbook(s.session)} | Profile: ${c.analysis?.profile || "—"}`,
+    `Verdict: ${c.verdict || c.status}`,
+    c.raw.expected ? `Expected: ${c.raw.expected}` : "",
+    r.error ? `Error: ${r.error}` : "",
+    r.agent_judgement ? `Note: ${r.agent_judgement}` : ""
+  ].filter(Boolean).join("\n");
+  navigator.clipboard?.writeText(lines).then(() => showToast(`Đã copy Bug Report cho ${c.id}`)).catch(() => showToast(`Đã chuẩn bị Bug Report cho ${c.id}`));
+}
 
 async function replayScript(button, id) {
   const session = S.sid;
@@ -1363,25 +1793,96 @@ async function knowledge(key){
 async function wsTab(key){
   const all = await api("/api/workspaces");
   if (key !== viewKey()) return;
-  const w = all.find(x => x.name === S.ws) || {name: "", envs: {main: {}}, profiles: {admin: {login: "admin"}}, test_prefix: "AUTO_TEST_", workers: 4, lang: "vi"};
-  showContent(`<form id="ws-config" class="config" autocomplete="off">
-    <section class="card"><h2>Thông tin chung</h2><div class="config-fields">
-      ${configField("Tên workspace", "workspace", w.name, w.name ? "readonly" : KEY_INPUT)}
-      ${configField("Tiền tố dữ liệu test", "prefix", w.test_prefix)}
-      ${configField("Số lượt chạy song song", "workers", w.workers, 'type="number" min="1" step="1" required')}
-      ${configField("Ngôn ngữ", "lang", w.lang, 'placeholder="vi"')}
-    </div></section>
-    <section class="card"><div class="toolbar"><h2>Môi trường Odoo</h2>${iconButton("add", "Thêm môi trường", 'type="button" data-add="env"')}</div>
-      <div data-rows="env">${Object.entries(w.envs).map(([name, value]) => configRow("env", name, value, !!w.name)).join("")}</div>
+  S.workspaces = all;
+  renderSidebarEnv();
+  const isNew = S.editingWs === "__NEW__" || (!all.length && !S.ws);
+  const editName = isNew ? "" : (all.some(x => x.name === S.editingWs) ? S.editingWs : (all.some(x => x.name === S.ws) ? S.ws : all[0]?.name || ""));
+  const w = (!isNew && all.find(x => x.name === editName)) || {
+    name: "", envs: {main: {url: "", db: ""}}, profiles: {admin: {login: "admin"}},
+    test_prefix: "AUTO_TEST_", workers: 4, lang: "vi", source_dir: "", bd_roots: []
+  };
+  const listHtml = all.length ? all.map(item => {
+    const isCurrent = item.name === S.ws;
+    const isEditing = !isNew && item.name === w.name;
+    const envsSummary = Object.entries(item.envs || {}).map(([ek, ev]) =>
+      `<code>${esc(ek)}</code>: ${esc(ev.url || "—")}${ev.db ? ` (${esc(ev.db)})` : ""}`).join(" · ");
+    return `<article class="ws-card ${isEditing ? "editing" : ""}">
+      <div class="ws-card-top">
+        <div>
+          <div class="ws-card-title"><span class="mono">${esc(item.name)}</span>${isCurrent ? '<span class="v PASS">Đang chọn</span>' : ""}</div>
+          <div class="small mut" style="margin-top:2px;">${envsSummary || "Chưa có môi trường"}</div>
+        </div>
+        <div class="row" style="gap:6px;flex-wrap:nowrap;">
+          ${!isCurrent ? `<button type="button" class="btn" data-ws-switch="${esc(item.name)}">Chuyển sang</button>` : ""}
+          <button type="button" class="btn ${isEditing ? "pri" : ""}" data-ws-edit="${esc(item.name)}">Chỉnh sửa</button>
+        </div>
+      </div>
+      <div class="ws-kv">
+        <div>Profiles: <strong>${esc(Object.keys(item.profiles || {}).join(", ") || "—")}</strong></div>
+        <div>Workers / Lang: <strong class="mono">${esc(item.workers ?? 4)} · ${esc(item.lang || "vi")}</strong></div>
+        <div>Prefix: <strong class="mono">${esc(item.test_prefix || "—")}</strong></div>
+        <div>Phiên / BD: <strong class="mono">${esc(item.session_count ?? 0)} phiên · ${esc((item.bd_roots || []).length)} BD</strong></div>
+        <div style="grid-column:1/-1;">Source dir: <strong class="mono">${esc(item.source_dir || "Chưa cấu hình")}</strong></div>
+      </div>
+    </article>`;
+  }).join("") : '<div class="card"><p class="mut">Chưa có workspace nào. Điền form bên cạnh để tạo workspace đầu tiên.</p></div>';
+
+  showContent(`<div class="ws-layout">
+    <section class="ws-list-col" aria-label="Danh sách workspace">
+      <div class="ws-list-head">
+        <div><h2 style="margin:0;">Tất cả workspace (${all.length})</h2><span class="small mut">Chọn để chuyển nhanh hoặc chỉnh sửa cấu hình</span></div>
+        ${labeledButton("add", "Tạo workspace mới", 'type="button" id="ws-new-btn"', isNew ? "pri" : "")}
+      </div>
+      ${listHtml}
     </section>
-    <section class="card"><div class="toolbar"><h2>Profile đăng nhập</h2>${iconButton("add", "Thêm profile", 'type="button" data-add="profile"')}</div>
-      <div data-rows="profile">${Object.entries(w.profiles).map(([name, value]) => configRow("profile", name, value, !!w.name)).join("")}</div>
-    </section>
-    <section class="card"><h2>Thông tin đăng nhập theo môi trường</h2><p class="small mut">Để trống mật khẩu để giữ mật khẩu đã lưu. Chỉ điền tài khoản riêng nếu khác tài khoản mặc định của profile.</p>
-      <div id="ws-credentials"></div>
-    </section>
-    <div class="row">${iconButton("save", "Lưu cấu hình", 'type="submit"', "pri")}<span class="warn" role="alert"></span></div>
-  </form>`);
+    <form id="ws-config" class="config" autocomplete="off">
+      <section class="card">
+        <div class="toolbar"><h2>${isNew ? "Tạo workspace mới" : `Chỉnh sửa: ${esc(w.name)}`}</h2>${isNew && all.length ? '<button type="button" class="btn" id="ws-cancel-new">Hủy</button>' : ""}</div>
+        <div class="config-fields">
+          ${configField("Tên workspace", "workspace", w.name, w.name ? "readonly" : KEY_INPUT)}
+          ${configField("Tiền tố dữ liệu test", "prefix", w.test_prefix)}
+          ${configField("Số lượt chạy song song", "workers", w.workers, 'type="number" min="1" step="1" required')}
+          ${configField("Ngôn ngữ", "lang", w.lang, 'placeholder="vi"')}
+        </div>
+        <div class="config-fields" style="margin-top:12px;">
+          ${configField("Thư mục mã nguồn Odoo (source_dir)", "source_dir", w.source_dir || "", 'placeholder="C:\\\\Users\\\\...\\\\addons"')}
+        </div>
+        <div style="margin-top:12px;">
+          <label class="small" style="display:grid;gap:4px;"><span>Thư mục tài liệu BD (bd_roots, mỗi dòng 1 đường dẫn)</span>
+            <textarea name="bd_roots" rows="2" style="min-height:60px;" placeholder="D:\\Projects\\Odoo\\BD">${esc((w.bd_roots || []).join("\n"))}</textarea>
+          </label>
+        </div>
+      </section>
+      <section class="card"><div class="toolbar"><h2>Môi trường Odoo</h2>${iconButton("add", "Thêm môi trường", 'type="button" data-add="env"')}</div>
+        <div data-rows="env">${Object.entries(w.envs || {}).map(([name, value]) => configRow("env", name, value, !!w.name)).join("")}</div>
+      </section>
+      <section class="card"><div class="toolbar"><h2>Profile đăng nhập</h2>${iconButton("add", "Thêm profile", 'type="button" data-add="profile"')}</div>
+        <div data-rows="profile">${Object.entries(w.profiles || {}).map(([name, value]) => configRow("profile", name, value, !!w.name)).join("")}</div>
+      </section>
+      <section class="card"><h2>Thông tin đăng nhập theo môi trường</h2><p class="small mut">Để trống mật khẩu để giữ mật khẩu đã lưu. Chỉ điền tài khoản riêng nếu khác tài khoản mặc định của profile.</p>
+        <div id="ws-credentials"></div>
+      </section>
+      <div class="row">${labeledButton("save", "Lưu cấu hình", 'type="submit"', "pri")}<span class="warn" role="alert"></span></div>
+    </form>
+  </div>`);
+
+  $("#ws-new-btn")?.addEventListener("click", () => { S.editingWs = "__NEW__"; wsTab(viewKey()); });
+  $("#ws-cancel-new")?.addEventListener("click", () => { S.editingWs = S.ws; wsTab(viewKey()); });
+  $("#main").querySelectorAll("[data-ws-edit]").forEach(btn => {
+    btn.onclick = () => { S.editingWs = btn.dataset.wsEdit; wsTab(viewKey()); };
+  });
+  $("#main").querySelectorAll("[data-ws-switch]").forEach(btn => {
+    btn.onclick = async () => {
+      S.ws = btn.dataset.wsSwitch;
+      S.editingWs = S.ws;
+      S.sid = "";
+      $("#ws").value = S.ws;
+      renderSidebarEnv();
+      await loadSessions();
+      showToast(`Đã chuyển sang workspace ${S.ws}`);
+      openView("cases");
+    };
+  });
   const form = $("#ws-config");
   function sync() {
     const area = form.querySelector("#ws-credentials");
@@ -1461,9 +1962,12 @@ async function saveWs(form, original) {
       if (password) passwords[key] = password;
     }
     submit.disabled = true;
-    const data = {...original, envs, profiles, test_prefix: configValue(form, "prefix"), workers: Number(configValue(form, "workers")), lang: configValue(form, "lang")};
+    const bdRoots = (form.querySelector('[name="bd_roots"]')?.value || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const sourceDir = form.querySelector('[name="source_dir"]')?.value.trim() || "";
+    const data = {...original, envs, profiles, test_prefix: configValue(form, "prefix"), workers: Number(configValue(form, "workers")), lang: configValue(form, "lang"), source_dir: sourceDir, bd_roots: bdRoots};
     await api("/api/workspace", {name, data, passwords});
     S.ws = name;
+    S.editingWs = name;
     location.search = locationFor("", "workspace");
   } catch (error) {
     feedback.textContent = error.message;
@@ -1795,6 +2299,68 @@ function renderView() {
       ${mapTable("Bộ lọc", ["Nhãn", "Tên kỹ thuật", "Kiểu"], filters, view.filters?.length || 0)}</section>`;
   }).join("");
 }
+const CMD = {open: false, idx: 0};
+function cmdItems(q) {
+  const query = q.trim().toLowerCase();
+  const list = [
+    {label: "Mở Danh sách & Chỉnh sửa Workspace", sub: "Workspace", run: () => { S.editingWs = S.ws; openView("workspace"); }},
+    {label: "Tạo Workspace mới", sub: "Workspace", run: () => { S.editingWs = "__NEW__"; openView("workspace"); }},
+    {label: "Đổi giao diện Sáng / Tối", sub: "Theme", run: () => $("#theme").click()},
+    ...Object.entries(TOOLS).map(([k, lbl]) => ({label: `Mở ${lbl}`, sub: "Tool", run: () => openView(k)})),
+    ...(S.workspaces || []).map(w => ({label: `Chuyển workspace → ${w.name}`, sub: "Switch WS", run: async () => {
+      S.ws = w.name; S.editingWs = w.name; S.sid = ""; $("#ws").value = w.name; renderSidebarEnv(); await loadSessions(); openView("cases");
+    }})),
+    ...((CASES.state?.cases || []).map(c => ({label: `${c.id}: ${c.raw.title || c.id}`, sub: c.verdict || c.status, run: () => {
+      if (!sessionTab()) openView("cases");
+      selectDashboardCase(c.id);
+    }})))
+  ];
+  return query ? list.filter(x => `${x.label} ${x.sub}`.toLowerCase().includes(query)) : list.slice(0, 10);
+}
+function openCmd() {
+  CMD.open = true; CMD.idx = 0;
+  $("#cmd-backdrop").hidden = false;
+  $("#cmd-input").value = "";
+  renderCmd("");
+  $("#cmd-input").focus();
+}
+function closeCmd() { CMD.open = false; $("#cmd-backdrop").hidden = true; }
+function renderCmd(q) {
+  const items = cmdItems(q);
+  CMD.idx = Math.min(CMD.idx, Math.max(0, items.length - 1));
+  $("#cmd-list").innerHTML = items.map((it, i) =>
+    `<button type="button" class="cmd-item" role="option" aria-selected="${i === CMD.idx}" data-ci="${i}"><span>${esc(it.label)}</span><span class="cmd-sub">${esc(it.sub)}</span></button>`
+  ).join("") || '<div style="padding:12px;color:var(--mut);font-size:0.8rem;">Không tìm thấy lệnh phù hợp.</div>';
+  $("#cmd-list").querySelectorAll("[data-ci]").forEach(b => b.onclick = () => { items[Number(b.dataset.ci)].run(); closeCmd(); });
+}
+$("#cmd-trigger").onclick = openCmd;
+$("#cmd-backdrop").onclick = e => { if (e.target.id === "cmd-backdrop") closeCmd(); };
+$("#cmd-input").oninput = e => { CMD.idx = 0; renderCmd(e.target.value); };
+$("#cmd-input").onkeydown = e => {
+  const items = cmdItems(e.target.value);
+  if (e.key === "ArrowDown") { e.preventDefault(); CMD.idx = Math.min(items.length - 1, CMD.idx + 1); renderCmd(e.target.value); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); CMD.idx = Math.max(0, CMD.idx - 1); renderCmd(e.target.value); }
+  else if (e.key === "Enter" && items[CMD.idx]) { e.preventDefault(); items[CMD.idx].run(); closeCmd(); }
+  else if (e.key === "Escape") { e.preventDefault(); closeCmd(); }
+};
+window.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); CMD.open ? closeCmd() : openCmd(); return; }
+  if (CMD.open || zoomDialog.open) return;
+  const tag = document.activeElement?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (e.key === "/" && $("#case-search")) { e.preventDefault(); $("#case-search").focus(); return; }
+  if (e.key === "Escape" && S.tab === "cases" && CASES.drawerOpen) { CASES.drawerOpen = false; updateCaseColumns(); return; }
+  if ((e.key === "ArrowDown" || e.key === "ArrowUp") && S.tab === "cases" && $("#case-list")) {
+    const picks = [...$("#case-list").querySelectorAll("[data-case-pick]")].map(b => b.dataset.casePick);
+    if (!picks.length) return;
+    e.preventDefault();
+    const idx = picks.indexOf(CASES.id);
+    const next = e.key === "ArrowDown" ? Math.min(picks.length - 1, idx + 1) : Math.max(0, idx - 1);
+    CASES.drawerOpen = true;
+    selectDashboardCase(picks[next]);
+  }
+});
+
 setInterval(drawSessionClock, 1000);
 $("#main").addEventListener("toggle", event => {
   if (event.target.matches(".case-artifacts[open]")) loadCaseArtifacts();
