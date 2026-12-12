@@ -141,7 +141,10 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/updates":
                 return self._updates()
             if route == "/api/workspaces":
-                return self._send(200, [{**workspace.load(w)} for w in workspace.names()])
+                store.init()
+                with store.conn() as c:
+                    counts = dict(c.execute("SELECT ws, COUNT(*) FROM sessions GROUP BY ws").fetchall())
+                return self._send(200, [{**workspace.load(w), "session_count": counts.get(w, 0)} for w in workspace.names()])
             if route in ("/api/image", "/api/file"):
                 p = Path(q["path"]).resolve()
                 if not p.is_relative_to(paths.home().resolve()) or not p.is_file():
@@ -230,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, store.answer_question(sid, int(body["question"]), body["text"]))
             if route == "/api/replay":
                 return self._send(202, {"queued": flow.replay_case(sid, body["case"])})
-            if route in ("/api/resume", "/api/rerun"):
+            if route in ("/api/resume", "/api/rerun", "/api/rerun-failed"):
                 sess = analyze.require_confirmed(sid)
                 phases = ("STOPPED",) if route == "/api/resume" else ("DONE", "STOPPED")
                 if sess["phase"] not in phases:
@@ -241,7 +244,32 @@ class Handler(BaseHTTPRequestHandler):
                         if not c or not c["selected"] or c["status"] == "SKIPPED":
                             raise OqaError("Case chưa được chọn để chạy.")
                         store.update_case(sid, c["id"], status="QUEUED", verdict=None)
+                    elif route == "/api/rerun-failed":
+                        targets = [c for c in store.cases(sid) if c["selected"] and c["status"] != "SKIPPED" and c["verdict"] in ("FAIL", "BLOCKED")]
+                        if not targets:
+                            raise OqaError("Không có case FAIL hoặc BLOCKED để chạy lại.")
+                        for c in targets:
+                            store.update_case(sid, c["id"], status="QUEUED", verdict=None)
                     threading.Thread(target=flow.run_session, args=(sid,), daemon=True).start()
+                return self._send(200, {"ok": True})
+            if route == "/api/review-pass":
+                from ..run import runlog
+                cid, action = body["case"], body["action"]
+                reason = str(body.get("reason") or "").strip()
+                if action not in ("APPROVE", "REJECT"):
+                    raise OqaError("Hành động chấm lại không hợp lệ.")
+                if cid not in runlog.pending_reviews(sid):
+                    raise OqaError(f"{cid} không có yêu cầu chấm lại PASS.")
+                if action == "REJECT" and not reason:
+                    raise OqaError("Cần nhập lý do khi từ chối PASS.")
+                runlog.settle_review(sid, cid, action, reason)
+                if action == "REJECT":
+                    store.update_case(sid, cid, status="QUEUED", verdict=None)
+                    store.event(sid, "user_hint", cid, {"text": f"[Reviewer rejected PASS] {reason}", "retry": True})
+                    sess = store.session(sid)
+                    if sess and sess["phase"] in ("DONE", "STOPPED") and sess["data"].get("confirmed"):
+                        with replay.idle_session(sid):
+                            threading.Thread(target=flow.run_session, args=(sid,), daemon=True).start()
                 return self._send(200, {"ok": True})
             if route == "/api/workspace":
                 ws = body["name"]

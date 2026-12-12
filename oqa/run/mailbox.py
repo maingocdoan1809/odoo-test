@@ -121,6 +121,8 @@ class Mailbox:
             if self.stop():
                 raise host.HostError("the run was stopped")
             if self.deadline is not None:
+                if read_flag.is_file():
+                    self.deadline.start()
                 self.deadline.check()
             elapsed = time.time() - started
             if not stalled and self.stall_after is not None and elapsed >= self.stall_after and not read_flag.is_file():
@@ -141,6 +143,7 @@ class Mailbox:
                 raise host.HostError(f"the sub-agent of {self.cid} did not answer in {self.timeout // 60} min")
             time.sleep(min(self.poll, self.deadline.remaining()) if self.deadline is not None else self.poll)
         if self.deadline is not None:
+            self.deadline.start()
             self.deadline.check()
         return _read(answer, "utf-8-sig")
 
