@@ -69,6 +69,35 @@ def test_group_only_column_is_an_environment_gap_with_the_setting_name():
     assert gap["dependency"]["kind"] == "setting"
 
 
+def test_missing_notebook_tab_requires_proof_of_a_missing_group(monkeypatch):
+    rpc = FakeRpc(views=('<form><notebook><page string="Advanced &amp; More" '
+                        'name="advanced" groups="sale.group_discount_per_so_line"/></notebook></form>',))
+    monkeypatch.setattr(access, "_group_access", lambda *_: True)
+    assert access.page_gap(rpc, "sale.order", label="Advanced & More") is None
+    monkeypatch.setattr(access, "_group_access", lambda *_: False)
+    gap = access.page_gap(rpc, "sale.order", name="advanced")
+    assert gap["dependency"] == {"kind": "setting", "setting": "Discounts",
+                                 "group": "sale.group_discount_per_so_line", "page": "advanced"}
+    assert access.page_gap(rpc, "sale.order", label="Elsewhere") is None
+    rpc.views.append('<form><notebook><page name="advanced"/></notebook></form>')
+    assert access.page_gap(rpc, "sale.order", name="advanced") is None
+
+
+def test_always_hidden_table_uses_known_setting_instead_of_script_error():
+    rpc = FakeRpc(views=('<form><page groups="sale.group_discount_per_so_line">'
+                        '<field name="order_line"/></page></form>',))
+    screen = {"model": "sale.order", "views": {"form": {"fields": [
+        {"name": "order_line", "relation": "sale.order.line", "invisible": "1"}]}}}
+    source = '''def test(o, data):
+    with o.step(1, "Edit lines"):
+        o.open("sale.action", record=data.ref("order"))
+        o.form.lines.add("order_line", product_id="Test")
+'''
+    from oqa.ui.intent import Intent
+    message, dep, problems = preflight.check(source, lambda _: screen, rpc, intent=Intent({}))
+    assert "Discounts" in message and dep["kind"] == "setting" and not problems
+
+
 class AccountingRpc(FakeRpc):
     uid = 2
 

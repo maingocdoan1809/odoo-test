@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, call
 import pytest
 
 from oqa.ui.errors import ToolError
+from oqa.ui import properties
 from oqa.ui.properties import PROPERTY_ROW, Properties
 
 
@@ -71,3 +72,29 @@ def test_property_editor_uses_the_current_action_label_from_the_form_menu():
 
     form.o._open_actions.assert_called_once_with()
     form.o.action_menu.assert_called_once_with("Chỉnh sửa thuộc tính")
+
+
+def test_property_type_waits_for_the_rendered_selection_before_adding_choices(monkeypatch):
+    form = Properties()
+    form.o, editor, button, option, label = (MagicMock() for _ in range(5))
+    form._properties_widget = MagicMock()
+    form._check_new_property_label = MagicMock()
+    form._open_property_tools = MagicMock()
+    form._property_definition = MagicMock(return_value=editor)
+    form._name_property = MagicMock(return_value=label)
+    form._visual_one = MagicMock(return_value=button)
+    form._property_choice_options = MagicMock()
+    form._property_row = MagicMock()
+    button.get_attribute.return_value = "Text"
+    option.inner_text.return_value = "Selection"
+    form.o.visible.side_effect = [[], [editor], [option]]
+    expectation = MagicMock()
+    monkeypatch.setattr(properties, "expect", expectation)
+    expectation.return_value.to_have_attribute.side_effect = lambda *args, **kw: (
+        form._property_choice_options.assert_not_called()
+    )
+
+    form.property_add("properties", "State", type_label="Selection", choices=["Ready"])
+
+    expectation.assert_called_once_with(button)
+    form._property_choice_options.assert_called_once_with(editor, ["Ready"])

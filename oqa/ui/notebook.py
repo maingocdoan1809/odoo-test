@@ -1,5 +1,6 @@
 """Inspect and navigate the notebooks inside the active Odoo form or dialog."""
-from .errors import ToolError, norm
+from ..odoo.access import page_gap
+from .errors import SettingMissing, ToolError, norm
 
 _TABS = """notebook => [...notebook.querySelectorAll('[role=tab], .o_notebook_headers .nav-link')]
     .flatMap((tab, index) => tab.closest('.o_notebook') === notebook && tab.getClientRects().length
@@ -31,6 +32,11 @@ class Notebook:
         return [{**group, "tabs": [{k: v for k, v in tab.items() if k != "index"} for tab in group["tabs"]]}
                 for _, group in self._groups()]
 
+    def _explain_missing(self, name=None, label=None):
+        o = self.o
+        if getattr(o, "model", None) and (gap := page_gap(o.rpc, o.model, name=name, label=label)):
+            raise SettingMissing(gap["message"], dependency=gap["dependency"])
+
     def open(self, *, name=None, label=None, notebook=None):
         """Open one tab by technical name or exact label.
 
@@ -52,6 +58,8 @@ class Notebook:
                 if matches_name and not tab["disabled"]:
                     matches.append((node, tab, group["notebook"]))
         if len(matches) != 1:
+            if not matches and notebook is None:
+                self._explain_missing(name, label)
             choices = "; ".join(f'{group["notebook"]}: ' + ", ".join(tab["label"] for tab in group["tabs"])
                                 for _, group in groups)
             raise ToolError(f"Found {len(matches)} enabled notebook tabs for {name or label!r}. Visible notebooks: {choices or 'none'}.",

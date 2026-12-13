@@ -6,6 +6,7 @@ get_views returns the arch already filtered by the profile's groups, so a field 
 - the field exists but this view never shows it: the script uses the wrong screen (SCRIPT).
 """
 import difflib
+from html import escape
 import xml.etree.ElementTree as ET
 
 from .rpc import RpcError
@@ -15,8 +16,8 @@ VIEW_TYPES = ["form", "list", "tree", "kanban"]
 ACCOUNTING_FEATURE_GROUPS = {"account.group_account_readonly", "account.group_account_user"}
 
 
-def _groups_on(arch, field):
-    """Positive group XML IDs on <field name=field> or any enclosing element of one view arch."""
+def _groups_on(arch, field, *, tag="field", attribute="name"):
+    """Positive group XML IDs on a view element and its enclosing elements."""
     try:
         root = ET.fromstring(arch)
     except ET.ParseError:
@@ -25,16 +26,36 @@ def _groups_on(arch, field):
         except ET.ParseError:
             return set()
     found = set()
+    ungated = False
 
     def walk(el, inherited):
+        nonlocal ungated
         own = inherited | {g.strip() for g in (el.get("groups") or "").split(",") if g.strip() and not g.strip().startswith("!")}
-        if el.tag == "field" and el.get("name") == field:
+        if el.tag == tag and el.get(attribute) == field:
             found.update(own)
+            ungated |= not own
         for child in el:
             walk(child, own)
 
     walk(root, set())
-    return found
+    return None if tag == "page" and ungated else found
+
+
+def _view_groups(rpc, models, target, *, tag="field", attribute="name"):
+    try:
+        views = rpc.search_read("ir.ui.view", [["model", "in", models], ["type", "in", VIEW_TYPES],
+                                               ["arch_db", "ilike", f'{attribute}="{escape(target)}"']],
+                                ["arch_db"], limit=40)
+    except RpcError:
+        return set()
+    groups = set()
+    for view in views if isinstance(views, list) else ():
+        if isinstance(view, dict) and isinstance(view.get("arch_db"), str):
+            found = _groups_on(view["arch_db"], target, tag=tag, attribute=attribute)
+            if found is None:
+                return set()
+            groups |= found
+    return groups
 
 
 def _group_info(rpc, xmlid):
@@ -90,6 +111,30 @@ def _setting_label(rpc, xmlid):
     except RpcError:
         return ""
     return (info or {}).get("string", "")
+
+
+def page_gap(rpc, model, *, name=None, label=None):
+    """Identify a missing notebook page backed by a group the profile demonstrably lacks."""
+    if not model or not (name or label) or not callable(getattr(rpc, "search_read", None)):
+        return None
+    target, attribute = (name, "name") if name else (label, "string")
+    groups = _view_groups(rpc, [model], target, tag="page", attribute=attribute)
+    for group in sorted(groups):
+        _, group_id = _group_info(rpc, group)
+        if _group_access(rpc, group_id) is not False:
+            return None
+    if len(groups) > 1:
+        return {"kind": "env", "message": f"Notebook tab {target!r} is unavailable. "
+                f"This profile lacks the view groups: {', '.join(sorted(groups))}.",
+                "dependency": {"kind": "group", "groups": sorted(groups), "page": target}}
+    if groups:
+        group = next(iter(groups))
+        setting = _setting_label(rpc, group)
+        dependency = {"kind": "setting", "setting": setting} if setting else {"kind": "group"}
+        return {"kind": "env", "message": f"Notebook tab {target!r} is unavailable. "
+                + (f"Enable the Odoo Settings option {setting!r} ({group})." if setting else f"This profile lacks {group}."),
+                "dependency": {**dependency, "group": group, "page": target}}
+    return None
 
 
 def rendered_columns(item):
@@ -150,19 +195,7 @@ def field_gap(rpc, model, field, *, view_models=()):
         close = similar(rpc, model, field)
         return {"kind": "script", "message": f"{model} has no field {field!r}." + (f" Close fields: {', '.join(close)}." if close else "")}
     models = sorted({model, *view_models} - {None, ""})
-    try:
-        views = rpc.search_read("ir.ui.view", [["model", "in", models], ["type", "in", VIEW_TYPES],
-                                               ["arch_db", "ilike", f'name="{field}"']], ["arch_db"], limit=40)
-    except RpcError:
-        views = []
-    groups = set()
-    views = views if isinstance(views, list) else []
-    for view in views:
-        if isinstance(view, dict) and isinstance(view.get("arch_db"), str):
-            groups |= _groups_on(view["arch_db"], field)
-    if not groups:
-        return None
-    for group in sorted(groups):
+    for group in sorted(_view_groups(rpc, models, field)):
         label, group_id = _group_info(rpc, group)
         has_group = _group_access(rpc, group_id)
         if has_group is True:

@@ -1,6 +1,8 @@
 """Operate the native Odoo Properties field and its definition editor."""
 from datetime import date, datetime
+import re
 
+from playwright.sync_api import expect
 from .errors import ToolError, norm
 
 PROPERTY_WIDGET = ".o_field_properties:not(.o_field_x2many *)"
@@ -135,9 +137,6 @@ class Properties:
         choices = [norm(choice) for choice in choices]
         if not all(choices) or len(set(choices)) != len(choices):
             raise ToolError("Property choices must have nonempty and unique labels.")
-        choices = [norm(choice) for choice in choices]
-        if "" in choices or len(choices) != len(set(choices)):
-            raise ToolError("Property choice labels must be nonempty and unique.")
         self._check_new_property_label(field, label)
         widget = self._properties_widget(field, editable=True)
         if o.visible(DEFINITION, o.page, timeout=0):
@@ -157,9 +156,11 @@ class Properties:
             if len(matches) != 1:
                 raise ToolError(f"Property type {type_label!r} is unavailable.", o.diagnose())
             o._click_target(matches[0])
-            o.settle()
-            if norm(type_button.get_attribute("title")) != norm(type_label):
-                raise ToolError(f"Property type {type_label!r} was not selected.", o.diagnose())
+            title = re.compile(r"^\s*" + r"\s+".join(map(re.escape, norm(type_label).split())) + r"\s*$")
+            try:
+                expect(type_button).to_have_attribute("title", title, timeout=3000)
+            except AssertionError as err:
+                raise ToolError(f"Property type {type_label!r} was not selected.", o.diagnose()) from err
         if choices:
             self._property_choice_options(editor, choices)
         name.press("Enter", timeout=3000)

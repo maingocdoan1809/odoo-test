@@ -146,7 +146,12 @@ def check(source, screen_of, rpc, intent=None):
                                 f"Use {name}(button={target!r}).")
         elif name in {"o.form.lines.add", "o.form.lines.set", "o.expect_line"} and call.args and _const(call.args[0]):
             table = _const(call.args[0])
-            reason = gap(call.lineno, model, table, set(fields)) or _always_hidden(model, table, fields)
+            hidden = _always_hidden(model, table, fields)
+            if hidden:
+                access = field_gap(rpc, model, table)
+                if access and access["kind"] == "env":
+                    hidden = access
+            reason = gap(call.lineno, model, table, set(fields)) or hidden
             sub = fields.get(table, {})
             columns = rendered_columns(sub)
             relation = sub.get("relation")

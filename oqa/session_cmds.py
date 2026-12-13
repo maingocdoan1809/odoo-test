@@ -133,6 +133,7 @@ WATCHED = {"confirmed": "the user confirmed on the dashboard: the run starts", "
            "agent_question": "a sub-agent asked the USER on the dashboard and waits there for the answer: do not answer it yourself; if the user is not on the dashboard, tell them in one line which case waits and what it asks",
            "review_required": "a PASS carries a review flag and is not final until reviewed: run oqa-reviewer (`session review-packet`), then `session approve-pass` or `session reject-pass`",
            "advisor_needed": "case repeated the same error: consult oqa-advisor (`session advise`) and send advice via `session hint`",
+           "runner_recovered": "the new runner requeued unfinished cases after the previous runner exited",
            "user_hint": "the user sent a hint for this case", "reviewed": "the user changed or answered this case on the dashboard (read it with `session cases`)", "case_done": "case finished", "stopped": "the run was stopped",
            "error": "the session stopped with an error",
            "dashboard_action": "the user clicked on the dashboard (route, case, text below): react to it; a rerun/resume/replay means case agents will be needed"}
@@ -143,6 +144,8 @@ def _describe(e):
     detail = data.get("verdict") or data.get("question") or data.get("text") or data.get("error") or data.get("reason") or ""
     if e["kind"] == "dashboard_action":
         detail = " ".join(str(data[k]) for k in ("route", "case", "cases", "text", "delete") if data.get(k) not in (None, ""))
+    if e["kind"] == "runner_recovered":
+        detail = ", ".join(data["cases"])
     if e["kind"] == "review_required":
         detail = ", ".join(data.get("flags") or [])
     if e["kind"] == "agent_claimed":

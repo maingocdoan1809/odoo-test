@@ -248,6 +248,25 @@ def test_resume_only_replays_a_passed_case_whose_replay_was_interrupted(tmp_path
     assert store.session(sid)["phase"] == "DONE"
 
 
+def test_session_run_recovers_orphaned_attempts_only_with_runner_lock(tmp_path, monkeypatch):
+    sid = _session(tmp_path)
+    store.update_case(sid, "C1", analysis={"verdict": "ready", "steps": [{"n": 1}]})
+    store.set_phase(sid, "REVIEW")
+    analyze.confirm(sid, analyze.strategy_hash(sid))
+    store.update_case(sid, "C1", status="RUNNING")
+    monkeypatch.setattr(flow, "_run_owned_session", lambda *args: store.case(sid, "C1")["status"])
+
+    with host.run_lock(flow.session_dir(sid) / "runner.lock"):
+        assert flow.runner_active(sid)
+        with pytest.raises(host.RunnerBusy):
+            flow.run_session(sid)
+        assert store.case(sid, "C1")["status"] == "RUNNING"
+
+    assert not flow.runner_active(sid)
+    assert flow.run_session(sid) == "STOPPED"
+    assert any(event["kind"] == "runner_recovered" and event["data"]["cases"] == ["C1"] for event in store.events(sid))
+
+
 def test_repair_restarts_browser_when_failed_step_may_have_changed_form(tmp_path, monkeypatch):
     sid = _session(tmp_path)
     store.update_case(sid, "C1", analysis={"steps": [{"n": 1}]}, status="QUEUED")
