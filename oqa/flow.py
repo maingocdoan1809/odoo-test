@@ -329,12 +329,33 @@ def replay_case(sid, cid):
     return replay.request(sid, cid, _replay_queue, _run_replay)
 
 
+def runner_active(sid):
+    try:
+        with host.run_lock(session_dir(sid) / "runner.lock"):
+            return False
+    except host.RunnerBusy:
+        return True
+
+
 def worker_count(sess, ws, workers=None):
     return workers or sess["data"].get("workers") or int(ws.get("workers", 4))
 
 
 def run_session(sid, *, runner=_run_subprocess, workers=None):
     sess = analyze.require_confirmed(sid)
+    with host.run_lock(session_dir(sid) / "runner.lock"):
+        sess = analyze.require_confirmed(sid)
+        recovered = []
+        for case in store.cases(sid):
+            if case["selected"] and case["status"] == "RUNNING":
+                store.update_case(sid, case["id"], status="STOPPED")
+                recovered.append(case["id"])
+        if recovered:
+            store.event(sid, "runner_recovered", data={"cases": recovered})
+        return _run_owned_session(sid, sess, runner, workers)
+
+
+def _run_owned_session(sid, sess, runner, workers):
     from .run import briefs, mailbox
     mailbox.reset(sid, [c["id"] for c in store.cases(sid) if c["selected"] and c["status"] in ("QUEUED", "STOPPED")])
     ws = workspace.load(sess["ws"])

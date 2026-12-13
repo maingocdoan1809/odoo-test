@@ -79,6 +79,7 @@ def state(sid):
         if event["case_id"]:
             activity[event["case_id"]].append(event)
     return {"session": sess, "cases": cases, "counts": counts, "sha": analyze.strategy_hash(sid),
+            "runner_missing": sess["phase"] == "RUN" and not flow.runner_active(sid),
             "timing": (timing := _run_timing(sess, events, cases)), "stages": _stages(sess, events, timing),
             "blockers": analyze.ready_to_confirm(sid) if sess["phase"] == "REVIEW" else [],
             "events": events[-80:], "case_activity": {cid: list(items) for cid, items in activity.items()}, "case_timings": case_timings,
@@ -251,9 +252,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(202, {"queued": flow.replay_case(sid, body["case"])})
             if route in ("/api/resume", "/api/rerun", "/api/rerun-failed"):
                 sess = analyze.require_confirmed(sid)
-                phases = ("STOPPED",) if route == "/api/resume" else ("DONE", "STOPPED")
+                phases = ("RUN", "STOPPED") if route == "/api/resume" else ("DONE", "STOPPED")
                 if sess["phase"] not in phases:
                     raise OqaError("Chỉ chạy lại sau khi phiên đã hoàn tất hoặc dừng.")
+                if flow.runner_active(sid):
+                    raise OqaError("Phiên vẫn đang có runner hoạt động.")
                 with replay.idle_session(sid):
                     if route == "/api/rerun":
                         c = store.case(sid, body["case"])

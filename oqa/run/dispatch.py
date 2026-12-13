@@ -57,7 +57,7 @@ def _expire_reviews(sid, review_deadlines, deadline):
 
 
 def unfinished_replays(sid, previous_phase):
-    if previous_phase != "STOPPED":
+    if previous_phase not in ("STOPPED", "RUN"):
         return []
     return [c["id"] for c in store.cases(sid) if c["selected"] and c["verdict"] == "PASS" and c["script"]
             and (not c["replay"] or c["replay"].get("interrupted"))]

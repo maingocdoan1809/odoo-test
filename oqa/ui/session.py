@@ -324,6 +324,8 @@ class Odoo(FormMemory, Expects):
             if label and norm(label).casefold() in {"import", "import records", "nhập", "nhập bản ghi", "インポート"}:
                 self.list.open_import()
                 return
+            if self.visible(".o_notebook", root, timeout=0):
+                self.notebook._explain_missing(name, label)
             hint = self.diagnose()
             raise ToolError(f"Button {name or label!r} is not visible here.{hidden_button_reason(self, name, label, hint)}", hint)
         if len(found) > 1:

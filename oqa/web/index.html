@@ -1393,8 +1393,8 @@ function renderSessionControls(s, current, reviewing) {
   if (timerEl) timerEl.hidden = !sessionClock;
   const html = `<div class="session-actions" aria-label="Thao tác phiên">
       ${editable ? labeledButton("play", "Xác nhận và chạy", `id="confirm-review" data-blocked="${!!s.blockers.length}" onclick="confirmRun('${s.sha}')"`, "pri") : ""}
-      ${phase === "RUN" ? labeledButton("stop", "Dừng phiên", `id="stop-session" onclick="post('/api/stop')"`, "red") : ""}
-      ${phase === "STOPPED" ? labeledButton("play", "Chạy tiếp phiên", `id="resume-session" onclick="post('/api/resume')"`, "pri") : ""}
+      ${phase === "RUN" && !s.runner_missing ? labeledButton("stop", "Dừng phiên", `id="stop-session" onclick="post('/api/stop')"`, "red") : ""}
+      ${phase === "STOPPED" || s.runner_missing ? labeledButton("play", "Chạy tiếp phiên", `id="resume-session" onclick="post('/api/resume')"`, "pri") : ""}
       ${["DONE", "STOPPED"].includes(phase) && s.session.data.confirmed && failedCount > 0 ? labeledButton("reload", `Chạy lại lỗi (${failedCount})`, `id="rerun-failed-session" onclick="rerunFailed()" ${(s.pending_replays || []).length ? "disabled" : ""}`, "pri") : ""}
       ${s.session.data.confirmed ? labeledButton("download", "Xuất Excel", 'id="export-session" onclick="exportReport()"') : ""}
     </div>`;

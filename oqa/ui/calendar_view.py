@@ -200,14 +200,19 @@ class CalendarView(CalendarNavigation):
         box = column.bounding_box()
         if not box:
             raise ToolError(f"The Day or Week column for {when.date()} has no rendered position.", self.o.diagnose())
-        x = box["x"] + box["width"] / 2
         y += -pad if end else pad
-        if not column.evaluate("""(column, [x, y, free]) => {
-            const hit = document.elementFromPoint(x, y);
-            return (hit?.closest('.fc-timegrid-col') === column.closest('.fc-timegrid-col') ||
-                    hit?.matches('.fc-timegrid-slot-lane')) && (!free || !hit?.closest('.fc-event'));
-        }""", [x, y, free]):
-            raise ToolError(f"The timetable point for {when!s} is outside the visible grid or covered.",
+        x = column.evaluate("""(column, [left, width, y, free]) => {
+            const day = column.closest('.fc-timegrid-col');
+            const positions = free ? [0.5, 0.2, 0.8, 0.05, 0.95] : [0.5];
+            return positions.map(fraction => left + width * fraction).find(x => {
+                const hit = document.elementFromPoint(x, y);
+                return (hit?.closest('.fc-timegrid-col') === day || hit?.matches('.fc-timegrid-slot-lane')) &&
+                    (!free || !hit?.closest('.fc-event'));
+            }) ?? null;
+        }""", [box["x"], box["width"], y, free])
+        if x is None:
+            guidance = " Apply a calendar search for the test records to isolate the slot." if free else ""
+            raise ToolError(f"The timetable point for {when!s} is outside the visible grid or covered.{guidance}",
                             self.o.diagnose())
         return x, y
 
@@ -220,14 +225,19 @@ class CalendarView(CalendarNavigation):
         finally:
             mouse.up()
 
-    def calendar_new(self, on, *, until=None, form=False):
-        """Select a date range or a local timed slot/range in Day or Week."""
+    def calendar_new(self, on, *, until=None, form=False, search=None):
+        """Select a date or timed range. An optional (field, value) scopes the calendar with its search bar."""
         o = self.o
         start = _calendar_date(on)
         end = _calendar_date(until) if until is not None else None
         if end is not None and (type(start) is not type(end) or end <= start
                                 or isinstance(start, datetime) and end.date() != start.date()):
             raise ToolError("Use increasing dates, or increasing local times on one day.")
+        if search is not None:
+            if not isinstance(search, (tuple, list)) or len(search) != 2 or not all(isinstance(v, str) and v.strip() for v in search):
+                raise ToolError("Calendar search requires a field name and a nonempty search value.")
+            self._calendar()
+            self.search(*search)
         if isinstance(start, datetime):
             _, lane, _, _ = self._time_slot(start, scroll=True)
             o.shot(f"Create calendar event on {on}", [lane])

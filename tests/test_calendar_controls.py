@@ -63,6 +63,36 @@ def test_calendar_new_drags_to_the_inclusive_end_cell_for_a_date_range():
     first.click.assert_not_called()
 
 
+def test_timed_creation_applies_explicit_search_before_dragging():
+    o = MagicMock()
+    view = ListView(o)
+    start, end = (datetime(2026, 10, 8, hour) for hour in (10, 12))
+    view._calendar = MagicMock()
+    view._time_slot = MagicMock(return_value=(None, MagicMock(), 120, 2))
+    view._time_point = MagicMock(return_value=(300, 120))
+    view._view_one = MagicMock()
+    view.search = MagicMock()
+    view._calendar_pointer_drag = MagicMock()
+    operations = MagicMock()
+    operations.attach_mock(view.search, "search")
+    operations.attach_mock(view._calendar_pointer_drag, "drag")
+
+    view.calendar_new(start, until=end, search=("name", "new event"))
+
+    assert operations.mock_calls == [call.search("name", "new event"), call.drag((300, 120), (300, 120))]
+
+
+def test_time_point_preserves_the_minute_when_the_uncovered_x_is_off_center():
+    column = MagicMock()
+    column.bounding_box.return_value = {"x": 40, "width": 100}
+    column.evaluate.return_value = 60
+    view = ListView(MagicMock())
+    view._time_slot = MagicMock(return_value=(column, None, 100, 3))
+
+    assert view._time_point(datetime(2026, 10, 8, 10), free=True) == (60, 103)
+    assert column.evaluate.call_args.args[1] == [40, 100, 103, True]
+
+
 def test_calendar_resize_uses_the_native_start_handle_and_checks_the_new_slot():
     o, event, handle = (MagicMock() for _ in range(3))
     view = ListView(o)
