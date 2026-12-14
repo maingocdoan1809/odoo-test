@@ -218,107 +218,10 @@ def events(sid, after=0, case_id=None):
         return [_row(r) for r in c.execute(q, args).fetchall()]
 
 
-def claim_case(sid, worker):
-    """Return this worker's active claim or atomically claim a published case attempt."""
+def finish_case(sid, cid, result, script, finished):
     with conn() as c:
-        c.execute("BEGIN IMMEDIATE")
-        owned = c.execute("""
-            SELECT id FROM cases AS case_row
-            WHERE session=? AND selected=1 AND status='RUNNING'
-              AND EXISTS (SELECT 1 FROM events WHERE session=case_row.session AND case_id=case_row.id
-                  AND kind='agent_claimed' AND json_extract(data, '$.attempt')=case_row.attempts
-                  AND json_extract(data, '$.worker')=?)
-            ORDER BY seq LIMIT 1
-        """, (sid, worker)).fetchone()
-        if owned:
-            c.execute("COMMIT")
-            return owned["id"]
-        row = c.execute("""
-            SELECT id, attempts FROM cases AS case_row
-            WHERE session=? AND selected=1 AND status='RUNNING'
-              AND EXISTS (SELECT 1 FROM events WHERE session=case_row.session AND case_id=case_row.id
-                  AND kind='agent_waiting' AND json_extract(data, '$.attempt')=case_row.attempts)
-              AND NOT EXISTS (SELECT 1 FROM events WHERE session=case_row.session AND case_id=case_row.id
-                  AND kind='agent_claimed' AND json_extract(data, '$.attempt')=case_row.attempts)
-            ORDER BY seq LIMIT 1
-        """, (sid,)).fetchone()
-        if row:
-            c.execute("INSERT INTO events(session,at,kind,case_id,data) VALUES(?,?,?,?,?)",
-                      (sid, time.time(), "agent_claimed", row["id"], _j({"worker": worker, "attempt": row["attempts"]})))
-        c.execute("COMMIT")
-        return row["id"] if row else None
-
-
-def questions(sid, case_id=None):
-    """What the case agents asked the user, oldest first. Each: id (the event rowid), case_id, text, options, at, and the answer
-    (text, at, by) or None while it waits. The dashboard shows them and takes the answers; the asking agent waits for its answer."""
-    with conn() as c:
-        sql = "SELECT rowid, at, kind, case_id, data FROM events WHERE session=? AND kind IN ('agent_question','user_answer')"
-        rows = [_row(r) for r in c.execute(sql + " ORDER BY rowid", (sid,))]
-    answers = {r["data"].get("question"): r for r in rows if r["kind"] == "user_answer"}
-    out = []
-    for r in rows:
-        if r["kind"] != "agent_question" or (case_id and r["case_id"] != case_id):
-            continue
-        answer = answers.get(r["rowid"])
-        out.append({"id": r["rowid"], "case_id": r["case_id"], "text": r["data"].get("question", ""), "options": r["data"].get("options") or [], "at": r["at"],
-                    "answer": ({"text": answer["data"].get("text", ""), "at": answer["at"], "by": answer["data"].get("by", "dashboard")} if answer else None)})
-    return out
-
-
-def answer_question(sid, qid, text, by="dashboard"):
-    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 3000:
-        raise OqaError("Câu trả lời cần có từ 1 đến 3000 ký tự.")
-    question = next((q for q in questions(sid) if q["id"] == qid), None)
-    if question is None:
-        raise OqaError("Không tìm thấy câu hỏi này trong phiên.")
-    if question["answer"]:
-        raise OqaError("Câu hỏi này đã được trả lời.")
-    event(sid, "user_answer", question["case_id"], {"question": qid, "text": text.strip(), "by": by})
-    return {"question": qid, "case": question["case_id"]}
-
-
-def case_hints(sid, cid=None):
-    with conn() as c:
-        sql = "SELECT rowid, at, case_id, data FROM events WHERE session=? AND kind='user_hint'"
-        args = (sid, cid) if cid else (sid,)
-        return [_row(row) for row in c.execute(sql + (" AND case_id=?" if cid else "") + " ORDER BY rowid", args)]
-
-
-def submit_case_hint(sid, cid, text):
-    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 3000:
-        raise OqaError("Gợi ý cần có từ 1 đến 3000 ký tự.")
-    with conn() as c:
-        c.execute("BEGIN IMMEDIATE")
-        sess = c.execute("SELECT phase FROM sessions WHERE id=?", (sid,)).fetchone()
-        case = _case_row(c.execute("SELECT * FROM cases WHERE session=? AND id=?", (sid, cid)).fetchone())
-        if (not sess or sess["phase"] not in ("RUN", "REPORT", "DONE", "STOPPED") or not case
-                or not case["selected"] or case["status"] == "SKIPPED" or case["verdict"] in ("PASS", "FAIL")):
-            raise OqaError("Case không nhận gợi ý ở trạng thái hiện tại.")
-        retry = case["status"] == "DONE" and case["verdict"] == "BLOCKED"
-        start = retry and sess["phase"] == "DONE"
-        if retry:
-            c.execute("UPDATE cases SET status='QUEUED', verdict=NULL WHERE session=? AND id=?", (sid, cid))
-        if start:
-            c.execute("UPDATE sessions SET phase='RUN' WHERE id=?", (sid,))
-        c.execute("INSERT INTO events(session,at,kind,case_id,data) VALUES(?,?,?,?,?)",
-                  (sid, time.time(), "user_hint", cid, _j({"text": text.strip(), "retry": retry})))
-        c.execute("COMMIT")
-    return {"queued": retry, "start": start, "paused": sess["phase"] == "STOPPED"}
-
-
-def finish_case(sid, cid, result, script, finished, last_hint):
-    with conn() as c:
-        c.execute("BEGIN IMMEDIATE")
-        retry = result["verdict"] == "BLOCKED" and c.execute(
-            "SELECT 1 FROM events JOIN sessions ON sessions.id=events.session "
-            "WHERE events.session=? AND events.case_id=? AND kind='user_hint' AND events.rowid>? AND phase='RUN'",
-            (sid, cid, last_hint)).fetchone()
-        c.execute("UPDATE cases SET status=?, verdict=?, result=?, script=?, finished=? WHERE session=? AND id=?",
-                  ("QUEUED" if retry else "DONE", None if retry else result["verdict"], _j(result),
-                   script, finished, sid, cid))
-        c.execute("COMMIT")
-    return bool(retry)
+        c.execute("UPDATE cases SET status='DONE', verdict=?, result=?, script=?, finished=? WHERE session=? AND id=?",
+                  (result["verdict"], _j(result), script, finished, sid, cid))
 
 
 def advance_if_idle(sid, current, next_phase):
@@ -330,21 +233,6 @@ def advance_if_idle(sid, current, next_phase):
     if changed:
         event(sid, "phase", data={"phase": next_phase})
     return bool(changed)
-
-
-def ask_agent(sid, ask, role, prompt, *, case_id=None, batch=None, **kwargs):
-    if session(sid)["data"].get("mode") == "coordinator" and not getattr(ask, "kept", False):
-        raise OqaError("This session is coordinated by the running AI session: oqa never starts another AI CLI for it. "
-                       "Use `oqa session ...` and the sub-agents of your own CLI.")
-    started = time.perf_counter()
-    outcome = "error"
-    try:
-        answer = ask(role, prompt, **kwargs)
-        outcome = "returned"
-        return answer
-    finally:
-        event(sid, "agent_call", case_id, {"role": role, "seconds": round(time.perf_counter() - started, 3),
-                                           "outcome": outcome, "batch": batch})
 
 
 def add_knowledge(ws, text, *, model="", screen="", kind="quirk", evidence="", status="draft", scope="workspace"):

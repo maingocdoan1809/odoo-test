@@ -5,7 +5,8 @@ from pathlib import Path
 from threading import Lock, Thread
 
 from . import OqaError, analyze, paths, store
-from .run import lint, repair
+from .run import lint
+from .run.batch import FINAL
 from .run.commands import command_counts
 from .run.context import case_dir
 from .runner import plan_of
@@ -107,7 +108,7 @@ def _run(sid, cid, manual, run):
         else:
             res = run(sess, c, script, out, run_id)
         attempt = res["verdict"]
-        status = attempt if attempt in repair.FINAL else "BLOCKED"
+        status = attempt if attempt in FINAL else "BLOCKED"
         result = {"status": status, "error": res.get("error", ""), "seconds": res.get("seconds"),
                   "interrupted": attempt == "ERROR"}
         if manual and (out / "result.json").is_file():

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from oqa import flow
+
 from oqa.odoo.rpc import RpcError
 from oqa.run import lint, preflight
 from oqa.ui import field_reasons
@@ -114,37 +114,6 @@ def test_record_numbers_of_one_run_are_refused():
 ])
 def test_drop_row_follows_odoo_sortable_direction(source, ref, before, aim):
     assert drop_row(source, ref, before=before) == aim
-
-
-def test_rerunning_a_pass_with_the_same_checks_requires_a_verdict(tmp_path, monkeypatch):
-    from queue import Queue
-
-    from tests.test_verdict_guards import _case
-    sid = _case(tmp_path)
-    script = 'def test(o, data):\n    with o.step(1, "Open"):\n        o.expect_visible(view="form")\n'
-    runs = []
-
-    class Browser:
-        def __init__(self, *_args):
-            pass
-
-        def run(self, path, start):
-            runs.append(start)
-            return {"verdict": "PASS", "steps": [{"n": 1, "status": "PASS", "checks": [{"kind": "visible", "detail": "ok"}]}]}
-
-        def inspect(self):
-            return {}
-
-        def close(self, **_kwargs):
-            pass
-
-    def ask(role, prompt, **kw):                         # the verifier keeps asking for another script
-        return script + f'        o.expect_text("x{len(runs)}")\n'
-
-    monkeypatch.setattr(flow, "LiveProc", Browser)
-    monkeypatch.setattr(flow, "_replay_queue", Queue())
-    result = flow.run_case(sid, "C1", ask=ask)
-    assert len(runs) == 2 and result["verdict"] == "BLOCKED" and "Run budget" not in result["error"]
 
 
 def test_selection_key_or_case_in_a_check_points_to_the_label():

@@ -5,7 +5,7 @@ import re
 from oqa import OqaError, analyze, cli, paths, session_cmds, store, workspace
 from oqa.bd.library import Library
 from oqa.odoo import catalog
-from oqa.run import briefs, context
+from oqa.run import context
 
 TEAM = "sh.helpdesk.team"
 ACTION = "helpdesk.team_action"
@@ -46,61 +46,6 @@ def make_sitemap():
         "catalog": {"schema": catalog.CATALOG_SCHEMA, "actions": actions, "menus": [], "views": []},
         "screens": {ACTION: {"xmlid": ACTION, "name": "Teams", "model": TEAM, "views": {}}}
     })
-
-
-def test_registered_library_is_used_for_analysis_review_and_agent_handoff(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("OQA_HOME", str(tmp_path / "home"))
-    workspace.save("demo", {"bd_roots": ["original references"]})
-    root = tmp_path / "Shared BD"
-    make_library(root)
-    make_sitemap()
-    assert cli.main(["ws", "bd", "library", "demo", str(root), "--map", f"D0036={TEAM}",
-                     "--map", "D0010=x.issue"]) == 0
-    assert workspace.load("demo")["bd_roots"] == ["original references"]
-    assert cli.main(["ws", "bd", "status", "demo"]) == 0
-    assert '"documents": 2' in capsys.readouterr().out
-    sid = store.new_session("demo", "cases.xlsx")
-    store.add_cases(sid, [
-        {"id": "TEAM01", "title": "Tạo Team", "steps": "Set Display Order and save"},
-        {"id": "ISSUE01", "title": "Assign issue"},
-    ])
-
-    assert cli.main(["session", "prompt", "--session", sid]) == 0
-    prompt = capsys.readouterr().out
-    team, issue = prompt.split("BD for case ISSUE01", 1)
-    assert "BD for case TEAM01" in team and "Team Management" in team and RULE in team
-    assert "D0010 | Issue Details" not in team
-    assert "Issue Title is required" in issue and RULE not in issue
-    assert "Retired rule" not in prompt
-    prompt_by_id = analyze.build_prompt(analyze._ctx(sid), [{"id": "BD-ID", "raw": {"title": "D0036"}}])[0]
-    assert ACTION in prompt_by_id and RULE in prompt_by_id
-    assert "Sitemap navigation metadata" in prompt_by_id
-
-    oracle = {"source": "bd", "ref": "D0036_02!AE587", "quote": RULE}
-    plan = {"id": "TEAM01", "profile": "admin", "screens": [ACTION],
-            "steps": [{"n": 1, "action": "Save with Display Order zero", "expected": "Show ERR_093", "oracle": oracle}]}
-    analyze.import_answer(sid, plan)
-    case = store.case(sid, "TEAM01")
-    assert case["analysis"]["problems"] == []
-    oracle["quote"] = "Display Order can be zero"
-    analyze.import_answer(sid, plan)
-    assert "BD quote not found" in analyze.ready_to_confirm(sid)[0]
-    oracle["quote"] = RULE
-    analyze.import_answer(sid, plan)
-
-    def offline(*args, **kwargs):
-        raise OqaError("Using cached sitemap only")
-    monkeypatch.setattr(session_cmds.flow, "_rpc", offline)
-    assert cli.main(["session", "briefs", "--session", sid]) == 0
-    output = json.loads(capsys.readouterr().out)
-    artifact = context.case_dir(sid, "TEAM01") / "brief.md"
-    assert str(artifact) == output["briefs"]["TEAM01"]
-    first_turn = briefs.bundle(artifact.read_text(encoding="utf-8"))
-    assert all(value in first_turn for value in (RULE, "ERR_093", "D0036", ACTION, "Display Control"))
-    assert "Issue Title is required" not in first_turn
-    case = store.case(sid, "TEAM01")
-    assert RULE in context.build_group_base_context(sid, "G1", [case])
-    assert "AE587" in context.build_case_delta_context(sid, case)
 
 
 def test_closed_reply_query_prioritizes_the_subject_branch_and_cited_workbook(tmp_path):

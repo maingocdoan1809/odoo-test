@@ -14,13 +14,13 @@ Design: [PLAN.md](PLAN.md). What v1 taught: [LESSONS.md](LESSONS.md).
 | `oqa/odoo/` | JSON-RPC, sitemap (menus/actions by XML ID), view metadata and modifier evaluation |
 | `oqa/ui/` | the Odoo UI library scripts use: form, list, checks, evidence, data, PgAdmin |
 | `oqa/run/` | run a script (`case.py`), script rules (`lint.py`), regression |
-| `oqa/agents/` | host adapters (claude / codex / copilot) and prompts |
+| `oqa/run/batch.py` | run many cases in one browser, step events for the dashboard, evidence check, report |
 | `oqa/analyze.py`, `oqa/flow.py`, `oqa/report.py` | analysis, orchestration, Excel |
 | `oqa/web/` | dashboard |
 
 ## Standard Odoo views
 
-The [script API](oqa/agents/prompts/api.md) documents the helpers and checks used by generated scripts. Available controls follow the loaded view and the signed-in profile.
+The [script API](oqa/prompts/api.md) documents the helpers and checks used by generated scripts. Available controls follow the loaded view and the signed-in profile.
 
 | View | UI coverage |
 | --- | --- |

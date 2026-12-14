@@ -41,53 +41,6 @@ def test_units_loads_shared_helpers_before_test_steps():
     assert namespace["value"] == 3
 
 
-def test_resume_requires_a_read_only_failed_step_and_unchanged_preceding_code():
-    source = '''
-def test(o, data):
-    with o.step(1, "Open"):
-        o.open("m.a")
-        o.expect_form()
-    with o.step(2, "Check"):
-        o.expect_field("name", equals="old")
-'''
-    fixed = source.replace('equals="old"', 'equals="new"')
-    assert case.can_resume(source, fixed, 2)
-    assert not case.can_resume(source, fixed.replace("m.a", "m.other"), 2)
-    assert not case.can_resume(source, fixed, 1)
-    mutated = source.replace('        o.expect_field', '        o.form.lines.add("line_ids")\n        o.expect_field')
-    assert not case.can_resume(mutated, fixed, 2)
-    indirect = source.replace('equals="old"', 'equals=o.form.save()')
-    assert not case.can_resume(indirect, fixed, 2)
-
-
-def test_hidden_button_noop_can_resume_only_after_live_observation_is_added():
-    source = '''
-def test(o, data):
-    with o.step(1, "Create invoice"):
-        o.click(name="action_view_invoice")
-        o.expect_visible(view="form")
-'''
-    fixed = source.replace('        o.click(name="action_view_invoice")',
-                          '        page = o.observe()\n        o.click(label="Create Draft Invoice")')
-    result = {"error": "ToolError: Button 'action_view_invoice' is not visible here.",
-              "inspection": {"page": {"controls": [{"label": "Create Draft Invoice"}]}},
-              "commands": [{"name": "o.click", "status": "error", "step": 1}]}
-    assert case.can_resume(source, fixed, 1, result)
-    assert not case.can_resume(source, source.replace("action_view_invoice", "action_confirm"), 1, result)
-    assert not case.can_resume(source, fixed.replace('label="Create Draft Invoice"', '"action_view_invoice"'), 1, result)
-    assert not case.can_resume(source, fixed.replace("Create Draft Invoice", "Missing control"), 1, result)
-
-
-def test_missing_fixture_must_be_generated_before_the_first_step():
-    preparation = '    path = data.file("products.xlsx", rows=[["Name"], ["Example"]])\n'
-    step = '    with o.step(1, "Upload"):\n        o.list.import_file(path)\n'
-    header = "def test(o, data):\n"
-    assert case._generates_file(header + preparation + step, "products.xlsx")
-    assert not case._generates_file(header + preparation + step, "other.xlsx")
-    assert not case._generates_file(header + step + "    " + preparation, "products.xlsx")
-    assert not case._generates_file(header + preparation.replace(', rows=[["Name"], ["Example"]]', "") + step, "products.xlsx")
-
-
 def test_command_records_the_enclosing_ui_step():
     class Screen:
         current = {"n": 7}
@@ -118,26 +71,6 @@ def test_command_metric_records_the_invocation_result_without_counting_helpers(e
     assert command_counts({"commands": commands}) == {"ok": 1, expected_status: 1}
 
 
-def test_retry_quality_uses_failed_setup_prefix_and_ignores_observation_only_changes():
-    from oqa.run.retry_quality import RetryHistory
-
-    source = """def test(o, data):
-    with o.setup():
-        data.create("x.model", name=data.key("first"))
-        data.create("x.model", name=data.key("second"))
-    with o.step(1, "Check"):
-        o.expect_visible(view="form")
-"""
-    history = RetryHistory()
-    history.record(source, {"verdict": "ERROR", "commands": [
-        {"line": 3, "name": "data.create", "status": "error", "step": None}]})
-
-    assert history.unchanged_failure(source.replace('"second"', '"different"')) == (None, "data.create")
-    observed = source.replace('        data.create(', '        o.observe()\n        data.create(', 1)
-    assert history.unchanged_failure(observed) == (None, "data.create")
-    assert history.unchanged_failure(source.replace('"first"', '"different"')) is None
-
-
 def test_p2_counts_live_retries_separately_from_replay_and_unmeasured_failures():
     result = summarize_commands([
         {"kind": "run", "data": {"verdict": "ERROR", "commands": {"ok": 4, "error": 1}}},
@@ -157,7 +90,6 @@ def test_unreachable_pgadmin_blocks_the_approved_step_before_running_ui_setup(tm
 
     from playwright.sync_api import Error
 
-    from oqa.run import repair
     from oqa.runner import plan_of
     from oqa.ui.pgadmin import PgAdminStep
 
@@ -176,6 +108,3 @@ def test_unreachable_pgadmin_blocks_the_approved_step_before_running_ui_setup(tm
     assert result["verdict"] == "BLOCKED" and result["dependency"] == "pgadmin" and result["blocked_step"] == 2
     assert "ECONNREFUSED" in result["error"]
     o.open.assert_not_called()
-    ask = Mock(side_effect=AssertionError("An unavailable dependency cannot be fixed by rewriting the script"))
-    assert repair.review(result, "", 2, "", ask, Mock(), approved=[1, 2], can_repair=True) == (None, "")
-    assert result["verdict_source"] == "dependency_check"

@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .. import paths, store
-from .repair import FINAL
+from .batch import FINAL
 
 
 def scripts(ws):

@@ -9,7 +9,6 @@ Read PLAN.md (design and decisions) and LESSONS.md (what v1 taught) before chang
 - Every Odoo-base lesson goes into `oqa/ui/` with a test, never only into prompts or knowledge.
 - Scripts never contain CSS, ids, action numbers, sleeps or values of one run (`oqa/run/lint.py` enforces it).
 - What a testcase checks is done and verified on the screen; RPC writes only in `o.setup()` for approved setup.
-- Host-specific code lives only in `oqa/agents/host.py`.
 - Keep modules around 400–600 lines (no strict 400-line cap) and the core under 5k lines.
 
 ## Environment rules (set by the user, 2026-12-03)
@@ -18,7 +17,7 @@ Read PLAN.md (design and decisions) and LESSONS.md (what v1 taught) before chang
 - **Odoo is the user's existing install:** config `C:\Users\maido\odoo-dev\odoo.conf` (http_port 8069, Postgres 127.0.0.1:5432, data_dir `C:\Users\maido\odoo-dev\data`). Use the databases that already exist there.
 - **Never create, clone, copy, drop or restore a database or filestore.** Do not create a new Odoo/Docker environment. Use only what the user already has. If something is missing, ask.
 - The WSL workspace `astralink_local` (port 8081) mentioned in HANDOFF.md is not the Windows environment.
-- Coordinated mode (no agent CLI, sub-agents per case): see COORDINATOR.md. `oqa/run/mailbox.py` replaces the agent call in `run_case`.
+- Run model: the coordinating CLI writes one script per case, `oqa batch` runs them in one browser per group (no agent per case): see COORDINATOR.md.
 - **Chạy test trên WSL:** WSL đã có đủ env, đừng báo "thiếu python/pytest". `python` không có trong PATH, dùng venv có sẵn:
   `cd /home/doanmn/odoo-test-v2; PYTHONPATH=. ~/.odoo-test-v2/venv/bin/python -m pytest` (đã có playwright, openpyxl, pytest). Chi tiết ở HANDOFF.md mục 2–3.
 - **Cài plugin cho Claude, Codex, agy từ git** (repo `maingocdoan1809/odoo-test`, nhánh `v2`), không trỏ vào thư mục local. Commit và push trước, rồi:

@@ -1,7 +1,7 @@
 """Code-level enforcement against field substitution and sparse evidence on long forms."""
 from types import SimpleNamespace
 
-from oqa.run import lint, verdict_evidence
+from oqa.run import lint
 
 
 def test_dropdown_and_list_cell_checks_count_as_field_evidence():
@@ -70,20 +70,6 @@ def test(o, data):
     assert lint.check(right_raw, expected_fields=want) == []
 
 
-def test_verdict_evidence_blocks_pass_when_required_field_not_cited():
-    expectations = {6: "customer_response_waiting_time = 0"}
-    want = {6: ["customer_response_waiting_time"]}
-    wrong_checks = {6: [("S6.C1", "pending_time_in_minutes = 0 ✓ (0.00)")]}
-    right_checks = {6: [("S6.C1", "Raw data customer_response_waiting_time: expected equal to 0, got 0")]}
-    answer = "VERDICT: PASS\nCHECK 6 [S6.C1]: waiting time is 0"
-
-    claims, problem = verdict_evidence.validate(answer, "PASS", expectations, wrong_checks, expected_fields=want)
-    assert not claims and "customer_response_waiting_time" in problem
-
-    claims2, problem2 = verdict_evidence.validate(answer, "PASS", expectations, right_checks, expected_fields=want)
-    assert problem2 == "" and claims2[6]["checks"] == ["S6.C1"]
-
-
 def test_capture_form_header_scrolls_to_top_once_per_step_and_restores_scroll():
     scrolls = []
     shots = []
@@ -146,59 +132,11 @@ def test_debug_data_expect_highlights_key_and_takes_single_shot():
     assert len(checks) == 1 and checks[0][2] is False
 
 
-def test_non_default_before_blocks_zero_to_zero_tautology():
-    case = {"analysis": {"steps": [
-        {"n": 5, "action": "Save", "expected": "waiting time > 0"},
-        {"n": 6, "action": "Run cron", "expected": "waiting time = 0",
-         "fields": ["customer_response_waiting_time"], "non_default_before": ["customer_response_waiting_time"]},
-    ]}}
-    plan = plan_of(case)
-    assert plan["non_default_before"] == {6: ["customer_response_waiting_time"]}
-
-    expectations = {5: "waiting time > 0", 6: "waiting time = 0"}
-    answer = "VERDICT: PASS\nCHECK 5 [S5.C1]: before\nCHECK 6 [S6.C1]: after"
-    zero_before = {
-        5: [("S5.C1", "Raw data customer_response_waiting_time: expected equal to 0, got 0")],
-        6: [("S6.C1", "Raw data customer_response_waiting_time: expected equal to 0, got 0")],
-    }
-    nonzero_before = {
-        5: [("S5.C1", "Raw data customer_response_waiting_time: expected equal to 15, got 15")],
-        6: [("S6.C1", "Raw data customer_response_waiting_time: expected equal to 0, got 0")],
-    }
-    claims, prob = verdict_evidence.validate(answer, "PASS", expectations, zero_before,
-                                             expected_fields=plan["expected_fields"],
-                                             non_default_before=plan["non_default_before"])
-    assert not claims and "tautology" in prob
-    claims2, prob2 = verdict_evidence.validate(answer, "PASS", expectations, nonzero_before,
-                                               expected_fields=plan["expected_fields"],
-                                               non_default_before=plan["non_default_before"])
-    assert prob2 == "" and claims2[6]["checks"] == ["S6.C1"]
-
-
-def test_code_mode_parse_and_run_snippet():
-    from oqa.run.code_mode import parse_exec, run_snippet
-
-    assert parse_exec("EXEC\n```python\nprint(1 + 2)\n3 + 4\n```") == "print(1 + 2)\n3 + 4"
-    assert parse_exec("EXEC: o.control.options('stage_id')") == "o.control.options('stage_id')"
-    assert parse_exec("```python\ndef test(o, data):\n    pass\n```") is None
-
-    live = SimpleNamespace(
-        ns={"x": 10},
-        o=SimpleNamespace(where=lambda: {"model": "sale.order", "view": "form", "title": "SO01"}),
-    )
-    out = run_snippet(live, "print('hi', x)\nx * 2")
-    assert out["ok"] is True and out["stdout"].strip() == "hi 10" and out["value"] == "20"
-    err = run_snippet(live, "1 / 0")
-    assert err["ok"] is False and "ZeroDivisionError" in err["error"]
-
-
 def test_prune_stale_evidence_deletes_old_retry_pngs_and_keeps_final(tmp_path=None):
     import tempfile
     from pathlib import Path
     from oqa.run.case import prune_stale_evidence
-    from oqa.run.code_mode import MAX_EXEC_TURNS
 
-    assert MAX_EXEC_TURNS == 3
     base = Path(tmp_path) if tmp_path else Path(tempfile.mkdtemp())
     old_png = base / "retry2" / "live1" / "evidence" / "s01_001.png"
     keep_png = base / "retry3" / "live2" / "evidence" / "s01_001.png"

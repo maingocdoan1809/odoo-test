@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from oqa import flow, store
+from oqa import store
 from oqa.odoo import access
-from oqa.run import lint, preflight, repair, taxonomy
+from oqa.run import lint, preflight, taxonomy
 from oqa.run.commands import record_commands
 from oqa.ui import field_reasons, location
 from oqa.ui.data import Data
@@ -251,75 +251,6 @@ def test_error_classes(result, kind):
     assert taxonomy.classify(result) == kind
 
 
-def test_a_verified_check_can_supply_the_verdict_reason_without_another_reply():
-    result = {"verdict": "PASS", "steps": [{"n": 1, "status": "PASS",
-                                              "checks": [{"detail": "The visible form is Draft."}]}]}
-    calls = []
-
-    def ask(role, prompt, **kwargs):
-        calls.append(role)
-        return "VERDICT PASS [RUN]:\nCHECK 1 [S1.C1]: The visible form is Draft."
-
-    assert repair.review(result, "", 1, "", ask, lambda *_: None, can_repair=True,
-                         expectations={1: "The form is Draft."}) == (None, "")
-    assert calls == ["verify"]
-    assert result["agent_judgement"] == "VERDICT PASS: The visible form is Draft."
-
-
-def test_a_failed_check_citation_disambiguates_the_generic_run_marker():
-    result = {"verdict": "FAIL", "steps": [{"n": 1, "status": "FAIL", "error": "Amount was 900."}]}
-    answer = "VERDICT FAIL [RUN]: The amount changed to 900.\nCHECK 1 [S1.FAIL]: Amount was 900."
-    assert repair.review(result, "", 1, "", lambda *_: answer, lambda *_: None, can_repair=True,
-                         expectations={1: "Amount is 450."}) == (None, "")
-    assert result["verified_evidence"] == "FAILED_STEP"
-
-
-def test_fail_header_without_colon_still_requires_audit_and_check_evidence():
-    result = {"verdict": "FAIL", "steps": [{"n": 1, "status": "FAIL", "error": "Amount was 900."}]}
-    reply = "VERDICT FAIL [FAILED_STEP]\nCHECK 1 [S1.FAIL]: Amount was 900."
-    audit = "\nAUDIT SETUP: Used the approved record.\nAUDIT ACTION: Changed quantity.\nAUDIT CHECK: Amount was 900."
-    answers = iter([reply, reply + audit])
-    assert repair.review(result, "", 1, "", lambda *_: next(answers), lambda *_: None, can_repair=True,
-                         expectations={1: "Amount is 450."}, audit_context="Approved quantity change.") == (None, "")
-    assert result["agent_judgement"] == "VERDICT FAIL: Amount was 900."
-    assert len(result["fail_audit"]) == 3
-
-
-def test_complete_fail_audit_can_arrive_with_the_verdict():
-    result = {"verdict": "FAIL", "steps": [{"n": 1, "status": "FAIL", "error": "Amount was 900."}]}
-    reply = ("VERDICT FAIL [FAILED_STEP]: Amount was 900.\nCHECK 1 [S1.FAIL]: Amount was 900.\n"
-             "AUDIT SETUP: Used approved record.\nAUDIT ACTION: Changed quantity.\nAUDIT CHECK: Amount was 900.")
-    calls = []
-
-    def ask(role, prompt):
-        calls.append(prompt)
-        return reply
-
-    assert repair.review(result, "", 1, "", ask, lambda *_: None, can_repair=True,
-                         expectations={1: "Amount is 450."}, audit_context="Approved quantity change.") == (None, "")
-    assert len(calls) == 1 and "CHECK 1 [S1.FAIL]" in calls[0]
-    assert len(result["fail_audit"]) == 3
-
-
-@pytest.mark.parametrize("header", ["VERDICT PASS [RUN]:", "VERDICT: PASS —"])
-def test_verdict_accepts_check_markers_on_the_same_line(header):
-    result = {"verdict": "PASS", "steps": [
-        {"n": 1, "status": "PASS", "checks": [{"detail": "field name shows First"}]},
-        {"n": 2, "status": "PASS", "checks": [{"detail": "field name shows Second"}]},
-    ]}
-    reply = f"{header} Updated name. CHECK 1 [S1.C1]: First. CHECK 2 [S2.C1]: Second."
-    assert repair.review(result, "", 2, "", lambda *_: reply, lambda *_: None, can_repair=True,
-                         expectations={1: "Name is First", 2: "Name is Second"}) == (None, "")
-    assert result["agent_judgement"] == "VERDICT PASS: Updated name."
-    assert set(result["verified_expectations"]) == {1, 2}
-
-
-def test_failed_step_evidence_names_the_record_the_check_ran_on():
-    evidence, detail = repair._evidence({"verdict": "FAIL", "steps": [
-        {"n": 3, "status": "FAIL", "error": "Field state: expected = 'Draft'", "at": "sale.order #165 form 'S00153'"}]}, [3])
-    assert evidence == "FAILED_STEP" and "sale.order #165" in detail
-
-
 def test_setup_labels_are_found_through_variables_and_direct_calls():
     source = '''
 def test(o, data):
@@ -387,98 +318,3 @@ def _case(tmp_path):
     return sid
 
 
-def test_a_group_only_field_blocks_the_case_before_any_run(tmp_path, monkeypatch):
-    sid = _case(tmp_path)
-    monkeypatch.setattr(flow.sitemap, "screen", lambda rpc, ws, profile, xmlid: SCREEN)
-    asked = []
-
-    def ask(role, prompt, **kw):
-        asked.append(role)
-        return DISCOUNT_SCRIPT
-
-    result = flow.run_case(sid, "C1", ask=ask, runner=lambda *a, **kw: pytest.fail("ran a blocked case"), rpc=FakeRpc())
-    assert result["verdict"] == "BLOCKED" and result["error_class"] == "ENV" and "Discounts" in result["error"]
-    # The agent is asked once whether the testcase needs the field; keeping it blocks the case for the user.
-    assert result["dependency"]["group"] == "sale.group_discount_per_so_line" and asked == ["write", "fix", "fix"]
-
-
-def test_the_agent_can_drop_a_field_the_testcase_does_not_need(tmp_path, monkeypatch):
-    sid = _case(tmp_path)
-    monkeypatch.setattr(flow.sitemap, "screen", lambda rpc, ws, profile, xmlid: SCREEN)
-    answers = iter([DISCOUNT_SCRIPT, "VERDICT BLOCKED [BLOCKER]: step 1 enters a 10% line discount, which needs Discounts"])
-    result = flow.run_case(sid, "C1", ask=lambda role, prompt, **kw: next(answers),
-                           runner=lambda *a, **kw: pytest.fail("ran a blocked case"), rpc=FakeRpc())
-    assert result["verdict"] == "BLOCKED" and "Discounts" in result["agent_judgement"]
-    runs = []
-    answers = iter([DISCOUNT_SCRIPT, DISCOUNT_SCRIPT.replace(", discount=10", "")])
-    store.update_case(sid, "C1", status="QUEUED", result=None)
-    flow.run_case(sid, "C1", ask=lambda role, prompt, **kw: next(answers),
-                  runner=lambda *a, **kw: runs.append(1) or {"verdict": "PASS", "steps": []}, rpc=FakeRpc())
-    assert runs == [1]
-
-
-def test_fresh_runs_are_capped_per_case(tmp_path):
-    sid = _case(tmp_path)
-    from oqa import workspace
-    workspace.save("w", {"envs": {"main": {"url": "http://x", "db": "d"}}, "max_live_runs": 3})
-    script = 'def test(o, data):\n    with o.step(1, "Open"):\n        o.expect_visible(view="form")\n'
-    runs = []
-
-    def run(*args, **kwargs):
-        runs.append(1)
-        return {"verdict": "ERROR", "error": f"ToolError: failure {len(runs)}", "steps": [{"n": 1, "status": "ERROR"}]}
-
-    result = flow.run_case(sid, "C1", ask=lambda role, prompt, **kw: script + f'        o.expect_text("x{len(runs)}")\n', runner=run)
-    assert result["verdict"] == "BLOCKED" and "Run budget used: 3" in result["error"] and len(runs) == 3
-
-
-def test_runs_only_new_repairs_that_change_the_failing_operation(tmp_path):
-    sid = _case(tmp_path)
-    template = ('def test(o, data):\n    with o.step(1, "Open"):\n        o.click(label="{label}")\n'
-                '        o.expect_visible(view="form")\n')
-    scripts = [template.format(label=label) for label in ("First", "Second", "Third", "Fourth")]
-
-    def repair(source):
-        return "REPAIR: The active toolbar shows a different control. Click that control.\n```python\n" + source + "```"
-
-    replies = iter([
-        scripts[0],
-        repair(scripts[0].replace('view="form"', 'view="list"')),
-        repair(scripts[1]),
-        repair(scripts[0].replace('"Open"', '"Open again"')),
-        repair(scripts[2]),
-        repair(scripts[3]),
-    ])
-    runs = []
-
-    def run(_session, _case, source, *_):
-        runs.append(source.read_text(encoding="utf-8"))
-        if len(runs) == len(scripts):
-            return {"verdict": "PASS", "steps": []}
-        return {"verdict": "ERROR", "error": "The control could not be used", "steps": [{"n": 1, "status": "ERROR"}],
-                "commands": [{"name": "o.click", "status": "error", "step": 1, "line": 3}]}
-
-    result = flow.run_case(sid, "C1", ask=lambda *_a, **_kw: next(replies), runner=run)
-
-    assert result["verdict"] == "PASS"
-    assert runs == scripts
-    events = store.events(sid)
-    assert sum(event["kind"] == "repair_rejected" for event in events) == 2
-    assert sum(event["kind"] == "repair_ready" for event in events) == 3
-
-
-def test_agent_calls_are_capped_per_case(tmp_path):
-    sid = _case(tmp_path)
-    workspace_data = json.loads(json.dumps({"envs": {"main": {"url": "http://x", "db": "d"}}, "max_agent_calls": 2,
-                                            "max_live_runs": 9}))
-    from oqa import workspace
-    workspace.save("w", workspace_data)
-    script = 'def test(o, data):\n    with o.step(1, "Open"):\n        o.expect_visible(view="form")\n'
-    runs = []
-
-    def run(*args, **kwargs):
-        runs.append(1)
-        return {"verdict": "ERROR", "error": f"ToolError: failure {len(runs)}", "steps": [{"n": 1, "status": "ERROR"}]}
-
-    result = flow.run_case(sid, "C1", ask=lambda role, prompt, **kw: script + f'        o.expect_text("x{len(runs)}")\n', runner=run)
-    assert result["verdict"] == "BLOCKED" and "Budget reached" in result["error"] and len(runs) == 2

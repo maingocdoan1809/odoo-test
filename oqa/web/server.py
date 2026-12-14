@@ -11,10 +11,10 @@ from pathlib import Path
 from select import select
 from time import time
 
-from .. import OqaError, analyze, flow, paths, replay, store, workspace
+from .. import OqaError, analyze, paths, replay, store, workspace
+from ..run import batch
 from ..odoo import catalog, sitemap
 from ..run import regress
-from . import case_artifacts
 
 HERE = Path(__file__).parent
 
@@ -64,7 +64,6 @@ def _stages(session, events, timing):
 
 
 def state(sid):
-    from ..run import runlog
     sess = store.session(sid)
     if not sess:
         raise OqaError(f"No session {sid}")
@@ -74,17 +73,23 @@ def state(sid):
     starts = {c["id"]: c["started"] for c in cases if c["status"] == "DONE" and c["started"] is not None}
     case_timings = {e["case_id"]: e["data"]["seconds"] for e in events if e["kind"] == "case_timing"
                     and e["case_id"] in starts and e["at"] >= starts[e["case_id"]]}
-    activity = defaultdict(lambda: deque(maxlen=25))
+    live_kinds = {"case_started", "case_done", "step_started", "step_finished", "batch_retry", "replay_requested", "replay"}
+    activity = defaultdict(lambda: deque(maxlen=400))
     for event in events:
-        if event["case_id"]:
+        if event["case_id"] and event["kind"] in live_kinds:
             activity[event["case_id"]].append(event)
     return {"session": sess, "cases": cases, "counts": counts, "sha": analyze.strategy_hash(sid),
-            "runner_missing": sess["phase"] == "RUN" and not flow.runner_active(sid),
+            "runner_missing": sess["phase"] == "RUN" and not batch.active(sid),
             "timing": (timing := _run_timing(sess, events, cases)), "stages": _stages(sess, events, timing),
             "blockers": analyze.ready_to_confirm(sid) if sess["phase"] == "REVIEW" else [],
-            "events": events[-80:], "case_activity": {cid: list(items) for cid, items in activity.items()}, "case_timings": case_timings,
-            "hints": store.case_hints(sid), "questions": store.questions(sid), "pending_replays": replay.pending(sid),
-            "pending_reviews": runlog.pending_reviews(sid)}
+            "events": [e for e in events if not e["case_id"]][-20:], "case_activity": {cid: list(items) for cid, items in activity.items()}, "case_timings": case_timings,
+            "pending_replays": replay.pending(sid),
+            "missing_evidence": batch.evidence_gaps(sid)}
+
+
+def _start_batch(sid):
+    """The dashboard starts the cases that already have a script; the coordinating CLI adds the rest and runs `oqa batch`."""
+    threading.Thread(target=lambda: batch.run_session(sid, only_with_script=True, out=None), daemon=True).start()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -123,18 +128,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if route in ("/", "/index.html"):
                 return self._send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
-            if route == "/theme.css":
-                return self._send(200, (HERE / "theme.css").read_bytes(), "text/css; charset=utf-8")
-            if route == "/case-timeline.js":
-                return self._send(200, (HERE / "case-timeline.js").read_bytes(), "text/javascript; charset=utf-8")
-            if route == "/activity.js":
-                return self._send(200, (HERE / "activity.js").read_bytes(), "text/javascript; charset=utf-8")
             if route == "/api/events":
                 return self._send(200, store.events(q["session"], int(q.get("after", 0))))
-            if route == "/api/case-activity":
-                return self._send(200, store.events(q["session"], int(q.get("after", 0)), q["case"]))
-            if route == "/api/case-artifacts":
-                return self._send(200, case_artifacts.read_case(q["session"], q["case"]))
             if route == "/api/sessions":
                 return self._send(200, store.sessions(q.get("ws")))
             if route == "/api/state":
@@ -186,7 +181,7 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/sitemap-view":
                 ws, profile = q["ws"], q.get("profile", "admin")
                 data = sitemap.load(ws, profile) or {}
-                return self._send(200, sitemap.standalone_view(flow._rpc(workspace.load(ws), "main", profile), data, int(q["id"])))
+                return self._send(200, sitemap.standalone_view(batch.rpc_for(workspace.load(ws), "main", profile), data, int(q["id"])))
             if route == "/api/screen":
                 ws, profile, xmlid = q["ws"], q.get("profile", "admin"), q["xmlid"]
                 data = sitemap.load(ws, profile) or {}
@@ -195,7 +190,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(404, {"error": "Không tìm thấy action trong sitemap của workspace."})
                 screen = data.get("screens", {}).get(xmlid) or {}
                 if screen.get("schema") != sitemap.SCREEN_SCHEMA:
-                    screen = sitemap.screen(flow._rpc(workspace.load(ws), "main", profile), ws, profile, xmlid,
+                    screen = sitemap.screen(batch.rpc_for(workspace.load(ws), "main", profile), ws, profile, xmlid,
                                             include_model_fields_on_error=True)
                 return self._send(200, {**screen, "menu": action["menu"], "view_mode": action["view_mode"]})
             return self._send(404, {"error": "unknown route"})
@@ -235,27 +230,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if route == "/api/confirm":
                 analyze.confirm(sid, body["sha"])
-                threading.Thread(target=flow.run_session, args=(sid,), daemon=True).start()
+                _start_batch(sid)
                 return self._send(200, {"ok": True})
             if route == "/api/stop":
-                flow.stop(sid)
+                batch.stop(sid)
                 return self._send(200, {"ok": True})
-            if route == "/api/hint":
-                analyze.require_confirmed(sid)
-                result = store.submit_case_hint(sid, body["case"], body["text"])
-                if result["start"]:
-                    threading.Thread(target=flow.run_session, args=(sid,), daemon=True).start()
-                return self._send(200, result)
-            if route == "/api/answer":
-                return self._send(200, store.answer_question(sid, int(body["question"]), body["text"]))
             if route == "/api/replay":
-                return self._send(202, {"queued": flow.replay_case(sid, body["case"])})
+                return self._send(202, {"queued": batch.replay_case(sid, body["case"])})
             if route in ("/api/resume", "/api/rerun", "/api/rerun-failed"):
                 sess = analyze.require_confirmed(sid)
                 phases = ("RUN", "STOPPED") if route == "/api/resume" else ("DONE", "STOPPED")
                 if sess["phase"] not in phases:
                     raise OqaError("Chỉ chạy lại sau khi phiên đã hoàn tất hoặc dừng.")
-                if flow.runner_active(sid):
+                if batch.active(sid):
                     raise OqaError("Phiên vẫn đang có runner hoạt động.")
                 with replay.idle_session(sid):
                     if route == "/api/rerun":
@@ -269,26 +256,7 @@ class Handler(BaseHTTPRequestHandler):
                             raise OqaError("Không có case FAIL hoặc BLOCKED để chạy lại.")
                         for c in targets:
                             store.update_case(sid, c["id"], status="QUEUED", verdict=None)
-                    threading.Thread(target=flow.run_session, args=(sid,), daemon=True).start()
-                return self._send(200, {"ok": True})
-            if route == "/api/review-pass":
-                from ..run import runlog
-                cid, action = body["case"], body["action"]
-                reason = str(body.get("reason") or "").strip()
-                if action not in ("APPROVE", "REJECT"):
-                    raise OqaError("Hành động chấm lại không hợp lệ.")
-                if cid not in runlog.pending_reviews(sid):
-                    raise OqaError(f"{cid} không có yêu cầu chấm lại PASS.")
-                if action == "REJECT" and not reason:
-                    raise OqaError("Cần nhập lý do khi từ chối PASS.")
-                runlog.settle_review(sid, cid, action, reason)
-                if action == "REJECT":
-                    store.update_case(sid, cid, status="QUEUED", verdict=None)
-                    store.event(sid, "user_hint", cid, {"text": f"[Reviewer rejected PASS] {reason}", "retry": True})
-                    sess = store.session(sid)
-                    if sess and sess["phase"] in ("DONE", "STOPPED") and sess["data"].get("confirmed"):
-                        with replay.idle_session(sid):
-                            threading.Thread(target=flow.run_session, args=(sid,), daemon=True).start()
+                    _start_batch(sid)
                 return self._send(200, {"ok": True})
             if route == "/api/workspace":
                 ws = body["name"]
@@ -310,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if route == "/api/sitemap-refresh":
                 ws, profile = body["ws"], body.get("profile", "admin")
-                data = sitemap.build(flow._rpc(workspace.load(ws), "main", profile), ws, profile)
+                data = sitemap.build(batch.rpc_for(workspace.load(ws), "main", profile), ws, profile)
                 return self._send(200, {"actions": len(data["actions"]), "menus": len(data["catalog"]["menus"]),
                                         "views": len(data["catalog"]["views"]), "notes": data["catalog"]["notes"]})
             if route == "/api/report":

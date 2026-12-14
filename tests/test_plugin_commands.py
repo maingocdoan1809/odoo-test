@@ -7,7 +7,7 @@ from oqa import analyze, cli, store, workspace
 from oqa.web import server
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMANDS = ("init", "run", "status", "rerun", "review", "knowledge", "dashboard")
+COMMANDS = ("init", "run", "status", "rerun", "knowledge", "dashboard")
 
 
 def test_every_command_skill_has_front_matter_and_is_packaged():

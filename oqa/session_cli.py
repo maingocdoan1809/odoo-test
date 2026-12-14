@@ -58,7 +58,7 @@ def cmd_knowledge(a):
 
 
 def register(sub, cmd_session):
-    p = sub.add_parser("session", help="steps for a coordinating Claude session (no agent CLI is started)")
+    p = sub.add_parser("session", help="steps of the CLI that coordinates a run")
     s = p.add_subparsers(dest="se_cmd", required=True)
     q = s.add_parser("new")
     q.add_argument("--file", required=True)
@@ -67,22 +67,23 @@ def register(sub, cmd_session):
     q.add_argument("--refs", nargs="*")
     q.add_argument("--files")
     q.add_argument("--profile", default="admin")
-    q.add_argument("--workers", type=int, help="maximum cases run concurrently")
-    q.add_argument("--case-timeout", type=int, help="seconds per case, including agent and replay")
-    q.add_argument("--run-timeout", type=int, help="seconds for the approved run, including replay")
-    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "briefs", "run", "wait", "ready", "watch", "next", "claim", "reference", "reply", "ask", "answer", "digest", "summary", "advise", "review-packet", "hint", "approve-pass", "reject-pass", "requeue", "env-check"):
+    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "run", "reference", "wait", "ready", "watch", "digest", "summary", "requeue", "env-check"):
         q = s.add_parser(name)
         q.add_argument("--session", required=True)
         if name in ("import-cases", "import-analysis", "patch-cases", "read-layout"):
             q.add_argument("json", help="JSON file, or - for stdin")
         if name == "drop-cases":
             q.add_argument("--ids", required=True)
-        if name in ("prompt", "import-analysis", "briefs", "requeue"):
+        if name in ("prompt", "import-analysis", "requeue", "run"):
             q.add_argument("--ids", help="comma-separated case ids (default: all selected)")
-        if name == "briefs":
-            q.add_argument("--env", default="main")
+        if name in ("run", "ready"):
+            q.add_argument("--scripts", help="folder with <case id>.py (default: the script stored on each case)")
         if name == "run":
-            q.add_argument("--workers", type=int)
+            q.add_argument("--env", default="main")
+            q.add_argument("--parallel", type=int, default=1, help="browsers at the same time")
+            q.add_argument("--headed", action="store_true")
+        if name == "reference":
+            q.add_argument("--find", help="API keywords separated by |")
         if name == "requeue":
             q.add_argument("--keep-evidence", action="store_true", help="retain screenshots from previous attempts")
         if name == "wait":
@@ -92,36 +93,6 @@ def register(sub, cmd_session):
             q.add_argument("--timeout", type=int, default=900)
             q.add_argument("--follow", action="store_true", help="keep watching after the session is DONE or STOPPED: a dashboard click can restart it")
             q.add_argument("--stream", action="store_true", help="for the Monitor tool: print one line per event as it happens, never exit with --follow")
-        if name in ("next", "reply", "ask", "answer", "advise", "review-packet", "hint", "approve-pass", "reject-pass"):
-            q.add_argument("--case", required=True)
-        if name == "next":
-            q.add_argument("--wait", type=int, default=120)
-            q.add_argument("--part", type=int, default=1, help="page of a long message (the footer says when more follows)")
-        if name == "reference":
-            q.add_argument("--find", help="API keywords separated by |")
-            q.add_argument("--part", type=int, default=1)
-        if name == "claim":
-            q.add_argument("--worker", required=True)
-            q.add_argument("--wait", type=int, default=60)
-        if name in ("claim", "next"):
-            q.add_argument("--recover", action="store_true", help="include the case brief with an outstanding repair or verification turn")
-        if name == "reply":
-            q.add_argument("file", help="file with the reply, or - for stdin")
-            q.add_argument("--wait", type=int, default=120, help="seconds to wait for the next message and print it (0: do not wait)")
-        if name in ("next", "reply"):
-            q.add_argument("--continue-as", help="claim the next case for this worker when the current case finishes")
-        if name == "ask":
-            q.add_argument("question")
-            q.add_argument("--options", help="quick answers shown as buttons on the dashboard, separated by | (the user can still type another answer)")
-            q.add_argument("--wait", type=int, default=540, help="seconds to wait for the user's answer on the dashboard before returning NO ANSWER YET")
-        if name == "answer":
-            q.add_argument("--wait", type=int, default=540)
-        if name == "hint":
-            q.add_argument("text")
-        if name == "reject-pass":
-            q.add_argument("--reason", required=True)
-        if name == "approve-pass":
-            q.add_argument("--reason", help="what the screenshots prove (kept in the event log)")
     p.set_defaults(fn=cmd_session)
 
     p = sub.add_parser("knowledge", help="notes learned about this Odoo")

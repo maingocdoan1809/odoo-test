@@ -5,7 +5,7 @@ from . import OqaError, store, workspace
 from .bd import library as bd_library, manifest as bd_manifest, source as bd_source
 from .odoo import catalog, sitemap
 
-PROMPTS = Path(__file__).parent / "agents" / "prompts"
+PROMPTS = Path(__file__).parent / "prompts"
 _BD_QUOTE_MISSING = "BD quote not found in the registered documents"
 
 

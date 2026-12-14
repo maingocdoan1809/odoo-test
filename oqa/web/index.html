@@ -1,2376 +1,281 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="vi">
-<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Odoo Test · oqa</title>
-<script>
-const preferredTheme = matchMedia("(prefers-color-scheme: dark)");
-const storedTheme = localStorage.getItem("oqa-theme");
-document.documentElement.dataset.theme = storedTheme || (preferredTheme.matches ? "dark" : "light");
-</script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>oqa · Bằng chứng từng bước</title>
 <style>
-:root {
-  color-scheme: light;
-  --bg: #f4f7fb; --surface: #fff; --ink: #182536; --mut: #506174;
-  --line: #dce4ef; --soft: #f5f8fc; --blue: #2455aa; --blue-bg: #e2ecfd;
-  --pass: #176b42; --pass-bg: #e6f4eb; --fail: #ac322d; --fail-bg: #fbeae9;
-  --blk: #875500; --blk-bg: #fff0d5;
-  --hover: #e9eff8; --badge-bg: #eef2f7;
-  --primary: #2455aa; --primary-hover: #1e478e; --primary-ink: #fff;
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #111720; --surface: #19222e; --ink: #e4ecf7; --mut: #a5b5c9;
-  --line: #344459; --soft: #202c3b; --blue: #a3c5ff; --blue-bg: #29436b;
-  --pass: #83d6a9; --pass-bg: #213d31; --fail: #ff9d97; --fail-bg: #452d35;
-  --blk: #f4c877; --blk-bg: #413626;
-  --hover: #233248; --badge-bg: #26374c;
-  --primary: #a3c5ff; --primary-hover: #bad4ff; --primary-ink: #142741;
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.5 Roboto, "Segoe UI", Arial, sans-serif; }
-button, select, input, textarea { font: inherit; }
-button { cursor: pointer; }
-button:disabled { cursor: default; }
-button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible, summary:focus-visible {
-  outline: 2px solid var(--blue); outline-offset: 2px;
-}
-[hidden] { display: none !important; }
-.app { display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100vh; }
-.app.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
-.app.sidebar-collapsed .panel { margin-left: 14px; }
-.app.sidebar-collapsed main { max-width: none; }
-.sidebar { position: sticky; top: 0; height: 100vh; overflow: auto; padding: 22px 16px; }
-.brand { display: flex; align-items: center; gap: 12px; margin: 0 6px 26px; font-size: 1.2rem; font-weight: 650; }
-.brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: #254f93; color: white; font-size: 1.15rem; }
-.nav-label { display: block; margin: 0 10px 6px; color: var(--mut); font-size: .875rem; font-weight: 600; }
-.sidebar select { width: 100%; padding: 8px 30px 8px 11px; appearance: none; border: 1px solid var(--line); border-radius: 9px; color: inherit;
-  background: linear-gradient(45deg, transparent 50%, var(--mut) 50%) right 15px center/5px 5px no-repeat,
-    linear-gradient(135deg, var(--mut) 50%, transparent 50%) right 10px center/5px 5px no-repeat, var(--surface); }
-.nav-group { margin-top: 24px; }
-.nav-list { display: grid; gap: 3px; }
-.nav-list button, .session-link {
-  display: block; width: 100%; padding: 8px 11px; border: 0; border-radius: 10px; background: transparent;
-  color: var(--ink); text-align: left; font-size: .875rem;
-}
-.nav-list button:hover, .session-link:hover { background: var(--hover); text-decoration: none; }
-.nav-list button.on, .session-link.on { background: var(--blue-bg); color: var(--blue); font-weight: 650; }
-.session-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session-link small { display: block; color: var(--mut); font-size: .75rem; font-weight: 400; }
-.session-empty { margin: 0 10px; color: var(--mut); font-size: .875rem; }
-.session-list, .case-list { overflow-y: auto; scrollbar-width: thin; scrollbar-gutter: stable; scrollbar-color: transparent transparent; overscroll-behavior-y: contain; }
-.session-list { max-height: 36vh; }
-.session-list:hover, .session-list:focus-within, .case-list:hover, .case-list:focus-within { scrollbar-color: var(--line) transparent; }
-.mobile-context { display: none; }
-.panel { min-width: 0; margin: 14px 14px 14px 0; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; }
-.panel-header { position: sticky; top: 0; z-index: 2; padding: 20px 28px 0; background: var(--surface); border-bottom: 1px solid var(--line); border-radius: 18px 18px 0 0; }
-.panel-title { display: flex; align-items: flex-start; gap: 12px; justify-content: space-between; padding-bottom: 12px; min-width: 0; }
-.panel-title > div { min-width: 0; }
-.panel-title h1 { margin: 0; font-size: 1.35rem; line-height: 1.35; overflow-wrap: anywhere; font-weight: 650; }
-.panel-title p { margin: 3px 0 0; color: var(--mut); font-size: .875rem; }
-.header-actions { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 8px; }
-.header-actions button { white-space: nowrap; }
-.workflow { display: flex; gap: 18px; }
-.workflow button { padding: 8px 3px 10px; background: none; border: 0; border-bottom: 3px solid transparent; color: var(--mut); font-size: .875rem; font-weight: 600; white-space: nowrap; }
-.workflow button:hover { color: var(--ink); }
-.workflow button.on { color: var(--blue); border-bottom-color: var(--blue); }
-main { max-width: 1500px; padding: 24px 28px; margin: auto; }
-.card { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; overflow-x: auto; }
-h2, h3, h4 { margin: 0 0 8px; font-size: 1rem; font-weight: 650; }
-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
-th, td { padding: 10px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
-th { color: var(--mut); background: var(--soft); font-weight: 600; }
-td { border-bottom: 1px solid var(--line); }
-tr:last-child td { border-bottom: 0; }
-.v { display: inline-block; padding: 3px 10px; border-radius: 16px; white-space: nowrap; background: var(--badge-bg); color: var(--mut); font-size: .875rem; font-weight: 600; }
-.PASS { background: var(--pass-bg); color: var(--pass); }
-.FAIL { background: var(--fail-bg); color: var(--fail); }
-.BLOCKED, .ERROR, .STOPPED, .ANALYSIS_MISSING, .needs_info, .attention { background: var(--blk-bg); color: var(--blk); }
-.RUNNING, .QUEUED, .ready, .phase-active { background: var(--blue-bg); color: var(--blue); }
-.btn { padding: 7px 13px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--blue); font-size: .875rem; font-weight: 600; }
-.btn:hover { background: var(--soft); }
-.btn.pri { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
-.btn.pri:hover { background: var(--primary-hover); }
-.btn.red, .warn { color: var(--fail); }
-.btn:disabled { opacity: .55; }
-.btn.icon-btn { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; flex: none; vertical-align: middle; }
-.icon-btn svg { width: 19px; height: 19px; }
-.mut { color: var(--mut); }
-.small { font-size: .8125rem; }
-.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-pre { margin: 0; padding: 12px; border-radius: 8px; background: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; font: .8125rem/1.5 ui-monospace, Consolas, monospace; }
-.shots { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0; }
-.shots figure { width: min(100%, 260px); margin: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.shots button { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
-.shots button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
-.shots img { display: block; width: 100%; }
-.shots figcaption { padding: 6px 8px; color: var(--mut); font-size: .8125rem; }
-#zoom { width: calc(100% - 20px); height: calc(100% - 20px); max-width: none; max-height: none; padding: 0;
-  border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); }
-#zoom[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
-#zoom::backdrop { background: rgba(10, 16, 26, .82); }
-.zoom-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; }
-.zoom-toolbar #zoom-count { font-variant-numeric: tabular-nums; }
-#zoom figure { display: grid; grid-template-rows: minmax(0, 1fr) auto; margin: 0; }
-.zoom-stage { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr); align-items: center;
-  gap: clamp(4px, 1vw, 12px); padding-inline: clamp(4px, 1vw, 12px); }
-.zoom-stage .btn { width: 44px; height: 44px; }
-#zoom-prev { grid-area: 1 / 1; }
-#zoom-next { grid-area: 1 / 3; }
-#zoom img { grid-area: 1 / 2; display: block; width: 100%; height: 100%; object-fit: contain; background: var(--soft); }
-#zoom figcaption { max-height: min(20vh, 128px); overflow: auto; padding: 12px 16px; text-align: center; overflow-wrap: anywhere; }
-textarea, input:not([type="checkbox"]) { max-width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; color: inherit; background: var(--surface); }
-textarea { width: 100%; min-height: 220px; font: .8125rem/1.5 ui-monospace, Consolas, monospace; }
-.config { max-width: 960px; }
-.config .card { overflow-x: visible; }
-.config-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; align-items: end; }
-.config-fields label { display: grid; min-width: 0; gap: 4px; font-size: .875rem; }
-.config-fields input { width: 100%; min-width: 0; }
-.config fieldset { min-width: 0; margin: 0 0 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
-.config fieldset:last-child { margin-bottom: 0; }
-.config legend { padding: 0 5px; color: var(--mut); font-size: .875rem; }
-.row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
-.toolbar h2 { margin: 0; }
-.attachment { margin: 10px 0 0; color: var(--mut); font-size: .8125rem; overflow-wrap: anywhere; }
-.answers { display: grid; gap: 10px; margin: 12px 0 0; padding: 12px; border-radius: 8px; background: var(--soft); font-size: .875rem; }
-.answers label { display: grid; gap: 4px; }
-.answers textarea { min-height: 54px; resize: vertical; font: inherit; }
-.answers .btn { justify-self: start; }
-.review-blockers { margin: -6px 0 14px; }
-.case-conflict { margin: 12px 0 0; padding: 10px; border-radius: 8px; background: var(--blk-bg); }
-.case-workspace { display: grid; grid-template-columns: minmax(240px, 28%) minmax(0, 1fr); gap: 20px; align-items: start; }
-.case-browser { position: sticky; top: calc(var(--header-height, 130px) + 12px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface); min-width: 0; }
-.case-browser-head { padding: 14px 12px 12px; border-bottom: 1px solid var(--line); }
-.case-browser-head h2 { font-size: .9375rem; margin: 0; }
-.case-browser-head input { display: block; margin: 10px 0 8px; width: 100%; background: var(--soft); }
-.case-browser-head select { max-width: 100%; border: 0; color: var(--blue); background: var(--surface); padding: 4px 0; font-size: .8125rem; }
-.case-list { max-height: calc(100dvh - var(--header-height, 130px) - 160px); min-height: 120px; padding: 4px; }
-.case-row { display: flex; gap: 8px; align-items: start; border-radius: 8px; padding: 1px 6px; }
-.case-row:hover { background: var(--soft); }
-.case-row.active { background: var(--blue-bg); }
-.case-row > input { margin: 10px 0 0 3px; accent-color: var(--blue); }
-.case-pick { background: transparent; border: 0; text-align: left; width: 100%; min-width: 0; padding: 7px 3px; color: var(--ink); }
-.case-pick strong { display: block; overflow-wrap: anywhere; font-size: .875rem; font-weight: 550; line-height: 1.4; }
-.case-row.active .case-pick strong { font-weight: 650; }
-.case-pick .row { justify-content: space-between; gap: 4px; margin-top: 4px; font-size: .75rem; }
-.case-pick .v { padding: 1px 6px; font-size: .7rem; }
-.case-reader { min-width: 0; }
-.case-reader .toolbar { gap: 9px; margin-bottom: 12px; }
-.case-title { border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 14px; }
-.case-title h2 { margin: 4px 0 0; font-size: 1.3rem; line-height: 1.35; overflow-wrap: anywhere; }
-.case-title .row { gap: 6px; }
-.case-text { margin: 6px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.case-reader .card { overflow-x: visible; }
-.case-check { margin: 9px 0 0; padding: 8px 10px; background: var(--soft); border-radius: 7px; }
-.session-controls {
-  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 7px 12px;
-  padding: 8px 0; border-top: 1px solid var(--line);
-}
-.session-summary, .session-actions, .case-progress-counts {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px;
-}
-.session-summary { flex: 1 1 300px; }
-.session-actions { margin-left: auto; }
-.session-controls .v { font-size: .75rem; padding: 2px 7px; }
-.session-elapsed { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.session-controls .btn { padding: 5px 8px; font-size: .8rem; white-space: nowrap; }
-.session-current { display: inline-flex; align-items: center; gap: 4px; }
-#fullscreen-session-controls .session-controls { border-top: 0; padding-top: 0; }
-.case-reader .review-blockers { margin: 0 0 12px; padding: 8px 11px; border-radius: 7px; background: var(--blk-bg); }
-.step { margin: 8px 0; padding: 3px 0 3px 12px; border-left: 2px solid var(--line); background: none; color: inherit; }
-.step.PASS { border-color: var(--pass); }.step.FAIL { border-color: var(--fail); }.step.ERROR, .step.BLOCKED { border-color: var(--blk); }
-.question-card { border-color: var(--blk); background: var(--blk-bg); }
-.question-card h3 { margin-top: 0; }
-.question-card article { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 10px; }
-.question-card textarea { width: 100%; box-sizing: border-box; margin: 8px 0; }
-.question-card .row { flex-wrap: wrap; gap: 8px; align-items: center; }
-.question-done { font-size: .875rem; }
-.events { padding: 0; margin: 0; list-style: none; font-size: .875rem; }
-.events li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.events li:last-child { border-bottom: 0; }
-.events .small { overflow-wrap: anywhere; }
-.map-layout { display: grid; grid-template-columns: minmax(210px, 1fr) minmax(0, 2.4fr); gap: 16px; align-items: start; }
-.map-browser { max-height: calc(100vh - 150px); overflow: auto; }
-.map-search { display: flex; gap: 6px; margin: 0 0 10px; }
-.map-search input { width: 100%; min-width: 0; }
-.map-catalog-controls { display: grid; gap: 8px; margin-bottom: 10px; }
-.map-catalog-tabs, .map-catalog-filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.map-catalog-tabs button, .map-catalog-filters select { padding: 4px 7px; font-size: .8rem; }
-.map-catalog-tabs button[aria-pressed="true"] { background: var(--blue-bg); border-color: var(--blue); }
-.map-catalog-filters select { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
-.map-catalog-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
-.map-catalog-item > span:first-child { min-width: 0; }
-.map-catalog-item .v { font-size: .69rem; padding: 2px 5px; }
-.map-inactive { background: var(--badge-bg); color: var(--mut); }
-.map-tree { margin: 0; padding: 0; list-style: none; }
-.map-tree .map-tree { padding-left: 12px; border-left: 1px solid var(--line); }
-.map-tree summary { padding: 6px 2px; color: var(--ink); font-size: .875rem; }
-.map-entry { display: block; width: 100%; padding: 7px 8px; border: 0; border-radius: 7px; background: none; color: var(--ink);
-  text-align: left; line-height: 1.35; font-size: .875rem; overflow-wrap: anywhere; }
-.map-entry:hover { background: var(--soft); }
-.map-entry[aria-current="true"] { background: var(--blue-bg); color: var(--blue); }
-.map-entry small { display: block; color: var(--mut); font-size: .75rem; }
-.map-detail h2 { margin-bottom: 2px; font-size: 1.25rem; }
-.map-identity { margin: 4px 0 12px; color: var(--mut); overflow-wrap: anywhere; }
-.map-detail select { max-width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-.map-section { margin-top: 18px; }
-.map-table { overflow-x: auto; }
-.map-table table { min-width: 500px; }
-.map-table code { overflow-wrap: anywhere; font-size: .8125rem; }
-.map-meta { margin-bottom: 5px; }
-.map-meta:last-child { margin-bottom: 0; }
-details summary { cursor: pointer; color: var(--blue); }
-a { color: var(--blue); text-decoration: none; }
-a:hover { text-decoration: underline; }
-@media (max-width: 1050px) {
-  .app { grid-template-columns: 210px minmax(0, 1fr); }
-  .panel-header { padding-inline: 18px; } main { padding: 18px; }
-  .case-workspace { grid-template-columns: minmax(175px, 32%) minmax(0, 1fr); gap: 12px; }
-}
-@media (max-width: 760px) {
-  .app { display: block; }
-  .sidebar { position: static; height: auto; padding: 14px; }
-  .brand { margin: 0 0 9px; }
-  .sidebar .nav-group { margin-top: 12px; }
-  .desktop-sessions { display: none; }
-  .mobile-context { display: block; margin-top: 9px; }
-  .nav-list { display: flex; flex-wrap: wrap; }
-  .nav-list button { width: auto; }
-  .panel, .app.sidebar-collapsed .panel { margin: 0 8px 8px; }
-  .grid { grid-template-columns: minmax(0, 1fr); }
-  .case-workspace { display: block; }
-  .case-browser { position: static; margin-bottom: 14px; }
-  .case-list { max-height: 15rem; }
-  .map-layout { grid-template-columns: minmax(0, 1fr); }
-  .map-browser { max-height: 32vh; }
-}
-/* Workflow canvas */
-.case-timeline { padding: 16px; }
-.timeline-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
-.timeline-heading h3 { margin: 0; }
-.timeline-zoom { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.timeline-zoom .btn { height: 32px; min-width: 32px; padding: 4px 7px; display: grid; place-items: center; }
-.timeline-zoom .timeline-fit, .timeline-zoom .timeline-expand { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
-.timeline-zoom .btn:disabled { opacity: .4; }
-.timeline-zoom svg, .action-btn svg { width: 16px; height: 16px; flex: none; }
-.timeline-viewport {
-  --graph-bg: #111b27; --graph-surface: #1a2736; --graph-border: #35485e;
-  --graph-edge: #7890a6; --graph-ink: #eef4fa; --graph-muted: #b3c4d5;
-  min-height: 260px; max-height: 520px; color: var(--graph-ink); overflow: auto;
-  overscroll-behavior: contain; scrollbar-color: #597087 #172333;
-  border: 1px solid var(--graph-border); border-radius: 12px; cursor: grab;
-  background-color: var(--graph-bg);
-  background-image: radial-gradient(circle, #3b5066 1px, transparent 1.35px);
-  background-size: 18px 18px; background-position: 5px 5px;
-}
-#workflow-expanded {
-  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
-  margin: 0; padding: 0; border: 0; background: var(--surface); color: var(--ink); overflow: hidden;
-}
-#workflow-expanded[open] .case-timeline {
-  display: grid; grid-template-rows: auto minmax(0, 1fr); width: 100%; height: 100%;
-  margin: 0; border: 0; border-radius: 0; padding: clamp(9px, 1.7vw, 24px);
-}
-#workflow-expanded .timeline-viewport { min-height: 0; max-height: none; }
-body:has(#workflow-expanded[open]) { overflow: hidden; }
-#workflow-expanded[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
-#workflow-expanded .workflow-modes { display: none; }
-.fullscreen-cases { padding: 8px clamp(9px, 1.7vw, 24px) 0; border-bottom: 1px solid var(--line); }
-#fullscreen-tabs { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: thin; padding-bottom: 7px; }
-#fullscreen-tabs button { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px;
-  border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); font-size: .8rem; font-weight: 600; }
-#fullscreen-tabs button[aria-selected="true"] { background: var(--blue-bg); border-color: var(--blue); color: var(--blue); }
-.fullscreen-case-dot { height: 7px; width: 7px; border-radius: 50%; background: var(--mut); }
-.fullscreen-case-dot.PASS { background: var(--pass); }
-.fullscreen-case-dot.FAIL { background: var(--fail); }
-.fullscreen-case-dot.RUNNING { background: var(--blue); }
-.fullscreen-case-dot.BLOCKED { background: var(--blk); }
-#fullscreen-canvas { min-width: 0; min-height: 0; }
-.workflow-toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
-.workflow-modes { display: flex; gap: 3px; padding: 3px; border-radius: 9px; background: var(--soft); }
-.workflow-modes .btn { display: flex; align-items: center; gap: 5px; padding: 3px 8px; border-color: transparent; }
-.workflow-modes .btn[aria-pressed="true"] { background: var(--blue-bg); color: var(--blue); border-color: var(--blue); }
-.workflow-modes svg { width: 15px; height: 15px; }
-.timeline-viewport.is-panning { cursor: grabbing; user-select: none; }
-.timeline-track, .timeline-steps { display: flex; align-items: flex-start; gap: 36px; }
-.timeline-track { width: max-content; min-width: 100%; padding: 35px 28px 30px; }
-.timeline-steps, .timeline-branch { list-style: none; margin: 0; padding: 0; }
-.flow-column { position: relative; flex: none; width: 212px; }
-.timeline-stop.flow-expanded { width: 348px; }
-.flow-column .workflow-node { position: relative; min-height: 84px; width: 100%; padding: 12px;
-  color: var(--graph-ink); background: var(--graph-surface); border: 1px solid var(--node-border, var(--graph-border));
-  border-radius: 12px; display: grid; grid-template-columns: 33px minmax(0, 1fr); align-items: center; gap: 5px 10px;
-  text-align: left; box-shadow: 0 6px 14px #0003; }
-.workflow-node:hover, .workflow-node[aria-expanded="true"] { border-color: var(--node-ink, #8abce8); }
-.workflow-node:focus-visible, .timeline-viewport:focus-visible { outline-color: #8abce8; }
-.workflow-node::before, .workflow-node::after { content: ""; position: absolute; z-index: 1; top: 41px; width: 7px; height: 7px;
-  border-radius: 50%; background: var(--node-ink, var(--graph-edge)); transform: translate(0, -50%); }
-.workflow-node::before { left: -4px; }
-.workflow-node::after { right: -4px; }
-.timeline-stop:first-child .workflow-node::before, .timeline-stop:last-child .workflow-node::after { display: none; }
-.timeline-stop::before { content: ""; position: absolute; top: 42px; left: -36px; width: 36px;
-  border-top: 1.5px solid var(--graph-edge); }
-.timeline-stop:first-child::before { display: none; }
-.timeline-stop[data-status="PASS"] { --node-ink: #94e8c0; --node-bg: #20483f; --node-border: #438c70; }
-.timeline-stop[data-status="FAIL"], .timeline-stop[data-status="ERROR"] { --node-ink: #ffb2b9; --node-bg: #533040; --node-border: #a95867; }
-.timeline-stop[data-status="RUNNING"] { --node-ink: #91cfff; --node-bg: #243f60; --node-border: #558cbb; }
-.timeline-stop[data-status="BLOCKED"], .timeline-stop[data-status="STOPPED"] { --node-ink: #f8d895; --node-bg: #503d29; --node-border: #927052; }
-.timeline-indicator { grid-row: span 2; display: grid; place-items: center; width: 33px; height: 33px;
-  color: var(--node-ink, #c2d3e5); background: var(--node-bg, #304156); border-radius: 9px; }
-.timeline-indicator svg { width: 19px; height: 19px; }
-.timeline-spinner { width: 18px; height: 18px; border: 2px solid currentColor; border-right-color: transparent;
-  border-radius: 50%; animation: timeline-spin .75s linear infinite; }
-@keyframes timeline-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .timeline-spinner { animation: none; } }
-.timeline-title { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
-.timeline-title strong, .timeline-title span { display: block; }
-.timeline-title strong { font-size: .9rem; }
-.timeline-title span { margin-top: 4px; font-weight: 400; color: var(--graph-muted); font-size: .75rem;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.timeline-status { grid-column: 2; align-self: start; color: var(--node-ink, var(--graph-muted)); font-size: .73rem; font-weight: 650; }
-.timeline-latest { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 10px; padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--graph-border);
-  color: var(--graph-muted); font-size: .75rem; font-weight: 400; }
-.timeline-latest strong { color: var(--graph-ink); overflow-wrap: anywhere; }
-.timeline-latest time, .timeline-event time { white-space: nowrap; font-size: .69rem; font-variant-numeric: tabular-nums; }
-.timeline-latest-detail { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.workflow-strip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px;
-  padding-top: 6px; cursor: auto; }
-.timeline-branch { display: grid; gap: 6px; }
-.timeline-event { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 3px 8px;
-  border-top: 1px solid var(--graph-border); padding: 8px 0 2px;
-  color: var(--graph-ink); font-size: .75rem; overflow-wrap: anywhere; }
-.timeline-event-icon { display: grid; place-items: center; width: 19px; height: 19px;
-  background: #314458; color: #d6eaff; border-radius: 50%; }
-.timeline-event-icon svg { width: 13px; height: 13px; }
-.timeline-event-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; }
-.timeline-event time, .timeline-event p, .timeline-body .mut { color: var(--graph-muted); }
-.timeline-event p { grid-column: 2; margin: 0; white-space: pre-wrap; }
-.timeline-event-status { grid-column: 2; justify-self: start; border-radius: 4px; padding: 0 4px; }
-.timeline-body { font-size: .75rem; color: var(--graph-ink); overflow-wrap: anywhere; }
-.timeline-step-detail, .timeline-images, .timeline-activity { min-width: 0; border: 1px solid var(--graph-border);
-  background: var(--graph-surface); border-radius: 9px; padding: 8px 10px; }
-.timeline-activity summary, .timeline-images summary { color: var(--graph-ink); font-size: .75rem; font-weight: 600; cursor: pointer; }
-.timeline-activity[open] summary, .timeline-images[open] summary { margin-bottom: 8px; }
-.workflow-strip .mut { color: var(--graph-muted); }
-.timeline-empty { margin: 0; font-size: .75rem; }
-.timeline-body .case-text { margin-top: 0; }
-.timeline-body .warn { color: #ffb2b9; }
-.timeline-checks { margin: 5px 0 10px; padding-left: 15px; }
-.timeline-images .shots { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 8px; margin: 0; overflow-x: auto;
-  overscroll-behavior-inline: contain; scrollbar-width: thin; padding: 2px 2px 6px; }
-.timeline-images .shots figure { flex: 0 0 var(--evidence-width, 160px); width: var(--evidence-width, 160px); margin: 0; }
-.timeline-images .shots img { aspect-ratio: 16 / 10; object-fit: contain; background: var(--soft); }
-.timeline-images .shots figcaption { padding: 6px 8px; color: var(--graph-muted); font-size: .78rem;
-  line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
-.timeline-action-description, .timeline-expectation { margin: 0 0 8px; white-space: pre-wrap; }
-.timeline-check-details { margin: 6px 0 0; }
-.timeline-check-details summary { font-weight: 600; }
-.timeline-check-details .timeline-checks { max-height: 150px; overflow-y: auto; scrollbar-width: thin; }
-/* Timeline presentation shares the step, activity and evidence nodes. */
-.case-timeline[data-mode="timeline"] .timeline-viewport {
-  --graph-surface: var(--surface); --graph-border: var(--line); --graph-edge: var(--line);
-  --graph-ink: var(--ink); --graph-muted: var(--mut);
-  min-height: 0; max-height: none; overflow: visible; border: 0; background: none; cursor: auto;
-}
-[data-mode="timeline"] .timeline-track { display: block; width: 100%; padding: 2px 0 0 10px; zoom: 1 !important; }
-[data-mode="timeline"] .timeline-steps { display: block; }
-[data-mode="timeline"] .flow-column { width: 100%; border-left: 2px solid var(--line); padding: 0 0 14px 18px; }
-[data-mode="timeline"] .timeline-stop:last-child { padding-bottom: 0; }
-[data-mode="timeline"] .workflow-node {
-  min-height: 54px; box-shadow: none; grid-template-columns: 32px minmax(0, 1fr) auto;
-  gap: 8px; background: var(--node-bg, var(--soft));
-}
-[data-mode="timeline"] .timeline-indicator { grid-row: auto; background: var(--surface); color: var(--node-ink, var(--mut)); }
-[data-mode="timeline"] .timeline-title span { display: block; }
-[data-mode="timeline"] .timeline-status { grid-column: auto; align-self: center; text-align: right; }
-[data-mode="timeline"] .workflow-node::after,
-[data-mode="timeline"] .workflow-node::before { display: none; }
-[data-mode="timeline"] .timeline-stop::before { display: block; content: ""; position: absolute;
-  left: -6px; top: 23px; width: 9px; height: 9px; border: 0; border-radius: 50%; background: var(--node-ink, var(--line)); }
-[data-mode="timeline"] .timeline-stop[data-status="PASS"] { --node-ink: var(--pass); --node-bg: var(--pass-bg); --node-border: var(--line); }
-[data-mode="timeline"] .timeline-stop[data-status="FAIL"], [data-mode="timeline"] .timeline-stop[data-status="ERROR"] {
-  --node-ink: var(--fail); --node-bg: var(--fail-bg); --node-border: var(--line); }
-[data-mode="timeline"] .timeline-stop[data-status="RUNNING"] { --node-ink: var(--blue); --node-bg: var(--blue-bg); --node-border: var(--line); }
-[data-mode="timeline"] .timeline-stop[data-status="BLOCKED"], [data-mode="timeline"] .timeline-stop[data-status="STOPPED"] {
-  --node-ink: var(--blk); --node-bg: var(--blk-bg); --node-border: var(--line); }
-[data-mode="timeline"] .timeline-stop .workflow-node { background: color-mix(in srgb, var(--node-bg, var(--soft)) 54%, var(--surface)); }
-[data-mode="timeline"] .timeline-stop .timeline-status { background: var(--node-bg, var(--soft)); border-radius: 20px; padding: 3px 8px; }
-[data-mode="timeline"] .timeline-action-description { display: none; }
-[data-mode="timeline"] .timeline-step-detail { display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: start; gap: 4px 10px; }
-[data-mode="timeline"] .timeline-step-detail h4, [data-mode="timeline"] .timeline-expectation,
-[data-mode="timeline"] .timeline-check-details { margin: 0; }
-[data-mode="timeline"] .timeline-step-detail .warn { grid-column: 1 / -1; }
-[data-mode="timeline"] .timeline-images { --evidence-width: clamp(164px, 16vw, 184px); }
-@media (max-width: 600px) {
-  [data-mode="timeline"] .timeline-step-detail { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-}
-[data-mode="timeline"] .timeline-event-icon { background: var(--soft); color: var(--blue); }
-[data-mode="timeline"] .timeline-body .warn { color: var(--fail); }
-.action-btn { display: inline-flex; gap: 7px; align-items: center; justify-content: center; }
-@media (max-width: 560px) {
-  .case-timeline { padding: 10px; }
-  .timeline-viewport { max-height: 460px; }
-  .timeline-track { padding: 25px 18px; }
-}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f9;color:#192538;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1550px;margin:auto;padding:28px 24px}
+h1{font-size:clamp(1.5rem,3vw,2.1rem);line-height:1.16;margin:0 0 6px}
+p{margin:0 0 12px;color:#4a586a}
+a{color:#164d9a;text-underline-offset:3px}
+button,input,select{font:inherit;padding:8px 12px;border:1px solid #bfcadb;border-radius:7px;background:#fff;color:inherit}
+button{cursor:pointer}
+button[aria-pressed="true"],button.primary{background:#193b68;color:#fff;border-color:#193b68}
+button.danger{color:#a0232d;border-color:#e3b3b7}
+button:disabled{opacity:.5;cursor:default}
+.top{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.top select{max-width:340px}
+.top .grow{flex:1}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 8px}
+.controls input{margin-left:auto;min-width:min(260px,100%)}
+.bar{height:8px;border-radius:4px;background:#dfe6f0;overflow:hidden;margin:6px 0 4px}
+.bar>i{display:block;height:100%;background:#2f6f4e;transition:width .4s}
+.bar>i.fail{background:#c0392b}
+.live{color:#164d9a;font-weight:600}
+.notice{border:1px solid #e6cfa0;background:#fff7e6;color:#67451a;border-radius:8px;padding:10px 14px;margin:10px 0}
+.notice ul{margin:6px 0 0;padding-left:20px}
+.case{border:1px solid #d7e0ec;border-radius:8px;background:#fff;margin-bottom:8px}
+.case>summary{display:grid;grid-template-columns:minmax(52px,auto) minmax(200px,1fr) 120px 150px;align-items:center;gap:8px;cursor:pointer;padding:12px;list-style:none}
+.case>summary::marker{display:none}
+.case[open]>summary{background:#eaf0f9}
+.number{font-variant-numeric:tabular-nums;color:#465773}
+.badge{justify-self:start;padding:3px 8px;border-radius:5px;font-weight:650;white-space:nowrap}
+.PASS,.ok{background:#e5f4e9;color:#21613a}
+.FAIL,.diff{background:#fde9eb;color:#a0232d}
+.BLOCKED,.ERROR{background:#fff1da;color:#67451a}
+.RUNNING{background:#e3edfb;color:#164d9a}
+.WAIT{background:#eef1f5;color:#556375}
+.meta{color:#556375;font-size:.88rem}
+.case-body{padding:15px}
+.source{font-size:.93rem}
+.warn{color:#8f2931}
+.err{border-left:4px solid #c0392b;background:#fdf1f2;padding:8px 12px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+article{border-top:1px solid #d7e0ec;padding:12px 0}
+h3{font-size:1rem;margin:0 0 8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.media{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}
+figure{margin:0;min-width:240px;flex:1 1 30%;max-width:520px}
+figure img{width:100%;display:block;border:1px solid #c8d2e0;border-radius:5px;background:#fff}
+figcaption{color:#556375;font-size:.86rem}
+.compare{border-top:1px solid #ebeff5;padding:5px 0}
+.compare summary{cursor:pointer}
+.compare summary span{font-size:.82rem;padding:2px 5px;margin-right:5px;border-radius:4px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+h5{margin:5px 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f8fb;margin:0;padding:8px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+dialog{width:min(96vw,1450px);padding:12px;border:0;border-radius:10px;max-height:95vh}
+dialog::backdrop{background:#152334d9}
+dialog img{display:block;width:100%;height:auto}
+.zoom-head{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:8px}
+label.pick{display:flex;gap:8px;align-items:center}
+.empty{padding:40px 0;text-align:center;color:#556375}
+@media(max-width:620px){main{padding:15px}.case>summary{grid-template-columns:34px 1fr 75px}.case>summary>span:last-child{display:none}.pair{grid-template-columns:1fr}}
 </style>
-<link rel="stylesheet" href="/theme.css">
-</head>
-<body>
-<div class="app">
-  <aside id="sidebar" class="sidebar" aria-label="Điều hướng">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">oq</span>Odoo Test · oqa</div>
-    <div class="ws-head">
-      <label class="nav-label" for="ws">Workspace</label>
-      <button type="button" class="link-mini" id="ws-manage-btn">Quản lý</button>
-    </div>
-    <select id="ws"></select>
-    <button type="button" class="cmd-trigger" id="cmd-trigger" aria-label="Mở bảng lệnh nhanh">
-      <span>Tìm nhanh / Lệnh…</span><span class="kbd" aria-hidden="true">Ctrl K</span>
-    </button>
-    <section class="nav-group desktop-sessions">
-      <h2 class="nav-label" id="session-label">Phiên kiểm thử</h2>
-      <nav id="sessions" class="session-list" aria-labelledby="session-label"></nav>
-    </section>
-    <div class="mobile-context">
-      <label class="nav-label" for="sess">Phiên kiểm thử</label>
-      <select id="sess"></select>
-    </div>
-    <section class="nav-group">
-      <h2 class="nav-label" id="tools-label">Công cụ</h2>
-      <nav id="tools" class="nav-list" aria-labelledby="tools-label"></nav>
-    </section>
-    <div id="sidebar-env" class="sidebar-env" hidden></div>
-  </aside>
-  <div class="panel">
-    <header class="panel-header">
-      <div class="topbar-left">
-        <button class="btn icon-btn" id="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true" title="Thu gọn sidebar" aria-label="Thu gọn sidebar"></button>
-        <div class="topbar-crumb">
-          <span id="view-context" hidden></span>
-          <span id="crumb-sep" aria-hidden="true" hidden>/</span>
-          <h1 id="view-title">Phiên kiểm thử</h1>
-          <span id="phase" class="v" hidden></span>
-        </div>
-        <nav id="workflow" class="workflow" aria-label="Luồng kiểm thử"></nav>
-      </div>
-      <div class="header-actions">
-        <span id="session-elapsed" class="small mut session-elapsed" role="timer" aria-label="Thời gian chạy phiên" hidden></span>
-        <div id="session-controls-home"><section id="session-controls" class="session-controls" aria-label="Điều khiển phiên" hidden></section></div>
-        <button class="btn" id="theme" type="button">Giao diện tối</button>
-      </div>
-    </header>
-    <main id="main"></main>
+<main>
+  <div class="top">
+    <select id="ws" aria-label="Workspace"></select>
+    <select id="sess" aria-label="Phiên"></select>
+    <span class="grow"></span>
+    <span id="buttons"></span>
   </div>
-</div>
-<dialog id="workflow-expanded" aria-label="Luồng testcase toàn màn hình">
-  <header class="fullscreen-cases">
-    <div id="fullscreen-session-controls"></div>
-    <nav id="fullscreen-tabs" role="tablist" aria-label="Testcase trong phiên"></nav>
-  </header>
-  <div id="fullscreen-canvas" role="tabpanel"></div>
-</dialog>
-<dialog id="zoom" aria-label="Ảnh bằng chứng">
-  <div class="zoom-toolbar">
-    <span id="zoom-count" class="small mut"></span>
-    <div id="zoom-close"></div>
-  </div>
-  <figure>
-    <div class="zoom-stage"><img alt="Ảnh bằng chứng"></div>
-    <figcaption aria-live="polite"></figcaption>
-  </figure>
-</dialog>
-<div class="cmd-backdrop" id="cmd-backdrop" hidden>
-  <div class="cmd-modal" role="dialog" aria-modal="true" aria-label="Bảng lệnh nhanh">
-    <div class="cmd-input-row">
-      <input id="cmd-input" type="text" placeholder="Chuyển workspace, mở testcase, mở công cụ, đổi giao diện…" autocomplete="off">
-      <span class="kbd" aria-hidden="true">Esc</span>
-    </div>
-    <div id="cmd-list" class="cmd-list" role="listbox"></div>
-  </div>
-</div>
-<div id="oqa-toast" class="oqa-toast" role="status" aria-live="polite" hidden></div>
-<script src="/case-timeline.js"></script>
-<script src="/activity.js"></script>
+  <h1 id="title">oqa</h1>
+  <p id="summary"></p>
+  <div id="progress"></div>
+  <div id="notice"></div>
+  <div class="controls" id="filters"></div>
+  <div id="cases"></div>
+</main>
+<dialog id="zoom"><div class="zoom-head"><b id="zoom-title"></b><span><a id="zoom-raw" target="_blank" rel="noopener">Ảnh gốc</a> <button type="button" id="zoom-close">Đóng</button></span></div><img id="zoom-img" alt=""></dialog>
 <script>
-const WORKFLOW = {cases: "Duyệt và tiến độ", events: "Sự kiện", graph: "Sơ đồ agent"};
-const TOOLS = {workspace: "Danh sách workspace", scripts: "Scripts", knowledge: "Knowledge", screens: "Sitemap Odoo"};
-const PHASES = {ANALYZE: "Đang phân tích", REVIEW: "Chờ duyệt", RUN: "Đang chạy", REPORT: "Đang xuất báo cáo", DONE: "Hoàn tất", STOPPED: "Đã dừng"};
-const params = new URLSearchParams(location.search);
-const initialTab = params.get("tab");
-const S = {tab: Object.hasOwn({...WORKFLOW, ...TOOLS}, initialTab) ? initialTab : "cases",
-  ws: params.get("ws") || "", sid: params.get("session") || "", sessions: [], content: "", answerDrafts: new Map(), hintDrafts: new Map()};
-const CASES = {id: params.get("case") || "", query: "", filter: "all", state: null, activity: new Map(), artifacts: new Map(), drawerOpen: true, drawerWide: false, drawerTab: "exec"};
-const $=s=>document.querySelector(s), esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const api=async(p,b)=>{const r=await fetch(p,b?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}:{});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j};
-const arg=value=>esc(JSON.stringify(value));
-const badge=v=>v?`<span class="v ${esc(v)}">${esc(v)}</span>`:"";
-const img=p=>`/api/image?path=${encodeURIComponent(p)}`;
-const workbook=s=>String(s.workbook || "").split(/[\\/]/).pop() || s.id;
-const sessionTab=()=>Object.hasOwn(WORKFLOW, S.tab);
-const locationFor=(sid, tab)=>"?" + new URLSearchParams({ws: S.ws, session: sid, tab,
-  ...(sid === S.sid && CASES.id && Object.hasOwn(WORKFLOW, tab) ? {case: CASES.id} : {})});
-const viewKey=()=>JSON.stringify([S.ws, S.sid, S.tab]);
-const ICONS = {
-  play: "M8 5l12 7-12 7z", stop: "M6 6h12v12H6z", reload: "M20 7v5h-5M20 12a8 8 0 1 0-2 6",
-  download: "M12 3v12m-4-4 4 4 4-4M5 16v5h14v-5", save: "M5 3h12l4 4v14H3V3h2m2 0v6h10V3M7 21v-7h10v7",
-  check: "m5 12 4 4L19 6", add: "M12 5v14M5 12h14", remove: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
-  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm5 12 5 5", book: "M12 6v14M4 5c4-1 6 0 8 2 2-2 4-3 8-2v13c-4-1-6 0-8 2-2-2-4-3-8-2z",
-  sidebar: "M3 5h18v14H3zM9 5v14m-1-9-2 2 2 2",
-  expand: "M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6",
-  shrink: "M3 9h6V3m12 6h-6V3M9 21v-6H3m12 6v-6h6",
-  canvas: "M3 5h5v5H3zM16 5h5v5h-5zM9 15h6v5H9zM8 7.5h8m-4 0V15",
-  fit: "M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",
-  minus: "M5 12h14",
-  image: "M4 4h16v16H4zM4 16l5-5 4 4 3-3 4 4M15 8h.01",
-  list: "M9 6h10M9 12h10M9 18h10M5 6h.01M5 12h.01M5 18h.01",
-  left: "M19 12H5m7-7-7 7 7 7", right: "M5 12h14m-7-7 7 7-7 7", close: "m6 6 12 12M18 6 6 18",
-  moon: "M21 13a9 9 0 0 1-10-10 9 9 0 1 0 10 10z", sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"
+const $ = s => document.querySelector(s);
+const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const api = async (p, b) => {
+  const r = await fetch(p, b ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b)} : {});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
 };
-const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[name]}"></path></svg>`;
-const iconButton = (name, label, attrs = "", css = "") => `<button ${attrs} class="btn icon-btn ${css}" title="${esc(label)}" aria-label="${esc(label)}">${icon(name)}</button>`;
+const img = p => "/api/image?path=" + encodeURIComponent(p);
+const params = new URLSearchParams(location.search);
+const S = {ws: params.get("ws") || "", sid: params.get("session") || "", filter: "Tất cả", query: "", open: new Set(), state: null};
+const FILTERS = ["Tất cả", "PASS", "FAIL", "BLOCKED", "Đang chạy", "Chưa chạy"];
+const secs = n => n == null ? "" : n >= 60 ? `${Math.floor(n / 60)}p${String(Math.round(n % 60)).padStart(2, "0")}` : `${Math.round(n * 10) / 10}s`;
+const PHASE = {ANALYZE: "Đang phân tích", REVIEW: "Chờ duyệt", RUN: "Đang chạy", REPORT: "Đang xuất báo cáo", DONE: "Hoàn tất", STOPPED: "Đã dừng"};
 
-const labeledButton = (name, label, attrs = "", css = "") =>
-  `<button ${attrs} class="btn action-btn ${css}">${icon(name)}<span>${esc(label)}</span></button>`;
-
-function setSidebar(collapsed) {
-  $(".app").classList.toggle("sidebar-collapsed", collapsed);
-  $("#sidebar").hidden = collapsed;
-  const button = $("#sidebar-toggle");
-  const label = collapsed ? "Mở sidebar" : "Thu gọn sidebar";
-  button.setAttribute("aria-expanded", String(!collapsed));
-  button.title = label;
-  button.setAttribute("aria-label", label);
-  button.innerHTML = icon("sidebar");
-}
-const sidebarToggle = $("#sidebar-toggle");
-const sidebarPreference = localStorage.getItem("oqa-sidebar");
-setSidebar(sidebarPreference ? sidebarPreference === "collapsed" : Boolean(params.get("case")));
-sidebarToggle.addEventListener("click", () => {
-  const collapsed = sidebarToggle.getAttribute("aria-expanded") === "true";
-  localStorage.setItem("oqa-sidebar", collapsed ? "collapsed" : "open");
-  setSidebar(collapsed);
-});
-
-function setTheme(theme) {
-  const dark = theme === "dark";
-  document.documentElement.classList.add("theme-switching");
-  document.documentElement.dataset.theme = theme;
-  const button = $("#theme"), label = dark ? "Giao diện sáng" : "Giao diện tối";
-  button.innerHTML = icon(dark ? "sun" : "moon");
-  button.classList.add("icon-btn");
-  button.title = label;
-  button.setAttribute("aria-label", label);
-  requestAnimationFrame(() => document.documentElement.classList.remove("theme-switching"));
+function statusOf(c) {
+  if (c.verdict) return c.verdict;
+  if (c.status === "RUNNING") return "RUNNING";
+  return "WAIT";
 }
 
-let toastTimer = null;
-function showToast(msg) {
-  const el = $("#oqa-toast");
-  if (!el) return;
-  el.textContent = msg;
-  el.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
-}
-
-function renderSidebarEnv() {
-  const box = $("#sidebar-env");
-  const w = (S.workspaces || []).find(x => x.name === S.ws);
-  if (!box || !w) { if (box) box.hidden = true; return; }
-  const mainEnv = w.envs?.main || Object.values(w.envs || {})[0] || {};
-  box.hidden = false;
-  box.innerHTML = `
-    <div class="sidebar-env-head"><span>Environment Lock</span><span class="live-workers">${esc(w.workers || 4)} workers</span></div>
-    <div class="sidebar-env-row"><span>URL</span><strong title="${esc(mainEnv.url || "")}">${esc(mainEnv.url || "—")}</strong></div>
-    <div class="sidebar-env-row"><span>DB</span><strong>${esc(mainEnv.db || "—")}</strong></div>
-    <div class="sidebar-env-row"><span>Prefix</span><strong>${esc(w.test_prefix || "—")}</strong></div>
-    <div class="sidebar-env-row"><span>Profiles</span><strong>${Object.keys(w.profiles || {}).length} tài khoản</strong></div>
-  `;
-}
-
-const zoomDialog = $("#zoom");
-let zoomImages = [], zoomIndex = 0;
-$(".zoom-stage").insertAdjacentHTML("beforeend", iconButton("left", "Ảnh trước (←, ↑, Num 4, Num 8)", 'id="zoom-prev" type="button"') +
-  iconButton("right", "Ảnh sau (→, ↓, Num 6, Num 2)", 'id="zoom-next" type="button"'));
-$("#zoom-close").innerHTML = iconButton("close", "Đóng ảnh", 'type="button" autofocus');
-
-function showZoom(index) {
-  const total = zoomImages.length;
-  zoomIndex = (index + total) % total;
-  const {src, alt} = zoomImages[zoomIndex];
-  $("#zoom img").src = src;
-  $("#zoom figcaption").textContent = alt;
-  $("#zoom-count").textContent = `${zoomIndex + 1} / ${total}`;
-  $("#zoom-prev").disabled = total === 1;
-  $("#zoom-next").disabled = total === 1;
-}
-
-function openZoom(button) {
-  const images = [...button.closest("[data-evidence-gallery]").querySelectorAll(".shots button img, .ev-thumb-btn img")];
-  zoomImages = images.map(({src, alt}) => ({src, alt}));
-  showZoom(images.indexOf(button.querySelector("img")));
-  zoomDialog.showModal();
-}
-
-$("#zoom-prev").onclick = () => showZoom(zoomIndex - 1);
-$("#zoom-next").onclick = () => showZoom(zoomIndex + 1);
-$("#zoom-close button").onclick = () => zoomDialog.close();
-zoomDialog.addEventListener("click", event => {
-  if (event.target === zoomDialog) zoomDialog.close();
-});
-const zoomKeys = new Map([
-  ["ArrowLeft", -1], ["ArrowUp", -1], ["Numpad4", -1], ["Numpad8", -1],
-  ["ArrowRight", 1], ["ArrowDown", 1], ["Numpad6", 1], ["Numpad2", 1],
-]);
-window.addEventListener("keydown", event => {
-  if (!zoomDialog.open) return;
-  const offset = zoomKeys.get(event.code) ?? zoomKeys.get(event.key);
-  if (!offset) return;
-  event.preventDefault();
-  showZoom(zoomIndex + offset);
-}, true);
-
-function showContent(html, flush = false) {
-  const wrapped = flush || !html ? html : `<div class="main-pad">${html}</div>`;
-  if (S.content === wrapped) return;
-  S.content = wrapped;
-  $("#main").innerHTML = wrapped;
-}
-
-function setPhase(phase) {
-  const pill = $("#phase");
-  pill.hidden = !phase;
-  pill.textContent = PHASES[phase] || phase || "";
-  pill.className = "v " + (["ANALYZE", "RUN", "REPORT"].includes(phase) ? "phase-active" : phase === "STOPPED" ? "STOPPED" : "");
-}
-
-function showContext() {
-  const active = S.sessions.find(s => s.id === S.sid);
-  const inSession = sessionTab();
-  $("#workflow").hidden = !inSession;
-  $("#session-controls").hidden = !inSession || CASES.state?.session.id !== S.sid;
-  $("#view-title").textContent = inSession ? (active ? workbook(active) : "Phiên kiểm thử") : TOOLS[S.tab];
-  const context = $("#view-context");
-  context.textContent = S.ws || "";
-  context.hidden = !context.textContent;
-  const sep = $("#crumb-sep");
-  if (sep) sep.hidden = !context.textContent;
-  setPhase(inSession && active ? active.phase : "");
-  for (const button of document.querySelectorAll("[data-tab]")) {
-    const current = button.dataset.tab === S.tab;
-    button.classList.toggle("on", current);
-    button.setAttribute("aria-pressed", current);
+// Steps of a case: the stored result once it is finished, the step events while it runs (they arrive one by one).
+function stepsOf(c, events) {
+  if (c.result && c.result.steps && c.result.steps.length) return c.result.steps;
+  const from = events.map(e => e.kind).lastIndexOf("case_started");
+  const byN = new Map();
+  for (const e of events.slice(Math.max(from, 0))) {
+    if (e.kind === "step_started" || e.kind === "step_finished") byN.set(e.data.step ?? e.data.n, e.data);
   }
-  for (const link of document.querySelectorAll("[data-session]")) {
-    const current = inSession && link.dataset.session === S.sid;
-    link.classList.toggle("on", current);
-    if (current) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+  return [...byN.values()].sort((a, b) => a.n - b.n);
+}
+
+function figure(item, label) {
+  if (!item || !item.path) return `<figure><div class="meta">${esc(label)} · không có ảnh</div></figure>`;
+  const raw = img(item.path);
+  return `<figure><a class="zoom" href="${raw}" data-title="${esc(label)}" data-caption="${esc(item.caption || "")}"><img src="${raw}" loading="lazy" alt="${esc(label)}"></a>
+    <figcaption>${esc(label)}${item.caption && !["Trước bước", "Sau bước"].includes(item.caption) ? " · " + esc(item.caption) : ""} · <a href="${raw}" target="_blank" rel="noopener">Ảnh gốc</a></figcaption></figure>`;
+}
+
+function stepHtml(step, plan, missing) {
+  const ev = (step.evidence || []).filter(e => e.path);
+  const before = ev.find(e => e.phase === "before"), after = [...ev].reverse().find(e => e.phase === "after");
+  const extra = ev.filter(e => e !== before && e !== after);
+  const status = step.status || "WAIT";
+  const checks = (step.checks || []).map(k => `<li>${esc(k.detail)}</li>`).join("");
+  return `<article><h3>Bước ${esc(step.n)} · ${esc(step.title || plan?.action || "")} <span class="badge ${esc(status)}">${esc(status)}</span>
+      ${step.seconds != null ? `<span class="meta">${secs(step.seconds)}</span>` : ""}${missing ? '<span class="badge BLOCKED">thiếu ảnh</span>' : ""}</h3>
+    ${plan?.expected ? `<p class="meta">Mong đợi: ${esc(plan.expected)}</p>` : ""}
+    ${status === "RUNNING" ? '<p class="live">Đang thực hiện…</p>' : `<div class="media">${figure(before, "Trước bước")}${figure(after, "Sau bước")}${extra.map(e => figure(e, "Kiểm tra")).join("")}</div>`}
+    ${checks ? `<details class="compare"><summary><span class="${status === "PASS" ? "ok" : "diff"}">${status === "PASS" ? "Khớp" : "Lệch"}</span>${(step.checks || []).length} phép kiểm</summary><ul>${checks}</ul></details>` : ""}
+    ${step.error ? `<div class="err">${esc(step.error)}</div>` : ""}</article>`;
+}
+
+function caseHtml(c, events, gaps, review) {
+  const a = c.analysis || {}, raw = c.raw || {}, res = c.result || {};
+  const steps = stepsOf(c, events), planned = a.steps || [], status = statusOf(c);
+  const done = new Map(steps.map(s => [s.n, s]));
+  const rows = planned.length ? planned.map(p => done.get(p.n) || {n: p.n, status: "WAIT", title: p.action}) : steps;
+  const planOf = n => planned.find(p => p.n === n);
+  const total = rows.length || planned.length;
+  const finished = steps.filter(s => ["PASS", "FAIL", "BLOCKED", "ERROR"].includes(s.status)).length;
+  const missing = new Set(gaps[c.id] || []);
+  const open = S.open.has(c.id) || status === "RUNNING" ? " open" : "";
+  const cell = raw.sheet ? `${raw.sheet}!${raw.row ?? ""}` : "";
+  const right = status === "RUNNING" ? `Bước ${finished}/${total}` : status === "WAIT" ? "Chưa chạy" : `${total} bước · ${secs(res.seconds)}`;
+  const body = `<div class="case-body">
+    <p class="source">${esc(cell)}${c.attempts > 1 ? ` · lần chạy ${c.attempts}` : ""}${res.error_class ? ` · loại lỗi ${esc(res.error_class)}` : ""}${c.script ? ` · <a href="/api/file?path=${encodeURIComponent(c.script)}" target="_blank">Script</a>` : ""}
+      ${(res.rpc_writes || []).length ? ` · ${res.rpc_writes.length} lần ghi dữ liệu chuẩn bị` : ""}${c.replay ? ` · replay ${esc(c.replay.status)}` : ""}</p>
+    ${raw.expected ? `<details class="compare"><summary>Kỳ vọng trong workbook</summary><pre>${esc(raw.expected)}</pre></details>` : ""}
+    ${res.error && !steps.some(s => s.error) ? `<div class="err">${esc(res.error)}</div>` : ""}
+    ${missing.size ? `<p class="warn">Thiếu ảnh trước/sau ở bước ${[...missing].join(", ")}</p>` : ""}
+    ${rows.map(s => stepHtml(s, planOf(s.n), missing.has(s.n))).join("")}
+    ${review ? "" : `<div class="actions">${["FAIL", "BLOCKED", "ERROR"].includes(status) || status === "PASS" ? `<button type="button" data-rerun="${esc(c.id)}">Chạy lại case</button>` : ""}
+      ${status === "PASS" && c.script ? `<button type="button" data-replay="${esc(c.id)}">Replay trên trình duyệt</button>` : ""}</div>`}</div>`;
+  const pick = review ? `<label class="pick"><input type="checkbox" data-pick="${esc(c.id)}"${c.selected ? " checked" : ""}> <span class="number">${esc(c.id)}</span></label>`
+                      : `<span class="number">${esc(c.id)}</span>`;
+  return `<details class="case" data-id="${esc(c.id)}"${open}><summary>${pick}<b>${esc(raw.title || a.title || "")}</b>
+    <span class="badge ${esc(status)}">${status === "WAIT" ? "—" : esc(status)}</span><span class="meta">${esc(review ? `${planned.length} bước` : right)}</span></summary>${body}</details>`;
+}
+
+function render() {
+  const s = S.state;
+  if (!s) { $("#cases").innerHTML = '<p class="empty">Chưa có phiên. Chạy: oqa session new --file &lt;workbook&gt; --ws &lt;workspace&gt;</p>'; return; }
+  const sess = s.session, phase = sess.phase, review = phase === "REVIEW" || phase === "ANALYZE";
+  const cases = s.cases.filter(c => c.selected !== 0 && c.status !== "SKIPPED" || review);
+  const counts = {PASS: 0, FAIL: 0, BLOCKED: 0};
+  for (const c of cases) if (counts[c.verdict] !== undefined) counts[c.verdict]++;
+  const gaps = s.missing_evidence || {};
+  const stepTotal = cases.reduce((n, c) => n + ((c.analysis || {}).steps || []).length, 0);
+  const gapSteps = Object.values(gaps).reduce((n, v) => n + v.length, 0);
+  const finishedCases = cases.filter(c => c.verdict).length;
+  $("#title").textContent = String(sess.workbook || sess.id).split(/[\\/]/).pop();
+  $("#summary").innerHTML = [`<b>${PHASE[phase] || phase}</b>`,
+    review ? `${cases.filter(c => c.selected).length}/${cases.length} case được chọn` : `${counts.PASS} PASS · ${counts.FAIL} FAIL · ${counts.BLOCKED} BLOCKED`,
+    review || !stepTotal ? "" : (gapSteps ? `${stepTotal - gapSteps}/${stepTotal} bước có ảnh trước và sau` : `${stepTotal}/${stepTotal} bước có ảnh trước và sau`),
+    s.timing && s.timing.run ? `chạy ${secs(s.timing.run)}` : "",
+    `<a href="/api/report-download?session=${encodeURIComponent(sess.id)}&existing=1">Báo cáo Excel</a>`].filter(Boolean).join(" · ");
+
+  // Progress: a bar while the run goes, with the case and step being worked on.
+  const running = cases.find(c => c.status === "RUNNING");
+  let progress = "";
+  if (phase === "RUN" || phase === "REPORT" || (finishedCases && finishedCases < cases.length)) {
+    const pct = cases.length ? Math.round(100 * finishedCases / cases.length) : 0;
+    const act = running ? stepsOf(running, (s.case_activity || {})[running.id] || []) : [];
+    const last = act[act.length - 1];
+    progress = `<div class="bar"><i class="${counts.FAIL + counts.BLOCKED ? "fail" : ""}" style="width:${pct}%"></i></div>
+      <div class="meta">${finishedCases}/${cases.length} case${running ? ` · <span class="live">đang chạy ${esc(running.id)}${last ? `, bước ${esc(last.n)}${last.title ? ": " + esc(last.title) : ""}` : ""}</span>` : ""}</div>`;
   }
-  $("#sess").value = S.sid;
-}
+  $("#progress").innerHTML = progress;
 
-function openView(tab, sid = S.sid) {
-  CaseTimeline.close();
-  if (sid !== S.sid) Object.assign(CASES, {id: "", query: "", filter: "all", state: null});
-  S.tab = tab;
-  S.sid = sid;
-  const url = locationFor(sid, tab);
-  if (location.search !== url) history.replaceState(null, "", url);
-  showContent("");
-  watchUpdates();
-  render();
-}
+  let notice = "";
+  if (s.runner_missing) notice += '<div class="notice">Phiên đang ở trạng thái chạy nhưng không có runner. Bấm Tiếp tục hoặc chạy <code>oqa batch --session ' + esc(sess.id) + '</code>.</div>';
+  if (review && (s.blockers || []).length) notice += `<div class="notice">Cần xử lý trước khi chạy:<ul>${s.blockers.map(b => `<li>${esc(b)}</li>`).join("")}</ul></div>`;
+  if (phase === "REPORT") notice += '<div class="notice">Kết quả các case đã lưu. Xuất báo cáo chưa xong: bấm Xuất Excel để thử lại, không phải chạy lại giao diện.</div>';
+  $("#notice").innerHTML = notice;
 
-let updates, updatePending = false, updating = false;
+  const idle = ["DONE", "STOPPED"].includes(phase);
+  const failed = cases.some(c => ["FAIL", "BLOCKED"].includes(c.verdict));
+  $("#buttons").innerHTML =
+    (phase === "REVIEW" ? `<button type="button" class="primary" id="confirm"${(s.blockers || []).length ? " disabled" : ""}>Xác nhận và chạy</button>` : "") +
+    (phase === "RUN" ? '<button type="button" class="danger" id="stop">Dừng</button>' : "") +
+    (phase === "STOPPED" || s.runner_missing ? '<button type="button" id="resume">Tiếp tục</button> ' : "") +
+    (idle && failed ? '<button type="button" id="rerun-failed">Chạy lại FAIL và BLOCKED</button> ' : "") +
+    (!review ? `<button type="button" id="export">Xuất Excel</button>` : "");
 
-async function refreshUpdate() {
-  if (!updatePending || updating || !sessionTab() || $("#main textarea:focus, #main input:not([type=checkbox]):focus, #main select:focus")) return;
-  updatePending = false;
-  updating = true;
-  try { await render(true); }
-  finally { updating = false; if (updatePending) refreshUpdate(); }
-}
+  const tally = {"Tất cả": cases.length, PASS: counts.PASS, FAIL: counts.FAIL, BLOCKED: counts.BLOCKED,
+    "Đang chạy": cases.filter(c => c.status === "RUNNING").length, "Chưa chạy": cases.filter(c => !c.verdict && c.status !== "RUNNING").length};
+  $("#filters").innerHTML = FILTERS.filter(f => !review || f === "Tất cả").map(f => `<button type="button" data-filter="${f}" aria-pressed="${f === S.filter}">${f} <b>${tally[f]}</b></button>`).join("") +
+    `<input id="q" type="search" placeholder="Tìm theo ID hoặc tên" aria-label="Tìm theo ID hoặc tên" value="${esc(S.query)}">`;
 
-function watchUpdates() {
-  if (!sessionTab() || !S.sid) {
-    updates?.close();
-    updates = null;
-    updatePending = false;
-  } else if (!updates) {
-    updates = new EventSource("/api/updates");
-    updates.addEventListener("change", () => { updatePending = true; refreshUpdate(); });
-  }
-}
-
-function bindTabs(id, tabs) {
-  const nav = $(id);
-  nav.innerHTML = Object.entries(tabs).map(([tab, label]) =>
-    `<button type="button" data-tab="${tab}">${label}</button>`).join("");
-  nav.addEventListener("click", e => {
-    const button = e.target.closest("button[data-tab]");
-    if (button && button.dataset.tab !== S.tab) openView(button.dataset.tab);
-  });
-}
-
-async function boot(){
-  new ResizeObserver(([entry]) => document.documentElement.style.setProperty("--header-height", `${entry.target.offsetHeight}px`)).observe($(".panel-header"));
-  setTheme(document.documentElement.dataset.theme);
-  $("#theme").onclick = () => {
-    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-    localStorage.setItem("oqa-theme", next);
-    setTheme(next);
+  const q = S.query.trim().toLowerCase();
+  const match = c => {
+    const st = statusOf(c);
+    const byFilter = S.filter === "Tất cả" || st === S.filter || (S.filter === "Đang chạy" && st === "RUNNING") || (S.filter === "Chưa chạy" && st === "WAIT");
+    return byFilter && (!q || (c.id + " " + ((c.raw || {}).title || "")).toLowerCase().includes(q));
   };
-  preferredTheme.addEventListener("change", event => {
-    if (!localStorage.getItem("oqa-theme")) setTheme(event.matches ? "dark" : "light");
-  });
-  bindTabs("#workflow", WORKFLOW);
-  bindTabs("#tools", TOOLS);
-  const wss = await api("/api/workspaces");
-  S.workspaces = wss;
-  if (!wss.some(w => w.name === S.ws)) S.ws = wss[0]?.name || "";
-  $("#ws").innerHTML = wss.map(w => `<option value="${esc(w.name)}">${esc(w.name)}</option>`).join("") + '<option value="">+ workspace mới</option>';
-  $("#ws").value = S.ws;
-  renderSidebarEnv();
-  $("#ws-manage-btn").onclick = () => { S.editingWs = S.ws; openView("workspace"); };
-  $("#ws").onchange = async e => {
-    S.ws = e.target.value;
-    S.sid = "";
-    S.editingWs = S.ws;
-    Object.assign(CASES, {id: "", query: "", filter: "all", state: null});
-    renderSidebarEnv();
-    await loadSessions();
-    openView(S.ws ? "cases" : "workspace");
-  };
-  $("#sessions").addEventListener("click", e => {
-    const link = e.target.closest("a[data-session]");
-    if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    openView("cases", link.dataset.session);
-  });
-  $("#sess").onchange = e => openView("cases", e.target.value);
-  $("#main").addEventListener("focusout", () => setTimeout(refreshUpdate, 0));
-  $("#main").addEventListener("toggle", refreshUpdate, true);
-  Activity.bind($("#main"), () => render(true));
-  await loadSessions();
-  if (["review", "progress"].includes(initialTab)) history.replaceState(null, "", locationFor(S.sid, S.tab));
-  watchUpdates();
+  const shown = cases.filter(match);
+  $("#cases").innerHTML = shown.length ? shown.map(c => caseHtml(c, (s.case_activity || {})[c.id] || [], gaps, review)).join("") : '<p class="empty">Không có case phù hợp.</p>';
+}
+
+async function load() {
+  if (!S.sid) { S.state = null; return render(); }
+  S.state = await api("/api/state?session=" + encodeURIComponent(S.sid));
+  const active = document.activeElement;
+  const typing = active && active.id === "q";
   render();
+  if (typing) { const q = $("#q"); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
 }
 
 async function loadSessions() {
-  const ws = S.ws;
-  const sessions = ws ? await api("/api/sessions?ws=" + encodeURIComponent(ws)) : [];
-  if (ws !== S.ws) return;
-  S.sessions = sessions;
-  if (!sessions.some(s => s.id === S.sid)) S.sid = sessions[0]?.id || "";
-  $("#sess").disabled = !sessions.length;
-  $("#sess").innerHTML = sessions.map(s =>
-    `<option value="${esc(s.id)}">${esc(workbook(s))} · ${esc(s.id)}</option>`).join("") || "<option>Chưa có phiên</option>";
-  $("#sessions").innerHTML = sessions.map(s =>
-    `<a class="session-link" href="${esc(locationFor(s.id, "cases"))}" data-session="${esc(s.id)}"><span class="session-name" title="${esc(workbook(s))}">${esc(workbook(s))}</span><small>${esc(s.id)}</small></a>`).join("") || '<p class="session-empty">Chưa có phiên</p>';
-}
-
-async function render(quiet) {
-  const key = viewKey();
-  if (!quiet) showContext();
-  try {
-    await ({cases: caseView, events: eventsView, graph: graphView, scripts, knowledge, workspace: wsTab, screens})[S.tab](key);
-  } catch (e) {
-    if (!quiet && key === viewKey()) showContent(`<div class="card warn">${esc(e.message)}</div>`);
-  }
-}
-
-async function st(key) {
-  if (!S.sid) throw new Error("Chưa có phiên. Chạy: oqa session new --file <workbook> --ws " + S.ws);
-  const s = await api("/api/state?session=" + encodeURIComponent(S.sid));
-  if (key !== viewKey()) return null;
-  const active = S.sessions.find(session => session.id === S.sid);
-  if (active) active.phase = s.session.phase;
-  setPhase(s.session.phase);
-  return s;
-}
-
-async function activityData(key) {
-  const [s, events] = await Promise.all([st(key), api("/api/events?session=" + encodeURIComponent(S.sid))]);
-  return s && key === viewKey() ? {s, events} : null;
-}
-async function eventsView(key) {
-  const d = await activityData(key);
-  if (d) showContent(Activity.eventsHTML(d.events, d.s.cases));
-}
-async function graphView(key) {
-  const d = await activityData(key);
-  if (d) showContent(Activity.graphHTML(d.events, d.s.cases, CASES.id));
-}
-
-const fmtDur = s => {
-  s = Math.max(0, Math.round(s));
-  return s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s"
-    : Math.floor(s / 3600) + "h " + String(Math.floor(s / 60) % 60).padStart(2, "0") + "m";
-};
-const caseDuration = (c, state) => {
-  const complete = state.case_timings?.[c.id];
-  if (Number.isFinite(complete)) return fmtDur(complete);
-  return Number.isFinite(c.started) && Number.isFinite(c.finished) && c.finished >= c.started ? fmtDur(c.finished - c.started) : "";
-};
-function renderStages(st) {
-  if (!st) return "";
-  const parts = [["analysis", "Phân tích"], ["review", "Chờ duyệt"], ["run", "Thực thi"], ["total", "Tổng"]].filter(([k]) => st[k] != null);
-  return `<div class="session-stages" role="group" aria-label="Thời gian theo giai đoạn">${parts.map(([k, label]) =>
-    `<span class="stage ${st.current === k ? "live" : ""}" title="${st.current === k ? "Đang diễn ra" : ""}"><span class="mut">${label}</span> <b>${fmtDur(st[k])}</b></span>`).join("")}</div>`;
-}
-
-let sessionClock = null;
-
-function setSessionClock(state) {
-  let timing = state.timing;
-  if (timing === undefined && state.session.data.confirmed) {
-    // Dashboards already running can serve the new HTML before their API process is restarted.
-    const active = ["RUN", "REPORT"].includes(state.session.phase);
-    const starts = state.cases.map(c => c.started).filter(Number.isFinite);
-    const confirmed = state.events.find(event => event.kind === "confirmed");
-    const start = confirmed?.at ?? Math.min(...starts);
-    const terminal = state.events.findLast(event => event.kind === "phase" && event.data.phase === state.session.phase);
-    const end = active ? Date.now() / 1000 : terminal?.at ?? Math.max(start, ...state.cases.map(c => c.finished || 0));
-    if (Number.isFinite(start)) timing = {seconds: Math.max(0, end - start), active};
-  }
-  sessionClock = timing ? {...timing, sid: state.session.id, sampledAt: performance.now()} : null;
-}
-
-function drawSessionClock() {
-  const timer = $("#session-elapsed");
-  if (!timer || !sessionClock || sessionClock.sid !== S.sid || !sessionTab()) return;
-  const live = sessionClock.active ? (performance.now() - sessionClock.sampledAt) / 1000 : 0;
-  const seconds = Math.floor(sessionClock.seconds + live);
-  const duration = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-    .map(value => String(value).padStart(2, "0")).join(":");
-  const text = (sessionClock.active ? "Đã chạy " : "Thời gian chạy ") + duration;
-  if (timer.textContent !== text) timer.textContent = text;
-}
-
-const answerKey = (sid, id, question) => JSON.stringify([sid, id, question]);
-
-function renderAnswers(c, editable) {
-  const questions = [...new Set(c.analysis?.questions || [])];
-  if (!questions.length) return "";
-  const answers = c.analysis.answers || {};
-  const filled = questions.filter(q => Object.hasOwn(answers, q) && answers[q]).length;
-  if (!editable) return `<div class="answers"><strong>Câu hỏi làm rõ</strong>${questions.map(q =>
-    `<div>${esc(q)}${Object.hasOwn(answers, q) ? `<div class="mut">${esc(answers[q])}</div>` : ""}</div>`).join("")}</div>`;
-  return `<form class="answers" data-selected="${!!c.selected}" data-case="${esc(c.id)}" oninput="editAnswer(event)" onsubmit="saveAnswers(event)">
-    <div><strong>Câu hỏi làm rõ</strong> <span class="mut">· ${filled}/${questions.length} đã trả lời</span></div>
-    ${questions.map(q => {
-      const saved = Object.hasOwn(answers, q) ? answers[q] : "";
-      const value = S.answerDrafts.get(answerKey(S.sid, c.id, q)) ?? saved;
-      return `<label><span>${esc(q)}</span><textarea data-question="${esc(q)}" data-saved="${esc(saved)}" rows="2">${esc(value)}</textarea></label>`;
-    }).join("")}
-    ${iconButton("save", "Lưu câu trả lời", 'type="submit" disabled')}
-  </form>`;
-}
-
-function answerChanges(form) {
-  return [...form.querySelectorAll("textarea")].filter(field => field.value.trim() !== field.dataset.saved.trim());
-}
-
-function updateAnswerControls() {
-  let unsaved = sessionTab() && (CASES.state?.cases || []).some(c => c.selected &&
-    (c.analysis?.questions || []).some(q => S.answerDrafts.has(answerKey(S.sid, c.id, q))));
-  for (const form of document.querySelectorAll("#main form.answers[data-selected]")) {
-    const changed = answerChanges(form).length > 0;
-    form.querySelector("button").disabled = !changed || form.dataset.saving === "true";
-    if ((changed || form.dataset.saving === "true") && form.dataset.selected === "true") unsaved = true;
-  }
-  const confirmButton = $("#confirm-review");
-  if (confirmButton) confirmButton.disabled = unsaved || confirmButton.dataset.blocked === "true";
-}
-
-function editAnswer(event) {
-  const form = event.currentTarget;
-  const field = event.target;
-  const key = answerKey(S.sid, form.dataset.case, field.dataset.question);
-  if (field.value.trim() === field.dataset.saved.trim()) S.answerDrafts.delete(key);
-  else S.answerDrafts.set(key, field.value);
-  updateAnswerControls();
-}
-
-async function saveAnswers(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const sid = S.sid, id = form.dataset.case;
-  const changes = answerChanges(form).map(field => [field.dataset.question, field.value]);
-  if (!changes.length || form.dataset.saving === "true") return;
-  form.dataset.saving = "true";
-  updateAnswerControls();
-  try {
-    await api("/api/review", {session: sid, case: id, answers: Object.fromEntries(changes)});
-    for (const [question, answer] of changes) {
-      const key = answerKey(sid, id, question);
-      if (S.answerDrafts.get(key) === answer) S.answerDrafts.delete(key);
-    }
-    if (S.sid === sid && sessionTab()) await render();
-  } catch (e) {
-    alert(e.message);
-  } finally {
-    delete form.dataset.saving;
-    updateAnswerControls();
-  }
-}
-
-const CASE_LABELS = {ready: "Sẵn sàng", needs_info: "Cần bổ sung", NEW: "Chờ phân tích", ANALYSIS_MISSING: "Thiếu phân tích",
-  REVIEW: "Chờ duyệt", RUNNING: "Đang chạy", QUEUED: "Đang chờ", STOPPED: "Đã dừng", SKIPPED: "Bỏ qua", skip: "Bỏ qua", attention: "Cần xem",
-  ERROR: "Lỗi khi thực thi"};
-const caseBadge = status => `<span class="v ${esc(status)}">${esc(CASE_LABELS[status] || status)}</span>`;
-const caseKey = value => String(value ?? "").toLocaleLowerCase("vi").normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/đ/g, "d");
-
-function caseStatus(c, reviewing) {
-  if (!reviewing) return c.verdict || (c.selected ? c.status : "SKIPPED");
-  if (c.analysis?.problems?.length || c.analysis?.conflicts?.some((_, index) => !(c.analysis.decisions || {})[index])) return "attention";
-  return c.analysis?.verdict || c.status;
-}
-
-function renderHeroGate(s, reviewing) {
-  const slot = $("#hero-gate-slot");
-  if (!slot) return;
-  const selected = s.cases.filter(c => c.selected);
-  const pass = selected.filter(c => (c.verdict || c.status) === "PASS").length;
-  const fail = selected.filter(c => (c.verdict || c.status) === "FAIL").length;
-  const blocked = selected.filter(c => (c.verdict || c.status) === "BLOCKED").length;
-  const running = selected.filter(c => ["RUNNING", "QUEUED"].includes(c.verdict || c.status)).length;
-  const pendingRev = Object.keys(s.pending_reviews || {}).length;
-  const pct = selected.length ? Math.round((pass / selected.length) * 100) : 0;
-  const circ = 194.78;
-  let gateCls = "go", gateTxt = "✓ GO", gateReason = "";
-  if (reviewing) {
-    gateCls = s.blockers?.length ? "caution" : "review";
-    gateTxt = s.blockers?.length ? `• CHỜ XỬ LÝ (${s.blockers.length})` : "CHỜ DUYỆT";
-    gateReason = s.blockers?.length
-      ? `Có ${s.blockers.length} mục cần xử lý trước khi bấm Xác nhận và chạy.`
-      : "Phân tích đã sẵn sàng, bấm Xác nhận và chạy.";
-  } else if (fail > 0) {
-    gateCls = "nogo";
-    gateTxt = "! NO-GO";
-  } else if (blocked > 0 || pendingRev > 0 || running > 0) {
-    gateCls = "caution";
-    gateTxt = "• CẦN XEM XÉT";
-  }
-  const strokeColor = gateCls === "nogo" ? "var(--fail)" : gateCls === "caution" ? "var(--blk)" : gateCls === "review" ? "var(--blue)" : "var(--pass)";
-  const html = `<section class="hero-gate" aria-label="Tổng quan phiên kiểm thử">
-    <div class="hero-left">
-      <div class="gauge-wrap" aria-hidden="true">
-        <svg class="gauge-svg" viewBox="0 0 74 74">
-          <circle class="gauge-track" cx="37" cy="37" r="31"></circle>
-          <circle class="gauge-fill" cx="37" cy="37" r="31" stroke-dasharray="${circ}" stroke-dashoffset="${circ * (1 - pct / 100)}" style="stroke:${strokeColor}"></circle>
-        </svg>
-        <div class="gauge-center">
-          <span class="gauge-pct">${reviewing ? selected.length : `${pct}%`}</span>
-          <span class="gauge-cap">${reviewing ? "CHỌN" : "PASS"}</span>
-        </div>
-      </div>
-      <div style="min-width:0;">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <h2 class="hero-title">${esc(workbook(s.session))}</h2>
-          <span class="gate-pill ${gateCls}" role="status">${gateTxt}</span>
-        </div>
-        ${gateReason ? `<div class="hero-reason">${esc(gateReason)}</div>` : ""}
-        ${renderStages(s.stages)}
-      </div>
-    </div>
-    <div class="hero-right">
-      <div class="kpi-trio">
-        <div class="kpi-box"><span class="kpi-label">Fail</span><span class="kpi-val ${fail ? "c-fail" : ""}">${fail}</span><span class="kpi-sub">Lỗi nghiệp vụ / UI</span></div>
-        <div class="kpi-box"><span class="kpi-label">Chờ chấm lại</span><span class="kpi-val ${pendingRev ? "c-warn" : ""}">${pendingRev}</span><span class="kpi-sub">PASS nhạy cảm</span></div>
-        <div class="kpi-box"><span class="kpi-label">Blocked</span><span class="kpi-val">${blocked}</span><span class="kpi-sub">Timeout / cần hint</span></div>
-      </div>
-      <div class="velocity-strip">
-        <div>
-          <div style="font-size:12px;font-weight:600;">Tiến độ phiên · ${selected.length}/${s.cases.length} case được chọn</div>
-          <div class="mono" style="font-size:11px;color:var(--mut);">Phase: ${esc(s.session.phase)} · ID: ${esc(s.session.id)}</div>
-        </div>
-        <div class="row" style="gap:6px;">
-          <span class="v PASS">PASS ${pass}</span>
-          ${running ? `<span class="v RUNNING">Đang chạy ${running}</span>` : ""}
-        </div>
-      </div>
-    </div>
-  </section>`;
-  if (slot._html !== html) {
-    slot.innerHTML = html;
-    slot._html = html;
-  }
-}
-
-function updateCaseColumns() {
-  const s = CASES.state, reviewing = ["ANALYZE", "REVIEW"].includes(s?.session.phase);
-  const list = $("#case-list"), reader = $("#case-reader");
-  if (!s || !list || !reader) return;
-  const pendingMap = s.pending_reviews || {};
-  const query = caseKey(CASES.query);
-  const cases = s.cases.filter(c => {
-    if (!caseKey(`${c.id} ${c.raw.title || ""}`).includes(query)) return false;
-    const st = caseStatus(c, reviewing);
-    if (CASES.filter === "selected") return Boolean(c.selected);
-    if (CASES.filter === "attention") return ["attention", "needs_info", "ANALYSIS_MISSING", "FAIL", "BLOCKED"].includes(st)
-      || ["BLOCKED", "FAIL"].includes(c.replay?.status) || Object.hasOwn(pendingMap, c.id);
-    if (CASES.filter === "FAIL") return st === "FAIL";
-    if (CASES.filter === "BLOCKED") return st === "BLOCKED";
-    if (CASES.filter === "PASS") return st === "PASS";
-    if (CASES.filter === "pending_review") return Object.hasOwn(pendingMap, c.id);
-    return true;
-  });
-  const current = cases.find(c => c.id === CASES.id) || cases[0];
-  if (current) CASES.id = current.id;
-  const focused = document.activeElement?.dataset.casePick;
-  list.innerHTML = cases.map(c => {
-    const st = caseStatus(c, reviewing);
-    const hasPending = Object.hasOwn(pendingMap, c.id);
-    const hasQ = (s.questions || []).some(q => q.case_id === c.id && !q.answer);
-    const a = c.analysis || {};
-    const meta = [
-      a.clarity?.score != null ? `Rõ ràng ${a.clarity.score}/5` : "",
-      a.sufficiency?.score != null ? `Đủ TT ${a.sufficiency.score}/5` : "",
-      hasQ ? "AI đang chờ trả lời" : "",
-      hasPending ? "Cần chấm lại PASS" : "",
-      (a.conflicts || []).length ? `${a.conflicts.length} mâu thuẫn BD` : ""
-    ].filter(Boolean).join(" · ");
-    return `<tr class="${c.id === current?.id ? "active" : ""}" data-case-pick="${esc(c.id)}" tabindex="0">
-      <td><input type="checkbox" ${c.selected ? "checked" : ""} ${s.session.phase === "REVIEW" ? "" : "disabled"} aria-label="Chọn case ${esc(c.id)}" onchange="sel(${arg(c.id)},this.checked)"></td>
-      <td class="mono" style="font-weight:600;color:var(--mut);">${esc(c.id)}</td>
-      <td><span class="tc-name">${esc(c.raw.title || c.id)}</span>${meta ? `<span class="tc-meta">${esc(meta)}</span>` : ""}</td>
-      <td class="mono" style="font-size:11.5px;color:var(--mut);">${esc(a.profile || "—")}</td>
-      <td>${hasPending ? '<span class="v BLOCKED" title="PASS có cờ nhạy cảm, cần chấm lại">Chờ chấm lại</span>' : caseBadge(st)}</td>
-      <td class="mono" style="text-align:right;color:var(--mut);font-size:11.5px;">${esc(caseDuration(c, s) || "—")}</td>
-    </tr>`;
-  }).join("") || '<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--mut);">Không tìm thấy testcase phù hợp.</td></tr>';
-  if (focused) list.querySelector(`[data-case-pick="${CSS.escape(focused)}"]`)?.focus({preventScroll: true});
-
-  // Update chip counts
-  const allCases = s.cases;
-  const cnts = {
-    all: allCases.length,
-    attention: allCases.filter(c => ["attention", "needs_info", "ANALYSIS_MISSING", "FAIL", "BLOCKED"].includes(caseStatus(c, reviewing)) || Object.hasOwn(pendingMap, c.id)).length,
-    FAIL: allCases.filter(c => caseStatus(c, reviewing) === "FAIL").length,
-    pending_review: Object.keys(pendingMap).length,
-    BLOCKED: allCases.filter(c => caseStatus(c, reviewing) === "BLOCKED").length,
-    PASS: allCases.filter(c => caseStatus(c, reviewing) === "PASS").length,
-  };
-  const chips = $("#case-chips");
-  if (chips) {
-    const labels = {all: "Tất cả", attention: "Cần xử lý", FAIL: "Fail", pending_review: "Chờ chấm lại", BLOCKED: "Blocked", PASS: "Pass"};
-    chips.querySelectorAll("[data-chip-filter]").forEach(btn => {
-      const k = btn.dataset.chipFilter;
-      btn.setAttribute("aria-pressed", String(k === CASES.filter));
-      btn.textContent = `${labels[k]} (${cnts[k] ?? 0})`;
-    });
-  }
-
-  renderHeroGate(s, reviewing);
-  renderSessionControls(s, current, reviewing);
-
-  const split = $("#cases-split");
-  const showDrawer = Boolean(CASES.drawerOpen && current);
-  if (split) {
-    split.classList.toggle("drawer-closed", !showDrawer);
-    split.classList.toggle("drawer-wide", showDrawer && CASES.drawerWide);
-  }
-  reader.hidden = !showDrawer;
-  if (!showDrawer) return;
-
-  const key = JSON.stringify([s.session.id, current.id, CASES.drawerTab]);
-  const board = reader.dataset.caseKey === key ? reader.querySelector(".case-timeline") : null;
-  const artifacts = reader.dataset.caseKey === key ? reader.querySelector(".case-artifacts") : null;
-
-  const ph = s.session.phase;
-  const r = current.result || {}, id = arg(current.id);
-  const replay = current.replay || {}, replayPending = (s.pending_replays || []).includes(current.id);
-  const finished = ["DONE", "STOPPED"].includes(ph) && current.selected && current.status !== "SKIPPED";
-  const replayable = finished && current.status === "DONE" && current.verdict === "PASS" && current.script;
-  const tab = CASES.drawerTab;
-  let tabBody = "";
-  if (tab === "exec") {
-    tabBody = (s.blockers?.length ? `<details class="review-blockers small" data-disclosure="blockers"><summary>${s.blockers.length} mục cần xử lý trước khi chạy</summary><ul>${s.blockers.map(b => `<li>${esc(b)}</li>`).join("")}</ul></details>` : "")
-      + caseQuestions(s, current)
-      + progressExecBody(s, current)
-      + caseInputsSummary(s, current)
-      + hintPanel(s, current);
-  } else if (tab === "review") {
-    tabBody = reviewDetail(s, current);
-  } else if (tab === "artifacts") {
-    tabBody = caseArtifacts(true);
-  } else {
-    tabBody = `<div data-timeline-slot></div>`;
-  }
-
-  const html = `
-    <div class="case-drawer-head">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
-        <h2 class="case-drawer-title">${esc(current.id)}: ${esc(current.raw.title || current.id)}</h2>
-        <div class="row" style="gap:4px;flex-wrap:nowrap;">
-          <button type="button" class="btn icon-btn" id="drawer-wide-btn" aria-label="${CASES.drawerWide ? "Thu gọn chiều rộng" : "Mở rộng chiều rộng"}" title="${CASES.drawerWide ? "Thu gọn" : "Mở rộng detail"}">${icon(CASES.drawerWide ? "shrink" : "expand")}</button>
-          <button type="button" class="btn icon-btn" id="drawer-close-btn" aria-label="Đóng panel chi tiết" title="Đóng (Esc)">✕</button>
-        </div>
-      </div>
-      <div class="row small mut" style="gap:8px;">
-        ${Object.hasOwn(pendingMap, current.id) ? '<span class="v BLOCKED">Chờ chấm lại</span>' : caseBadge(caseStatus(current, reviewing))}
-        <span class="mono">Profile: ${esc(current.analysis?.profile || "—")}</span>
-        <span class="mono">${esc(caseDuration(current, s) || "—")}</span>
-        ${r.fixes != null ? `<span class="mono">Sửa script: ${esc(r.fixes)}</span>` : ""}
-      </div>
-      <div class="row" style="gap:6px;">
-        ${replayable ? labeledButton("play", "Replay script", `onclick="replayScript(this,${id})" ${replayPending ? "disabled" : ""}`, "pri") : ""}
-        ${finished ? labeledButton("reload", "Chạy lại với AI", `onclick="rerun(${id})" ${(s.pending_replays || []).length ? "disabled" : ""}`, replayable ? "" : "pri") : ""}
-        ${labeledButton("list", "Copy Bug Report", `type="button" onclick="copyBugReport(${id})"`)}
-      </div>
-    </div>
-    <div class="drawer-tabs" role="tablist">
-      ${[["exec", "Tổng quan & Evidence"], ["review", "Phân tích"], ["artifacts", "Script & Brief"], ["timeline", "Timeline"]].map(([k, lbl]) =>
-        `<button type="button" class="drawer-tab" role="tab" data-drawer-tab="${k}" aria-selected="${tab === k}">${lbl}</button>`
-      ).join("")}
-    </div>
-    <div class="case-drawer-body">${tabBody}</div>`;
-
-  if (reader._html !== html || reader.dataset.caseKey !== key) {
-    const sameCase = reader.dataset.caseKey === key;
-    const viewport = board?.querySelector(".timeline-viewport");
-    const graphScroll = viewport ? [viewport.scrollLeft, viewport.scrollTop] : null;
-    const open = new Set(sameCase ? [...reader.querySelectorAll("details[data-disclosure][open]")].map(el => el.dataset.disclosure) : []);
-    const focus = sameCase && document.activeElement;
-    reader.innerHTML = html;
-    reader._html = html;
-    reader.dataset.caseKey = key;
-    reader.querySelectorAll("details[data-disclosure]").forEach(el => { el.open = open.has(el.dataset.disclosure); });
-    if (board) {
-      reader.querySelector("[data-timeline-slot]")?.append(board);
-      if (graphScroll) viewport.scrollTo(...graphScroll);
-    }
-    if (artifacts) reader.querySelector("[data-artifacts-slot]")?.replaceChildren(artifacts);
-    if (focus?.id) reader.querySelector(`#${CSS.escape(focus.id)}`)?.focus({preventScroll: true});
-    $("#drawer-wide-btn")?.addEventListener("click", () => { CASES.drawerWide = !CASES.drawerWide; updateCaseColumns(); });
-    $("#drawer-close-btn")?.addEventListener("click", () => { CASES.drawerOpen = false; updateCaseColumns(); });
-    reader.querySelectorAll("[data-drawer-tab]").forEach(btn => {
-      btn.onclick = () => { CASES.drawerTab = btn.dataset.drawerTab; updateCaseColumns(); loadCaseActivity(); };
-    });
-  }
-  if (tab === "timeline") renderCaseTimeline(s, current);
-  if (tab === "artifacts") loadCaseArtifacts();
-  if (tab === "exec") loadCaseArtifactsSummary(s.session.id, current.id);
-  updateAnswerControls();
-}
-
-async function caseView(key) {
-  const s = await st(key);
-  if (!s) return;
-  CASES.state = s;
-  if (!$("#case-reader")) {
-    showContent(`<div id="cases-split" class="cases-split">
-      <div class="main-pad">
-        <div id="hero-gate-slot"></div>
-        <div id="question-panel" aria-live="polite"></div>
-        <div class="cases-toolbar">
-          <div id="case-chips" class="case-chips" role="group" aria-label="Lọc nhanh">
-            <button type="button" class="case-chip" data-chip-filter="all" aria-pressed="true">Tất cả</button>
-            <button type="button" class="case-chip" data-chip-filter="attention" aria-pressed="false">Cần xử lý</button>
-            <button type="button" class="case-chip" data-chip-filter="FAIL" aria-pressed="false">Fail</button>
-            <button type="button" class="case-chip" data-chip-filter="pending_review" aria-pressed="false">Chờ chấm lại</button>
-            <button type="button" class="case-chip" data-chip-filter="BLOCKED" aria-pressed="false">Blocked</button>
-            <button type="button" class="case-chip" data-chip-filter="PASS" aria-pressed="false">Pass</button>
-          </div>
-          <input id="case-search" class="cases-search" type="search" placeholder="Tìm mã hoặc tên testcase (/)" aria-label="Tìm testcase" value="${esc(CASES.query)}">
-        </div>
-        <section class="cases-table-wrap" aria-label="Danh sách testcase">
-          <table class="cases-table">
-            <thead><tr>
-              <th style="width:56px;">Chọn</th><th style="width:74px;">Mã</th><th>Testcase</th>
-              <th style="width:104px;">Profile</th><th style="width:126px;">Trạng thái</th><th style="width:92px;text-align:right;">Thời lượng</th>
-            </tr></thead>
-            <tbody id="case-list"></tbody>
-          </table>
-        </section>
-      </div>
-      <aside id="case-reader" class="case-drawer" aria-label="Chi tiết testcase"></aside>
-    </div>`, true);
-    $("#case-search").oninput = e => { CASES.query = e.target.value; updateCaseColumns(); loadCaseActivity(); };
-    $("#case-chips").onclick = e => {
-      const btn = e.target.closest("[data-chip-filter]");
-      if (!btn) return;
-      CASES.filter = btn.dataset.chipFilter;
-      updateCaseColumns();
-      loadCaseActivity();
-    };
-    $("#case-list").onclick = e => {
-      if (e.target.closest("input")) return;
-      const row = e.target.closest("[data-case-pick]");
-      if (!row) return;
-      CASES.drawerOpen = true;
-      if (row.dataset.casePick !== CASES.id) selectDashboardCase(row.dataset.casePick);
-      else updateCaseColumns();
-    };
-  }
-  renderQuestions(s);
-  updateCaseColumns();
-  loadCaseActivity();
-}
-
-function selectDashboardCase(id) {
-  if (!id || id === CASES.id || !CASES.state?.cases.some(c => c.id === id)) return;
-  CASES.id = id;
-  if (!$(`[data-case-pick="${CSS.escape(id)}"]`)) {
-    CASES.query = "";
-    if ($("#case-search")) $("#case-search").value = "";
-    CASES.filter = "all";
-  }
-  history.replaceState(null, "", locationFor(S.sid, S.tab));
-  updateCaseColumns();
-  loadCaseActivity();
-}
-
-const fullscreenTabs = $("#fullscreen-tabs");
-function renderFullscreenTabs(s, current) {
-  if (!s) return;
-  const focused = fullscreenTabs.contains(document.activeElement) && document.activeElement.dataset.fullscreenCase;
-  const html = s.cases.map(c => {
-    const active = c.id === current;
-    const status = caseStatus(c, false);
-    return `<button type="button" role="tab" id="workflow-tab-${esc(encodeURIComponent(c.id))}" data-fullscreen-case="${esc(c.id)}"
-      aria-controls="fullscreen-canvas" aria-selected="${active}" tabindex="${active ? 0 : -1}" title="${esc(c.raw.title || c.id)}">
-      <span aria-hidden="true" class="fullscreen-case-dot ${esc(status)}"></span>${esc(c.id)}</button>`;
-  }).join("");
-  if (fullscreenTabs._html !== html) {
-    fullscreenTabs.innerHTML = html;
-    fullscreenTabs._html = html;
-    if (focused) fullscreenTabs.querySelector(`[data-fullscreen-case="${CSS.escape(focused)}"]`)?.focus({preventScroll: true});
-  }
-  const selected = fullscreenTabs.querySelector('[aria-selected="true"]');
-  if (selected) {
-    $("#fullscreen-canvas").setAttribute("aria-labelledby", selected.id);
-    if (fullscreenTabs.dataset.current !== current) selected.scrollIntoView({block: "nearest", inline: "nearest"});
-  }
-  fullscreenTabs.dataset.current = current;
-}
-
-fullscreenTabs.addEventListener("click", event => {
-  selectDashboardCase(event.target.closest("[data-fullscreen-case]")?.dataset.fullscreenCase);
-});
-fullscreenTabs.addEventListener("keydown", event => {
-  const tabs = [...fullscreenTabs.querySelectorAll("[data-fullscreen-case]")];
-  const index = tabs.indexOf(event.target);
-  const offset = {ArrowLeft: -1, ArrowRight: 1}[event.key];
-  if (index < 0 || (!offset && !["Home", "End"].includes(event.key))) return;
-  event.preventDefault();
-  const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + offset + tabs.length) % tabs.length;
-  const id = tabs[next].dataset.fullscreenCase;
-  selectDashboardCase(id);
-  fullscreenTabs.querySelector(`[data-fullscreen-case="${CSS.escape(id)}"]`)?.focus({preventScroll: true});
-});
-
-function renderCaseTimeline(s, current) {
-  const slot = $("[data-timeline-slot]");
-  if (!slot) return;
-  const key = JSON.stringify([s.session.id, current.id]);
-  const board = CaseTimeline.dock(slot, key);
-  if (CaseTimeline.isExpanded()) renderFullscreenTabs(s, current.id);
-  const history = CASES.activity.get(key);
-  const events = new Map((s.case_activity?.[current.id] || []).map(event => [event.rowid, event]));
-  history?.events.forEach(event => events.set(event.rowid, event));
-  CaseTimeline.render(board, current, [...events.values()].sort((a,b) => a.rowid - b.rowid));
-}
-
-async function loadCaseActivity() {
-  const session = S.sid, id = CASES.id;
-  if (!id || !$("#case-reader")) return;
-  const key = JSON.stringify([session, id]);
-  if (!CASES.activity.has(key)) CASES.activity.set(key, {events: [], after: 0, loading: false, pending: false});
-  const history = CASES.activity.get(key);
-  if (history.loading) {
-    history.pending = true;
-    return;
-  }
-  history.loading = true;
-  try {
-    const query = new URLSearchParams({session, case: id, after: history.after});
-    const events = await api("/api/case-activity?" + query);
-    history.events.push(...events);
-    if (events.length) history.after = events.at(-1).rowid;
-    if (session === S.sid && id === CASES.id && $("#case-reader")) {
-      const current = CASES.state?.cases.find(item => item.id === id);
-      if (current) renderCaseTimeline(CASES.state, current);
-    }
-  } catch {
-    // State already contains the most recent events. A later update can retrieve the history.
-  } finally {
-    history.loading = false;
-    if (history.pending) {
-      history.pending = false;
-      if (session === S.sid && id === CASES.id) loadCaseActivity();
-    }
-  }
-}
-
-function caseTitle(c) {
-  return `<header class="case-title"><code class="mut">${esc(c.id)}</code><h2>${esc(c.raw.title || c.id)}</h2></header>`;
-}
-
-function caseSource(c) {
-  return [["Tiền điều kiện", c.raw.precondition], ["Thao tác", c.raw.steps], ["Kết quả mong đợi", c.raw.expected]]
-    .filter(([, value]) => value).map(([label, value]) => `<strong class="small">${label}</strong><p class="case-text">${esc(value)}</p>`).join("");
-}
-
-function caseSourceCompact(c) {
-  return [["Tiền điều kiện", c.raw.precondition], ["Thao tác", c.raw.steps], ["Kỳ vọng", c.raw.expected]]
-    .filter(([, value]) => value).map(([label, value]) => `<div class="d-kv-item"><strong>${label}:</strong> <span class="case-text">${esc(value)}</span></div>`).join("") || '<span class="mut">Chưa có mô tả gốc.</span>';
-}
-
-const KNOWLEDGE_LABELS = {
-  "Known about this project (topic-matched)": "Knowledge theo nội dung case",
-  "Verified patterns from earlier PASS cases on this screen": "Cách làm đã kiểm chứng ở các case PASS",
-  "Learned earlier in this session": "Bài học từ các case trước trong phiên",
-  "Additional Knowledge & Patterns (auto-added after stall)": "Knowledge bổ sung khi AI chờ lâu",
-  "Operator hints for this testcase": "Gợi ý cho AI"
-};
-
-function caseArtifacts(openByDefault = false) {
-  return `<div data-artifacts-slot><details class="case-artifacts card" data-disclosure="artifacts" ${openByDefault ? "open" : ""}>
-    <summary>Brief, script và knowledge</summary>
-    <div class="case-artifacts-body" aria-busy="false">
-      <p class="small mut" data-artifact-status role="status"></p>
-      <details open><summary>Script Python</summary><pre data-artifact="script" tabindex="0"></pre></details>
-      <details><summary>Brief</summary><pre data-artifact="brief" tabindex="0"></pre></details>
-      <details><summary>Knowledge và gợi ý đã gửi cho AI</summary><div data-artifact="knowledge"></div></details>
-    </div></details></div>`;
-}
-
-async function loadCaseArtifacts() {
-  const reader = $("#case-reader");
-  const panel = reader?.querySelector(".case-artifacts[open]");
-  if (!panel || panel._loading) return;
-  const session = S.sid, id = CASES.id;
-  if (!reader.dataset.caseKey?.startsWith(JSON.stringify([session, id]).slice(0, -1))) return;
-  const status = panel.querySelector("[data-artifact-status]");
-  panel._loading = true;
-  panel.querySelector(".case-artifacts-body").setAttribute("aria-busy", String(!panel._loaded));
-  if (!panel._loaded) status.textContent = "Đang tải…";
-  try {
-    const query = new URLSearchParams({session, case: id});
-    const data = await api("/api/case-artifacts?" + query);
-    if (!panel.isConnected || S.sid !== session || CASES.id !== id) return;
-    const brief = data.brief?.text || "Brief sẽ hiện khi runner chuẩn bị ngữ cảnh cho case.";
-    const script = data.script?.text || "Chưa có script để chạy trong lượt này.";
-    for (const [kind, text] of [["brief", brief], ["script", script]]) {
-      const element = panel.querySelector(`[data-artifact="${kind}"]`);
-      if (element.textContent !== text) element.textContent = text;
-    }
-    const knowledge = panel.querySelector('[data-artifact="knowledge"]');
-    const html = data.knowledge.length ? data.knowledge.map(item => `<section class="case-knowledge-entry">
-      <strong>${esc(KNOWLEDGE_LABELS[item.heading] || item.heading)}</strong>
-      <small class="mut">${item.turn === null ? "Từ brief lưu trong phiên" : `Lượt ${item.turn} · ${item.opened ? "AI đã mở" : "Đang chờ AI mở"}`}</small>
-      <pre tabindex="0">${esc(item.text)}</pre></section>`).join("") : '<p class="small mut">Chưa có knowledge hoặc gợi ý được ghi lại cho case này.</p>';
-    if (knowledge._html !== html) {
-      knowledge.innerHTML = html;
-      knowledge._html = html;
-    }
-    const updated = data.script && new Date(data.script.updated * 1000).toLocaleTimeString("vi-VN");
-    status.textContent = data.attempt ? `Lượt chạy ${data.attempt}${updated ? ` · Script cập nhật lúc ${updated}` : ""}` : "";
-    panel._loaded = true;
-  } catch {
-    status.textContent = "Chưa tải được tài liệu của case. Đóng rồi mở lại để thử lại.";
-  } finally {
-    panel._loading = false;
-    panel.querySelector(".case-artifacts-body").setAttribute("aria-busy", "false");
-  }
-}
-
-function renderSessionControls(s, current, reviewing) {
-  const controls = $("#session-controls");
-  const phase = s.session.phase, editable = phase === "REVIEW";
-  const selected = s.cases.filter(c => c.selected);
-  const failedCount = selected.filter(c => ["FAIL", "BLOCKED"].includes(c.verdict || c.status)).length;
-  setSessionClock(s);
-  const timerEl = $("#session-elapsed");
-  if (timerEl) timerEl.hidden = !sessionClock;
-  const html = `<div class="session-actions" aria-label="Thao tác phiên">
-      ${editable ? labeledButton("play", "Xác nhận và chạy", `id="confirm-review" data-blocked="${!!s.blockers.length}" onclick="confirmRun('${s.sha}')"`, "pri") : ""}
-      ${phase === "RUN" && !s.runner_missing ? labeledButton("stop", "Dừng phiên", `id="stop-session" onclick="post('/api/stop')"`, "red") : ""}
-      ${phase === "STOPPED" || s.runner_missing ? labeledButton("play", "Chạy tiếp phiên", `id="resume-session" onclick="post('/api/resume')"`, "pri") : ""}
-      ${["DONE", "STOPPED"].includes(phase) && s.session.data.confirmed && failedCount > 0 ? labeledButton("reload", `Chạy lại lỗi (${failedCount})`, `id="rerun-failed-session" onclick="rerunFailed()" ${(s.pending_replays || []).length ? "disabled" : ""}`, "pri") : ""}
-      ${s.session.data.confirmed ? labeledButton("download", "Xuất Excel", 'id="export-session" onclick="exportReport()"') : ""}
-    </div>`;
-  controls.hidden = false;
-  if (controls._html !== html) {
-    const focused = controls.contains(document.activeElement) && document.activeElement.id;
-    controls.innerHTML = html;
-    controls._html = html;
-    if (focused) controls.querySelector(`#${CSS.escape(focused)}`)?.focus({preventScroll: true});
-  }
-  drawSessionClock();
-}
-
-function sessionNotes(s) {
-  return `${s.session.data.report ? `<p class="attachment">Excel · ${esc(s.session.data.report)}</p>` : ""}
-    ${s.blockers.length ? `<details class="review-blockers small" data-disclosure="blockers"><summary>${s.blockers.length} mục cần xử lý trước khi chạy</summary><ul>${s.blockers.map(b => `<li>${esc(b)}</li>`).join("")}</ul></details>` : ""}`;
-}
-
-function reviewDetail(s, c) {
-  const editable = s.session.phase === "REVIEW";
-  const a = c.analysis || {}, id = arg(c.id);
-  let h = `<article class="card"><h3>Phân tích testcase</h3>
-    <div class="row small mut">Rõ ràng ${esc(a.clarity?.score ?? "—")}/5 · Đủ thông tin ${esc(a.sufficiency?.score ?? "—")}/5${a.profile ? ` · Profile ${esc(a.profile)}` : ""}</div>
-    ${(a.problems || []).length ? `<ul class="warn small">${a.problems.map(problem => `<li>${esc(problem)}</li>`).join("")}</ul>` : ""}
-    ${renderAnswers(c, editable)}
-    ${(a.conflicts || []).map((cf, i) => `<div class="case-conflict small"><strong>Mâu thuẫn bước ${esc(cf.step)}</strong><p>Testcase: ${esc(cf.testcase)}<br>BD: ${esc(cf.bd)} (${esc(cf.ref)})</p>
-      ${editable ? `<div class="row">${iconButton("book", "Theo BD", `onclick="decide(${id},${i},'bd')" aria-pressed="${a.decisions?.[i] === "bd"}"`, a.decisions?.[i] === "bd" ? "pri" : "")} ${iconButton("list", "Theo testcase", `onclick="decide(${id},${i},'testcase')" aria-pressed="${a.decisions?.[i] === "testcase"}"`, a.decisions?.[i] === "testcase" ? "pri" : "")}</div>` : esc(a.decisions?.[i] || "")}</div>`).join("")}
-  </article>`;
-  h += `<section class="card"><h3>Testcase gốc</h3>
-    ${caseSource(c)}
-    ${(a.quality_notes || []).length ? `<details data-disclosure="notes"><summary>Ghi chú về testcase</summary><ul>${a.quality_notes.map(note => `<li>${esc(note)}</li>`).join("")}</ul></details>` : ""}
-  </section>`;
-  if (!c.analysis) return h;
-  return h + `<section class="card"><h3>Kế hoạch thực thi</h3>
-    ${(a.setup || []).length ? `<h4>Chuẩn bị</h4><ul>${a.setup.map(x => `<li><strong>${x.via === "rpc" ? "RPC" : "UI"}</strong> · ${esc(x.what || [x.model, x.op].filter(Boolean).join(" "))}</li>`).join("")}</ul>` : ""}
-    ${(a.steps || []).map(x => `<section class="step"><strong>Bước ${esc(x.n)}</strong><p class="case-text">${esc(x.action)}</p><div class="case-check"><strong>Kỳ vọng</strong> · ${esc(x.expected)}${x.database ? `<div class="small">DB: ${esc(JSON.stringify(x.database))}</div>` : ""}
-      ${x.oracle?.quote ? `<div class="small mut">${esc(x.oracle.source)} ${esc(x.oracle.ref)} · ${esc(x.oracle.quote)}</div>` : ""}</div></section>`).join("")}
-    ${(a.files || []).length ? `<p class="small">Tệp: ${a.files.map(esc).join(", ")}</p>` : ""}
-    ${(a.screens || []).length ? `<details data-disclosure="screens"><summary>Màn hình và thao tác được kiểm tra</summary><div class="small">${a.screens.map(esc).join(", ")}${(a.under_test || []).map(t => `<div>${esc(t.join(" "))}</div>`).join("")}</div></details>` : ""}
-    ${editable ? `<details data-disclosure="editor"><summary>Sửa phân tích nâng cao</summary><textarea id="ed-${esc(c.id)}" aria-label="JSON phân tích ${esc(c.id)}">${esc(JSON.stringify(a,null,1))}</textarea>${iconButton("save", "Lưu phân tích", `onclick="saveA(${id})"`)}</details>` : ""}
-  </section>`;
-}
-async function sel(id,on){await api("/api/select",{session:S.sid,cases:{[id]:on}});render()}
-async function decide(id,i,f){await api("/api/review",{session:S.sid,case:id,decision:{index:i,follow:f}});render()}
-async function saveA(id){try{await api("/api/review",{session:S.sid,case:id,analysis:JSON.parse($("#ed-"+CSS.escape(id)).value)});render()}catch(e){alert(e.message)}}
-async function confirmRun(sha){if(!confirm("Xác nhận phân tích và bắt đầu chạy?"))return;try{await api("/api/confirm",{session:S.sid,sha});render()}catch(e){alert(e.message)}}
-
-function collectCaseEvidence(x) {
-  const r = x.result || {}, replay = x.replay || {}, items = [];
-  for (const step of (r.steps || [])) {
-    for (const ev of (step.evidence || [])) {
-      if (!ev?.path) continue;
-      items.push({
-        path: ev.path,
-        badge: `B${step.n} · ${ev.ok === false || step.status === "FAIL" ? "✕" : "✓"}`,
-        cls: ev.ok === false || step.status === "FAIL" ? "fail" : "pass",
-        caption: ev.caption || step.title || `Bước ${step.n}`,
-        at: ev.at || step.at || ""
-      });
-    }
-  }
-  if (r.inspection?.image) {
-    items.push({path: r.inspection.image, badge: "Inspect", cls: "", caption: "Ảnh Odoo để AI đối chiếu", at: ""});
-  }
-  (replay.evidence || []).forEach((path, i) => {
-    items.push({path, badge: `Replay #${i + 1}`, cls: replay.status === "FAIL" ? "fail" : "pass", caption: `Ảnh replay ${i + 1}`, at: ""});
-  });
-  return items;
-}
-
-function waitingAgentBanner(s, x) {
-  if (!["RUNNING", "QUEUED"].includes(x.status)) return "";
-  const evs = s.case_activity?.[x.id] || [];
-  let waitEv = null;
-  for (let i = evs.length - 1; i >= 0; i--) {
-    const k = evs[i].kind;
-    if (["agent_call", "script_written", "case_done", "step_started"].includes(k)) break;
-    if (k === "agent_stalled" || k === "agent_waiting") { waitEv = evs[i]; break; }
-  }
-  if (!waitEv) return "";
-  const stalled = waitEv.kind === "agent_stalled";
-  const launcher = waitEv.data?.launcher || "oqa";
-  const cmd = `${launcher} session next --session ${s.session.id} --case ${x.id}`;
-  return `<div class="review-pass-box" role="status">
-    <div class="small"><strong>${stalled ? `Chưa có agent oqa-case nhận lượt (đã chờ ${esc(waitEv.data?.waited_s ?? 60)}s)` : "Đang chờ agent oqa-case nhận lượt"}</strong></div>
-    <div class="small mut">Đồng hồ giới hạn thời gian của case chỉ bắt đầu tính khi agent nhận lượt. Nếu chưa có worker trực, hãy chạy lệnh sau trong phiên agent:</div>
-    <div class="row" style="justify-content:space-between;gap:8px;">
-      <code class="small" style="overflow-wrap:anywhere;">${esc(cmd)}</code>
-      <button type="button" class="btn" onclick="navigator.clipboard?.writeText(${arg(cmd)});showToast('Đã copy lệnh chạy agent')">Copy lệnh</button>
-    </div>
-  </div>`;
-}
-
-function progressExecBody(s, x) {
-  const r = x.result || {}, id = arg(x.id);
-  const replay = x.replay || {}, replayPending = (s.pending_replays || []).includes(x.id);
-  const evidence = collectCaseEvidence(x);
-  const steps = r.steps || [];
-
-  const galleryHtml = evidence.length ? `
-    <section class="d-box" data-evidence-gallery>
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <span class="d-box-label">Evidence chụp màn hình (${evidence.length})</span>
-        <span class="small mut">Bấm ảnh để phóng to · ←/→ duyệt</span>
-      </div>
-      <div class="ev-grid">
-        ${evidence.map(ev => `
-          <figure class="ev-card ${ev.cls === "fail" ? "ev-fail" : ""}">
-            <button type="button" class="ev-thumb-btn" onclick="openZoom(this)">
-              <img src="${img(ev.path)}" alt="${esc(`${ev.badge} — ${ev.caption}${ev.at ? ` (${ev.at})` : ""}`)}" loading="lazy">
-              <span class="ev-badge ${ev.cls}">${esc(ev.badge)}</span>
-            </button>
-            <figcaption class="ev-cap">
-              <strong title="${esc(ev.caption)}">${esc(ev.caption)}</strong>
-              ${ev.at ? `<span title="${esc(ev.at)}">${esc(ev.at)}</span>` : ""}
-            </figcaption>
-          </figure>
-        `).join("")}
-      </div>
-    </section>` : "";
-
-  const stepsHtml = steps.length ? `
-    <section class="d-box">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <span class="d-box-label">Kết quả từng bước (${steps.length})</span>
-        <span class="small mut">Replay: ${replayPending ? "đang chờ" : (replay.status ? caseBadge(replay.status) : "—")}</span>
-      </div>
-      <div class="exec-steps">
-        ${steps.map(st => `
-          <div class="exec-step ${esc(st.status || "")}">
-            <div class="exec-step-top">
-              <span>B${esc(st.n)}. ${esc(st.title || `Bước ${st.n}`)}</span>
-              <span class="mono ${st.status === "FAIL" ? "c-fail" : st.status === "PASS" ? "c-pass" : ""}">${esc(st.status || "—")}${st.seconds != null ? ` · ${st.seconds.toFixed(1)}s` : ""}</span>
-            </div>
-            ${st.at ? `<div class="exec-step-meta">@ ${esc(st.at)}</div>` : ""}
-            ${st.error ? `<div class="mono c-fail" style="font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;">${esc(st.error)}</div>` : ""}
-            ${(st.checks || []).length ? `<ul class="exec-checks">${st.checks.map(ch => `<li>${ch.ok === false ? "✕" : "✓"} ${esc(ch.detail || ch.kind || "")}</li>`).join("")}</ul>` : ""}
-          </div>
-        `).join("")}
-      </div>
-    </section>` : "";
-
-  return `
-    ${waitingAgentBanner(s, x)}
-    ${r.error ? `<div class="d-box err"><span class="d-box-label">Lỗi ghi nhận</span><div class="mono" style="font-size:11.5px;white-space:pre-wrap;overflow-wrap:anywhere;">${esc(r.error)}</div></div>` : ""}
-    ${r.agent_judgement ? `<div class="d-box"><span class="d-box-label">Nhận định Agent / Reviewer</span><div>${esc(r.agent_judgement)}</div></div>` : ""}
-    ${(s.pending_reviews || {})[x.id] ? `<div class="review-pass-box"><div class="small"><strong>PASS có cờ nhạy cảm cần chấm lại:</strong> <code>${esc((s.pending_reviews[x.id] || []).join(", "))}</code></div>
-      <div class="row">${labeledButton("check", "Xác nhận PASS", `type="button" onclick="reviewPass(${id},'APPROVE')"`, "pri")}${labeledButton("close", "Từ chối PASS", `type="button" onclick="reviewPass(${id},'REJECT')"`, "red")}</div></div>` : ""}
-    ${galleryHtml}
-    ${stepsHtml}
-    ${!replayPending && (replay.error || replay.detail?.length) ? `<div class="d-box err"><span class="d-box-label">Lỗi Replay</span><div class="mono" style="font-size:11.5px;white-space:pre-wrap;">${esc(replay.error || replay.detail.join("\n"))}</div></div>` : ""}`;
-}
-
-function caseInputsSummary(s, c) {
-  const a = c.analysis || {}, r = c.result || {};
-  const screens = a.screens || [], files = a.files || [], setup = a.setup || [], rpcWrites = r.rpc_writes || [];
-  const artKey = JSON.stringify([s.session.id, c.id]);
-  const cached = CASES.artifacts.get(artKey);
-  const kbItems = cached?.knowledge || [];
-
-  return `<section class="d-box">
-    <div style="display:flex;justify-content:space-between;align-items:center;">
-      <span class="d-box-label">Nội dung cung cấp cho Testcase</span>
-      <button type="button" class="link-mini" onclick="CASES.drawerTab='artifacts';updateCaseColumns();">Xem full Brief &amp; Script →</button>
-    </div>
-    <div class="d-kv">${caseSourceCompact(c)}</div>
-    ${(screens.length || files.length || setup.length || rpcWrites.length) ? `
-      <div style="border-top:1px solid var(--line);padding-top:8px;margin-top:4px;display:flex;flex-direction:column;gap:6px;">
-        ${screens.length ? `<div><div class="small mut" style="margin-bottom:3px;">Màn hình liên quan</div><div class="ctx-tags">${screens.map(sc => `<span class="ctx-tag">${esc(sc)}</span>`).join("")}</div></div>` : ""}
-        ${(setup.length || rpcWrites.length) ? `<div><div class="small mut" style="margin-bottom:3px;">Chuẩn bị dữ liệu (Setup / RPC)</div><div class="ctx-tags">
-          ${setup.map(x => `<span class="ctx-tag">${x.via === "rpc" ? "RPC" : "UI"}: ${esc(x.what || [x.model, x.op].filter(Boolean).join(" "))}</span>`).join("")}
-          ${rpcWrites.map(w => `<span class="ctx-tag">RPC ${esc(w.op)} ${esc(w.model)}</span>`).join("")}
-        </div></div>` : ""}
-        ${files.length ? `<div><div class="small mut" style="margin-bottom:3px;">Tệp đính kèm</div><div class="ctx-tags">${files.map(f => `<span class="ctx-tag">${esc(f)}</span>`).join("")}</div></div>` : ""}
-      </div>` : ""}
-    <div id="case-kb-summary" style="border-top:1px solid var(--line);padding-top:8px;margin-top:4px;">
-      ${cached ? renderKbSummaryHtml(kbItems, c) : '<span class="small mut">Đang tải Knowledge &amp; Brief đã gửi cho AI…</span>'}
-    </div>
-  </section>`;
-}
-
-function renderKbSummaryHtml(kbItems, c) {
-  const links = c.script ? `<a href="/api/file?path=${encodeURIComponent(c.script)}" target="_blank">Mở script.py</a>` : "";
-  if (!kbItems.length) {
-    return `<div style="display:flex;justify-content:space-between;align-items:center;"><span class="small mut">Chưa có mục Knowledge/Hint riêng trong brief.</span><span class="small">${links}</span></div>`;
-  }
-  return `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
-      <span class="small mut">Knowledge &amp; Gợi ý đã bơm cho AI (${kbItems.length})</span>
-      <span class="small">${links}</span>
-    </div>
-    <div class="kb-mini-list">${kbItems.slice(0, 3).map(item => `
-      <div class="kb-mini-item">
-        <strong>${esc(KNOWLEDGE_LABELS[item.heading] || item.heading)}</strong>
-        <pre>${esc(item.text)}</pre>
-      </div>`).join("")}</div>`;
-}
-
-async function loadCaseArtifactsSummary(session, id) {
-  const artKey = JSON.stringify([session, id]);
-  if (CASES.artifacts.has(artKey)) return;
-  try {
-    const data = await api("/api/case-artifacts?" + new URLSearchParams({session, case: id}));
-    CASES.artifacts.set(artKey, data);
-    if (S.sid === session && CASES.id === id && CASES.drawerTab === "exec") {
-      const box = $("#case-kb-summary");
-      const current = CASES.state?.cases.find(x => x.id === id);
-      if (box && current) box.innerHTML = renderKbSummaryHtml(data.knowledge || [], current);
-    }
-  } catch {
-    const box = $("#case-kb-summary");
-    if (box) box.innerHTML = '<span class="small mut">Không tải được tóm tắt Knowledge.</span>';
-  }
-}
-
-const BASE_TITLE = document.title;
-
-function waited(at) {
-  const minutes = Math.max(0, Math.round((Date.now() / 1000 - at) / 60));
-  return minutes < 1 ? "vừa hỏi" : minutes < 60 ? `chờ ${minutes} phút` : `chờ ${Math.floor(minutes / 60)} giờ ${minutes % 60} phút`;
-}
-
-function questionCard(q, cases, where) {
-  const label = esc(cases.get(q.case_id)?.raw?.title || "");
-  const field = `answer-${where}-${q.id}`;
-  return `<article data-question="${q.id}"><div class="row"><code>${esc(q.case_id || "")}</code>${where === "banner" ? `<strong>${label}</strong>` : ""}
-      <span class="small mut">${waited(q.at)}</span></div>
-    <p class="case-text">${esc(q.text)}</p>
-    ${q.options.length ? `<div class="row">${q.options.map(option => labeledButton("save", option, `type="button" onclick="answerQuestion(${q.id},${arg(option)})"`, "pri")).join("")}</div>` : ""}
-    <form data-question-form="${q.id}" onsubmit="sendAnswer(event)">
-      <textarea id="${field}" aria-label="Câu trả lời cho ${esc(q.case_id || "")}" maxlength="3000" required rows="3" oninput="editQuestion(event)"
-        placeholder="${q.options.length ? "Hoặc nhập câu trả lời khác" : "Nhập câu trả lời"}">${esc(S.answerDrafts.get("q:" + q.id) || "")}</textarea>
-      ${labeledButton("save", "Gửi câu trả lời", 'type="submit"')}
-    </form></article>`;
-}
-
-function caseQuestions(s, c) {
-  const cases = new Map(s.cases.map(x => [x.id, x]));
-  const mine = (s.questions || []).filter(q => q.case_id === c.id);
-  const open = mine.filter(q => !q.answer), done = mine.filter(q => q.answer);
-  if (!mine.length) return "";
-  return `<section class="card ${open.length ? "question-card" : ""}"><h3>Câu hỏi của AI cho case này${open.length ? ` (${open.length} đang chờ bạn)` : ""}</h3>
-    ${open.length ? '<p class="small mut">AI dừng lại cho tới khi bạn trả lời ở đây.</p>' : ""}
-    ${open.map(q => questionCard(q, cases, "case")).join("")}
-    ${done.length ? `<details data-disclosure="questions-done"><summary>Đã trả lời (${done.length})</summary>${done.map(q =>
-      `<p class="case-text">${esc(q.text)}<br><span class="mut">→ ${esc(q.answer.text)}</span></p>`).join("")}</details>` : ""}</section>`;
-}
-
-function renderQuestions(s) {
-  const box = $("#question-panel");
-  if (!box) return;
-  const all = s.questions || [];
-  const open = all.filter(q => !q.answer), done = all.filter(q => q.answer).slice(-5).reverse();
-  const cases = new Map(s.cases.map(c => [c.id, c]));
-  const html = (open.length ? `<section class="card question-card" role="alert"><h3>${open.length} câu hỏi đang chờ bạn trả lời</h3>
-    <p class="small mut">AI của từng case dừng lại cho tới khi bạn trả lời ở đây. Không cần trả lời trong chat.</p>
-    ${open.map(q => questionCard(q, cases, "banner")).join("")}</section>` : "")
-    + (done.length ? `<details class="card question-done"><summary>Đã trả lời (${done.length} gần nhất)</summary>
-      ${done.map(q => `<p class="case-text"><code>${esc(q.case_id || "")}</code> ${esc(q.text)}<br><span class="mut">→ ${esc(q.answer.text)}</span></p>`).join("")}</details>` : "");
-  if (box._html !== html) {
-    const focused = box.contains(document.activeElement) && document.activeElement.id;
-    box.innerHTML = html;
-    box._html = html;
-    if (focused) box.querySelector(`#${CSS.escape(focused)}`)?.focus({preventScroll: true});
-  }
-  document.title = (open.length ? `(${open.length}) ` : "") + BASE_TITLE;
-}
-
-function editQuestion(event) {
-  S.answerDrafts.set("q:" + event.target.closest("[data-question-form]").dataset.questionForm, event.target.value);
-}
-
-async function answerQuestion(id, text) {
-  try {
-    await api("/api/answer", {session: S.sid, question: id, text});
-    S.answerDrafts.delete("q:" + id);
-    await render();
-  } catch (error) {
-    alert(error.message);
-  }
-}
-
-async function sendAnswer(event) {
-  event.preventDefault();
-  const form = event.currentTarget, id = Number(form.dataset.questionForm), text = form.querySelector("textarea").value.trim();
-  if (text) await answerQuestion(id, text);
-}
-
-function hintPanel(s, c) {
-  const history = (s.hints || []).filter(hint => hint.case_id === c.id);
-  const allowed = s.session.data.confirmed && ["RUN", "REPORT", "DONE", "STOPPED"].includes(s.session.phase)
-    && c.selected && c.status !== "SKIPPED" && !["PASS", "FAIL"].includes(c.verdict);
-  if (!allowed && !history.length) return "";
-  const key = answerKey(s.session.id, c.id, "hint");
-  return `<section class="card"><h3>Gợi ý cho AI</h3>
-    ${history.length ? `<ul class="small">${history.map(hint => `<li class="case-text">${esc(hint.data.text)}</li>`).join("")}</ul>` : ""}
-    ${allowed ? `<form class="answers" data-case="${esc(c.id)}" oninput="editHint(event)" onsubmit="sendHint(event)">
-      <label><span>${c.verdict === "BLOCKED" ? "Gửi gợi ý để thử lại theo kế hoạch đã duyệt." : "Gợi ý sẽ được đưa vào lượt xử lý kế tiếp."}</span>
-      <textarea aria-label="Gợi ý cho AI" maxlength="3000" required rows="3" placeholder="Ví dụ: mở tab Chi tiết rồi chọn dòng có mã của lần chạy.">${esc(S.hintDrafts.get(key) || "")}</textarea></label>
-      ${labeledButton("save", c.verdict === "BLOCKED" ? "Gửi và thử lại" : "Gửi gợi ý", 'type="submit"')}
-    </form>` : ""}</section>`;
-}
-
-function editHint(event) {
-  S.hintDrafts.set(answerKey(S.sid, event.currentTarget.dataset.case, "hint"), event.target.value);
-}
-
-async function sendHint(event) {
-  event.preventDefault();
-  const form = event.currentTarget, session = S.sid, id = form.dataset.case;
-  const text = form.querySelector("textarea").value.trim();
-  const button = form.querySelector("button");
-  if (!text || button.disabled) return;
-  button.disabled = true;
-  try {
-    const result = await api("/api/hint", {session, case: id, text});
-    const key = answerKey(session, id, "hint");
-    if ((S.hintDrafts.get(key) || "").trim() === text) S.hintDrafts.delete(key);
-    if (result.paused) alert("Đã lưu gợi ý. AI sẽ dùng khi phiên chạy tiếp.");
-    if (S.sid === session) await render();
-  } catch (error) {
-    alert(error.message);
-  } finally {
-    button.disabled = false;
-  }
-}
-async function post(p){return api(p,{session:S.sid}).then(r=>{render();return r}).catch(e=>alert(e.message))}
-function exportReport(){
-  if (!S.sid) return;
-  showToast("Đang xuất và tải file Excel…");
-  window.location.assign("/api/report-download?session=" + encodeURIComponent(S.sid));
-}
-async function rerun(id){try{await api("/api/rerun",{session:S.sid,case:id});showToast(`Đã xếp hàng chạy lại ${id} — cần agent oqa-case nhận lượt.`);render()}catch(e){alert(e.message)}}
-async function rerunFailed(){
-  if (!confirm("Chạy lại tất cả case FAIL và BLOCKED trong phiên này?")) return;
-  try { await api("/api/rerun-failed", {session: S.sid}); showToast("Đã xếp hàng chạy lại các case lỗi — cần agent oqa-case nhận lượt."); render(); }
-  catch(e) { alert(e.message); }
-}
-async function reviewPass(id, action) {
-  let reason = "";
-  if (action === "REJECT") {
-    reason = prompt(`Lý do từ chối PASS của ${id} (sẽ đưa về hàng đợi chạy lại):`) || "";
-    if (!reason.trim()) return;
-  }
-  try {
-    await api("/api/review-pass", {session: S.sid, case: id, action, reason});
-    showToast(action === "APPROVE" ? `Đã xác nhận PASS cho ${id}.` : `Đã từ chối PASS và xếp hàng chạy lại ${id}.`);
-    render();
-  } catch (e) { alert(e.message); }
-}
-
-function copyBugReport(id) {
-  const s = CASES.state, c = s?.cases.find(x => x.id === id);
-  if (!c) return;
-  const r = c.result || {};
-  const lines = [
-    `[${S.ws}] ${c.id}: ${c.raw.title || c.id}`,
-    `Session: ${s.session.id} | Workbook: ${workbook(s.session)} | Profile: ${c.analysis?.profile || "—"}`,
-    `Verdict: ${c.verdict || c.status}`,
-    c.raw.expected ? `Expected: ${c.raw.expected}` : "",
-    r.error ? `Error: ${r.error}` : "",
-    r.agent_judgement ? `Note: ${r.agent_judgement}` : ""
-  ].filter(Boolean).join("\n");
-  navigator.clipboard?.writeText(lines).then(() => showToast(`Đã copy Bug Report cho ${c.id}`)).catch(() => showToast(`Đã chuẩn bị Bug Report cho ${c.id}`));
-}
-
-async function replayScript(button, id) {
-  const session = S.sid;
-  button.disabled = true;
-  try {
-    await api("/api/replay", {session, case: id});
-    if (S.sid === session) await render();
-  } catch (error) {
-    alert(error.message);
-    button.disabled = false;
-  }
-}
-
-async function scripts(key){
-  const d = await api("/api/scripts?ws=" + encodeURIComponent(S.ws));
-  if (key !== viewKey()) return;
-  const envs = new Set(d.results.map(r => r.env));
-  let h=`<div class="card row"><b>${d.scripts.length} script</b> Môi trường <input id="renv" value="main" size="8"> Song song <input id="rjobs" value="4" size="2">
-    ${iconButton("play", "Chạy regression", `onclick="api('/api/regress',{ws:S.ws,env:$('#renv').value,jobs:$('#rjobs').value}).then(()=>alert('Đang chạy nền'))"`, "pri")}</div>
-    <div class="card"><table><tr><th>Script</th><th>Case</th>${[...envs].map(e=>`<th>${esc(e)}</th>`).join("")}</tr>`;
-  for(const s of d.scripts){h+=`<tr><td><a href="/api/file?path=${encodeURIComponent(s.path)}" target="_blank">${esc(s.name)}</a></td><td>${esc(s.case)} <span class="small mut">${esc(s.title||"")}</span></td>
-    ${[...envs].map(e=>{const r=d.results.find(r=>r.script==s.name&&r.env==e);return `<td>${r?badge(r.status)+` <span class="small mut">${r.seconds}s</span>`:""}</td>`}).join("")}</tr>`}
-  showContent(h+`</table></div>`);
-}
-async function knowledge(key){
-  const ks = await api("/api/knowledge?ws=" + encodeURIComponent(S.ws));
-  if (key !== viewKey()) return;
-  let h=`<div class="card row"><input id="kt" placeholder="Điều cần nhớ cho dự án này" style="flex:1"><input id="km" placeholder="model" size="16">${iconButton("add", "Thêm bài học", `onclick="api('/api/knowledge',{ws:S.ws,text:$('#kt').value,model:$('#km').value}).then(render)"`, "pri")}</div><div class="card"><table><tr><th>Trạng thái</th><th>Model / màn hình</th><th>Nội dung</th><th></th></tr>`;
-  for(const k of ks) h+=`<tr><td>${badge(k.status=="approved"?"PASS":"REVIEW")} ${k.status=="approved"?"đã duyệt":"nháp"}</td><td class="small">${esc(k.model)} ${esc(k.screen)}</td><td>${esc(k.text)}<div class="small mut">${esc(k.evidence)}</div></td>
-    <td>${k.status !== "approved" ? iconButton("check", "Duyệt bài học", `onclick="api('/api/knowledge',{id:${arg(k.id)},status:'approved'}).then(render)"`) : ""} ${iconButton("remove", "Xóa bài học", `onclick="api('/api/knowledge',{id:${arg(k.id)},delete:1}).then(render)"`, "red")}</td></tr>`;
-  showContent(h+`</table></div>`);
-}
-async function wsTab(key){
-  const all = await api("/api/workspaces");
-  if (key !== viewKey()) return;
-  S.workspaces = all;
-  renderSidebarEnv();
-  const isNew = S.editingWs === "__NEW__" || (!all.length && !S.ws);
-  const editName = isNew ? "" : (all.some(x => x.name === S.editingWs) ? S.editingWs : (all.some(x => x.name === S.ws) ? S.ws : all[0]?.name || ""));
-  const w = (!isNew && all.find(x => x.name === editName)) || {
-    name: "", envs: {main: {url: "", db: ""}}, profiles: {admin: {login: "admin"}},
-    test_prefix: "AUTO_TEST_", workers: 4, lang: "vi", source_dir: "", bd_roots: []
-  };
-  const listHtml = all.length ? all.map(item => {
-    const isCurrent = item.name === S.ws;
-    const isEditing = !isNew && item.name === w.name;
-    const envsSummary = Object.entries(item.envs || {}).map(([ek, ev]) =>
-      `<code>${esc(ek)}</code>: ${esc(ev.url || "—")}${ev.db ? ` (${esc(ev.db)})` : ""}`).join(" · ");
-    return `<article class="ws-card ${isEditing ? "editing" : ""}">
-      <div class="ws-card-top">
-        <div>
-          <div class="ws-card-title"><span class="mono">${esc(item.name)}</span>${isCurrent ? '<span class="v PASS">Đang chọn</span>' : ""}</div>
-          <div class="small mut" style="margin-top:2px;">${envsSummary || "Chưa có môi trường"}</div>
-        </div>
-        <div class="row" style="gap:6px;flex-wrap:nowrap;">
-          ${!isCurrent ? `<button type="button" class="btn" data-ws-switch="${esc(item.name)}">Chuyển sang</button>` : ""}
-          <button type="button" class="btn ${isEditing ? "pri" : ""}" data-ws-edit="${esc(item.name)}">Chỉnh sửa</button>
-        </div>
-      </div>
-      <div class="ws-kv">
-        <div>Profiles: <strong>${esc(Object.keys(item.profiles || {}).join(", ") || "—")}</strong></div>
-        <div>Workers / Lang: <strong class="mono">${esc(item.workers ?? 4)} · ${esc(item.lang || "vi")}</strong></div>
-        <div>Prefix: <strong class="mono">${esc(item.test_prefix || "—")}</strong></div>
-        <div>Phiên / BD: <strong class="mono">${esc(item.session_count ?? 0)} phiên · ${esc((item.bd_roots || []).length)} BD</strong></div>
-        <div style="grid-column:1/-1;">Source dir: <strong class="mono">${esc(item.source_dir || "Chưa cấu hình")}</strong></div>
-      </div>
-    </article>`;
-  }).join("") : '<div class="card"><p class="mut">Chưa có workspace nào. Điền form bên cạnh để tạo workspace đầu tiên.</p></div>';
-
-  showContent(`<div class="ws-layout">
-    <section class="ws-list-col" aria-label="Danh sách workspace">
-      <div class="ws-list-head">
-        <div><h2 style="margin:0;">Tất cả workspace (${all.length})</h2><span class="small mut">Chọn để chuyển nhanh hoặc chỉnh sửa cấu hình</span></div>
-        ${labeledButton("add", "Tạo workspace mới", 'type="button" id="ws-new-btn"', isNew ? "pri" : "")}
-      </div>
-      ${listHtml}
-    </section>
-    <form id="ws-config" class="config" autocomplete="off">
-      <section class="card">
-        <div class="toolbar"><h2>${isNew ? "Tạo workspace mới" : `Chỉnh sửa: ${esc(w.name)}`}</h2>${isNew && all.length ? '<button type="button" class="btn" id="ws-cancel-new">Hủy</button>' : ""}</div>
-        <div class="config-fields">
-          ${configField("Tên workspace", "workspace", w.name, w.name ? "readonly" : KEY_INPUT)}
-          ${configField("Tiền tố dữ liệu test", "prefix", w.test_prefix)}
-          ${configField("Số lượt chạy song song", "workers", w.workers, 'type="number" min="1" step="1" required')}
-          ${configField("Ngôn ngữ", "lang", w.lang, 'placeholder="vi"')}
-        </div>
-        <div class="config-fields" style="margin-top:12px;">
-          ${configField("Thư mục mã nguồn Odoo (source_dir)", "source_dir", w.source_dir || "", 'placeholder="C:\\\\Users\\\\...\\\\addons"')}
-        </div>
-        <div style="margin-top:12px;">
-          <label class="small" style="display:grid;gap:4px;"><span>Thư mục tài liệu BD (bd_roots, mỗi dòng 1 đường dẫn)</span>
-            <textarea name="bd_roots" rows="2" style="min-height:60px;" placeholder="D:\\Projects\\Odoo\\BD">${esc((w.bd_roots || []).join("\n"))}</textarea>
-          </label>
-        </div>
-      </section>
-      <section class="card"><div class="toolbar"><h2>Môi trường Odoo</h2>${iconButton("add", "Thêm môi trường", 'type="button" data-add="env"')}</div>
-        <div data-rows="env">${Object.entries(w.envs || {}).map(([name, value]) => configRow("env", name, value, !!w.name)).join("")}</div>
-      </section>
-      <section class="card"><div class="toolbar"><h2>Profile đăng nhập</h2>${iconButton("add", "Thêm profile", 'type="button" data-add="profile"')}</div>
-        <div data-rows="profile">${Object.entries(w.profiles || {}).map(([name, value]) => configRow("profile", name, value, !!w.name)).join("")}</div>
-      </section>
-      <section class="card"><h2>Thông tin đăng nhập theo môi trường</h2><p class="small mut">Để trống mật khẩu để giữ mật khẩu đã lưu. Chỉ điền tài khoản riêng nếu khác tài khoản mặc định của profile.</p>
-        <div id="ws-credentials"></div>
-      </section>
-      <div class="row">${labeledButton("save", "Lưu cấu hình", 'type="submit"', "pri")}<span class="warn" role="alert"></span></div>
-    </form>
-  </div>`);
-
-  $("#ws-new-btn")?.addEventListener("click", () => { S.editingWs = "__NEW__"; wsTab(viewKey()); });
-  $("#ws-cancel-new")?.addEventListener("click", () => { S.editingWs = S.ws; wsTab(viewKey()); });
-  $("#main").querySelectorAll("[data-ws-edit]").forEach(btn => {
-    btn.onclick = () => { S.editingWs = btn.dataset.wsEdit; wsTab(viewKey()); };
-  });
-  $("#main").querySelectorAll("[data-ws-switch]").forEach(btn => {
-    btn.onclick = async () => {
-      S.ws = btn.dataset.wsSwitch;
-      S.editingWs = S.ws;
-      S.sid = "";
-      $("#ws").value = S.ws;
-      renderSidebarEnv();
-      await loadSessions();
-      showToast(`Đã chuyển sang workspace ${S.ws}`);
-      openView("cases");
-    };
-  });
-  const form = $("#ws-config");
-  function sync() {
-    const area = form.querySelector("#ws-credentials");
-    const touched = new Map([...area.querySelectorAll("fieldset")].map(row => [row.dataset.key, row]));
-    const pairs = [...new Set(configNames(form, "env"))].flatMap(env =>
-      [...new Set(configNames(form, "profile"))].map(profile => [env, profile]));
-    area.innerHTML = pairs.map(([env, profile]) => {
-      const id = `${env}/${profile}`, row = touched.get(id);
-      const login = row?.querySelector('[name="login"]').value ?? w.profiles[profile]?.logins?.[env] ?? "";
-      return `<fieldset data-key="${esc(id)}" data-env="${esc(env)}" data-profile="${esc(profile)}"><legend>${esc(env)} / ${esc(profile)}</legend><div class="config-fields">
-        ${configField("Tài khoản riêng", "login", login)}
-        ${configField("Mật khẩu mới", "password", "", 'type="password" autocomplete="new-password"')}
-      </div></fieldset>`;
-    }).join("");
-    for (const row of area.querySelectorAll("fieldset")) {
-      row.querySelector('[name="password"]').value = touched.get(row.dataset.key)?.querySelector('[name="password"]').value ?? "";
-    }
-  }
-  form.onclick = event => {
-    const add = event.target.closest("[data-add]"), remove = event.target.closest("[data-remove]");
-    if (add) {
-      const kind = add.dataset.add;
-      const rows = form.querySelector(`[data-rows="${kind}"]`);
-      rows.insertAdjacentHTML("beforeend", configRow(kind));
-      rows.lastElementChild.querySelector("input").focus();
-    } else if (remove) {
-      remove.closest("fieldset").remove();
-      sync();
-    }
-  };
-  form.onchange = event => { if (event.target.name === "key") sync(); };
-  form.onsubmit = event => { event.preventDefault(); saveWs(form, w); };
-  sync();
-}
-
-const KEY_INPUT = 'pattern="[\\p{L}\\p{N}_.\\-]+" required';
-const configField = (label, name, value, attrs = "") => `<label><span>${label}</span><input name="${name}" value="${esc(value)}" ${attrs}></label>`;
-const configRows = (form, kind) => [...form.querySelectorAll(`[data-rows="${kind}"] > fieldset`)];
-const configValue = (row, name) => row.querySelector(`[name="${name}"]`).value.trim();
-const configNames = (form, kind) => configRows(form, kind).map(row => configValue(row, "key")).filter(Boolean);
-
-function configRow(kind, name = "", value = {}, saved = false) {
-  const env = kind === "env";
-  return `<fieldset><legend>${env ? "Môi trường" : "Profile"}</legend><div class="config-fields">
-    ${configField(env ? "Tên môi trường" : "Tên profile", "key", name, saved ? "readonly" : KEY_INPUT)}
-    ${env ? configField("URL Odoo", "url", value.url, 'type="url" placeholder="http://localhost:8069" required') + configField("Database", "db", value.db)
-          : configField("Tài khoản mặc định", "login", value.login, "required")}
-    <div>${iconButton("remove", `Bỏ ${env ? "môi trường" : "profile"} ${name}`.trim(), 'type="button" data-remove', "red")}</div>
-  </div></fieldset>`;
-}
-
-async function saveWs(form, original) {
-  const feedback = form.querySelector('[role="alert"]');
-  const submit = form.querySelector('button[type="submit"]');
-  feedback.textContent = "";
-  try {
-    const name = configValue(form, "workspace");
-    const envs = Object.create(null), profiles = Object.create(null), passwords = Object.create(null);
-    for (const row of configRows(form, "env")) {
-      const key = configValue(row, "key"), url = configValue(row, "url");
-      if (Object.hasOwn(envs, key)) throw new Error(`Tên môi trường bị trùng: ${key}`);
-      if (!/^https?:\/\//i.test(url)) throw new Error("URL Odoo phải bắt đầu bằng http:// hoặc https://.");
-      envs[key] = {...original.envs[key], url, db: configValue(row, "db")};
-    }
-    for (const row of configRows(form, "profile")) {
-      const key = configValue(row, "key");
-      if (Object.hasOwn(profiles, key)) throw new Error(`Tên profile bị trùng: ${key}`);
-      profiles[key] = {...original.profiles[key], login: configValue(row, "login"), logins: Object.create(null)};
-    }
-    if (!Object.keys(envs).length || !Object.keys(profiles).length) throw new Error("Cần ít nhất một môi trường và một profile.");
-    for (const row of form.querySelectorAll("#ws-credentials fieldset")) {
-      const {env, profile, key} = row.dataset;
-      if (!Object.hasOwn(envs, env) || !Object.hasOwn(profiles, profile)) continue;
-      const login = configValue(row, "login");
-      const password = row.querySelector('[name="password"]').value;
-      if (login) profiles[profile].logins[env] = login;
-      if (password) passwords[key] = password;
-    }
-    submit.disabled = true;
-    const bdRoots = (form.querySelector('[name="bd_roots"]')?.value || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    const sourceDir = form.querySelector('[name="source_dir"]')?.value.trim() || "";
-    const data = {...original, envs, profiles, test_prefix: configValue(form, "prefix"), workers: Number(configValue(form, "workers")), lang: configValue(form, "lang"), source_dir: sourceDir, bd_roots: bdRoots};
-    await api("/api/workspace", {name, data, passwords});
-    S.ws = name;
-    S.editingWs = name;
-    location.search = locationFor("", "workspace");
-  } catch (error) {
-    feedback.textContent = error.message;
-    submit.disabled = false;
-  }
-}
-const VIEW_LABELS = {form: "Form", list: "Danh sách", kanban: "Kanban", search: "Tìm kiếm"};
-const MAP = {xmlid: "", detail: null, kind: "actions", profile: "admin", items: [], request: 0};
-const MAP_KIND = {actions: "Action", menus: "Menu", views: "View"};
-const MAP_ENTRY = {
-  visible: "Hiện ở chế độ thường", debug_only: "Chỉ hiện khi bật debug", hidden: "Ẩn ở cả hai chế độ", inactive: "Inactive",
-  inactive_parent: "Menu cha inactive", menu: "Có đường menu", no_menu: "Không thấy đường menu",
-  unverified: "Chưa xác minh đường vào", extension: "View kế thừa",
-};
-const mapActive = item => `<span class="v ${item.active ? "PASS" : "map-inactive"}">${item.active ? "Active" : "Inactive"}</span>`;
-const mapUrl = (route, filters = {}) => route + "?" + new URLSearchParams({ws: S.ws, profile: MAP.profile, ...filters});
-
-async function screens() {
-  MAP.xmlid = "";
-  MAP.detail = null;
-  const initial = new URLSearchParams(location.search);
-  MAP.kind = Object.hasOwn(MAP_KIND, initial.get("catalog")) ? initial.get("catalog") : "actions";
-  const profiles = Object.keys(S.workspaces?.find(w => w.name === S.ws)?.profiles || {});
-  MAP.profile = profiles.includes(initial.get("profile")) ? initial.get("profile") : profiles.includes("admin") ? "admin" : profiles[0] || "admin";
-  showContent(`<div class="map-layout">
-    <section class="card map-browser" aria-label="Danh mục Odoo">
-      <div class="map-catalog-controls">
-        <div id="map-kind" class="map-catalog-tabs" aria-label="Danh mục">
-          ${Object.entries(MAP_KIND).map(([key, label]) => `<button type="button" class="btn" data-kind="${key}" aria-pressed="false">${label}</button>`).join("")}
-        </div>
-        <div class="map-catalog-filters">
-          <label class="small">Profile <select id="map-profile">${(profiles.length ? profiles : ["admin"]).map(profile =>
-            `<option ${profile === MAP.profile ? "selected" : ""} value="${esc(profile)}">${esc(profile)}</option>`).join("")}</select></label>
-          ${labeledButton("reload", "Cập nhật sitemap", 'id="map-refresh" type="button"')}
-        </div>
-        <form id="map-search" class="map-search" onsubmit="event.preventDefault();findS()">
-          <input id="sq" placeholder="Tên, model, XML ID" aria-label="Tìm trong sitemap">
-          ${iconButton("search", "Tìm trong sitemap", 'type="submit"')}
-        </form>
-        <div id="map-inventory-filters" class="map-catalog-filters">
-          <select id="map-active" aria-label="Trạng thái"><option value="all">Mọi trạng thái</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
-          <select id="map-entry-filter" aria-label="Đường vào"></select>
-        </div>
-      </div>
-      <div id="sr"></div>
-    </section>
-    <section id="screen-detail" class="card map-detail" aria-label="Chi tiết sitemap">
-      <p class="mut">Chọn một mục trong sitemap để xem chi tiết.</p>
-    </section>
-  </div>`);
-  $("#map-kind").onclick = event => {
-    const kind = event.target.closest("button[data-kind]")?.dataset.kind;
-    if (kind && kind !== MAP.kind) {
-      MAP.kind = kind;
-      updateMapFilters();
-      findS();
-    }
-  };
-  $("#map-profile").onchange = event => {
-    MAP.profile = event.target.value;
-    MAP.xmlid = "";
-    $("#screen-detail").textContent = "Chọn một mục trong sitemap để xem chi tiết.";
-    findS();
-  };
-  $("#map-active").onchange = $("#map-entry-filter").onchange = findS;
-  $("#map-refresh").onclick = refreshSitemap;
-  updateMapFilters();
-  const entry = initial.get("entry");
-  if ([...$("#map-entry-filter").options].some(option => option.value === entry)) $("#map-entry-filter").value = entry;
-  await findS();
-  if (initial.get("screen") && S.tab === "screens") await openScreen(initial.get("screen"));
-}
-
-function updateMapFilters() {
-  $("#map-kind").querySelectorAll("button").forEach(button =>
-    button.setAttribute("aria-pressed", String(button.dataset.kind === MAP.kind)));
-  $("#map-inventory-filters").hidden = MAP.kind === "actions";
-  const entries = MAP.kind === "menus" ? ["visible", "debug_only", "hidden", "inactive", "inactive_parent", "unverified"] :
-    ["menu", "debug_only", "no_menu", "extension", "unverified"];
-  $("#map-entry-filter").innerHTML = '<option value="all">Mọi đường vào</option>' + entries.map(entry =>
-    `<option value="${entry}">${MAP_ENTRY[entry]}</option>`).join("");
-  $("#map-active").value = "all";
-}
-
-async function refreshSitemap(event) {
-  const button = event.currentTarget, ws = S.ws, profile = MAP.profile;
-  button.disabled = true;
-  $("#sr").innerHTML = '<p class="mut small">Đang cập nhật danh mục từ Odoo…</p>';
-  try {
-    await api("/api/sitemap-refresh", {ws, profile});
-    if (button.isConnected && S.ws === ws && MAP.profile === profile) await findS();
-  } catch (error) {
-    if (button.isConnected) $("#sr").innerHTML = `<p class="warn">${esc(error.message)}</p>`;
-  } finally {
-    button.disabled = false;
-  }
-}
-
-function actionButton(action, showMenu) {
-  const entry = action.menu || (action.debug_menu_paths?.length ? "Debug · " + action.debug_menu_paths[0] : action.model);
-  return `<li><button class="map-entry" type="button" data-xmlid="${esc(action.xmlid)}"
-    aria-current="${action.xmlid === MAP.xmlid}">${esc(action.name)}<small>${esc(showMenu ? entry : action.model)}</small></button></li>`;
-}
-
-function menuTree(actions) {
-  const tree = {children: new Map(), actions: []};
-  const pathless = {children: new Map(), actions: []};
-  for (const action of actions) {
-    const route = action.menu || (action.debug_menu_paths?.length ? "Chỉ hiện khi bật debug/" + action.debug_menu_paths[0] : "");
-    const parts = route.split(/\s*\/\s*/).filter(Boolean);
-    let branch = parts.length ? tree : pathless;
-    for (const part of parts) {
-      if (!branch.children.has(part)) branch.children.set(part, {children: new Map(), actions: []});
-      branch = branch.children.get(part);
-    }
-    branch.actions.push(action);
-  }
-  if (pathless.actions.length) tree.children.set("Action không gắn menu", pathless);
-
-  function branchList(branch) {
-    const menus = [...branch.children].map(([label, child]) =>
-      `<li><details><summary>${esc(label)}</summary>${branchList(child)}</details></li>`).join("");
-    return `<ul class="map-tree">${branch.actions.map(a => actionButton(a, false)).join("")}${menus}</ul>`;
-  }
-  return branchList(tree);
-}
-
-async function findS() {
-  const browser = $("#sr"), kind = MAP.kind, query = $("#sq").value.trim(), request = ++MAP.request;
-  browser.innerHTML = '<p class="mut small">Đang đọc sitemap…</p>';
-  try {
-    const r = kind === "actions" ? await api(mapUrl("/api/screens", {q: query})) :
-      await api(mapUrl("/api/sitemap-catalog", {kind, q: query, status: $("#map-active").value, entry: $("#map-entry-filter").value}));
-    if (browser !== $("#sr") || request !== MAP.request) return;
-    if (kind === "actions") {
-      browser.innerHTML = r.length
-        ? `<p class="small mut">${r.length} action</p>${query ? `<ul class="map-tree">${r.map(a => actionButton(a, true)).join("")}</ul>` : menuTree(r)}`
-        : '<p class="mut small">Không có action phù hợp. Dùng Cập nhật sitemap để đọc lại Odoo.</p>';
-    } else {
-      MAP.items = r.items;
-      renderMapInventory(browser, r, kind);
-    }
-    browser.onclick = event => {
-      const action = event.target.closest("[data-xmlid]");
-      const record = event.target.closest("[data-map-id]");
-      if (action) openScreen(action.dataset.xmlid);
-      if (record) openMapRecord(kind, Number(record.dataset.mapId));
-    };
-  } catch (error) {
-    if (browser === $("#sr") && request === MAP.request) browser.innerHTML = `<p class="warn">${esc(error.message)}</p>`;
-  }
-}
-
-function renderMapInventory(browser, data, kind) {
-  if (!data.built) {
-    browser.innerHTML = '<p class="mut small">Bấm Cập nhật sitemap để lấy danh mục active và inactive.</p>';
-    return;
-  }
-  browser.innerHTML = `<p class="mut small">${data.items.length}/${data.total} mục · ${esc(MAP.profile)}</p>
-    ${data.notes.map(note => `<p class="warn small">${esc(note)}</p>`).join("")}
-    <ul class="map-tree"></ul>${labeledButton("add", "Xem thêm", 'type="button" data-map-more hidden')}`;
-  const list = browser.querySelector("ul"), more = browser.querySelector("[data-map-more]");
-  let offset = 0;
-  const append = () => {
-    const page = data.items.slice(offset, offset + 60);
-    list.insertAdjacentHTML("beforeend", page.map(item => `<li><button class="map-entry map-catalog-item" type="button" data-map-id="${item.id}">
-      <span>${esc(item.path || item.name)}<small>${[item.model, item.type, item.xmlid].filter(Boolean).map(esc).join(" · ")}</small>
-      ${item.entry !== "inactive" ? `<small>${esc(MAP_ENTRY[item.entry])}</small>` : ""}</span>${mapActive(item)}</button></li>`).join(""));
-    offset += page.length;
-    more.hidden = offset >= data.items.length;
-  };
-  more.onclick = append;
-  append();
-}
-
-async function openMapRecord(kind, id) {
-  const item = MAP.items.find(row => row.id === id), panel = $("#screen-detail");
-  if (!item || !panel) return;
-  const selection = `record:${kind}:${id}`;
-  MAP.xmlid = selection;
-  MAP.detail = null;
-  const heading = `<h2>${esc(item.path || item.name)}</h2><div class="row small">${mapActive(item)}${esc(MAP_ENTRY[item.entry])}</div>
-    ${item.xmlid ? `<p class="map-identity small">XML ID <code>${esc(item.xmlid)}</code></p>` : ""}`;
-  if (kind === "menus") {
-    panel.innerHTML = heading + (item.action_xmlid ?
-      labeledButton("right", "Xem action", `onclick="openScreen(${arg(item.action_xmlid)})"`) :
-      item.action ? `<p class="small">Action ${esc(item.action.split(",")[0])}</p>` : "");
-    return;
-  }
-  panel.innerHTML = heading + '<p class="mut">Đang đọc khai báo view…</p>';
-  try {
-    const detail = await api(mapUrl("/api/sitemap-view", {id}));
-    if (panel !== $("#screen-detail") || MAP.xmlid !== selection) return;
-    MAP.detail = detail;
-    const links = item.actions.filter(action => action.xmlid);
-    panel.innerHTML = heading + `<p class="map-identity small">${esc(item.type)} · <code>${esc(item.model)}</code></p>
-      ${item.parent ? `<p class="small">View cha <code>${esc(item.parent_xmlid || item.parent)}</code></p>` : ""}
-      ${item.menu_paths.length ? `<ul class="small">${item.menu_paths.map(path => `<li>${esc(path)}</li>`).join("")}</ul>` : ""}
-      ${item.debug_menu_paths?.length ? `<ul class="small">${item.debug_menu_paths.map(path => `<li>${esc(path)} · Debug</li>`).join("")}</ul>` : ""}
-      ${links.length ? `<div class="row">${links.map(action => labeledButton("right", action.name, `onclick="openScreen(${arg(action.xmlid)})"`)).join("")}</div>` : ""}
-      <p class="mut small">Khai báo XML gốc của view</p>` + mapViewControls(detail);
-    renderView();
-  } catch (error) {
-    if (panel === $("#screen-detail") && MAP.xmlid === selection) panel.innerHTML = heading + `<p class="warn">${esc(error.message)}</p>`;
-  }
-}
-
-function mapViewControls(detail) {
-  const views = Object.keys(detail.views || {});
-  return `<div class="row"><label for="map-view">View</label><select id="map-view" onchange="renderView()">
-    <option value="">Tất cả view</option>
-    ${views.map(v => `<option value="${esc(v)}">${esc(VIEW_LABELS[v] || v)}</option>`).join("")}
-  </select>
-  <input id="map-match" aria-label="Lọc trường, nút và bộ lọc" placeholder="Lọc theo nhãn hoặc tên kỹ thuật" oninput="renderView()">
-  <label class="small"><input id="map-required" type="checkbox" onchange="renderView()"> Trường bắt buộc</label></div>
-  <div id="map-view-data"></div>`;
-}
-
-async function openScreen(xmlid) {
-  const panel = $("#screen-detail");
-  MAP.xmlid = xmlid;
-  MAP.detail = null;
-  for (const button of document.querySelectorAll(".map-entry")) {
-    button.setAttribute("aria-current", String(button.dataset.xmlid === xmlid));
-  }
-  panel.innerHTML = '<p class="mut">Đang đọc chi tiết màn hình…</p>';
-  try {
-    const r = await api(mapUrl("/api/screen", {xmlid}));
-    if (panel !== $("#screen-detail") || xmlid !== MAP.xmlid) return;
-    MAP.detail = r;
-    const query = new URLSearchParams(locationFor(S.sid, "screens"));
-    query.set("screen", xmlid);
-    query.set("catalog", MAP.kind);
-    query.set("profile", MAP.profile);
-    history.replaceState(null, "", "?" + query);
-    const views = Object.keys(r.views || {});
-    panel.innerHTML = `<h2>${esc(r.name || xmlid)}</h2>
-      ${r.menu ? `<div class="mut small">${esc(r.menu)}</div>` : ""}
-      <p class="map-identity small">XML ID <code>${esc(xmlid)}</code> · Model <code>${esc(r.model)}</code>${r.view_mode ? ` · ${esc(r.view_mode)}` : ""}</p>
-      ${views.length ? mapViewControls(r) : r.view_error ? `<p class="warn">Odoo gặp lỗi khi dựng view. Bảng bên dưới hiển thị các trường khai báo trên model.</p>
-      <details class="small"><summary>Chi tiết lỗi Odoo</summary><pre>${esc(r.view_error)}</pre></details>
-      <div id="map-view-data"></div>` : '<p class="mut">Action này không có view được lập chỉ mục.</p>'}`;
-    if (views.length || r.view_error) renderView();
-    if (matchMedia("(max-width: 760px)").matches) panel.scrollIntoView({block: "start"});
-  } catch (e) {
-    if (panel === $("#screen-detail") && xmlid === MAP.xmlid) panel.innerHTML = `<p class="warn">${esc(e.message)}</p>`;
-  }
-}
-
-const modifierSet = value => ![false, null, undefined, "", "False", "false", "0", 0].includes(value);
-const modifierFixed = value => [true, "True", "true", "1", 1].includes(value);
-function modifier(label, value) {
-  if (!modifierSet(value)) return "";
-  return `<div class="map-meta">${label}${modifierFixed(value) ? "" : ` khi <code>${esc(value)}</code>`}</div>`;
-}
-
-function mapTable(title, headers, rows, total) {
-  return `<section class="map-section"><h4>${title} <span class="mut small">${rows.length === total ? total : `${rows.length}/${total}`}</span></h4>
-    ${rows.length ? `<div class="map-table"><table><thead><tr>${headers.map(h => `<th scope="col">${h}</th>`).join("")}</tr></thead>
-      <tbody>${rows.map(row => `<tr>${row.map(value => `<td>${value}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
-      : '<p class="mut small">Không có mục phù hợp.</p>'}</section>`;
-}
-
-const FIELD_HEADERS = ["Nhãn", "Tên kỹ thuật", "Kiểu · Model liên quan · Widget", "Điều kiện và giá trị"];
-
-function mapFieldRow(f) {
-  return [
-    esc(f.label), `<code>${esc(f.name)}</code>`, [f.type, f.relation, f.widget].filter(Boolean).map(esc).join(" · ") || "—",
-    [modifier("Bắt buộc", f.required), modifier("Chỉ đọc", f.readonly), modifier("Ẩn", f.invisible),
-      f.domain ? `<div class="map-meta">Domain <code>${esc(f.domain)}</code></div>` : "",
-      f.selection?.length ? `<details><summary>${f.selection.length} giá trị</summary>${f.selection.map(([key, label]) => `<div><code>${esc(key)}</code> · ${esc(label)}</div>`).join("")}</details>` : ""].join("") || "—"
-  ];
-}
-
-function viewFields(view, prefix = "") {
-  return (view.fields || []).flatMap(f => {
-    const name = prefix + f.name;
-    const subviews = f.subviews || {};
-    const embedded = subviews.list || subviews.form || subviews.kanban;
-    return [{...f, name}, ...(embedded ? viewFields(embedded, name + ".") : [])];
-  });
-}
-
-function renderNotebooks(notebooks, fieldFilter, prefix = "") {
-  return notebooks.map((notebook, index) => {
-    const position = prefix + (index + 1);
-    const name = notebook.label || notebook.name;
-    return `<section class="map-notebook"><h4>Notebook ${esc(position)}${name ? ` · ${esc(name)}` : ""}</h4>
-      ${modifier("Ẩn", notebook.invisible)}
-      ${(notebook.pages || []).map((tab, tabIndex) => {
-        const fields = viewFields(tab);
-        return `<details class="map-tab">
-          <summary>${esc(tab.label || tab.name || `Tab ${tabIndex + 1}`)} ${tab.name ? `<code>${esc(tab.name)}</code>` : ""}</summary>
-          ${modifier("Ẩn", tab.invisible)}
-          ${mapTable("Trường trong tab", FIELD_HEADERS, fields.filter(fieldFilter).map(mapFieldRow), fields.length)}
-          ${renderNotebooks(tab.notebooks || [], fieldFilter, `${position}.${tabIndex + 1}.`)}
-        </details>`;
-      }).join("")}</section>`;
-  }).join("");
-}
-
-function renderView() {
-  const screen = MAP.detail;
-  if (screen.view_error) {
-    const fields = screen.model_fields || [];
-    $("#map-view-data").innerHTML = mapTable("Trường trên model", FIELD_HEADERS, fields.map(mapFieldRow), fields.length);
-    return;
-  }
-  const selected = $("#map-view").value;
-  const words = $("#map-match").value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  const required = $("#map-required").checked;
-  const matches = item => words.every(word => [item.name, item.label, item.type, item.relation, item.widget]
-    .some(value => String(value || "").toLowerCase().includes(word)));
-  const fieldFilter = field => matches(field) && (!required || modifierSet(field.required));
-  $("#map-view-data").innerHTML = Object.entries(screen.views).filter(([kind]) => !selected || selected === kind).map(([kind, view]) => {
-    const allFields = viewFields(view);
-    const fields = allFields.filter(fieldFilter).map(mapFieldRow);
-    const buttons = (view.buttons || []).filter(matches).map(b => [
-      esc(b.label || b.name), `<code>${esc(b.name)}</code>`, esc(b.type) || "—", modifier("Ẩn", b.invisible) || "—"
-    ]);
-    const filters = (view.filters || []).filter(matches).map(f => [
-      esc(f.label || f.name), `<code>${esc(f.name)}</code>`, f.group_by ? "Nhóm theo" : "Lọc"
-    ]);
-    return `<section class="map-section" aria-label="${esc(VIEW_LABELS[kind] || kind)}">
-      ${selected ? "" : `<h3>${esc(VIEW_LABELS[kind] || kind)}</h3>`}
-      ${renderNotebooks(view.notebooks || [], fieldFilter)}
-      ${mapTable("Trường", FIELD_HEADERS, fields, allFields.length)}
-      ${mapTable("Nút", ["Nhãn", "Tên kỹ thuật", "Kiểu", "Điều kiện"], buttons, view.buttons?.length || 0)}
-      ${mapTable("Bộ lọc", ["Nhãn", "Tên kỹ thuật", "Kiểu"], filters, view.filters?.length || 0)}</section>`;
-  }).join("");
-}
-const CMD = {open: false, idx: 0};
-function cmdItems(q) {
-  const query = q.trim().toLowerCase();
-  const list = [
-    {label: "Mở Danh sách & Chỉnh sửa Workspace", sub: "Workspace", run: () => { S.editingWs = S.ws; openView("workspace"); }},
-    {label: "Tạo Workspace mới", sub: "Workspace", run: () => { S.editingWs = "__NEW__"; openView("workspace"); }},
-    {label: "Đổi giao diện Sáng / Tối", sub: "Theme", run: () => $("#theme").click()},
-    ...Object.entries(TOOLS).map(([k, lbl]) => ({label: `Mở ${lbl}`, sub: "Tool", run: () => openView(k)})),
-    ...(S.workspaces || []).map(w => ({label: `Chuyển workspace → ${w.name}`, sub: "Switch WS", run: async () => {
-      S.ws = w.name; S.editingWs = w.name; S.sid = ""; $("#ws").value = w.name; renderSidebarEnv(); await loadSessions(); openView("cases");
-    }})),
-    ...((CASES.state?.cases || []).map(c => ({label: `${c.id}: ${c.raw.title || c.id}`, sub: c.verdict || c.status, run: () => {
-      if (!sessionTab()) openView("cases");
-      selectDashboardCase(c.id);
-    }})))
-  ];
-  return query ? list.filter(x => `${x.label} ${x.sub}`.toLowerCase().includes(query)) : list.slice(0, 10);
-}
-function openCmd() {
-  CMD.open = true; CMD.idx = 0;
-  $("#cmd-backdrop").hidden = false;
-  $("#cmd-input").value = "";
-  renderCmd("");
-  $("#cmd-input").focus();
-}
-function closeCmd() { CMD.open = false; $("#cmd-backdrop").hidden = true; }
-function renderCmd(q) {
-  const items = cmdItems(q);
-  CMD.idx = Math.min(CMD.idx, Math.max(0, items.length - 1));
-  $("#cmd-list").innerHTML = items.map((it, i) =>
-    `<button type="button" class="cmd-item" role="option" aria-selected="${i === CMD.idx}" data-ci="${i}"><span>${esc(it.label)}</span><span class="cmd-sub">${esc(it.sub)}</span></button>`
-  ).join("") || '<div style="padding:12px;color:var(--mut);font-size:0.8rem;">Không tìm thấy lệnh phù hợp.</div>';
-  $("#cmd-list").querySelectorAll("[data-ci]").forEach(b => b.onclick = () => { items[Number(b.dataset.ci)].run(); closeCmd(); });
-}
-$("#cmd-trigger").onclick = openCmd;
-$("#cmd-backdrop").onclick = e => { if (e.target.id === "cmd-backdrop") closeCmd(); };
-$("#cmd-input").oninput = e => { CMD.idx = 0; renderCmd(e.target.value); };
-$("#cmd-input").onkeydown = e => {
-  const items = cmdItems(e.target.value);
-  if (e.key === "ArrowDown") { e.preventDefault(); CMD.idx = Math.min(items.length - 1, CMD.idx + 1); renderCmd(e.target.value); }
-  else if (e.key === "ArrowUp") { e.preventDefault(); CMD.idx = Math.max(0, CMD.idx - 1); renderCmd(e.target.value); }
-  else if (e.key === "Enter" && items[CMD.idx]) { e.preventDefault(); items[CMD.idx].run(); closeCmd(); }
-  else if (e.key === "Escape") { e.preventDefault(); closeCmd(); }
-};
-window.addEventListener("keydown", e => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); CMD.open ? closeCmd() : openCmd(); return; }
-  if (CMD.open || zoomDialog.open) return;
-  const tag = document.activeElement?.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-  if (e.key === "/" && $("#case-search")) { e.preventDefault(); $("#case-search").focus(); return; }
-  if (e.key === "Escape" && S.tab === "cases" && CASES.drawerOpen) { CASES.drawerOpen = false; updateCaseColumns(); return; }
-  if ((e.key === "ArrowDown" || e.key === "ArrowUp") && S.tab === "cases" && $("#case-list")) {
-    const picks = [...$("#case-list").querySelectorAll("[data-case-pick]")].map(b => b.dataset.casePick);
-    if (!picks.length) return;
+  const wss = await api("/api/workspaces");
+  if (!wss.some(w => w.name === S.ws)) S.ws = wss[0]?.name || "";
+  $("#ws").innerHTML = wss.map(w => `<option value="${esc(w.name)}"${w.name === S.ws ? " selected" : ""}>${esc(w.name)}</option>`).join("");
+  const sessions = S.ws ? await api("/api/sessions?ws=" + encodeURIComponent(S.ws)) : [];
+  if (!sessions.some(x => x.id === S.sid)) S.sid = sessions[0]?.id || "";
+  $("#sess").innerHTML = sessions.map(x => `<option value="${esc(x.id)}"${x.id === S.sid ? " selected" : ""}>${esc(String(x.workbook || "").split(/[\\/]/).pop())} · ${esc(x.id)} · ${esc(PHASE[x.phase] || x.phase)}</option>`).join("") || "<option>Chưa có phiên</option>";
+}
+
+const act = async (route, body) => { try { await api("/api/" + route, {session: S.sid, ...body}); } catch (e) { alert(e.message); } await load(); };
+
+document.addEventListener("click", e => {
+  const t = e.target;
+  if (t.closest("a.zoom")) {
     e.preventDefault();
-    const idx = picks.indexOf(CASES.id);
-    const next = e.key === "ArrowDown" ? Math.min(picks.length - 1, idx + 1) : Math.max(0, idx - 1);
-    CASES.drawerOpen = true;
-    selectDashboardCase(picks[next]);
-  }
+    const a = t.closest("a.zoom");
+    $("#zoom-title").textContent = a.dataset.title + (a.dataset.caption && !["Trước bước", "Sau bước"].includes(a.dataset.caption) ? " · " + a.dataset.caption : "");
+    $("#zoom-img").src = a.href;
+    $("#zoom-raw").href = a.href;
+    $("#zoom").showModal();
+  } else if (t.id === "zoom-close") $("#zoom").close();
+  else if (t.dataset.filter) { S.filter = t.dataset.filter; render(); }
+  else if (t.id === "stop") act("stop", {});
+  else if (t.id === "resume") act("resume", {});
+  else if (t.id === "rerun-failed") act("rerun-failed", {});
+  else if (t.id === "confirm") act("confirm", {sha: S.state.sha});
+  else if (t.id === "export") location.href = `/api/report-download?session=${encodeURIComponent(S.sid)}`;
+  else if (t.dataset.rerun) act("rerun", {case: t.dataset.rerun});
+  else if (t.dataset.replay) act("replay", {case: t.dataset.replay});
 });
-
-setInterval(drawSessionClock, 1000);
-$("#main").addEventListener("toggle", event => {
-  if (event.target.matches(".case-artifacts[open]")) loadCaseArtifacts();
+document.addEventListener("input", e => { if (e.target.id === "q") { S.query = e.target.value; render(); const q = $("#q"); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
+document.addEventListener("change", async e => {
+  if (e.target.id === "ws") { S.ws = e.target.value; S.sid = ""; await loadSessions(); await load(); }
+  else if (e.target.id === "sess") { S.sid = e.target.value; S.open.clear(); await load(); }
+  else if (e.target.dataset.pick) { await act("select", {cases: {[e.target.dataset.pick]: e.target.checked}}); }
+});
+document.addEventListener("toggle", e => {
+  const d = e.target;
+  if (d.classList && d.classList.contains("case")) d.open ? S.open.add(d.dataset.id) : S.open.delete(d.dataset.id);
 }, true);
-setInterval(() => {
-  const item = CASES.state?.cases.find(c => c.id === CASES.id);
-  if (item?.status === "RUNNING" || item?.status === "QUEUED") loadCaseArtifacts();
-}, 2000);
-boot().catch(e => showContent(`<div class="card warn">${esc(e.message)}</div>`));
+
+// Live: the server tells us when the database changed; fetch the state again (at most twice a second).
+let timer = null;
+function refreshSoon() { if (timer) return; timer = setTimeout(async () => { timer = null; try { await loadSessions(); await load(); } catch (e) { console.error(e); } }, 400); }
+(async () => {
+  await loadSessions();
+  await load();
+  const es = new EventSource("/api/updates");
+  es.addEventListener("change", refreshSoon);
+})();
 </script>
-</body>
-</html>

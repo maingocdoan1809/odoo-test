@@ -84,6 +84,7 @@ class Odoo(FormMemory, Expects):
                "start_url": self.page.url, "start_unsaved": unsaved}
         self.log["steps"].append(rec)
         self.current = rec
+        self._phase_shot(rec, "before")
         self._publish_step(rec)
         try:
             yield rec
@@ -106,6 +107,8 @@ class Odoo(FormMemory, Expects):
             rec["status"] = "PASS"
         finally:
             rec["seconds"] = round(time.time() - rec["started"], 2)
+            if rec["status"] != "BLOCKED":
+                self._phase_shot(rec, "after")
             self.current = None
             self._publish_step(rec)
 
@@ -166,6 +169,25 @@ class Odoo(FormMemory, Expects):
                 return []
         return loc.all()
 
+    def _phase_shot(self, rec, phase):
+        """The picture before a step starts, and the one after it ends (the last outlined check picture, else a plain one).
+        The dashboard shows them side by side for every step."""
+        if self.compact_evidence:
+            return
+        if phase == "after":
+            framed = [e for e in rec["evidence"] if e.get("framed") and e.get("phase") != "before"]
+            if framed:
+                framed[-1]["phase"] = "after"
+                return
+        try:
+            data = self.page.screenshot(type="png")
+        except Exception:
+            return
+        path = self.evidence_dir / f"s{rec['n']:02d}_{phase}.png"
+        path.write_bytes(data)
+        rec["evidence"].append({"path": str(path), "caption": "Trước bước" if phase == "before" else "Sau bước", "ok": True,
+                                "framed": False, "phase": phase, "at": describe(self.where())})
+
     def shot(self, caption, targets=(), ok=True):
         """Screenshot with the targets outlined. Identical pictures are kept once."""
         if self.compact_evidence and ok:
@@ -189,6 +211,14 @@ class Odoo(FormMemory, Expects):
             except Exception:
                 pass
             self.page.evaluate(js.HIGHLIGHT, handles)
+        regions = []
+        for h in handles:
+            try:
+                box = h.bounding_box()
+            except Exception:
+                box = None
+            if box:
+                regions.append({"x": round(box["x"]), "y": round(box["y"]), "w": round(box["width"]), "h": round(box["height"])})
         try:
             data = self.page.screenshot(type="png")
         finally:
@@ -205,6 +235,8 @@ class Odoo(FormMemory, Expects):
         path = self.evidence_dir / f"s{n:02d}_{len(self._shot_hashes):03d}.png"
         path.write_bytes(data)
         item = {"path": str(path), "caption": caption, "ok": ok, "framed": bool(handles), "at": describe(self.where())}
+        if regions:
+            item["regions"], item["viewport"] = regions, self.page.viewport_size and [self.page.viewport_size["width"], self.page.viewport_size["height"]]
         if self.current is not None:
             self.current["evidence"].append(item)
         return item
@@ -288,8 +320,9 @@ class Odoo(FormMemory, Expects):
         if m:
             self.model = m.group(1)
 
-    def menu(self, path):
-        """Click through menus by visible labels: 'Sales / Orders / Quotations'. Use when the testcase checks the menu path itself."""
+    def menu(self, path, ready=None):
+        """Click through menus by visible labels: 'Sales / Orders / Quotations'. Use when the testcase checks the menu path itself.
+        ready: a selector that proves the screen is open, for a custom OWL screen that has no standard Odoo view (a dashboard, a heatmap)."""
         self.action_xmlid = None
         parts = [p.strip() for p in path.split("/") if p.strip()]
         self.page.locator(".o_navbar_apps_menu button, .o_menu_toggle").first.click()
@@ -305,7 +338,7 @@ class Odoo(FormMemory, Expects):
                 raise ToolError(f"Menu {label!r} not found under {path!r}.", self.diagnose())
             self._click_target(item.first)
             self.settle()
-        self._wait_view()
+        self._wait_view(ready) if ready else self._wait_view()
 
     def back(self, label=None):
         self.control.back(label)

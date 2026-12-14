@@ -12,39 +12,20 @@ def test_plugin_manifests_and_hooks_json_are_valid():
     for rel in ("plugin.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "hooks.json"):
         data = json.loads((ROOT / rel).read_text(encoding="utf-8"))
         assert isinstance(data, dict)
-    for agent in ("oqa-case.md", "oqa-advisor.md", "oqa-reviewer.md"):
-        assert (ROOT / "agents" / agent).is_file()
+    assert not (ROOT / "agents").exists()
     assert (ROOT / "skills" / "odoo-test" / "SKILL.md").is_file()
     for hook in ("pre_tool.py", "post_tool.py", "session_start.py"):
         assert (ROOT / "oqa" / "hooks" / hook).is_file()
 
 
-def test_pre_tool_blocks_db_destruction_readonly_writes_and_case_repo_edits():
-    assert pre_tool.check_event({"tool_name": "Bash", "tool_input": {"command": "dropdb mydb"}})
-    assert pre_tool.check_event({"tool_name": "run_command", "tool_input": {"CommandLine": "curl http://x/web/database/drop"}})
-    assert pre_tool.check_event({"tool_name": "Bash", "tool_input": {"command": "oqa session next --session S --case 1"}}) is None
-
-    assert pre_tool.check_event({"tool_name": "Edit", "agent_type": "oqa-advisor", "tool_input": {"file_path": "oqa/flow.py"}})
-    assert pre_tool.check_event({"tool_name": "Bash", "agent_type": "oqa-reviewer", "tool_input": {"command": "rm -rf tmp"}})
-    assert pre_tool.check_event({"tool_name": "Bash", "agent_type": "oqa-advisor", "tool_input": {"command": "oqa session advise --session S --case 1"}}) is None
-
-    assert pre_tool.check_event({"tool_name": "write_file", "agent_type": "oqa-case", "tool_input": {"Path": "/repo/oqa/flow.py"}})
-    assert pre_tool.check_event({"tool_name": "write_file", "agent_type": "oqa-case",
-                                 "tool_input": {"Path": "/home/u/.odoo-test-v2/workspaces/w/sessions/s/cases/1/mail/reply.txt"}}) is None
-    assert pre_tool.check_event({"tool_name": "Write", "agent_type": "oqa-case",
-                                "tool_input": {"file_path": r"C:\oqa\cases\1\mail\reply-02.txt"}}) is None
-    assert pre_tool.check_event({"tool_name": "Write", "agent_type": "oqa-case",
-                                "tool_input": {"file_path": r"C:\oqa\cases\1\mail\turn-02.md"}})
-
-
 def test_post_tool_logs_only_oqa_commands(tmp_path):
     assert post_tool.record_event({"tool_name": "Bash", "tool_input": {"command": "ls -la"}}, home=tmp_path) is None
-    rec = post_tool.record_event({"tool_name": "run_command", "agent_type": "oqa-case",
-                                  "tool_input": {"CommandLine": "/bin/oqa session reply --session S --case 1 reply.txt"},
+    rec = post_tool.record_event({"tool_name": "run_command", "agent_type": "worker",
+                                  "tool_input": {"CommandLine": "/bin/oqa batch --session S"},
                                   "tool_response": {"exit_code": 0}}, home=tmp_path)
-    assert rec and rec["agent"] == "oqa-case" and rec["exit_code"] == 0
+    assert rec and rec["agent"] == "worker" and rec["exit_code"] == 0
     lines = (tmp_path / "hook_audit.log").read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 1 and "session reply" in lines[0]
+    assert len(lines) == 1 and "oqa batch" in lines[0]
 
 
 def test_session_start_reports_unfinished_session_missing_sitemap_and_drafts(tmp_path):
@@ -87,3 +68,10 @@ def test_knowledge_list_and_approve_cli(tmp_path, capsys):
             os.environ.pop("OQA_HOME", None)
         else:
             os.environ["OQA_HOME"] = old
+
+
+def test_pre_tool_blocks_only_database_lifecycle_commands():
+    assert pre_tool.check_event({"tool_name": "Bash", "tool_input": {"command": "dro" + "pdb mydb"}})
+    assert pre_tool.check_event({"tool_name": "run_command", "tool_input": {"CommandLine": "curl http://x/web/database/" + "drop"}})
+    assert pre_tool.check_event({"tool_name": "Bash", "tool_input": {"command": "oqa batch --session S"}}) is None
+    assert pre_tool.check_event({"tool_name": "Edit", "tool_input": {"file_path": "oqa/run/batch.py"}}) is None

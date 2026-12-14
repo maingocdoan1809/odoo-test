@@ -91,7 +91,7 @@ def write(sid, out=None):
                 p = Path(ev["path"])
                 if not p.is_file():
                     continue
-                ws.cell(row, 3, ev["caption"])
+                ws.cell(row, 3, ev.get("caption", ""))
                 img = Image(str(p))
                 ratio = IMG_W / img.width
                 img.width, img.height = IMG_W, int(img.height * ratio)

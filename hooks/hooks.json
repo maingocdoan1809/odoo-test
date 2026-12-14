@@ -1,5 +1,5 @@
 {
-  "description": "oqa lightweight hooks: guard Odoo DB lifecycle, keep advisor/reviewer read-only, restrict oqa-case writes, audit oqa CLI commands, and report unfinished sessions / missing sitemap / draft knowledge on SessionStart.",
+  "description": "oqa lightweight hooks: guard Odoo DB lifecycle, audit oqa CLI commands, and report unfinished sessions / missing sitemap / draft knowledge on SessionStart.",
   "hooks": {
     "PreToolUse": [
       {

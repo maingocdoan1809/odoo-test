@@ -6,7 +6,6 @@ from oqa.ui.dialog import Dialog
 from oqa.ui.errors import ExpectFailed, ToolError
 from oqa.ui.expect import Expects
 from oqa.ui.widgets import Form
-from oqa.run.inspection import capture
 
 
 def test_dialog_button_is_scoped_to_the_latest_visible_modal():
@@ -81,19 +80,6 @@ def test_link_uses_existing_record_selection_and_refuses_ambiguous_rows():
     o.list._search.assert_called_once_with(dialog, "Name", "Matching")
     o.list._select.assert_not_called()
     o._click_target.assert_called_once_with(add)
-
-
-def test_capture_renders_the_same_open_page_for_the_repair_agent(tmp_path):
-    live = MagicMock(out=tmp_path, runs=2)
-    live.o.diagnose.return_value = {"title": "Contacts"}
-    wizard = live.o.scope.return_value
-    wizard.aria_snapshot.return_value = 'dialog "Create Contact"'
-    screenshot = tmp_path / "inspection-2.jpg"
-    result = capture(live)
-    wizard.aria_snapshot.assert_called_once_with(timeout=1000)
-    live.page.screenshot.assert_called_once_with(path=str(screenshot), type="jpeg", quality=80, timeout=3500)
-    assert result == {"page": {"title": "Contacts", "accessibility": 'dialog "Create Contact"'},
-                      "image": str(screenshot)}
 
 
 def test_select_menu_scopes_first_choice_to_the_field_owning_the_portalled_menu():

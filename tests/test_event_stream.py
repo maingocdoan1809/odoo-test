@@ -18,35 +18,34 @@ def _stream(sid, **kw):
 
 def test_stream_prints_one_line_per_event_and_ends_with_the_session(tmp_path, capsys):
     sid = _session(tmp_path)
-    store.event(sid, "agent_waiting", "C1")
-    store.event(sid, "agent_call", "C1", {"role": "write"})                 # not for the coordinator: no line
+    store.event(sid, "confirmed", None, {"sha": "x"})
+    store.event(sid, "step_finished", "C1", {"step": 1})                    # per-step events go to the dashboard only
     store.event(sid, "dashboard_action", None, {"route": "hint", "case": "C1", "text": "use the menu"})
     store.set_phase(sid, "DONE")
     _stream(sid, after=0)
     lines = capsys.readouterr().out.strip().splitlines()
-    assert lines[0].endswith("start an oqa-case sub-agent for this case") and lines[0].startswith("#") and "agent_waiting C1" in lines[0]
+    assert lines[0].startswith("#") and "confirmed" in lines[0] and "oqa batch" in lines[0]
     assert any("dashboard_action" in line and "hint C1 use the menu" in line for line in lines)
-    assert not any("agent_call" in line for line in lines)
+    assert not any("step_finished" in line for line in lines)
     assert lines[-1].startswith("session_end DONE")
 
 
 def test_stream_continues_from_its_saved_cursor(tmp_path, capsys):
     sid = _session(tmp_path)
-    store.event(sid, "agent_waiting", "C1")
+    store.event(sid, "confirmed", None, {"sha": "x"})
     store.set_phase(sid, "DONE")
     _stream(sid, after=0)
     capsys.readouterr()
-    store.event(sid, "agent_question", "C1", {"question": "which tax?"})
+    store.event(sid, "case_done", "C1", {"verdict": "FAIL"})
     _stream(sid)                                                            # a re-armed monitor: only what is new
     out = capsys.readouterr().out
-    assert "agent_question C1" in out and "which tax?" in out and "agent_waiting" not in out
+    assert "case_done C1" in out and "FAIL" in out and "confirmed" not in out
 
 
 def test_events_endpoint_returns_every_event_of_the_session(tmp_path):
     sid = _session(tmp_path)
-    for n in range(120):                                                    # more than the 80 that /api/state shows
+    for n in range(120):
         store.event(sid, "run", "C1", {"attempt": n})
     events = store.events(sid, 0)
     assert len([e for e in events if e["kind"] == "run"]) == 120
-    assert len(server.state(sid)["events"]) == 80
     assert callable(server.Handler.do_GET)

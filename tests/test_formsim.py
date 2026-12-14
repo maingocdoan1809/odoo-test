@@ -292,13 +292,6 @@ def test_form_plan_command_prints_the_dry_run(monkeypatch, capsys):
     assert cli.main(["form", "plan", "x.action", "--ws", "w", "--set", "kind"]) == 2
 
 
-def test_the_repair_prompt_lists_the_simulation_warnings_as_information():
-    from oqa.run.context import failure_text
-    text = failure_text({"verdict": "ERROR", "error": "x", "steps": [], "findings": [
-        {"step": 1, "code": "set_hidden", "field": "discount", "message": "'discount' is hidden when the script sets it."}]})
-    assert "Form simulation warnings" in text and "set_hidden (discount)" in text and "not failures" in text
-
-
 def test_a_field_the_script_did_not_set_through_the_simulation_is_never_compared():
     s = sim()                                         # a new record: every field counts as changed, none as touched
     assert s.drift({"kind": "Service", "state": "Sales Order", "partner_id": "Nobody"}) == []

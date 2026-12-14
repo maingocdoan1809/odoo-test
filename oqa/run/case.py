@@ -14,13 +14,9 @@ from .. import OqaError, paths, workspace
 from ..odoo import sitemap
 from ..odoo.rpc import Odoo as Rpc
 from ..ui.errors import Blocked, FileNeeded, ProductDefect
-from .inspection import capture
-from .probe import apply as probe_browser
 from ..ui.location import describe
 from .taxonomy import classify
-from .script_units import (READ_ONLY_CHECKS, _compatible_browser_repair, _direct_calls, _generates_file,  # noqa: F401
-                           _hidden_button_failure, _hidden_button_name, _missing_file, _observe_in_step, _step_block,
-                           _step_no, can_resume, units)
+from .script_units import units
 
 VERDICT = {"ExpectFailed": "FAIL", "Blocked": "BLOCKED", "SettingMissing": "BLOCKED", "FixtureNeeded": "NEEDS_SETUP",
            "FileNeeded": "NEEDS_SETUP", "ProductDefect": "FAIL"}
@@ -76,8 +72,7 @@ class Live:
                  fixture_run=None, fixtures=None, compact_evidence=False):
         from playwright.sync_api import sync_playwright
 
-        from ..ui.data import Data
-        from ..ui.session import VIEWPORT, Odoo
+        from ..ui.session import VIEWPORT
         self.out = Path(out)
         self.out.mkdir(parents=True, exist_ok=True)
         self.plan, self.case, self.env_name, self.profile = plan or {}, case, env_name, profile
@@ -98,12 +93,6 @@ class Live:
         except Exception as err:
             self.close()
             raise OqaError(f"Cannot connect to Odoo ({e['url']}): {err}") from err
-        screens = {}
-        for x in self.plan.get("screens", []):
-            try:
-                screens[x] = sitemap.screen(self.rpc, ws, profile, x)
-            except Exception:
-                pass
         self._tracing = os.environ.get("OQA_TRACE") == "1"
         if self._tracing:
             self.context.tracing.start(screenshots=not compact_evidence, snapshots=not compact_evidence)
@@ -111,47 +100,58 @@ class Live:
         self.page.set_default_timeout(10000)
         if not headless:
             fit_window(self.page)
-        self.o = Odoo(self.page, self.rpc, evidence_dir=self.out / "evidence", case=case,
-                      under_test=self.plan.get("under_test", []), setup_allowed=self.plan.get("setup_allowed"),
-                      sitemap_screens=screens, plan=self.plan)
-        self.o.compact_evidence = compact_evidence
-        self.o.profile, self.o.ws, self.o.env_name, self.o.pgadmin_config = profile, ws, env_name, pgadmin_config(ws_data, env_name)
-        from ..ui.fixtures import FixtureCache
-        self.data = Data(self.o, prefix=ws_data.get("test_prefix", "AUTO_TEST_"), case=case, run_id=run_id, files_dir=files_dir,
-                         work_dir=self.out, fixture_run=fixture_run, fixtures=FixtureCache(fixtures, self.rpc) if fixtures else None)
-        self.ns = {"__name__": "oqa_case", "o": self.o, "data": self.data, "re": re, "datetime": datetime}
+        self.screens, self._ws_data, self._env, self._compact = {}, ws_data, e, compact_evidence
+        self.ws, self._run_id, self._files_dir, self._fixture_run = ws, run_id, files_dir, fixture_run
+        self._fixtures = fixtures
+        self.step_progress = None
+        self.bind_case(case, self.plan, self.out)
         self.page.goto(e["url"] + "/web", wait_until="domcontentloaded", timeout=45000)
         self.runs = 0
 
-    def run(self, script, start=None):
+    def bind_case(self, case, plan, out):
+        """Point the open browser at a new case: fresh step log, evidence folder and data keys, same login and page.
+        Lets a group of cases share one Chromium (batch mode) without sharing results."""
+        from ..ui.data import Data
+        from ..ui.fixtures import FixtureCache
+        from ..ui.session import Odoo
+        self.out = Path(out)
+        self.out.mkdir(parents=True, exist_ok=True)
+        self.plan, self.case = plan or {}, case
+        for x in self.plan.get("screens", []):
+            if x not in self.screens:
+                try:
+                    self.screens[x] = sitemap.screen(self.rpc, self.ws, self.profile, x)
+                except Exception:
+                    pass
+        self.o = Odoo(self.page, self.rpc, evidence_dir=self.out / "evidence", case=case,
+                      under_test=self.plan.get("under_test", []), setup_allowed=self.plan.get("setup_allowed"),
+                      sitemap_screens=self.screens, plan=self.plan)
+        self.o.compact_evidence = self._compact
+        self.o.profile, self.o.ws, self.o.env_name, self.o.pgadmin_config = self.profile, self.ws, self.env_name, pgadmin_config(self._ws_data, self.env_name)
+        self.o.step_progress = self.step_progress
+        fixtures = self._fixtures
+        self.data = Data(self.o, prefix=self._ws_data.get("test_prefix", "AUTO_TEST_"), case=case, run_id=self._run_id, files_dir=self._files_dir,
+                         work_dir=self.out, fixture_run=self._fixture_run, fixtures=FixtureCache(fixtures, self.rpc) if fixtures else None)
+        self.ns = {"__name__": "oqa_case", "o": self.o, "data": self.data, "re": re, "datetime": datetime}
+        self.runs = 0
+
+    def run(self, script):
         script = str(script)
         source = Path(script).read_text(encoding="utf-8-sig")
         from ..ui.fixtures import stable_labels
         self.data.stable = stable_labels(source)
         self.runs += 1
         result = {"case": self.case, "script": script, "env": self.env_name, "profile": self.profile, "verdict": "ERROR", "error": "",
-                  "resumed_from": start, "run": self.runs, "run_id": self.data.run_id}
+                  "run": self.runs, "run_id": self.data.run_id}
         t0 = time.time()
         from .commands import compile_unit, record_commands
         commands = []
         self.ns["_oqa_command"] = record_commands(commands, self.o)
         try:
             parts = units(source)
-            if start is None and self.plan.get("pgadmin_step"):
+            if self.plan.get("pgadmin_step"):
                 self.o.pgadmin.preflight()
-            if start is not None:
-                from ..ui.rewind import rewind
-                self.o.close_public()
-                origin = next((s.get("start_url") for s in self.o.log["steps"] if s["n"] == start), None)
-                result["rewound_to"] = describe(rewind(self.o, origin))
-                for old_step in self.o.log["steps"]:
-                    if old_step["n"] >= start:
-                        for ev in old_step.get("evidence", []):
-                            Path(ev["path"]).unlink(missing_ok=True)
-                self.o.log["steps"] = [s for s in self.o.log["steps"] if s["n"] < start]
             for n, stmts in parts:
-                if start is not None and (n is None or n < start):
-                    continue
                 exec(compile_unit(stmts, script), self.ns)
             missing = [n for n in self.plan.get("steps", []) if n not in [s["n"] for s in self.o.log["steps"]]]
             if missing:
@@ -179,22 +179,6 @@ class Live:
                       total_seconds=round(time.time() - self.started, 1))
         paths.write_json(self.out / "result.json", result)
         return result
-
-    def extend_step(self, step_n, extra_code):
-        """Execute additional capture/check commands on the already-open browser and append them to step `step_n`."""
-        target = next((s for s in self.o.log["steps"] if s["n"] == step_n), None)
-        if target is None:
-            target = {"n": step_n, "title": f"Step {step_n} (extended)", "status": "PASS", "checks": [], "evidence": [], "at": describe(self.o.where())}
-            self.o.log["steps"].append(target)
-        prev = self.o.current
-        self.o.current = target
-        try:
-            exec(compile(extra_code, f"<extend step {step_n}>", "exec"), self.ns, self.ns)
-            return {"ok": True, "step": step_n, "checks": list(target.get("checks", [])), "evidence": list(target.get("evidence", []))}
-        except Exception as err:
-            return {"ok": False, "step": step_n, "error": str(err), "error_type": type(err).__name__}
-        finally:
-            self.o.current = prev
 
     def close(self, keep_trace=False):
         if self.o is not None:
@@ -252,44 +236,6 @@ def run(ws, env_name, profile, script, out, *, case="", plan=None, headless=True
         paths.write_json(out / "result.json", result)
     return result
 
-def serve(a, plan):
-    protocol, sys.stdout = sys.stdout, sys.stderr      # a print in a script goes to stderr; stdout carries only the JSON lines
-    try:
-        live = Live(a.ws, a.env, a.profile, a.out, case=a.case, plan=plan, headless=not a.headed, run_id=a.run_id, files_dir=a.files,
-                    fixture_run=a.fixture_run, fixtures=a.fixtures)
-    except Exception as err:
-        verdict = "BLOCKED" if isinstance(err, OqaError) else "ERROR"
-        print(json.dumps({"verdict": verdict, "error": str(err), "steps": []}, ensure_ascii=False), file=protocol, flush=True)
-        return
-
-    def send(message):
-        print(json.dumps(message, ensure_ascii=False, default=str), file=protocol, flush=True)
-
-    live.o.step_progress = lambda record: send({"progress": record})
-    send({"ready": True})
-    closed = False
-    try:
-        for line in sys.stdin:
-            cmd = json.loads(line)
-            if cmd.get("op") == "close":
-                live.close(keep_trace=bool(cmd.get("trace")))
-                closed = True
-                send({"closed": True})
-                return
-            if cmd.get("op") == "probe":
-                res = probe_browser(live, cmd["command"], int(cmd["sequence"]))
-            elif cmd.get("op") == "exec":
-                from .code_mode import run_snippet
-                res = run_snippet(live, cmd["code"])
-            elif cmd.get("op") == "extend":
-                res = live.extend_step(int(cmd["step"]), cmd["code"])
-            else:
-                res = capture(live) if cmd.get("op") == "inspect" else live.run(cmd["script"], cmd.get("from"))
-            send(res)
-    finally:
-        if not closed:
-            live.close()
-
 def main(argv=None):
     paths.utf8_console()
     ap = argparse.ArgumentParser()
@@ -306,11 +252,8 @@ def main(argv=None):
     ap.add_argument("--fixtures")
     ap.add_argument("--headed", action="store_true")
     ap.add_argument("--compact-evidence", action="store_true")
-    ap.add_argument("--serve", action="store_true")
     a = ap.parse_args(argv)
     plan = json.loads(Path(a.plan).read_text(encoding="utf-8")) if a.plan else {}
-    if a.serve:
-        return serve(a, plan)
     res = run(a.ws, a.env, a.profile, a.script, a.out, case=a.case, plan=plan, headless=not a.headed, run_id=a.run_id,
               files_dir=a.files, compact_evidence=a.compact_evidence)
     print(json.dumps({"verdict": res["verdict"], "error": res["error"], "seconds": res.get("seconds")}, ensure_ascii=False))

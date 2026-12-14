@@ -2,7 +2,6 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
-from oqa.run.probe import _operation, _validate
 from oqa.ui.dialog import Dialog
 from oqa.ui.errors import ToolError
 from oqa.ui.listview import ListView
@@ -40,18 +39,6 @@ def test_jump_rejects_a_range_beyond_total_before_opening_the_editor():
         view._jump_page(pager, 119, 121)
 
     o._click_target.assert_not_called()
-
-
-def test_embedded_pager_probe_uses_the_named_field_and_integer_range():
-    o = MagicMock()
-    action, args = _validate({"action": "page_to", "scope": "embedded", "field": "line_ids", "first": 41, "last": 45})
-    run, changes = _operation(o, action, args)
-
-    assert changes
-    run()
-    o.form.lines.page_to.assert_called_once_with("line_ids", 41, 45)
-    with pytest.raises(ToolError, match="positive integer"):
-        _validate({"action": "page_to", "first": True})
 
 
 def test_record_picker_waits_for_select_to_enable_in_the_same_dialog():
