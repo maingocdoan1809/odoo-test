@@ -26,21 +26,35 @@ def matches_label(item, want):
 
 
 def click_target(page, target):
-    """Click after clearing a tooltip, including one that appears during hit testing."""
+    """Click after clearing a tooltip or toast that intercepts pointer events."""
+    from contextlib import suppress
     from playwright.sync_api import TimeoutError as BrowserTimeout
 
     tooltip = page.locator(".o-tooltip:visible")
     if tooltip.count():
         page.mouse.move(0, 0)
-        tooltip.first.wait_for(state="hidden", timeout=1500)
+        with suppress(BrowserTimeout):
+            tooltip.first.wait_for(state="hidden", timeout=1500)
     try:
         target.click(timeout=3000)
     except BrowserTimeout as exc:
-        if ("o-tooltip" not in str(exc) or "intercepts pointer events" not in str(exc)
-                or "performing click action" in str(exc)):
+        msg = str(exc)
+        if "intercepts pointer events" not in msg or "performing click action" in msg:
             raise
-        page.mouse.move(0, 0)
-        tooltip.first.wait_for(state="hidden", timeout=1500)
+        if "o-tooltip" in msg:
+            page.mouse.move(0, 0)
+            with suppress(BrowserTimeout):
+                tooltip.first.wait_for(state="hidden", timeout=1500)
+        elif "o_notification" in msg:
+            close = page.locator(".o_notification:visible .o_notification_close")
+            if close.count():
+                with suppress(Exception):
+                    close.first.click(timeout=1000)
+            else:
+                with suppress(BrowserTimeout):
+                    page.locator(".o_notification:visible").first.wait_for(state="hidden", timeout=2500)
+        else:
+            raise
         target.click(timeout=3000)
 
 

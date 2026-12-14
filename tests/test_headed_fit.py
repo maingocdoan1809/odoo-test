@@ -43,4 +43,4 @@ def test_headed_browsers_start_maximised_and_headless_ones_do_not(monkeypatch):
     pw = SimpleNamespace(chromium=Chromium())
     case.launch(pw, headless=False)
     case.launch(pw, headless=True)
-    assert seen[0]["args"] == ["--start-maximized"] and "args" not in seen[1]
+    assert seen[0]["args"] == ["--start-maximized"] and "--start-maximized" not in seen[1].get("args", [])

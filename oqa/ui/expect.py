@@ -165,31 +165,36 @@ class Expects(ViewChecks):
         return self.data._parse_number(value) if hasattr(self, "data") else _num(value, monetary=True)
 
     def expect_field(self, name, equals=None, contains=None, matches=None, empty=None):
-        w = self.form.widget(name, for_read=True)
-        actual = norm(self.form.read(name, w))
+        deadline = time.time() + min(2.0, FIND_S)
+        while True:
+            w = self.form.widget(name, for_read=True)
+            actual = norm(self.form.read(name, w))
+            ok, want = True, ""
+            if equals is not None:
+                want = f"= {equals!r}"
+                if isinstance(equals, (list, tuple)) and "o_field_many2many_tags" in (w.get_attribute("class") or ""):
+                    badges = self.visible(".o_tag, .badge:not(.o_tag *)", w, timeout=0)
+                    actual = [norm(tag.inner_text()) for tag in badges]
+                    ok = sorted(actual) == sorted(norm(label) for label in equals)
+                elif isinstance(equals, dt.date) and hasattr(self, "data"):
+                    formatted = self.data.format_date(equals, with_time=isinstance(equals, dt.datetime))
+                    ok = actual in (norm(formatted), norm(equals))
+                else:
+                    amount = self._number(actual) if type(equals) in (int, float) else _num(actual)
+                    ok = actual == norm(equals) or (amount is not None and amount == _num(equals))
+            elif contains is not None:
+                want = f"contains {contains!r}"
+                ok = norm(contains).lower() in actual.lower()
+            elif matches is not None:
+                want = f"matches /{matches}/"
+                ok = re.search(matches, actual) is not None
+            elif empty is not None:
+                want = "empty" if empty else "not empty"
+                ok = (actual == "") == bool(empty)
+            if ok or time.time() >= deadline:
+                break
+            time.sleep(0.1)
         self.log["observed"].append(actual)
-        ok, want = True, ""
-        if equals is not None:
-            want = f"= {equals!r}"
-            if isinstance(equals, (list, tuple)) and "o_field_many2many_tags" in (w.get_attribute("class") or ""):
-                badges = self.visible(".o_tag, .badge:not(.o_tag *)", w, timeout=0)
-                actual = [norm(tag.inner_text()) for tag in badges]
-                ok = sorted(actual) == sorted(norm(label) for label in equals)
-            elif isinstance(equals, dt.date) and hasattr(self, "data"):
-                formatted = self.data.format_date(equals, with_time=isinstance(equals, dt.datetime))
-                ok = actual in (norm(formatted), norm(equals))
-            else:
-                amount = self._number(actual) if type(equals) in (int, float) else _num(actual)
-                ok = actual == norm(equals) or (amount is not None and amount == _num(equals))
-        elif contains is not None:
-            want = f"contains {contains!r}"
-            ok = norm(contains).lower() in actual.lower()
-        elif matches is not None:
-            want = f"matches /{matches}/"
-            ok = re.search(matches, actual) is not None
-        elif empty is not None:
-            want = "empty" if empty else "not empty"
-            ok = (actual == "") == bool(empty)
         if not ok:
             impossible_value(self, name, equals)
             self.shot(f"{name}: expected {want}, got {actual!r}", [w], ok=False)
@@ -228,21 +233,26 @@ class Expects(ViewChecks):
         """Check the result total, or just records rendered on the page with current_page=True."""
         self.settle()
         root = self.scope()
-        pager = [] if current_page else self.visible(
-            ".o_control_panel .o_pager_counter:not(.o_form_view *, .o_field_x2many *)", root, timeout=1)
-        total = None
-        if pager:
-            text = norm(pager[0].locator("xpath=..").inner_text())
-            if re.search(r"/\s*[\d,.\s]+\+", text):
-                raise ToolError("The pager total is approximate. Call o.list.page_range(exact=True) before checking it.",
-                                self.diagnose())
-            m = re.search(r"/\s*([\d,.\s]+)", text) or re.search(r"([\d,.]+)\s*$", text)
-            total = int(re.sub(r"\D", "", m.group(1))) if m else None
-        if total is None:
-            total = len(self.visible(RECORDS, root, timeout=1))
-        target = pager[:1] or self.visible(RECORD_VIEWS, root, timeout=0)[:1]
-        if not target:
-            raise ToolError("No list or kanban view is open for a record count.", self.diagnose())
+        deadline = time.time() + min(2.0, FIND_S)
+        while True:
+            pager = [] if current_page else self.visible(
+                ".o_control_panel .o_pager_counter:not(.o_form_view *, .o_field_x2many *)", root, timeout=1)
+            total = None
+            if pager:
+                text = norm(pager[0].locator("xpath=..").inner_text())
+                if re.search(r"/\s*[\d,.\s]+\+", text):
+                    raise ToolError("The pager total is approximate. Call o.list.page_range(exact=True) before checking it.",
+                                    self.diagnose())
+                m = re.search(r"/\s*([\d,.\s]+)", text) or re.search(r"([\d,.]+)\s*$", text)
+                total = int(re.sub(r"\D", "", m.group(1))) if m else None
+            if total is None:
+                total = len(self.visible(RECORDS, root, timeout=1))
+            target = pager[:1] or self.visible(RECORD_VIEWS, root, timeout=0)[:1]
+            if not target:
+                raise ToolError("No list or kanban view is open for a record count.", self.diagnose())
+            if total == int(n) or time.time() >= deadline:
+                break
+            time.sleep(0.1)
         if total != int(n):
             self.shot(f"count: expected {n}, got {total}", target, ok=False)
             raise ExpectFailed(f"Expected {n} records, the screen shows {total}", n, total)
@@ -292,22 +302,34 @@ class Expects(ViewChecks):
 
     def expect_rows(self, contains=(), absent=()):
         root = self.scope()
-        rows = self.visible(RECORDS, root, timeout=FIND_S if contains else 0.5)
-        view = [] if rows else self.visible(RECORD_VIEWS, root, timeout=0)
-        if not rows and not view:
-            raise ToolError("No list or kanban view is open for a record check.", self.diagnose())
-        texts = [norm(r.inner_text()) for r in rows]
-        hits = []
-        for c in contains:
-            idx = [i for i, t in enumerate(texts) if norm(c).lower() in t.lower()]
-            if not idx:
-                raise ExpectFailed(f"No row contains {c!r}. Rows: {texts[:8]}", c, texts[:8])
-            hits += [rows[i] for i in idx]
-        for a in absent:
-            if any(norm(a).lower() in t.lower() for t in texts):
-                bad = [rows[i] for i, t in enumerate(texts) if norm(a).lower() in t.lower()]
-                self.shot(f"row {a!r} should be absent", bad, ok=False)
-                raise ExpectFailed(f"A row contains {a!r}, which should be absent", "absent", a)
+        deadline = time.time() + min(2.0, FIND_S)
+        while True:
+            rows = self.visible(RECORDS, root, timeout=FIND_S if contains else 0.5)
+            view = [] if rows else self.visible(RECORD_VIEWS, root, timeout=0)
+            if not rows and not view:
+                raise ToolError("No list or kanban view is open for a record check.", self.diagnose())
+            texts = [norm(r.inner_text()) for r in rows]
+            hits, missing, present = [], None, None
+            for c in contains:
+                idx = [i for i, t in enumerate(texts) if norm(c).lower() in t.lower()]
+                if not idx:
+                    missing = c
+                    break
+                hits += [rows[i] for i in idx]
+            if missing is None:
+                for a in absent:
+                    if any(norm(a).lower() in t.lower() for t in texts):
+                        present = a
+                        break
+            if (missing is None and present is None) or time.time() >= deadline:
+                break
+            time.sleep(0.1)
+        if missing is not None:
+            raise ExpectFailed(f"No row contains {missing!r}. Rows: {texts[:8]}", missing, texts[:8])
+        if present is not None:
+            bad = [rows[i] for i, t in enumerate(texts) if norm(present).lower() in t.lower()]
+            self.shot(f"row {present!r} should be absent", bad, ok=False)
+            raise ExpectFailed(f"A row contains {present!r}, which should be absent", "absent", present)
         self._check("rows", "rows " + ", ".join([f"has {c!r}" for c in contains] + [f"no {a!r}" for a in absent]) + " ✓",
                     hits[:5] or rows[:1] or view[:1])
         return texts
@@ -365,7 +387,7 @@ class Expects(ViewChecks):
         if button:
             found = self.visible(self._button_selector(button), self.scope(), timeout=0.5)
         elif field:
-            found = self.visible(f".o_field_widget[name='{field}']", self.page, timeout=0.5)
+            found = self.visible(f".o_field_widget[name='{field}']", self.scope(), timeout=0.5)
         else:
             loc = self.page.get_by_text(text, exact=False)
             found = [loc.nth(i) for i in range(min(loc.count(), 5)) if loc.nth(i).is_visible()]

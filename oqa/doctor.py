@@ -38,7 +38,7 @@ def run(fix=False, ws=None):
     if "microsoft" in platform.release().lower() and browser == "chromium":
         _line(True, "WSL", "dashboard opens in the Windows browser; if Chromium misses system libraries: sudo npx playwright install-deps chromium")
     cpu = os.cpu_count() or 2
-    _line(True, "Workers suggested", f"{max(1, min(6, cpu // 2))} (CPU {cpu})")
+    _line(True, "Workers suggested", f"{max(1, min(4, cpu // 4))} (CPU {cpu})")
     _sync_claude_agents(fix)
     for name in ([ws] if ws else workspace.names()):
         from .odoo.rpc import Odoo

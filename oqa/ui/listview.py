@@ -1,5 +1,6 @@
 """List and kanban screens: search through Odoo's own suggestions, ready filters, group-by, rows."""
 import re
+import time
 from pathlib import Path
 
 from .. import OqaError
@@ -77,8 +78,18 @@ class ListView(SearchRules, ListGroups, ListSelection, ImportMapping, CalendarVi
         if not pick:
             box.fill("")
             raise ToolError(f"The search box offers no '{label}' suggestion for {value!r}. Offered: {texts[:8]}", o.diagnose())
+        facets = root.locator(".o_searchview_facet")
+        has_count = callable(getattr(facets, "count", None))
+        before = facets.count() if has_count else None
         o.shot(f"Search {label}: {value}", pick[:1])
-        pick[0].click()
+        if hasattr(o, "_click_target"):
+            o._click_target(pick[0])
+        else:
+            pick[0].click()
+        if has_count:
+            end = time.time() + 2
+            while time.time() < end and facets.count() == before:
+                time.sleep(0.05)
         o.settle()
 
     def rows(self):

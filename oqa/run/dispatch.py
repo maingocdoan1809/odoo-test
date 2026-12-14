@@ -38,6 +38,7 @@ def run(sid, workers, one, stop, *, drain, deadline=None, review_deadlines=None,
             if stop():
                 break
             if runlog.waiting_for_review(sid) or not store.advance_if_idle(sid, "RUN", "REPORT"):
+                time.sleep(0.5)
                 continue
             report.write(sid)
             if stop() or store.advance_if_idle(sid, "REPORT", "DONE"):

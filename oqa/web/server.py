@@ -107,14 +107,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         with suppress(OSError), store.conn() as c:
             previous = None
-            for tick in range(120):
+            for tick in range(40):
                 version = c.execute("PRAGMA data_version").fetchone()[0]
                 if version != previous:
                     self.wfile.write(b"event: change\ndata: {}\n\n")
                     previous = version
-                elif tick % 20 == 0:
+                elif tick % 10 == 0:
                     self.wfile.write(b": keepalive\n\n")
-                if select([self.connection], [], [], 0.5)[0]:
+                if select([self.connection], [], [], 1.5)[0]:
                     return
 
     def do_GET(self):

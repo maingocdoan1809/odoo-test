@@ -26,11 +26,24 @@ VERDICT = {"ExpectFailed": "FAIL", "Blocked": "BLOCKED", "SettingMissing": "BLOC
            "FileNeeded": "NEEDS_SETUP", "ProductDefect": "FAIL"}
 
 
+HEADLESS_ARGS = [
+    "--disable-gpu",
+    "--disable-extensions",
+    "--mute-audio",
+    "--no-first-run",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-sync",
+    "--metrics-recording-only",
+]
+
+
 def launch(pw, headless=True, *, with_channel=False):
     """Chromium from Playwright; without it (proxy, offline) the Edge or Chrome already installed."""
     errors = []
+    args = list(HEADLESS_ARGS) if headless else ["--start-maximized"]
     for channel in (None, "msedge", "chrome"):
-        options = {"headless": headless, **({"channel": channel} if channel else {}), **({} if headless else {"args": ["--start-maximized"]})}
+        options = {"headless": headless, "args": args, **({"channel": channel} if channel else {})}
         try:
             browser = pw.chromium.launch(**options)
             return (browser, channel or "chromium") if with_channel else browser
@@ -91,7 +104,9 @@ class Live:
                 screens[x] = sitemap.screen(self.rpc, ws, profile, x)
             except Exception:
                 pass
-        self.context.tracing.start(screenshots=not compact_evidence, snapshots=not compact_evidence)
+        self._tracing = os.environ.get("OQA_TRACE") == "1"
+        if self._tracing:
+            self.context.tracing.start(screenshots=not compact_evidence, snapshots=not compact_evidence)
         self.page = self.context.new_page()
         self.page.set_default_timeout(10000)
         if not headless:
@@ -188,13 +203,14 @@ class Live:
                     cleanup()
                 except Exception:
                     pass
-        try:
-            if keep_trace:
-                self.context.tracing.stop(path=str(self.out / "trace.zip"))
-            else:
-                self.context.tracing.stop()
-        except Exception:
-            pass
+        if getattr(self, "_tracing", False):
+            try:
+                if keep_trace:
+                    self.context.tracing.stop(path=str(self.out / "trace.zip"))
+                else:
+                    self.context.tracing.stop()
+            except Exception:
+                pass
         for closer in (self.context.close, self.browser.close, self.pw.stop):
             try:
                 closer()
@@ -231,7 +247,7 @@ def run(ws, env_name, profile, script, out, *, case="", plan=None, headless=True
         return result
     result = live.run(script)
     live.close(keep_trace=result["verdict"] != "PASS")
-    if result["verdict"] != "PASS":
+    if result["verdict"] != "PASS" and (out / "trace.zip").is_file():
         result["trace"] = str(out / "trace.zip")
         paths.write_json(out / "result.json", result)
     return result
@@ -251,23 +267,28 @@ def serve(a, plan):
 
     live.o.step_progress = lambda record: send({"progress": record})
     send({"ready": True})
-    for line in sys.stdin:
-        cmd = json.loads(line)
-        if cmd.get("op") == "close":
-            live.close(keep_trace=bool(cmd.get("trace")))
-            send({"closed": True})
-            return
-        if cmd.get("op") == "probe":
-            res = probe_browser(live, cmd["command"], int(cmd["sequence"]))
-        elif cmd.get("op") == "exec":
-            from .code_mode import run_snippet
-            res = run_snippet(live, cmd["code"])
-        elif cmd.get("op") == "extend":
-            res = live.extend_step(int(cmd["step"]), cmd["code"])
-        else:
-            res = capture(live) if cmd.get("op") == "inspect" else live.run(cmd["script"], cmd.get("from"))
-        send(res)
-    live.close()
+    closed = False
+    try:
+        for line in sys.stdin:
+            cmd = json.loads(line)
+            if cmd.get("op") == "close":
+                live.close(keep_trace=bool(cmd.get("trace")))
+                closed = True
+                send({"closed": True})
+                return
+            if cmd.get("op") == "probe":
+                res = probe_browser(live, cmd["command"], int(cmd["sequence"]))
+            elif cmd.get("op") == "exec":
+                from .code_mode import run_snippet
+                res = run_snippet(live, cmd["code"])
+            elif cmd.get("op") == "extend":
+                res = live.extend_step(int(cmd["step"]), cmd["code"])
+            else:
+                res = capture(live) if cmd.get("op") == "inspect" else live.run(cmd["script"], cmd.get("from"))
+            send(res)
+    finally:
+        if not closed:
+            live.close()
 
 def main(argv=None):
     paths.utf8_console()

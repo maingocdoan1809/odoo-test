@@ -246,7 +246,7 @@ def _claim(a):
             return _continue_turn(a, text)
         if time.monotonic() >= end:
             return _print("WAIT: No unclaimed work yet. Run the same command again.")
-        time.sleep(min(0.2, max(0, end - time.monotonic())))
+        time.sleep(min(1.0, max(0, end - time.monotonic())))
 
 
 def _env_check(a):

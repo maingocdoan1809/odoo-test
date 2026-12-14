@@ -184,7 +184,7 @@ def test_search_can_select_a_visible_label_from_a_button_action():
     option.inner_text.return_value = "Search Product for: AX-25"
     o.visible.side_effect = [[MagicMock()], [option]]
     ListView(o).search("name", "AX-25", label="Product")
-    option.click.assert_called_once()
+    o._click_target.assert_called_once_with(option)
     o.rpc.fields.assert_not_called()
 
 
@@ -213,7 +213,7 @@ def test_actions_menu_confirms_the_selected_item_when_requested():
     Odoo.action_menu(o, "Archive", confirm=True)
     item.click.assert_called_once()
     assert o.visible.call_args.args[1] is dialog
-    button.click.assert_called_once()
+    o._click_target.assert_called_once_with(button)
 
 
 def test_actions_menu_prefers_gear_when_print_shares_the_toolbar():

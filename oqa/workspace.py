@@ -5,7 +5,7 @@ import os
 from . import OqaError, paths
 
 DEFAULT = {"name": "", "envs": {"main": {"url": "", "db": ""}}, "profiles": {"admin": {"login": "admin"}},
-           "test_prefix": "AUTO_TEST_", "workers": 4, "lang": "vi", "pgadmin": {},
+           "test_prefix": "AUTO_TEST_", "workers": 2, "lang": "vi", "pgadmin": {},
            "bd_roots": [], "bd_ignore": ["*bk*", "*backup*", "archive", "old", "~$*"],
            "bd_version_priority": ["Maintenance", "VersionUp", "Phase3", "Phase2", "Phase1"],
            "source_dir": ""}
