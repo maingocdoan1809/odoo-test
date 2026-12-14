@@ -79,7 +79,8 @@ def state(sid):
         if event["case_id"] and event["kind"] in live_kinds:
             activity[event["case_id"]].append(event)
     return {"session": sess, "cases": cases, "counts": counts, "sha": analyze.strategy_hash(sid),
-            "runner_missing": sess["phase"] == "RUN" and not batch.active(sid),
+            "pending_reviews": batch.pending_reviews(sid),
+            "runner_missing": sess["phase"] == "RUN" and not batch.active(sid) and not batch.pending_reviews(sid),
             "timing": (timing := _run_timing(sess, events, cases)), "stages": _stages(sess, events, timing),
             "blockers": analyze.ready_to_confirm(sid) if sess["phase"] == "REVIEW" else [],
             "events": [e for e in events if not e["case_id"]][-20:], "case_activity": {cid: list(items) for cid, items in activity.items()}, "case_timings": case_timings,
@@ -257,6 +258,13 @@ class Handler(BaseHTTPRequestHandler):
                         for c in targets:
                             store.update_case(sid, c["id"], status="QUEUED", verdict=None)
                     _start_batch(sid)
+                return self._send(200, {"ok": True})
+            if route == "/api/review-pass":
+                done = batch.settle_review(sid, body["case"], str(body.get("action") or ""), str(body.get("reason") or ""))
+                if body["action"] == "REJECT":
+                    _start_batch(sid)
+                elif done:
+                    threading.Thread(target=batch.finish_if_ready, args=(sid,), daemon=True).start()
                 return self._send(200, {"ok": True})
             if route == "/api/workspace":
                 ws = body["name"]

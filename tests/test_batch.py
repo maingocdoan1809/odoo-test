@@ -17,6 +17,8 @@ VACUOUS = 'def test(o, data):\n    with o.step(1, "Open"):\n        o.expect_fie
 class FakeLive:
     """One 'browser' for the whole group: counts how often it is opened and logs in."""
     opened = 0
+    fail_at = None
+    free = False
 
     def __init__(self, ws, env, profile, out, **kw):
         FakeLive.opened += 1
@@ -31,7 +33,7 @@ class FakeLive:
         self.case = case
 
     def run(self, script):
-        fail = self.case == "C2"
+        fail = self.case == "C2" or FakeLive.fail_at == 2
         for n, status in ((1, "PASS"), (2, "FAIL" if fail else "PASS")):
             self.o.step_progress({"n": n, "status": "RUNNING"})
             self.o.step_progress({"n": n, "status": status, "evidence": [{"path": f"{self.case}-{n}.png"}] if n == 1 else [], "seconds": 0.1})
@@ -40,7 +42,7 @@ class FakeLive:
             png = Path(tempfile.mkdtemp()) / f"{self.case}-{phase}.png"
             Image.new("RGB", (4, 4)).save(png)
             shots.append({"path": str(png), "phase": phase, "caption": phase})
-        return {"case": self.case, "verdict": "FAIL" if fail else "PASS", "error": "", "steps": [
+        return {"case": self.case, "verdict": "FAIL" if fail else "PASS", "error": "", **({"free": [{"action": "goto"}]} if FakeLive.free else {}), "steps": [
             {"n": 1, "status": "PASS", "evidence": shots}, {"n": 2, "status": "FAIL" if fail else "PASS", "evidence": shots[:1]}]}
 
     def close(self, **kw):
@@ -170,3 +172,47 @@ def test_preflight_findings_block_the_case_with_their_class(tmp_path, monkeypatc
     results = batch.run_session(sid, scripts=str(tmp_path), out=None)
     assert results["C1"]["verdict"] == "BLOCKED" and results["C1"]["error_class"] == "ENV" and results["C1"]["dependency"] == "group"
     assert results["C3"]["verdict"] == "PASS" and len(seen) == 2
+
+
+def test_steps_that_never_ran_are_not_run_and_carry_the_approved_oracle(tmp_path, monkeypatch):
+    monkeypatch.setattr(batch, "Live", FakeLive)
+    monkeypatch.setattr(batch.report, "write", lambda sid: None)
+    sid = _session(tmp_path, ["C1"])
+    store.update_case(sid, "C1", analysis={"profile": "admin", "steps": [
+        {"n": 1, "action": "a", "oracle": {"source": "bd", "ref": "BD!A1", "quote": "q"}}, {"n": 2, "action": "b"}, {"n": 3, "action": "c"}]})
+    FakeLive.fail_at = 2
+    res = batch.run_session(sid, scripts=str(tmp_path), out=None)["C1"]
+    FakeLive.fail_at = None
+    states = {s["n"]: s["status"] for s in res["steps"]}
+    assert states[3] == "NOT_RUN" and res["steps"][0]["oracle"]["quote"] == "q"
+    assert 3 not in batch.evidence_gaps(sid).get("C1", [])
+
+
+def test_a_flagged_pass_waits_for_a_person_and_the_run_closes_after_the_decision(tmp_path, monkeypatch):
+    monkeypatch.setattr(batch, "Live", FakeLive)
+    monkeypatch.setattr(batch.report, "write", lambda sid: None)
+    sid = _session(tmp_path, ["C1", "C3"])
+    FakeLive.free = True
+    batch.run_session(sid, scripts=str(tmp_path), out=None)
+    FakeLive.free = False
+    assert store.session(sid)["phase"] == "RUN" and set(batch.pending_reviews(sid)) == {"C1", "C3"}
+    batch.settle_review(sid, "C1", "APPROVE", "the screenshots show the total")
+    assert store.session(sid)["phase"] == "RUN" and not batch.finish_if_ready(sid)
+    batch.settle_review(sid, "C3", "APPROVE", "ok")
+    assert batch.finish_if_ready(sid) and store.session(sid)["phase"] == "DONE"
+
+
+def test_a_rejected_pass_goes_back_to_the_queue_and_needs_a_reason(tmp_path, monkeypatch):
+    import pytest
+
+    from oqa import OqaError
+    monkeypatch.setattr(batch, "Live", FakeLive)
+    monkeypatch.setattr(batch.report, "write", lambda sid: None)
+    sid = _session(tmp_path, ["C1"])
+    FakeLive.free = True
+    batch.run_session(sid, scripts=str(tmp_path), out=None)
+    FakeLive.free = False
+    with pytest.raises(OqaError):
+        batch.settle_review(sid, "C1", "REJECT", "")
+    batch.settle_review(sid, "C1", "REJECT", "0 to 0 proves nothing")
+    assert store.case(sid, "C1")["status"] == "QUEUED" and store.case(sid, "C1")["verdict"] is None

@@ -29,6 +29,10 @@ def write(sid, out=None):
     for c in cases:
         r = c["result"] or {}
         note = r.get("error") or ""
+        if r.get("error_class") and c["verdict"] in ("FAIL", "BLOCKED"):
+            note = f"[{r['error_class']}] {note}"
+        if r.get("review"):
+            note = (note + f" | review {r['review']['status']}: {r['review'].get('reason', '')}").strip(" |")
         if r.get("agent_judgement"):
             note = (note + " | " + r["agent_judgement"]).strip(" |")
         rpc = "; ".join(f"{w['op']} {w['model']}" + (f" x{w['count']}" if w.get("count") else "") for w in r.get("rpc_writes", []))
@@ -49,7 +53,7 @@ def write(sid, out=None):
     for c in cases:
         r = c["result"] or {}
         secs = round((c["finished"] or 0) - (c["started"] or 0), 1) if c["finished"] and c["started"] else ""
-        summary.append([c["id"], c["raw"].get("title", ""), c["verdict"] or "", (c["replay"] or {}).get("status", ""), secs,
+        summary.append([c["id"], c["raw"].get("title", ""), (f"{c['verdict']} ({r['error_class']})" if r.get("error_class") and c["verdict"] in ("FAIL", "BLOCKED") else c["verdict"] or ""), (c["replay"] or {}).get("status", ""), secs,
                         r.get("fixes", ""), results[c["id"]]["note"][:300]] + ([elapsed.get(c["id"])] if elapsed else []))
         v = c["verdict"]
         if v in fills:
