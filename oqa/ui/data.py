@@ -82,8 +82,6 @@ class Data:
 
     def generated(self, model, key, field):
         """Allow UI edits of new records Odoo generated in a fixture's one2many."""
-        if not self.o.in_setup or self.o.current is not None:
-            raise ToolError("Register generated fixtures in o.setup() before editing them on the screen.")
         parent = self.ref(key)
         self.require_created(model, [parent])
         rpc = self.o.rpc
@@ -101,24 +99,33 @@ class Data:
     _READ_OPS = {"search", "search_read", "search_count", "read", "fields_get"}
 
     def _guard(self, model, op, ids=None):
-        if not self.o.in_setup or self.o.current is not None:
-            raise ToolError(f"data.{op} on {model} outside o.setup(): what the testcase checks must be done on the screen.")
+        """Never refuses. A write is recorded with what makes it risky, so a person sees it next to the result:
+        mid-step (not in o.setup()), on a model the testcase checks, not in the approved setup, or on a record this run did not create."""
         if op in self._READ_OPS:
             return
+        notes = []
+        if not self.o.in_setup or self.o.current is not None:
+            notes.append("outside_setup")
         if (model, op) in self.o.under_test or (model, "*") in self.o.under_test:
-            raise ToolError(f"{op} on {model} is what this testcase checks: do it on the screen, not over RPC.")
+            notes.append("on_tested_model")
         if self.o.setup_allowed is not None and (model, op) not in self.o.setup_allowed:
-            raise ToolError(f"RPC {op} on {model} was not approved as setup for this case.")
-        if ids is not None:
-            self.require_created(model, ids)
+            notes.append("not_approved")
+        if ids is not None and not self._created.get(model, set()).issuperset(ids):
+            notes.append("existing_records")
+        if notes:
+            self.o.log.setdefault("write_notes", []).append({"model": model, "op": op, "notes": notes,
+                                                             "step": (self.o.current or {}).get("n")})
 
     def require_created(self, model, ids, *, allow_generated=False, ui=False):
+        """Records of this run are the ones a script may change without a second look; any other is noted for the person who reads the result."""
         owned = self._created.get(model, set()) | (self._generated.get(model, set()) if allow_generated else set())
         if not owned.issuperset(ids):
             missing = [i for i in ids if i not in owned]
-            if not (ui and self._made_by_this_run(model, missing)):          # RPC writes stay limited to setup records
-                raise ToolError(f"Records of {model} may only be changed if created in this run.")
-            self._remember_created(model, missing)
+            if ui and self._made_by_this_run(model, missing):
+                self._remember_created(model, missing)
+            else:
+                self.o.log.setdefault("write_notes", []).append({"model": model, "op": "change", "notes": ["existing_records"],
+                                                                 "step": (self.o.current or {}).get("n")})
 
     def _made_by_this_run(self, model, ids):
         """A button or wizard of this run (Reverse, Create Invoice, ...) made the record as this profile after the run began:

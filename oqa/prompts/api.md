@@ -7,8 +7,13 @@ def test(o, data):
         data.create_many("model.name", 81, lambda i: {"name": data.key(f"row{i}")})
     with o.step(1, "title"):                 # one block per approved step, numbers as approved
         ...
-        o.expect_...(...)                    # at least one check per step, on the screen
+        with o.point(1, "words of expected point 1"):    # one block per expected point of the step, numbered as in the testcase
+            o.expect_...(...)                # the check that proves THIS point, on the screen
+        with o.point(2, "words of expected point 2"):
+            o.expect_...(...)
 ```
+
+Every expected point of a step needs its own check that compares the exact value, state, colour, text or order the testcase states (not only that something is visible). The result lists each point with the checks inside it; a point with no check is shown as "not checked" and a PASS with unchecked points waits for a person to look at it. If a point cannot be checked on screen with the calls below, say so with `raise Blocked(...)` for that step instead of leaving it out.
 
 Where you are: buttons, wizards and smart buttons open other records (Odoo's "Create Draft" in the invoice wizard opens the new invoice itself, not the order). Every command, check and screenshot records the screen it ran on (model, record id, view, title, open dialog); the failure report lists them. `o.where()` returns it. Check each expectation on the record it is about.
 Errors are classified before you see them: ENV (a setting or group the profile lacks: the case stops for the user), SCRIPT (a field, column, choice or record that cannot be there: fix the script), UI (operate the live page differently), PRODUCT (a check contradicted the expectation). A selection check whose value is not a choice of the field on screen is a SCRIPT error, not a FAIL.
@@ -127,7 +132,7 @@ Use `data.pick` with a domain scoped to `data.ref("parent_key")` to find the chi
 
 When a field is hidden or read-only, the error says which condition hides it: set the controlling field first. If the approved testcase names that field or button for the step and the view hides it even though the testcase's own conditions are met, the tool ends the step as FAIL by itself (`ProductDefect`); do not try to avoid it by using another control.
 
-Rules (checked by code, a script breaking one is refused):
+Rules (lint reports a script that breaks one as a warning shown with the result; only a script that cannot run is stopped):
 - No CSS, no `o.page`, no sleeps, no imports except `re` and `datetime`.
 - No record ids, no `action-123`, no fixed `AUTO_TEST_...` names: use xmlids, `data.key`, `data.ref`.
 - Never put a value the app produced (a sequence number, a date it computed) as a literal: read it in the step that creates it
@@ -135,7 +140,7 @@ Rules (checked by code, a script breaking one is refused):
 - Expected values come from the approved steps (testcase or BD), from data.key/data.pick, or from values read earlier.
 - A field or relation that identifies which on-screen row satisfies an expected result is itself part of the check. Match it using visible UI evidence. Report BLOCKED when the profile cannot show it. RPC may supply fixture inputs and a record to navigate to, including its ID.
 - Use `o.expect_line("order_line", product_uom_qty=2, price_unit=100)` to verify named columns of a single visible row. Pass `row=0` for the first row when order matters. For amounts within a multi-value field, match the amount or its label and complete number; `contains="20"` also matches 200 or 220.
-- data.create/write/call only inside `o.setup()` and only for the approved setup; what the testcase checks is done on the screen. The only other route to an RPC write is `o.free('rpc')` (escape hatch below): it is logged, shown in the report and flags the case `uses_free` for the independent review.
+- Prepare data as you need it (`data.create/write/call`, in `o.setup()` or in a step when the testcase adds data after the screen is open). Every write is recorded with its model and step; a write on a model the testcase checks, outside the approved setup, or on a record this run did not create is shown to the reader and holds a PASS for review. What the testcase checks is done on the screen. The only other route to an RPC write is `o.free('rpc')` (escape hatch below): it is logged, shown in the report and flags the case `uses_free` for the independent review.
 - Treat existing records as read-only references. Any record the test changes in setup or on screen must be created for this run.
 
 ## Primitive UI operations

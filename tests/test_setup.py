@@ -13,7 +13,7 @@ from oqa.ui.session import Odoo
 from oqa.odoo.rpc import Odoo as Rpc
 
 
-def test_rpc_writes_require_exact_approval_and_a_setup_block(tmp_path):
+def test_rpc_writes_are_done_and_noted_with_what_makes_them_risky(tmp_path):
     rpc = MagicMock()
     rpc.call.return_value = 42
     page = MagicMock()
@@ -23,19 +23,18 @@ def test_rpc_writes_require_exact_approval_and_a_setup_block(tmp_path):
              under_test=[["sale.order", "action_cancel"]])
     data = Data(o)
 
-    with pytest.raises(ToolError, match="outside o.setup"):
-        data.create("sale.order")
+    data.create("sale.order")                                         # outside o.setup(): done, and noted
     with o.setup():
-        with pytest.raises(ToolError, match="was not approved"):
-            data.create("res.partner")
-        with pytest.raises(ToolError, match="what this testcase checks"):
-            data.call("sale.order", "action_cancel", 42)
-        with pytest.raises(ToolError, match="outside o.setup"):
+        data.create("res.partner")                                    # not in the approved setup
+        data.call("sale.order", "action_cancel", 42)                  # the testcase checks it
+        with pytest.raises(ToolError, match="no check"):
             with o.step(1):
-                data.create("sale.order")
+                data.create("sale.order")                             # in the middle of a step
         order = data.create("sale.order", key="order", client_order_ref=data.key("ref"))
         data.call("sale.order", "action_confirm", order)
-    assert [call.args[1] for call in rpc.call.call_args_list] == ["create", "action_confirm"]
+    assert [call.args[1] for call in rpc.call.call_args_list] == ["create", "create", "action_cancel", "create", "create", "action_confirm"]
+    kinds = {note for entry in o.log["write_notes"] for note in entry["notes"]}
+    assert {"outside_setup", "not_approved", "on_tested_model"} <= kinds
 
 
 def test_rpc_serializes_dates_in_nested_values_for_setup():
@@ -201,7 +200,7 @@ def test_concurrent_runs_in_the_same_second_generate_different_data_keys(monkeyp
     assert first.key("record") != second.key("record")
 
 
-def test_approved_rpc_write_cannot_target_existing_data(tmp_path):
+def test_a_write_on_an_existing_record_is_done_and_noted(tmp_path):
     rpc = MagicMock()
     rpc.call.return_value = [7, 8]
     o = Odoo(MagicMock(), rpc, evidence_dir=tmp_path,
@@ -209,22 +208,22 @@ def test_approved_rpc_write_cannot_target_existing_data(tmp_path):
     data = Data(o)
     with o.setup():
         data.create_many("x", 2, lambda i: {"name": data.key(str(i))})
-        with pytest.raises(ToolError, match="created in this run"):
-            data.write("x", [7, 9], name="not allowed")
-        with pytest.raises(ToolError, match="created in this run"):
-            data.write("y", 7, name="not allowed")
+        data.write("x", [7, 9], name="touches an existing record")
+        data.write("y", 7, name="touches another model")
         data.write("x", [7, 8], name=data.key("renamed"))
-    assert [call.args[1] for call in rpc.call.call_args_list] == ["create", "write"]
+    assert [call.args[1] for call in rpc.call.call_args_list] == ["create", "write", "write", "write"]
+    flagged = [(n["model"], n["notes"]) for n in o.log["write_notes"]]
+    assert flagged == [("x", ["existing_records"]), ("y", ["existing_records"])]       # [7, 8] were made by this run: no note
 
 
-def test_saved_ui_fixture_can_be_edited_but_an_existing_record_is_read_only(tmp_path):
+def test_saved_ui_fixture_can_be_edited_and_an_existing_record_is_noted(tmp_path):
     page, rpc = MagicMock(), MagicMock()
     o = Odoo(page, rpc, evidence_dir=tmp_path, setup_allowed=[])
     Data(o)
     o.model = "x"
     page.url = "http://odoo/odoo/x/19"
-    with pytest.raises(ToolError, match="created in this run"):
-        o.form_fixture()
+    o.form_fixture()
+    assert o.log["write_notes"][-1]["notes"] == ["existing_records"]
     page.url = "http://odoo/odoo/x/new"
     before = o.form_fixture()
     page.url = "http://odoo/odoo/x/20"
@@ -244,17 +243,15 @@ def test_generated_children_only_allow_ui_edits_of_new_children_of_an_owned_pare
     rpc.search_read.return_value = [{"id": 71}, {"id": 72}]
     o = Odoo(page, rpc, evidence_dir=tmp_path, setup_allowed=[("parent", "create"), ("child", "write")])
     data = Data(o)
-    with pytest.raises(ToolError, match="in o.setup"):
+    with pytest.raises(ToolError, match="No setup record"):
         data.generated("parent", "root", "child_ids")
     with o.setup():
         data.create("parent", key="root")
-        with pytest.raises(ToolError, match="created in this run"):
-            data.generated("other", "root", "child_ids")
         with pytest.raises(ToolError, match="must be a one2many"):
             data.generated("parent", "root", "tag_ids")
         data.generated("parent", "root", "child_ids")
-        with pytest.raises(ToolError, match="created in this run"):
-            data.write("child", 71, name="RPC must remain unavailable")
+        data._guard("child", "write", [71])                       # a generated child is not a record this run created over RPC
+        assert o.log["write_notes"][-1]["notes"] == ["existing_records"]
     rpc.search_read.assert_called_once_with("child", [
         ("parent_id", "=", 42), ("create_date", ">=", created_at), ("create_uid", "=", 6),
     ], ["id"], limit=0)
@@ -262,8 +259,8 @@ def test_generated_children_only_allow_ui_edits_of_new_children_of_an_owned_pare
     page.url = "http://odoo/odoo/child/71"
     assert o.form_fixture() == ("child", 71)
     page.url = "http://odoo/odoo/child/73"
-    with pytest.raises(ToolError, match="created in this run"):
-        o.form_fixture()
+    o.form_fixture()
+    assert o.log["write_notes"][-1]["notes"] == ["existing_records"]
 
 
 def test_copy_only_registers_the_record_reported_new_by_odoo(tmp_path):
@@ -276,8 +273,8 @@ def test_copy_only_registers_the_record_reported_new_by_odoo(tmp_path):
     page.url = "http://odoo/odoo/x/20"
     when = "2026-12-04 03:04:05"
     o.remember_saved_fixture(("x", 19), copied_since=when)
-    with pytest.raises(ToolError, match="created in this run"):
-        o.form_fixture()
+    o.form_fixture()
+    assert o.log["write_notes"][-1]["notes"] == ["existing_records"]
     o.remember_saved_fixture(("x", 19), copied_since=when)
     rpc.search_read.assert_called_with("x", [
         ("id", "=", 20), ("create_uid", "=", 6), ("create_date", ">=", when),
