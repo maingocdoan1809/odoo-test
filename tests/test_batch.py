@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import types
 from pathlib import Path
@@ -7,6 +8,10 @@ from PIL import Image
 
 from oqa import store
 from oqa.run import batch
+
+
+GOOD = 'def test(o, data):\n    with o.step(1, "Open"):\n        o.expect_visible(view="form")\n'
+VACUOUS = 'def test(o, data):\n    with o.step(1, "Open"):\n        o.expect_field("name", matches=".*")\n'
 
 
 class FakeLive:
@@ -20,6 +25,7 @@ class FakeLive:
         self.o = types.SimpleNamespace(step_progress=None)
         self.step_progress = None
         self.closed = False
+        self.rpc = types.SimpleNamespace(version=[19, 0], call=lambda *a, **k: [{"name": "base", "latest_version": "19.0.1"}])
 
     def bind_case(self, case, plan, out):
         self.case = case
@@ -54,7 +60,7 @@ def _session(tmp_path, ids):
                           for n, i in enumerate(ids, 2)])
     for i in ids:
         script = tmp_path / f"{i}.py"
-        script.write_text("def test(o, data):\n    pass\n", encoding="utf-8")
+        script.write_text(GOOD, encoding="utf-8")
         store.update_case(sid, i, analysis={"profile": "admin", "steps": [{"n": 1}, {"n": 2}]}, selected=1)
     return sid
 
@@ -117,3 +123,50 @@ def test_the_real_report_is_written_from_the_stored_results(tmp_path, monkeypatc
     assert store.session(sid)["phase"] == "DONE"
     assert batch.summary(sid)["counts"] == {"PASS": 1}
     assert not [e for e in store.events(sid) if e["kind"] == "report_failed"]
+
+
+def test_a_script_that_breaks_the_rules_is_blocked_before_any_browser_opens(tmp_path, monkeypatch):
+    FakeLive.opened = 0
+    monkeypatch.setattr(batch, "Live", FakeLive)
+    monkeypatch.setattr(batch.report, "write", lambda sid: None)
+    sid = _session(tmp_path, ["C1", "C3"])
+    (tmp_path / "C1.py").write_text(VACUOUS, encoding="utf-8")
+    results = batch.run_session(sid, scripts=str(tmp_path), out=None)
+    assert results["C1"]["verdict"] == "BLOCKED" and results["C1"]["error_class"] == "SCRIPT"
+    assert "vacuous assertion" in results["C1"]["error"]
+    assert results["C3"]["verdict"] == "PASS" and FakeLive.opened == 1          # the other case still ran
+    event = next(e for e in store.events(sid, 0, "C1") if e["kind"] == "precheck_failed")
+    assert event["data"]["error_class"] == "SCRIPT"
+
+
+def test_every_attempt_keeps_its_own_script_and_the_environment_it_ran_on(tmp_path, monkeypatch):
+    monkeypatch.setattr(batch, "Live", FakeLive)
+    monkeypatch.setattr(batch.report, "write", lambda sid: None)
+    sid = _session(tmp_path, ["C1"])
+    first = batch.run_session(sid, scripts=str(tmp_path), out=None)["C1"]
+    kept = Path(store.case(sid, "C1")["script"])
+    assert kept.read_text(encoding="utf-8") == GOOD and kept != tmp_path / "C1.py"
+    assert first["script_sha256"] == hashlib.sha256(GOOD.encode()).hexdigest()
+    assert first["environment"]["odoo"] == "19.0" and first["environment"]["modules"] == 1
+    (tmp_path / "C1.py").write_text(GOOD + "# edited\n", encoding="utf-8")
+    store.update_case(sid, "C1", status="QUEUED", verdict=None)
+    second = batch.run_session(sid, scripts=str(tmp_path), out=None)["C1"]
+    assert second["script_sha256"] != first["script_sha256"]
+    assert kept.read_text(encoding="utf-8") == GOOD                              # the first attempt's script is untouched
+
+
+def test_preflight_findings_block_the_case_with_their_class(tmp_path, monkeypatch):
+    monkeypatch.setattr(batch, "Live", FakeLive)
+    monkeypatch.setattr(batch.report, "write", lambda sid: None)
+    monkeypatch.setattr(batch.workspace, "load", lambda ws: {})
+    monkeypatch.setattr(batch, "rpc_for", lambda *a, **k: object())
+    sid = _session(tmp_path, ["C1", "C3"])
+    seen = []
+
+    def fake(source, screen_of, rpc, intent=None):
+        seen.append(intent)
+        return ("field 'x' is not in the view (needs group g)", "group", []) if len(seen) == 1 else ("", None, [])
+    monkeypatch.setattr(batch.preflight, "check", fake)
+    results = batch.run_session(sid, scripts=str(tmp_path), out=None)
+    assert results["C1"]["verdict"] == "BLOCKED" and results["C1"]["error_class"] == "ENV" and results["C1"]["dependency"] == "group"
+    assert results["C3"]["verdict"] == "PASS" and len(seen) == 2

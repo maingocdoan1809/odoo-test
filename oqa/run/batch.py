@@ -5,16 +5,22 @@ each group opens Chromium once and logs in once. Before a case the page returns 
 infrastructure error is retried once on a new browser. Every step goes to the dashboard as it finishes (store events), and the
 terminal prints one line per step.
 """
+import hashlib
+import json
 import queue
+import shutil
 import sys
 import threading
 import time
 from collections import Counter
 from pathlib import Path
 
-from .. import OqaError, paths, report, store
+from .. import OqaError, paths, report, store, workspace
 from ..lock import RunnerBusy, run_lock
+from ..odoo import sitemap
 from ..runner import _children, _children_lock, _run_subprocess, plan_of
+from ..ui.intent import Intent
+from . import lint, preflight
 from .case import Live
 from .context import case_dir, session_dir
 
@@ -52,11 +58,52 @@ def _say(out, text):
         print(text, file=out, flush=True)
 
 
+def precheck(sid, c, source, rpc=None, ws="", profile="admin"):
+    """Rules a script must meet before a browser opens: lint (assertions, RPC boundary, values of one run, approved fields) and
+    preflight (fields and columns exist in the views this profile gets). None when the script may run, else the BLOCKED result."""
+    plan = plan_of(c)
+    rules = {"setup_allowed": {tuple(x) for x in plan["setup_allowed"]}, "under_test": {tuple(x) for x in plan["under_test"]},
+             "expected_fields": plan.get("expected_fields") or {},
+             "case_text": json.dumps([c.get("raw"), c.get("analysis")], ensure_ascii=False)}
+    problems = lint.check(source, session_id=sid, case_id=c["id"], **rules)
+    if problems:
+        return {"verdict": "BLOCKED", "error": "script rules: " + "; ".join(problems), "error_class": "SCRIPT", "problems": problems, "steps": []}
+    if rpc is not None:
+        blocker, dependency, problems = preflight.check(source, lambda xmlid: sitemap.screen(rpc, ws, profile, xmlid), rpc, intent=Intent(plan))
+        if blocker:
+            return {"verdict": "BLOCKED", "error": f"preflight: {blocker}", "error_class": "ENV", "dependency": dependency, "steps": []}
+        if problems:
+            return {"verdict": "BLOCKED", "error": "preflight: " + "; ".join(problems), "error_class": "SCRIPT", "problems": problems, "steps": []}
+    return None
+
+
+def snapshot(script, folder):
+    """Keep the exact script of this attempt beside its evidence. Returns (copy path, sha256)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    copy = folder / "script.py"
+    shutil.copyfile(script, copy)
+    return copy, hashlib.sha256(copy.read_bytes()).hexdigest()
+
+
+def environment(rpc):
+    """Odoo version and installed modules with their versions, so a PASS says what it ran against."""
+    try:
+        modules = rpc.call("ir.module.module", "search_read", [[["state", "=", "installed"]]], {"fields": ["name", "latest_version"]})
+    except Exception:                                            # noqa: BLE001 - the run goes on without it
+        modules = []
+    listing = sorted(f"{m['name']}={m.get('latest_version') or ''}" for m in modules)
+    try:
+        server = ".".join(str(x) for x in (rpc.version or []))
+    except Exception:                                            # noqa: BLE001
+        server = ""
+    return {"odoo": server, "modules": len(listing), "modules_sha256": hashlib.sha256("\n".join(listing).encode()).hexdigest()}, listing
+
+
 def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=sys.stdout, wait_between=0.0):
     """Run `group` (cases with the same profile) in one browser. Returns {case id: result}."""
     sess = store.session(sid)
     profile = (group[0]["analysis"] or {}).get("profile") or sess["data"].get("profile") or "admin"
-    results, live = {}, None
+    results, live, checker, env_info = {}, None, None, None
 
     def open_live(c):
         d = case_dir(sid, c["id"]) / "batch"
@@ -73,11 +120,31 @@ def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=s
                 results[cid] = res
                 _say(out, f"{cid}  BLOCKED  no script")
                 continue
+            if checker is None:
+                try:
+                    checker = rpc_for(workspace.load(sess["ws"]), env_name, profile)
+                except Exception:                                # noqa: BLE001 - lint still runs; preflight needs Odoo
+                    checker = False
+            number = (store.case(sid, cid)["attempts"] or 0) + 1
+            blocked = precheck(sid, c, script.read_text(encoding="utf-8-sig"), checker or None, sess["ws"], profile)
+            if blocked:
+                d = case_dir(sid, cid) / ("batch" if number == 1 else f"batch{number}")
+                copy, digest = snapshot(script, d)
+                blocked.update(case=cid, script=str(copy), script_sha256=digest)
+                started = time.time()
+                store.update_case(sid, cid, status="RUNNING", started=started, attempts=number, replay=None)
+                store.finish_case(sid, cid, blocked, str(copy), time.time())
+                store.event(sid, "precheck_failed", cid, {"error": blocked["error"][:400], "error_class": blocked["error_class"]})
+                store.event(sid, "case_done", cid, {"verdict": "BLOCKED", "seconds": 0, "fixes": 0, "batch": True})
+                results[cid] = blocked
+                _say(out, f"{cid}  BLOCKED  {blocked['error_class']}  {blocked['error'][:120]}")
+                continue
             for attempt in (1, 2):
                 if _stop.is_set():
                     return results
                 number = (store.case(sid, cid)["attempts"] or 0) + 1
                 d = case_dir(sid, cid) / ("batch" if number == 1 else f"batch{number}")
+                copy, digest = snapshot(script, d)
                 started = time.time()
                 store.update_case(sid, cid, status="RUNNING", started=started, attempts=number, replay=None)
                 store.event(sid, "case_started", cid, {"batch": True})
@@ -94,7 +161,11 @@ def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=s
                         if record["status"] != "RUNNING":
                             _say(out, f"  {cid} step {record['n']:>2} {record['status']:<7} {record.get('seconds', '')}s {(record.get('error') or '')[:90]}")
                     live.o.step_progress = progress
-                    res = live.run(str(script))
+                    if env_info is None:
+                        env_info, listing = environment(live.rpc)
+                        paths.write_json(case_dir(sid, cid) / "batch" / "environment.json", {**env_info, "list": listing})
+                    res = live.run(str(copy))
+                    res.update(script_sha256=digest, environment=env_info)
                 except OqaError as err:
                     res = {"verdict": "BLOCKED", "error": str(err), "steps": []}
                 except Exception as err:                               # noqa: BLE001 - a dead browser must not stop the group
@@ -110,7 +181,7 @@ def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=s
             verdict = res["verdict"] if res["verdict"] in FINAL else "BLOCKED"
             res["verdict"] = verdict
             finished = time.time()
-            store.finish_case(sid, cid, res, str(script), finished)
+            store.finish_case(sid, cid, res, str(copy), finished)
             store.event(sid, "case_done", cid, {"verdict": verdict, "seconds": round(finished - started, 1), "fixes": 0, "batch": True})
             results[cid] = res
             _say(out, f"{cid}  {verdict}  {round(finished - started, 1)}s  {len(res.get('steps', []))} step(s)")
