@@ -27,7 +27,7 @@ button:disabled{opacity:.5;cursor:default}
 .notice{border:1px solid #e6cfa0;background:#fff7e6;color:#67451a;border-radius:8px;padding:10px 14px;margin:10px 0}
 .notice ul{margin:6px 0 0;padding-left:20px}
 .case{border:1px solid #d7e0ec;border-radius:8px;background:#fff;margin-bottom:8px}
-.case>summary{display:grid;grid-template-columns:minmax(52px,auto) minmax(200px,1fr) 120px 150px;align-items:center;gap:8px;cursor:pointer;padding:12px;list-style:none}
+.case>summary{display:grid;grid-template-columns:minmax(52px,auto) minmax(200px,1fr) 210px 130px;align-items:center;gap:8px;cursor:pointer;padding:12px;list-style:none}
 .case>summary::marker{display:none}
 .case[open]>summary{background:#eaf0f9}
 .number{font-variant-numeric:tabular-nums;color:#465773}
@@ -36,7 +36,9 @@ button:disabled{opacity:.5;cursor:default}
 .FAIL,.diff{background:#fde9eb;color:#a0232d}
 .BLOCKED,.ERROR{background:#fff1da;color:#67451a}
 .RUNNING{background:#e3edfb;color:#164d9a}
-.WAIT{background:#eef1f5;color:#556375}
+.WAIT,.NOT_RUN{background:#eef1f5;color:#556375}
+.review{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.oracle{font-size:.86rem;color:#556375;margin:0 0 8px}
 .meta{color:#556375;font-size:.88rem}
 .case-body{padding:15px}
 .source{font-size:.93rem}
@@ -123,11 +125,14 @@ function stepHtml(step, plan, missing) {
   const before = ev.find(e => e.phase === "before"), after = [...ev].reverse().find(e => e.phase === "after");
   const extra = ev.filter(e => e !== before && e !== after);
   const status = step.status || "WAIT";
+  const label = {NOT_RUN: "Không chạy", WAIT: "Chờ"}[status] || status;
+  const o = step.oracle || plan?.oracle;
   const checks = (step.checks || []).map(k => `<li>${esc(k.detail)}</li>`).join("");
-  return `<article><h3>Bước ${esc(step.n)} · ${esc(step.title || plan?.action || "")} <span class="badge ${esc(status)}">${esc(status)}</span>
+  return `<article><h3>Bước ${esc(step.n)} · ${esc(step.title || plan?.action || "")} <span class="badge ${esc(status)}">${esc(label)}</span>
       ${step.seconds != null ? `<span class="meta">${secs(step.seconds)}</span>` : ""}${missing ? '<span class="badge BLOCKED">thiếu ảnh</span>' : ""}</h3>
     ${plan?.expected ? `<p class="meta">Mong đợi: ${esc(plan.expected)}</p>` : ""}
-    ${status === "RUNNING" ? '<p class="live">Đang thực hiện…</p>' : `<div class="media">${figure(before, "Trước bước")}${figure(after, "Sau bước")}${extra.map(e => figure(e, "Kiểm tra")).join("")}</div>`}
+    ${o && o.quote ? `<p class="oracle">Căn cứ: ${esc(o.source === "bd" ? "BD" : "Testcase")}${o.ref ? " · " + esc(o.ref) : ""} · “${esc(o.quote)}”</p>` : ""}
+    ${status === "NOT_RUN" ? `<p class="meta">${esc(step.reason || "Chưa chạy tới bước này.")}</p>` : status === "RUNNING" ? '<p class="live">Đang thực hiện…</p>' : `<div class="media">${figure(before, "Trước bước")}${figure(after, "Sau bước")}${extra.map(e => figure(e, "Kiểm tra")).join("")}</div>`}
     ${checks ? `<details class="compare"><summary><span class="${status === "PASS" ? "ok" : "diff"}">${status === "PASS" ? "Khớp" : "Lệch"}</span>${(step.checks || []).length} phép kiểm</summary><ul>${checks}</ul></details>` : ""}
     ${step.error ? `<div class="err">${esc(step.error)}</div>` : ""}</article>`;
 }
@@ -139,6 +144,8 @@ function caseHtml(c, events, gaps, review) {
   const rows = planned.length ? planned.map(p => done.get(p.n) || {n: p.n, status: "WAIT", title: p.action}) : steps;
   const planOf = n => planned.find(p => p.n === n);
   const total = rows.length || planned.length;
+  const cls = res.error_class && ["FAIL", "BLOCKED"].includes(status) ? ` (${res.error_class})` : "";
+  const needsReview = (c.result && c.result.review_flags && !c.result.review) ? c.result.review_flags : null;
   const finished = steps.filter(s => ["PASS", "FAIL", "BLOCKED", "ERROR"].includes(s.status)).length;
   const missing = new Set(gaps[c.id] || []);
   const open = S.open.has(c.id) || status === "RUNNING" ? " open" : "";
@@ -147,6 +154,8 @@ function caseHtml(c, events, gaps, review) {
   const body = `<div class="case-body">
     <p class="source">${esc(cell)}${c.attempts > 1 ? ` · lần chạy ${c.attempts}` : ""}${res.error_class ? ` · loại lỗi ${esc(res.error_class)}` : ""}${c.script ? ` · <a href="/api/file?path=${encodeURIComponent(c.script)}" target="_blank">Script</a>` : ""}
       ${(res.rpc_writes || []).length ? ` · ${res.rpc_writes.length} lần ghi dữ liệu chuẩn bị` : ""}${c.replay ? ` · replay ${esc(c.replay.status)}` : ""}</p>
+    ${a.design && a.design.notes ? `<p class="meta">Thiết kế test: ${esc((a.design.techniques || []).join(", "))} · ${esc(a.design.notes)}</p>` : ""}
+    ${c.result && c.result.review ? `<p class="meta">Duyệt PASS: ${esc(c.result.review.status)} · ${esc(c.result.review.reason || "")}</p>` : ""}
     ${raw.expected ? `<details class="compare"><summary>Kỳ vọng trong workbook</summary><pre>${esc(raw.expected)}</pre></details>` : ""}
     ${res.error && !steps.some(s => s.error) ? `<div class="err">${esc(res.error)}</div>` : ""}
     ${missing.size ? `<p class="warn">Thiếu ảnh trước/sau ở bước ${[...missing].join(", ")}</p>` : ""}
@@ -156,7 +165,7 @@ function caseHtml(c, events, gaps, review) {
   const pick = review ? `<label class="pick"><input type="checkbox" data-pick="${esc(c.id)}"${c.selected ? " checked" : ""}> <span class="number">${esc(c.id)}</span></label>`
                       : `<span class="number">${esc(c.id)}</span>`;
   return `<details class="case" data-id="${esc(c.id)}"${open}><summary>${pick}<b>${esc(raw.title || a.title || "")}</b>
-    <span class="badge ${esc(status)}">${status === "WAIT" ? "—" : esc(status)}</span><span class="meta">${esc(review ? `${planned.length} bước` : right)}</span></summary>${body}</details>`;
+    <span class="badge ${esc(status)}">${status === "WAIT" ? "—" : esc(status) + esc(cls)}${needsReview ? " · cần duyệt" : ""}</span><span class="meta">${esc(review ? `${planned.length} bước` : right)}</span></summary>${body}</details>`;
 }
 
 function render() {
@@ -192,6 +201,9 @@ function render() {
   let notice = "";
   if (s.runner_missing) notice += '<div class="notice">Phiên đang ở trạng thái chạy nhưng không có runner. Bấm Tiếp tục hoặc chạy <code>oqa batch --session ' + esc(sess.id) + '</code>.</div>';
   if (review && (s.blockers || []).length) notice += `<div class="notice">Cần xử lý trước khi chạy:<ul>${s.blockers.map(b => `<li>${esc(b)}</li>`).join("")}</ul></div>`;
+  const reviews = s.pending_reviews || {};
+  if (Object.keys(reviews).length) notice += `<div class="notice">PASS cần người xem trước khi đóng phiên:${Object.entries(reviews).map(([id, flags]) => `<div class="review"><b>${esc(id)}</b> <span class="meta">${esc(flags.join(", "))}</span>
+      <button type="button" data-approve="${esc(id)}">Duyệt PASS</button> <button type="button" class="danger" data-reject="${esc(id)}">Từ chối</button></div>`).join("")}</div>`;
   if (phase === "REPORT") notice += '<div class="notice">Kết quả các case đã lưu. Xuất báo cáo chưa xong: bấm Xuất Excel để thử lại, không phải chạy lại giao diện.</div>';
   $("#notice").innerHTML = notice;
 
@@ -255,6 +267,8 @@ document.addEventListener("click", e => {
   else if (t.id === "rerun-failed") act("rerun-failed", {});
   else if (t.id === "confirm") act("confirm", {sha: S.state.sha});
   else if (t.id === "export") location.href = `/api/report-download?session=${encodeURIComponent(S.sid)}`;
+  else if (t.dataset.approve) { const why = prompt("Ảnh chụp chứng minh điều gì? (ghi lại trong báo cáo)", ""); if (why !== null) act("review-pass", {case: t.dataset.approve, action: "APPROVE", reason: why}); }
+  else if (t.dataset.reject) { const why = prompt("Lý do từ chối PASS này?", ""); if (why) act("review-pass", {case: t.dataset.reject, action: "REJECT", reason: why}); }
   else if (t.dataset.rerun) act("rerun", {case: t.dataset.rerun});
   else if (t.dataset.replay) act("replay", {case: t.dataset.replay});
 });

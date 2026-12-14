@@ -8,6 +8,7 @@ terminal prints one line per step.
 import hashlib
 import json
 import queue
+import re
 import shutil
 import sys
 import threading
@@ -25,6 +26,7 @@ from .case import Live
 from .context import case_dir, session_dir
 
 FINAL = {"PASS", "FAIL", "BLOCKED"}
+DEFAULT_VALUE = re.compile(r"(?:got\s+(?:0(?:\.0+)?|false|null|\"\"|'')|=\s*'?0(?:\.0+)?'?\s*\u2713)$", re.I)
 _stop = threading.Event()
 
 INFRA = ("Target closed", "Target page", "browser has been closed", "Connection closed", "net::ERR", "Timeout 45000ms")
@@ -99,6 +101,75 @@ def environment(rpc):
     return {"odoo": server, "modules": len(listing), "modules_sha256": hashlib.sha256("\n".join(listing).encode()).hexdigest()}, listing
 
 
+def complete_steps(c, res):
+    """Every approved step appears in the result: with the approved oracle next to what ran, and NOT_RUN for the steps a stop,
+    a failure or a blocked script never reached (they are not 'missing evidence')."""
+    planned = (c["analysis"] or {}).get("steps", [])
+    ran = {s["n"]: s for s in res.get("steps") or []}
+    steps = []
+    reason = "" if res.get("verdict") == "PASS" else (res.get("error") or "an earlier step did not pass")[:200]
+    for p in planned:
+        step = ran.get(p["n"]) or {"n": p["n"], "title": p.get("action", ""), "status": "NOT_RUN", "evidence": [], "checks": [], "reason": reason}
+        if p.get("oracle"):
+            step["oracle"] = p["oracle"]
+        steps.append(step)
+    extra = [s for n, s in ran.items() if n not in {p["n"] for p in planned}]
+    res["steps"] = sorted(steps + extra, key=lambda s: s["n"])
+    return res
+
+
+def review_flags(res):
+    """Reasons a PASS is not final until a person looks at it: it used the escape hatch, read raw data, or checked a default
+    value right after a cron (a 0 -> 0 pass proves nothing)."""
+    flags = []
+    if res.get("free"):
+        flags.append(f"uses_free({len(res['free'])})")
+    steps = res.get("steps") or []
+    if any(ch.get("kind", "").startswith("raw ") for s in steps for ch in s.get("checks") or []):
+        flags.append("uses_debug_data")
+    ran_cron = any("ir.cron" in str(ev.get("at") or "") or "method_direct_trigger" in str(ev.get("caption") or "")
+                   for s in steps for ev in s.get("evidence") or [])
+    if ran_cron and steps:
+        last = [ch.get("detail", "") for ch in (steps[-1].get("checks") or [])]
+        if last and any(DEFAULT_VALUE.search(d.strip()) for d in last):
+            flags.append("default_value_after_cron")
+    return flags
+
+
+def pending_reviews(sid):
+    return {c["id"]: (c["result"] or {}).get("review_flags") for c in store.cases(sid)
+            if c["selected"] and c["verdict"] == "PASS" and (c["result"] or {}).get("review_flags")
+            and not (c["result"] or {}).get("review")}
+
+
+def settle_review(sid, cid, action, reason=""):
+    """A person looked at a flagged PASS. APPROVE keeps it; REJECT queues the case again."""
+    c = store.case(sid, cid)
+    if not c or cid not in pending_reviews(sid):
+        raise OqaError(f"{cid} has no PASS waiting for review.")
+    if action not in ("APPROVE", "REJECT"):
+        raise OqaError("Review action must be APPROVE or REJECT.")
+    if action == "REJECT" and not reason.strip():
+        raise OqaError("A rejected PASS needs a reason.")
+    result = {**c["result"], "review": {"status": action, "reason": reason.strip(), "at": time.strftime("%Y-%m-%d %H:%M")}}
+    if action == "APPROVE":
+        store.update_case(sid, cid, result=result)
+    else:
+        store.update_case(sid, cid, result=result, status="QUEUED", verdict=None)
+    store.event(sid, "review_settled", cid, {"action": action, "reason": reason.strip()})
+    return not pending_reviews(sid)
+
+
+def finish_if_ready(sid):
+    """Close the run (report, DONE) once nothing is running, queued or waiting for review."""
+    if pending_reviews(sid):
+        return False
+    if store.advance_if_idle(sid, "RUN", "REPORT"):
+        write_report(sid)
+        return True
+    return False
+
+
 def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=sys.stdout, wait_between=0.0):
     """Run `group` (cases with the same profile) in one browser. Returns {case id: result}."""
     sess = store.session(sid)
@@ -131,6 +202,7 @@ def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=s
                 d = case_dir(sid, cid) / ("batch" if number == 1 else f"batch{number}")
                 copy, digest = snapshot(script, d)
                 blocked.update(case=cid, script=str(copy), script_sha256=digest)
+                complete_steps(c, blocked)
                 started = time.time()
                 store.update_case(sid, cid, status="RUNNING", started=started, attempts=number, replay=None)
                 store.finish_case(sid, cid, blocked, str(copy), time.time())
@@ -180,6 +252,10 @@ def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=s
                 break
             verdict = res["verdict"] if res["verdict"] in FINAL else "BLOCKED"
             res["verdict"] = verdict
+            complete_steps(c, res)
+            if verdict == "PASS" and (flags := review_flags(res)):
+                res["review_flags"] = flags
+                store.event(sid, "review_required", cid, {"flags": flags})
             finished = time.time()
             store.finish_case(sid, cid, res, str(copy), finished)
             store.event(sid, "case_done", cid, {"verdict": verdict, "seconds": round(finished - started, 1), "fixes": 0, "batch": True})
@@ -204,7 +280,7 @@ def evidence_gaps(sid, cases=None):
         missing = []
         for n in [s["n"] for s in (c["analysis"] or {}).get("steps", [])]:
             step = done.get(n)
-            if step is None or (step["status"] == "BLOCKED" and step.get("error")):
+            if step is None or step["status"] == "NOT_RUN" or (step["status"] == "BLOCKED" and step.get("error")):
                 if step is None and c["verdict"] != "BLOCKED":
                     missing.append(n)
                 continue
@@ -254,7 +330,7 @@ def summary(sid):
             "counts": dict(Counter(c["verdict"] or c["status"] for c in cases)),
             "failures": [{"case": c["id"], "verdict": c["verdict"], "error": str((c.get("result") or {}).get("error") or "")[:240]}
                          for c in cases if c["verdict"] in ("FAIL", "BLOCKED")],
-            "missing_evidence": evidence_gaps(sid)}
+            "missing_evidence": evidence_gaps(sid), "pending_reviews": pending_reviews(sid)}
 
 
 def run_session(sid, *, ids=None, scripts=None, env_name="main", headless=True, parallel=1, out=sys.stdout, only_with_script=False):
@@ -289,8 +365,7 @@ def run_session(sid, *, ids=None, scripts=None, env_name="main", headless=True, 
         if gaps:
             store.event(sid, "evidence_gaps", data={"cases": gaps})
             _say(out, "Missing evidence: " + "; ".join(f"{k}: steps {v}" for k, v in gaps.items()))
-        if store.advance_if_idle(sid, "RUN", "REPORT"):
-            write_report(sid)
+        finish_if_ready(sid)
         return results
 
 

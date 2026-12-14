@@ -67,7 +67,7 @@ def register(sub, cmd_session):
     q.add_argument("--refs", nargs="*")
     q.add_argument("--files")
     q.add_argument("--profile", default="admin")
-    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "run", "reference", "wait", "ready", "watch", "digest", "summary", "requeue", "env-check"):
+    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "run", "reference", "wait", "ready", "watch", "digest", "summary", "approve-pass", "reject-pass", "requeue", "env-check"):
         q = s.add_parser(name)
         q.add_argument("--session", required=True)
         if name in ("import-cases", "import-analysis", "patch-cases", "read-layout"):
@@ -82,6 +82,9 @@ def register(sub, cmd_session):
             q.add_argument("--env", default="main")
             q.add_argument("--parallel", type=int, default=1, help="browsers at the same time")
             q.add_argument("--headed", action="store_true")
+        if name in ("approve-pass", "reject-pass"):
+            q.add_argument("--case", required=True)
+            q.add_argument("--reason", required=name == "reject-pass", help="what the screenshots prove (approve) or what is wrong (reject)")
         if name == "reference":
             q.add_argument("--find", help="API keywords separated by |")
         if name == "requeue":

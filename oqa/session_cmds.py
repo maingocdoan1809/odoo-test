@@ -195,6 +195,19 @@ def _reference(a):
     print(text or "No matching API entries.")
 
 
+def _approve_pass(a):
+    """A person looked at a flagged PASS (see `session summary`, `pending_reviews`) and accepts it."""
+    done = batch.settle_review(a.session, a.case, "APPROVE", a.reason or "")
+    if done:
+        batch.finish_if_ready(a.session)
+    _print({"case": a.case, "review": "APPROVE", "still_pending": sorted(batch.pending_reviews(a.session))})
+
+
+def _reject_pass(a):
+    batch.settle_review(a.session, a.case, "REJECT", a.reason)
+    _print({"case": a.case, "status": "QUEUED", "next": f"fix the script, then `oqa batch --session {a.session} --cases {a.case}`"})
+
+
 def _digest(a):
     runs = batch.digest(a.session)
     _print("\n".join(runs) if runs else "(no failed or repaired case)")
@@ -233,7 +246,7 @@ def cmd_session(a):
      "prompt": lambda a: print(analyze.build_prompt(analyze._ctx(a.session), analyze.pending(a.session, _ids(a)))[0]),
      "import-analysis": lambda a: _print(analyze.import_answer(a.session, _load_json(a.json), ids=list(_ids(a) or []))),
      "reference": _reference, "run": _run, "watch": _watch, "wait": _wait, "ready": _ready, "digest": _digest, "summary": _summary,
-     "requeue": _requeue, "env-check": _env_check}[a.se_cmd](a)
+     "approve-pass": _approve_pass, "reject-pass": _reject_pass, "requeue": _requeue, "env-check": _env_check}[a.se_cmd](a)
     return 0
 
 
