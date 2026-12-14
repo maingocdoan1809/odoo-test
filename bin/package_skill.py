@@ -19,16 +19,12 @@ ENTRY_POINTS = (
     "skills/run/SKILL.md",
     "skills/status/SKILL.md",
     "skills/rerun/SKILL.md",
-    "skills/review/SKILL.md",
     "skills/knowledge/SKILL.md",
     "skills/dashboard/SKILL.md",
     "COORDINATOR.md",
     "bootstrap.py",
     "bin/oqa",
     "bin/oqa.cmd",
-    "agents/oqa-case.md",
-    "agents/oqa-advisor.md",
-    "agents/oqa-reviewer.md",
 )
 RUNTIME_TYPES = {".py", ".md", ".html", ".js", ".css", ".docx", ".csv"}
 

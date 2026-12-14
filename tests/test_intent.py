@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from oqa.run import preflight, repair
+from oqa.run import preflight
 from oqa.run.taxonomy import classify
 from oqa.ui import intent as intent_mod
 from oqa.ui.errors import ExpectFailed, ProductDefect, ScriptError, SettingMissing, ToolError
@@ -187,22 +187,6 @@ def test_raise_gap_consults_the_intent_before_blocking():
         field_reasons.raise_gap(o, gap)
 
 
-def test_a_product_defect_is_a_fail_the_agent_cannot_repair_away():
-    from oqa.run.case import VERDICT
-    assert VERDICT["ProductDefect"] == "FAIL" and classify({"verdict": "FAIL"}) == "PRODUCT"
-    proof = {"kind": "invisible", "control": "discount", "reason": "Field 'discount', which the testcase requires, is hidden", "step": "1"}
-    result = {"verdict": "FAIL", "error": "ProductDefect: x", "product_proof": proof, "steps": [{"n": 1, "status": "FAIL"}]}
-    events = []
-
-    def never(*a, **kw):
-        raise AssertionError("the agent must not be asked about a provable FAIL")
-
-    out = repair.review(result, "code", 1, "prompt", never, lambda name, data: events.append((name, data)),
-                        can_repair=True, audit_context="ctx", expectations={1: "Discount is shown"})
-    assert out == (None, "") and result["verified_evidence"] == "FAILED_STEP" and result["verdict_source"] == "view_proof"
-    assert "VERDICT FAIL" in result["agent_judgement"] and events[0][1]["source"] == "view_proof"
-
-
 # ---- preflight and plan -------------------------------------------------------------------------------------------
 
 class Rpc:
@@ -276,16 +260,6 @@ def test_analysis_keeps_only_well_formed_intent_keys():
     bare = {"n": 2, "inputs": [], "when": "draft"}
     normalize_intent(bare)
     assert bare == {"n": 2}
-
-
-def test_the_agent_prompts_tell_the_same_rule_the_tool_applies():
-    from oqa.run import prompts
-    fix = (prompts.PROMPTS / "fix.md").read_text(encoding="utf-8")
-    api = (prompts.PROMPTS / "api.md").read_text(encoding="utf-8")
-    analyze = (prompts.PROMPTS / "analyze.md").read_text(encoding="utf-8")
-    assert "ProductDefect" in fix and "FAIL is final" in fix and "Form simulation warnings" in fix and "never work around" in fix
-    assert "ProductDefect" in api
-    assert all(f'"{key}"' in analyze for key in ("inputs", "buttons", "hidden", "when"))
 
 
 def test_new_works_on_a_session_without_a_shadow_and_resets_one_that_has_it():

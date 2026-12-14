@@ -13,7 +13,7 @@ def test_skill_archive_runs_outside_the_checkout_with_existing_python(tmp_path):
         assert archive.testzip() is None
         assert "odoo-test/oqa/web/index.html" in archive.namelist()
         assert "odoo-test/oqa/ui/screen.js" in archive.namelist()
-        assert "odoo-test/oqa/agents/prompts/api.md" in archive.namelist()
+        assert "odoo-test/oqa/prompts/api.md" in archive.namelist()
         assert "odoo-test/oqa/ui/fixtures/fixture.docx" in archive.namelist()
         assert not any("__pycache__" in name for name in archive.namelist())
         archive.extractall(tmp_path)

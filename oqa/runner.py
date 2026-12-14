@@ -1,9 +1,7 @@
-"""Child processes that run scripts (one Chromium per process): a one-shot run and the live process that keeps its browser open."""
+"""Child processes that run one script in its own Chromium (used by replay)."""
 import atexit
-import json
 import os
 import re
-import sqlite3
 import subprocess
 import sys
 import threading
@@ -11,7 +9,6 @@ from contextlib import suppress
 from pathlib import Path
 
 from . import OqaError, paths, store
-from .run.deadline import DeadlineExceeded
 
 def plan_of(c):
     a = c["analysis"] or {}
@@ -52,22 +49,16 @@ def _launch_case(sess, c, out, run_id, env_name, headless, *args, **streams):
                             env={**os.environ, "PYTHONUTF8": "1"}, **streams, **paths.popen_group())
 
 
-def _run_subprocess(sess, c, script, out, run_id, env_name="main", headless=True, *, deadline=None):
-    if deadline is not None:
-        deadline.check()
+def _run_subprocess(sess, c, script, out, run_id, env_name="main", headless=True):
     args = ["--script", str(script)]
-    if deadline is not None and headless:
-        args.append("--compact-evidence")
     proc = _launch_case(sess, c, out, run_id, env_name, headless, *args,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     with _children_lock:
         _children.add(proc)
     try:
-        _, err = proc.communicate(timeout=deadline.remaining() if deadline is not None else 900)
+        _, err = proc.communicate(timeout=900)
     except subprocess.TimeoutExpired:
         paths.kill_tree(proc)
-        if deadline is not None:
-            raise DeadlineExceeded(f"{deadline.label} time limit reached during replay") from None
         err = "timeout"
     except Exception as exc:
         paths.kill_tree(proc)
@@ -94,142 +85,3 @@ def _cleanup_children():
 
 
 atexit.register(_cleanup_children)
-
-
-class LiveProc:
-    def __init__(self, sess, c, out, run_id, env_name="main", headless=True, *, deadline=None):
-        """c["fixture_run"]: setup records are reused across the attempts of this case run (fixtures.json beside the runs)."""
-        self.out = Path(out)
-        self.out.mkdir(parents=True, exist_ok=True)
-        self.session, self.case = sess["id"], c["id"]
-        self.execution = None
-        self.deadline = deadline
-        if deadline is not None:
-            deadline.check()
-        reuse = (["--fixture-run", c["fixture_run"], "--fixtures", str(self.out.parent / "fixtures.json")]
-                 if c.get("fixture_run") else [])
-        self._stderr_path = self.out / "browser.stderr.log"
-        self._stderr_file = self._stderr_path.open("w", encoding="utf-8", errors="replace")
-        try:
-            self.proc = _launch_case(sess, c, self.out, run_id, env_name, headless, "--serve", *reuse, stdin=subprocess.PIPE,
-                                     stdout=subprocess.PIPE, stderr=self._stderr_file)
-        except Exception:
-            self._stderr_file.close()
-            raise
-        with _children_lock:
-            _children.add(self.proc)
-        self.timer = None
-        if deadline is not None:
-            self.timer = threading.Timer(deadline.remaining(), paths.kill_tree, (self.proc,))
-            self.timer.daemon = True
-            self.timer.start()
-        self.ready = None
-
-    def _stderr_tail(self):
-        stderr_file = getattr(self, "_stderr_file", None)
-        stderr_path = getattr(self, "_stderr_path", None)
-        if stderr_file is None or stderr_path is None:
-            return ""
-        with suppress(OSError):
-            stderr_file.flush()
-            text = paths.clean(stderr_path.read_text(encoding="utf-8", errors="replace")).strip()
-            if text:
-                return text[-400:]
-        return ""
-
-    def _activity(self, kind, **data):
-        with suppress(sqlite3.Error, OSError):
-            store.event(self.session, kind, self.case, {"execution": self.execution, **data})
-
-    def _line(self):
-        timed_out = threading.Event()
-
-        def _abort():
-            timed_out.set()
-            paths.kill_tree(self.proc)
-
-        req_timer = None
-        if getattr(self, "deadline", None) is None:
-            req_timer = threading.Timer(REQUEST_TIMEOUT_S, _abort)
-            req_timer.daemon = True
-            req_timer.start()
-        try:
-            while True:
-                line = self.proc.stdout.readline()
-                if not line:
-                    if timed_out.is_set():
-                        raise OqaError(f"the case browser timed out after {REQUEST_TIMEOUT_S}s")
-                    tail = self._stderr_tail()
-                    raise OqaError(f"the case browser stopped: {tail}" if tail else "the case browser stopped")
-                try:
-                    message = json.loads(line)
-                except ValueError:               # a stray line from a library: not part of the protocol
-                    continue
-                if not isinstance(message, dict):
-                    continue
-                if "progress" not in message:
-                    return message
-                record = message["progress"]
-                kind = "step_started" if record["status"] == "RUNNING" else "step_finished"
-                self._activity(kind, step=record["n"], **record)
-        finally:
-            if req_timer is not None:
-                req_timer.cancel()
-
-    def _request(self, op, **data):
-        self.proc.stdin.write(json.dumps({"op": op, **data}) + "\n")
-        self.proc.stdin.flush()
-        return self._line()
-
-    def inspect(self):
-        try:
-            return self._request("inspect") if self.ready and self.ready.get("ready") else {}
-        except (OqaError, ValueError, OSError) as err:
-            return {"unavailable": str(err)}
-
-    def probe(self, command, sequence):
-        try:
-            return self._request("probe", command=command, sequence=sequence)
-        except (OqaError, ValueError, OSError) as err:
-            return {"changed": True, "edited": True, "error": str(err)}
-
-    def exec_code(self, code):
-        try:
-            if self.ready is None:
-                self.ready = self._line()
-                if not self.ready.get("ready"):
-                    return {"ok": False, "error": self.ready.get("error") or "browser not ready"}
-            return self._request("exec", code=code)
-        except (OqaError, ValueError, OSError) as err:
-            return {"ok": False, "error": str(err)}
-
-    def run(self, script, start=None):
-        try:
-            if self.ready is None:
-                self.ready = self._line()
-                if not self.ready.get("ready"):
-                    return {**self.ready, "verdict": self.ready.get("verdict", "BLOCKED")}
-            self.execution = paths.run_id()
-            self._activity("execution_started", resumed_from=start)
-            result = self._request("run", script=str(script), **{"from": start})
-        except (OqaError, ValueError, OSError) as e:
-            result = {"verdict": "ERROR", "error": f"runner: {e}", "steps": []}
-        if self.execution is not None:
-            self._activity("execution_finished", verdict=result["verdict"], error=result.get("error", "")[:300])
-            self.execution = None
-        return result
-
-    def close(self, trace=False):
-        try:
-            self.proc.stdin.write(json.dumps({"op": "close", "trace": trace}) + "\n")
-            self.proc.stdin.flush()
-            self.proc.wait(timeout=min(30, self.deadline.remaining()) if self.deadline is not None else 30)
-        except Exception:
-            paths.kill_tree(self.proc)
-        finally:
-            if self.timer is not None:
-                self.timer.cancel()
-            with suppress(OSError):
-                self._stderr_file.close()
-        with _children_lock:
-            _children.discard(self.proc)

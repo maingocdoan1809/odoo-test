@@ -5,7 +5,8 @@ import json
 import sys
 from pathlib import Path
 
-from . import OqaError, __version__, analyze, flow, paths, session_cmds, store, workbook, workspace
+from .run import batch
+from . import OqaError, __version__, analyze, paths, session_cmds, store, workbook, workspace
 
 
 def _print(obj):
@@ -78,7 +79,7 @@ def cmd_ws(a):
 
 
 def _rpc(ws, profile, env="main"):
-    return flow._rpc(workspace.load(ws), env, profile)
+    return batch.rpc_for(workspace.load(ws), env, profile)
 
 
 def cmd_sitemap(a):
@@ -179,7 +180,8 @@ def cmd_dashboard(a):
 
 
 def cmd_script(a):
-    from .run import case, repair
+    from .run import case
+    from .run.batch import FINAL
     out = Path(a.out) if a.out else paths.ws_dir(a.ws) / "manual" / paths.run_id()
     plan = json.loads(Path(a.plan).read_text(encoding="utf-8")) if a.plan else {}
     compare = list(dict.fromkeys([a.profile, *(getattr(a, "compare_profile", None) or [])]))
@@ -194,10 +196,19 @@ def cmd_script(a):
         _print({"results": results, "out": str(out)})
         return int(any(result["verdict"] != "PASS" for result in results))
     res = case.run(a.ws, a.env, a.profile, a.file, out, case=a.case or Path(a.file).stem, plan=plan, headless=not a.headed)
-    verdict = res["verdict"] if res["verdict"] in repair.FINAL else "BLOCKED"
+    verdict = res["verdict"] if res["verdict"] in FINAL else "BLOCKED"
     _print({"verdict": verdict, "error": res["error"], "seconds": res.get("seconds"), "out": str(out),
             "steps": [(s["n"], s["status"], s.get("error", "")[:120]) for s in res["steps"]]})
     return 0 if res["verdict"] == "PASS" else 1
+
+
+def cmd_batch(a):
+    from .run import batch
+    ids = set(a.cases.split(",")) if a.cases else None
+    results = batch.run_session(a.session, ids=ids, scripts=a.scripts, env_name=a.env, headless=not a.headed, parallel=a.parallel)
+    bad = [k for k, v in results.items() if v["verdict"] != "PASS"]
+    _print({"cases": len(results), "pass": len(results) - len(bad), "not_pass": bad})
+    return 1 if bad else 0
 
 
 def cmd_lint(a):
@@ -217,11 +228,12 @@ def cmd_regress(a):
 def cmd_report(a):
     from . import report
     _print(str(report.write(a.session)))
+    store.advance_if_idle(a.session, "REPORT", "DONE")
     return 0
 
 
 def cmd_stop(a):
-    flow.stop(a.session, "user")
+    batch.stop(a.session, "user")
     _print("Stopped.")
     return 0
 
@@ -325,6 +337,15 @@ def main(argv=None):
     p.add_argument("--out")
     p.add_argument("--headed", action="store_true")
     p.set_defaults(fn=cmd_script)
+
+    p = sub.add_parser("batch", help="run many cases of a session in one browser each (no agent), steps appear on the dashboard live")
+    p.add_argument("--session", required=True)
+    p.add_argument("--env", default="main")
+    p.add_argument("--cases", help="comma separated case ids (default: every selected case that is not PASS)")
+    p.add_argument("--scripts", help="folder with <case id>.py (default: the script stored on each case)")
+    p.add_argument("--parallel", type=int, default=1, help="browsers at the same time; keep it low on a big data set")
+    p.add_argument("--headed", action="store_true")
+    p.set_defaults(fn=cmd_batch)
 
     p = sub.add_parser("lint", help="check a script against the rules")
     p.add_argument("file")

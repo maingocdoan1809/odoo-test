@@ -8,8 +8,7 @@ from playwright.sync_api import TimeoutError as BrowserTimeout
 
 from oqa import OqaError
 from oqa.odoo.rpc import Odoo as Rpc, RpcError
-from oqa.run import dispatch
-from oqa.runner import LiveProc
+
 from oqa.ui import js
 from oqa.ui.controls import click_target
 from oqa.ui.errors import ToolError
@@ -160,38 +159,6 @@ def test_rpc_retries_transient_read_and_normalizes_json_error():
     rpc.opener.open.side_effect = [_Resp(b"<html>502 Bad Gateway</html>")]
     with pytest.raises(RpcError, match="non-JSON"):
         rpc.call("res.partner", "read", [[1]])
-
-
-def test_dispatch_sleeps_when_waiting_for_review():
-    calls = {"n": 0}
-
-    def stop():
-        calls["n"] += 1
-        return calls["n"] > 2
-
-    with (
-        patch("oqa.run.dispatch.store.set_phase"),
-        patch("oqa.run.dispatch.store.cases", return_value=[]),
-        patch("oqa.run.dispatch.runlog.waiting_for_review", return_value=True),
-        patch("oqa.run.dispatch.time.sleep") as sleep_mock,
-    ):
-        dispatch.run("sid", 2, lambda cid: None, stop, drain=lambda: None)
-    assert sleep_mock.called
-
-
-def test_live_proc_includes_stderr_tail_when_browser_stops(tmp_path):
-    lp = object.__new__(LiveProc)
-    lp.deadline = None
-    lp._stderr_path = tmp_path / "browser.stderr.log"
-    lp._stderr_path.write_text("Traceback\nRuntimeError: browser crashed\n", encoding="utf-8")
-    lp._stderr_file = lp._stderr_path.open("a", encoding="utf-8")
-    lp.proc = MagicMock()
-    lp.proc.stdout = io.StringIO("")
-    try:
-        with pytest.raises(OqaError, match="RuntimeError: browser crashed"):
-            lp._line()
-    finally:
-        lp._stderr_file.close()
 
 
 def test_headless_launch_uses_low_cpu_flags_and_default_workers_is_two():

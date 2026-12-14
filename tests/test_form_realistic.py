@@ -6,7 +6,7 @@ import pytest
 
 from oqa.odoo import meta
 from oqa.odoo.formsim import FormSim
-from oqa.run import repair
+
 from oqa.ui.errors import ProductDefect, ScriptError, ToolError
 from oqa.ui.intent import Intent
 from oqa.ui.session import Odoo
@@ -190,25 +190,6 @@ def test_the_confirm_button_the_testcase_requires_is_a_fail_on_a_confirmed_order
     with pytest.raises(ToolError) as caught:
         o.click(name="action_confirm")
     assert not isinstance(caught.value, ProductDefect) and "Live view condition" in str(caught.value)
-
-
-def test_a_step_that_hits_the_defect_ends_as_fail_and_the_result_is_confirmed_without_the_agent():
-    o = make_odoo("Sales Order", plan={"required_buttons": {1: ["action_confirm"]}})
-    o.log = {"steps": []}
-    o.current = None
-    with pytest.raises(ProductDefect) as caught:
-        with o.step(1, "Confirm the quotation"):
-            o.click(name="action_confirm")
-    assert o.log["steps"][0]["status"] == "FAIL" and "action_confirm" in o.log["steps"][0]["error"]
-    result = {"verdict": "FAIL", "error": f"ProductDefect: {caught.value}", "product_proof": caught.value.proof, "steps": o.log["steps"]}
-    events = []
-
-    def agent(*a, **kw):
-        raise AssertionError("no agent for a view proof")
-
-    assert repair.review(result, "code", 1, "p", agent, lambda n, d: events.append(n), can_repair=True,
-                         expectations={1: "Confirm button is available"}) == (None, "")
-    assert result["verdict_source"] == "view_proof" and "action_confirm" in result["agent_judgement"] and events == ["browser_verified"]
 
 
 def test_shadow_follows_a_whole_form_fill_and_warns_only():

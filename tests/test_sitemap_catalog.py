@@ -1,4 +1,4 @@
-from oqa import flow, store, workspace
+from oqa import store, workspace
 from oqa.odoo import catalog, sitemap, web_menus
 from oqa.odoo.rpc import RpcError
 
@@ -141,14 +141,3 @@ def test_web_menu_read_sets_debug_on_the_http_session_and_restores_normal(monkey
     assert changes == [False, True, False]
 
 
-def test_case_context_uses_sitemap_for_the_assigned_profile():
-    workspace.save("test", {})
-    sid = store.new_session("test", "cases.xlsx", {"profile": "default"})
-    sitemap.build(OdooMetadata(), "test", "operator")
-    case = {"id": "R1", "raw": {}, "analysis": {"profile": "operator", "screens": ["sample.wizard"]}}
-    context = flow.build_context(sid, case)
-    assert "Relevant Odoo navigation" in context
-    assert "sample.wizard_form" in context
-    assert "sample.order_form" not in context
-    case["analysis"].pop("profile")
-    assert "Relevant Odoo navigation" not in flow.build_context(sid, case)
