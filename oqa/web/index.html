@@ -39,6 +39,8 @@ button:disabled{opacity:.5;cursor:default}
 .WAIT,.NOT_RUN{background:#eef1f5;color:#556375}
 .review{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
 .oracle{font-size:.86rem;color:#556375;margin:0 0 8px}
+.points{list-style:none;margin:4px 0 8px;padding:0;font-size:.9rem}
+.points li{padding:2px 6px;border-radius:4px;margin-bottom:2px}
 .meta{color:#556375;font-size:.88rem}
 .case-body{padding:15px}
 .source{font-size:.93rem}
@@ -132,6 +134,7 @@ function stepHtml(step, plan, missing) {
       ${step.seconds != null ? `<span class="meta">${secs(step.seconds)}</span>` : ""}${missing ? '<span class="badge BLOCKED">thiếu ảnh</span>' : ""}</h3>
     ${plan?.expected ? `<p class="meta">Mong đợi: ${esc(plan.expected)}</p>` : ""}
     ${o && o.quote ? `<p class="oracle">Căn cứ: ${esc(o.source === "bd" ? "BD" : "Testcase")}${o.ref ? " · " + esc(o.ref) : ""} · “${esc(o.quote)}”</p>` : ""}
+    ${status !== "NOT_RUN" && (step.point_status || []).length ? `<ul class="points">${step.point_status.map(p => `<li class="${p.covered ? "ok" : "diff"}">${p.covered ? "Đã kiểm" : "Chưa kiểm"} · ${esc(p.k)}. ${esc(p.text)}${p.covered && p.checks.length ? ` <span class="meta">(${p.checks.length} phép kiểm)</span>` : ""}</li>`).join("")}</ul>` : ""}
     ${status === "NOT_RUN" ? `<p class="meta">${esc(step.reason || "Chưa chạy tới bước này.")}</p>` : status === "RUNNING" ? '<p class="live">Đang thực hiện…</p>' : `<div class="media">${figure(before, "Trước bước")}${figure(after, "Sau bước")}${extra.map(e => figure(e, "Kiểm tra")).join("")}</div>`}
     ${checks ? `<details class="compare"><summary><span class="${status === "PASS" ? "ok" : "diff"}">${status === "PASS" ? "Khớp" : "Lệch"}</span>${(step.checks || []).length} phép kiểm</summary><ul>${checks}</ul></details>` : ""}
     ${step.error ? `<div class="err">${esc(step.error)}</div>` : ""}</article>`;
@@ -158,6 +161,8 @@ function caseHtml(c, events, gaps, review) {
     ${c.result && c.result.review ? `<p class="meta">Duyệt PASS: ${esc(c.result.review.status)} · ${esc(c.result.review.reason || "")}</p>` : ""}
     ${raw.expected ? `<details class="compare"><summary>Kỳ vọng trong workbook</summary><pre>${esc(raw.expected)}</pre></details>` : ""}
     ${res.error && !steps.some(s => s.error) ? `<div class="err">${esc(res.error)}</div>` : ""}
+    ${(res.warnings || []).length ? `<details class="compare"><summary><span class="diff">Cảnh báo</span>${res.warnings.length} cảnh báo về script (không chặn chạy)</summary><ul>${res.warnings.map(w => `<li>${esc(w.kind)}: ${esc(w.text)}</li>`).join("")}</ul></details>` : ""}
+    ${(res.write_notes || []).length ? `<details class="compare"><summary><span class="diff">Ghi dữ liệu</span>${res.write_notes.length} lần ghi cần xem</summary><ul>${res.write_notes.map(w => `<li>${esc(w.op)} ${esc(w.model)}${w.step ? " (bước " + esc(w.step) + ")" : ""}: ${esc(w.notes.join(", "))}</li>`).join("")}</ul></details>` : ""}
     ${missing.size ? `<p class="warn">Thiếu ảnh trước/sau ở bước ${[...missing].join(", ")}</p>` : ""}
     ${rows.map(s => stepHtml(s, planOf(s.n), missing.has(s.n))).join("")}
     ${review ? "" : `<div class="actions">${["FAIL", "BLOCKED", "ERROR"].includes(status) || status === "PASS" ? `<button type="button" data-rerun="${esc(c.id)}">Chạy lại case</button>` : ""}

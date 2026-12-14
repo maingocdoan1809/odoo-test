@@ -22,6 +22,7 @@ For each case return:
             "hidden": ["exact_technical_field_the_testcase_says_must_NOT_be_visible"],
             "when": {"technical_field": "value the testcase states as the condition of this step"},
             "non_default_before": ["field_that_must_be_non_default_before_action_resets_it"],
+            "points": ["each expected point of this step as the testcase words it, numbered order: colour, unit, label, value, order, state"],
             "oracle": {"source": "testcase"|"bd", "ref": "where", "quote": "exact words"},
             "database": null | [{"column": "value"}]   // only when the testcase asks to check the database
            }],
@@ -38,6 +39,7 @@ Rules:
 - If both Steps and Expected have matching numbers, preserve one step per pair. Otherwise split compound steps only where needed for observable evidence.
 - Keep implementation choices open when the workbook does not constrain them. For example, a test about invoice amounts can use any eligible product; it need not require a product-free line or a product without default taxes.
 - When only a business attribute is required, describe entering or verifying the attribute. Require selection from a reference model only when the source specifies that relationship.
+- `points` lists every separate thing the step's expected result states (a numbered line, each colour, unit, label, count or listed item), one entry each, in the testcase's words. The script must prove each point with its own check; do not merge two points into one.
 - Every step has an observable `expected` that the screen can show. A count, list or value check is done on screen, never through the database API.
 - Treat the workbook's Precondition as the starting state. Use "rpc" for preparation of this state when it does not perform an operation under test. Keep the tested action and its checks on screen.
 - If there is no Precondition column, identify preparation in the Step column by comparing it with Expect. When records are only inputs for a later operation such as pagination, propose their creation as setup for user approval. Mark creation as under test if the testcase requires checking the creation workflow itself.

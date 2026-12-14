@@ -57,9 +57,10 @@ def test_incoming_mail_goes_through_message_process_and_replies_thread():
     assert sent["In-Reply-To"] == "<old@odoo>" and sent["To"] == "support@x.test" and sent["Message-Id"].endswith("@oqa.test>")
 
 
-def test_not_approved_stops_the_mail_but_an_active_mail_server_only_warns():
-    with pytest.raises(ToolError, match="not approved"):
-        _data(Rpc(), allowed=()).mail_in(subject="s", body="b", sender="a@x.test", to="b@x.test")
+def test_an_unapproved_mail_is_noted_and_an_active_mail_server_warns():
+    unapproved = _data(Rpc(), allowed=())
+    assert unapproved.mail_in(subject="s", body="b", sender="a@x.test", to="b@x.test") == 42
+    assert "not_approved" in unapproved.o.log["write_notes"][0]["notes"]
     data = _data(Rpc([{"name": "Gmail", "smtp_host": "smtp.gmail.com"}]))
     assert data.mail_in(subject="s", body="b", sender="a@x.test", to="b@x.test") == 42
     assert "Gmail" in data.o.log["warnings"][0]

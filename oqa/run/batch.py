@@ -60,23 +60,28 @@ def _say(out, text):
         print(text, file=out, flush=True)
 
 
+HARD = ("Syntax error", "The script must define exactly one")
+
+
 def precheck(sid, c, source, rpc=None, ws="", profile="admin"):
-    """Rules a script must meet before a browser opens: lint (assertions, RPC boundary, values of one run, approved fields) and
-    preflight (fields and columns exist in the views this profile gets). None when the script may run, else the BLOCKED result."""
+    """Look at a script before it runs. Returns (blocked, warnings): only a script that cannot run at all (syntax error, no
+    `def test`) is blocked; every other finding of lint and preflight is a warning shown with the result."""
     plan = plan_of(c)
     rules = {"setup_allowed": {tuple(x) for x in plan["setup_allowed"]}, "under_test": {tuple(x) for x in plan["under_test"]},
              "expected_fields": plan.get("expected_fields") or {},
              "case_text": json.dumps([c.get("raw"), c.get("analysis")], ensure_ascii=False)}
     problems = lint.check(source, session_id=sid, case_id=c["id"], **rules)
-    if problems:
-        return {"verdict": "BLOCKED", "error": "script rules: " + "; ".join(problems), "error_class": "SCRIPT", "problems": problems, "steps": []}
+    hard = [p for p in problems if p.startswith(HARD)]
+    if hard:
+        return {"verdict": "BLOCKED", "error": "script cannot run: " + "; ".join(hard), "error_class": "SCRIPT", "problems": hard, "steps": []}, []
+    warnings = [{"kind": "lint", "text": p} for p in problems]
     if rpc is not None:
-        blocker, dependency, problems = preflight.check(source, lambda xmlid: sitemap.screen(rpc, ws, profile, xmlid), rpc, intent=Intent(plan))
-        if blocker:
-            return {"verdict": "BLOCKED", "error": f"preflight: {blocker}", "error_class": "ENV", "dependency": dependency, "steps": []}
-        if problems:
-            return {"verdict": "BLOCKED", "error": "preflight: " + "; ".join(problems), "error_class": "SCRIPT", "problems": problems, "steps": []}
-    return None
+        try:
+            blocker, dependency, found = preflight.check(source, lambda xmlid: sitemap.screen(rpc, ws, profile, xmlid), rpc, intent=Intent(plan))
+        except Exception:                                        # noqa: BLE001 - a warning source must never stop a run
+            blocker, found = "", []
+        warnings += [{"kind": "preflight", "text": t} for t in ([blocker] if blocker else []) + list(found)]
+    return None, warnings
 
 
 def snapshot(script, folder):
@@ -101,6 +106,21 @@ def environment(rpc):
     return {"odoo": server, "modules": len(listing), "modules_sha256": hashlib.sha256("\n".join(listing).encode()).hexdigest()}, listing
 
 
+def split_points(expected):
+    """The expected points of a step: the numbered lines of its text (sub-bullets stay with their point), or the whole text as one."""
+    points, current = [], None
+    for line in str(expected or "").splitlines():
+        m = re.match(r"\s*(\d+)[.)]\s+(.*)", line)
+        if m:
+            current = [m.group(2).strip()]
+            points.append(current)
+        elif current is not None and line.strip():
+            current.append(line.strip())
+    if not points and str(expected or "").strip():
+        points = [[str(expected).strip()]]
+    return [" ".join(p) for p in points]
+
+
 def complete_steps(c, res):
     """Every approved step appears in the result: with the approved oracle next to what ran, and NOT_RUN for the steps a stop,
     a failure or a blocked script never reached (they are not 'missing evidence')."""
@@ -112,9 +132,15 @@ def complete_steps(c, res):
         step = ran.get(p["n"]) or {"n": p["n"], "title": p.get("action", ""), "status": "NOT_RUN", "evidence": [], "checks": [], "reason": reason}
         if p.get("oracle"):
             step["oracle"] = p["oracle"]
+        approved = p.get("points") or split_points(p.get("expected"))
+        proven = {pt["k"]: pt for pt in step.get("points") or [] if pt.get("checks")}
+        step["point_status"] = [{"k": k, "text": text, "covered": k in proven, "checks": (proven.get(k) or {}).get("checks", [])}
+                                for k, text in enumerate(approved, 1)]
         steps.append(step)
     extra = [s for n, s in ran.items() if n not in {p["n"] for p in planned}]
     res["steps"] = sorted(steps + extra, key=lambda s: s["n"])
+    res["uncovered_points"] = {s["n"]: [pt["k"] for pt in s.get("point_status", []) if not pt["covered"]]
+                               for s in res["steps"] if s["status"] == "PASS" and any(not pt["covered"] for pt in s.get("point_status", []))}
     return res
 
 
@@ -122,6 +148,10 @@ def review_flags(res):
     """Reasons a PASS is not final until a person looks at it: it used the escape hatch, read raw data, or checked a default
     value right after a cron (a 0 -> 0 pass proves nothing)."""
     flags = []
+    if res.get("uncovered_points"):
+        flags.append(f"uncovered_points({sum(len(v) for v in res['uncovered_points'].values())})")
+    notes = {n for w in res.get("write_notes") or [] for n in w["notes"]}
+    flags += [f"rpc_{n}" for n in ("on_tested_model", "existing_records") if n in notes]
     if res.get("free"):
         flags.append(f"uses_free({len(res['free'])})")
     steps = res.get("steps") or []
@@ -197,7 +227,7 @@ def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=s
                 except Exception:                                # noqa: BLE001 - lint still runs; preflight needs Odoo
                     checker = False
             number = (store.case(sid, cid)["attempts"] or 0) + 1
-            blocked = precheck(sid, c, script.read_text(encoding="utf-8-sig"), checker or None, sess["ws"], profile)
+            blocked, warnings = precheck(sid, c, script.read_text(encoding="utf-8-sig"), checker or None, sess["ws"], profile)
             if blocked:
                 d = case_dir(sid, cid) / ("batch" if number == 1 else f"batch{number}")
                 copy, digest = snapshot(script, d)
@@ -237,7 +267,7 @@ def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=s
                         env_info, listing = environment(live.rpc)
                         paths.write_json(case_dir(sid, cid) / "batch" / "environment.json", {**env_info, "list": listing})
                     res = live.run(str(copy))
-                    res.update(script_sha256=digest, environment=env_info)
+                    res.update(script_sha256=digest, environment=env_info, warnings=warnings)
                 except OqaError as err:
                     res = {"verdict": "BLOCKED", "error": str(err), "steps": []}
                 except Exception as err:                               # noqa: BLE001 - a dead browser must not stop the group

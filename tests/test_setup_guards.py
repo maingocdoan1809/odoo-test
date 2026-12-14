@@ -44,8 +44,8 @@ def test_setup_create_reads_a_values_mapping_through_the_same_whitelist():
     data = Data(o, case="C1")
     assert data.create("product.template", {"name": "Service sample", "type": "service"}) == 7
     assert calls == [("product.template", "create", [{"name": "Service sample", "type": "service"}])]
-    with pytest.raises(ToolError, match="was not approved"):
-        data.create("res.partner", {"name": "Not approved"})
+    assert data.create("res.partner", {"name": "Not approved"}) == 7                       # done, and noted for the reader
+    assert o.log["write_notes"][-1]["notes"] == ["not_approved"]
 
 
 def test_odoo_refusals_of_setup_values_are_script_errors_but_access_errors_stay():

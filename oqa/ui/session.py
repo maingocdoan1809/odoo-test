@@ -72,6 +72,20 @@ class Odoo(FormMemory, Expects):
         finally:
             self.in_setup = False
 
+    @contextmanager
+    def point(self, k, text=""):
+        """Mark which expected point of the step the checks inside prove: `with o.point(2, "Số màu đỏ"): o.expect_...`.
+        The result lists every point with the checks that cover it; a point nothing proves is shown as not checked."""
+        if self.current is None:
+            raise ToolError("o.point belongs inside a step: with o.step(n, title): with o.point(k, text): ...")
+        rec = {"k": k, "text": text, "checks": []}
+        self.current.setdefault("points", []).append(rec)
+        before = len(self.current["checks"])
+        try:
+            yield rec
+        finally:
+            rec["checks"] = [c["detail"] for c in self.current["checks"][before:]]
+
     def _publish_step(self, record):
         if self.step_progress is not None:
             with suppress(OSError):

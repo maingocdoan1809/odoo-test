@@ -31,6 +31,8 @@ def write(sid, out=None):
         note = r.get("error") or ""
         if r.get("error_class") and c["verdict"] in ("FAIL", "BLOCKED"):
             note = f"[{r['error_class']}] {note}"
+        if r.get("warnings"):
+            note = (note + f" | {len(r['warnings'])} warning(s): " + "; ".join(w["text"][:80] for w in r["warnings"][:3])).strip(" |")
         if r.get("review"):
             note = (note + f" | review {r['review']['status']}: {r['review'].get('reason', '')}").strip(" |")
         if r.get("agent_judgement"):
