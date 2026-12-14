@@ -205,38 +205,53 @@ class Form(Choices, SpecialFields):
     def save(self, expect_error=False):
         """Save. With expect_error=True the save must be refused; returns the message (checked at once: Odoo hides it after 2-3 s)."""
         o = self.o
-        btn = o.visible(".o_form_button_save", o.page, timeout=1)
+        scope = o.scope()
+        in_modal = scope is not o.page
+        btn = o.visible(".o_form_button_save", scope, timeout=1)
         if not btn:
             if expect_error:
                 raise ToolError("No Save button: the form has no unsaved change.", o.diagnose())
             return                                           # nothing to save
         self._shadow("before_save", expect_error=expect_error)
         fixture = o.form_fixture()
+        prior_notes = set(o.page.evaluate(
+            "() => [...document.querySelectorAll('.o_notification')].filter(e => !!(e.offsetWidth || e.offsetHeight)).map(e => e.innerText.trim())"
+        ) or [])
         o.shot("Save", btn[:1])
+        form_dialog = scope.element_handle(timeout=1000) if in_modal else None
         try:
             btn[0].click(timeout=3000)
         except Exception:                                   # an open suggestion list or tooltip covers it
-            o.page.keyboard.press("Escape")
-            o.settle(1)
-            btn[0].click(timeout=3000, force=True)
+            if not o.visible(".o_form_button_save", scope, timeout=0):
+                pass
+            else:
+                o.page.keyboard.press("Escape")
+                o.settle(1)
+                if o.visible(".o_form_button_save", scope, timeout=0):
+                    btn[0].click(timeout=3000, force=True)
         o.settle()
         end = time.time() + 4
         while time.time() < end:
-            problem = o.page.evaluate("""() => { const v = e => !!(e.offsetWidth || e.offsetHeight);
-                const n = [...document.querySelectorAll('.o_notification.border-danger, .o_notification_manager .bg-danger, .o_notification')].filter(v).map(e => e.innerText.trim());
-                const d = [...document.querySelectorAll('.modal .modal-content')].filter(v).map(e => e.innerText.trim());
+            problem = o.page.evaluate("""formDialog => { const v = e => !!(e.offsetWidth || e.offsetHeight);
+                const n = [...document.querySelectorAll('.o_notification')].filter(v).filter(e => !e.classList.contains('border-success') && !e.classList.contains('border-info') && !e.classList.contains('bg-success') && !e.classList.contains('bg-info')).map(e => e.innerText.trim());
+                const d = [...document.querySelectorAll('.modal:not(.o_inactive_modal) .modal-content')]
+                    .filter(e => e !== formDialog && v(e)).map(e => e.innerText.trim());
                 const inv = [...document.querySelectorAll('.o_field_invalid')].filter(v)
                     .map(e => e.closest('.o_field_widget[name]')?.getAttribute('name') || e.getAttribute('name'));
-                return {n, d, inv}; }""")
-            saved = not o.visible(".o_form_button_save", o.page, timeout=0) and "/new" not in o.page.url
+                const formSaveVisible = formDialog?.isConnected && [...formDialog.querySelectorAll('.o_form_button_save')].some(v);
+                return {n, d, inv, formSaveVisible}; }""", form_dialog)
+            if in_modal:
+                saved = not problem["formSaveVisible"]
+            else:
+                saved = not o.visible(".o_form_button_save", scope, timeout=0) and "/new" not in o.page.url
             dialogs = list(filter(None, problem["d"]))
-            notifications = list(filter(None, problem["n"]))
+            notifications = [t for t in filter(None, problem["n"]) if t not in prior_notes]
             if dialogs or problem["inv"] or (notifications and not saved):
                 fields = ", ".join(dict.fromkeys(filter(None, problem["inv"])))
                 invalid = [f"Invalid fields: {fields}" if fields else "Invalid fields are highlighted"] if problem["inv"] else []
                 text = " | ".join(dict.fromkeys(invalid + dialogs + notifications))
                 if expect_error:
-                    o.shot(f"Save refused: {text[:100]}", o.visible(".modal .modal-content, .o_notification, .o_field_invalid", o.page, timeout=0)[:3])
+                    o.shot(f"Save refused: {text[:100]}", o.visible(".modal:not(.o_inactive_modal) .modal-content, .o_notification, .o_field_invalid", o.page, timeout=0)[:3])
                     return text
                 raise ToolError(f"Save was refused: {norm(text)[:300]}", o.diagnose())
             if saved:
@@ -245,7 +260,7 @@ class Form(Choices, SpecialFields):
                 if expect_error:
                     raise ToolError("Save succeeded but the step expects it to be refused.", o.diagnose())
                 return None
-            o.page.wait_for_timeout(150)
+            time.sleep(0.15)
         raise ToolError("Save neither succeeded nor showed a message.", o.diagnose())
 
     def discard(self):

@@ -172,5 +172,14 @@ class Choices:
         inp.fill(str(value), timeout=3000)
         open_pickers = self.o.visible(PICKER, self.o.page, timeout=0)
         inp.press("Enter")
+        from playwright.sync_api import TimeoutError as BrowserTimeout
         for picker in open_pickers:
-            picker.wait_for(state="hidden", timeout=3000)
+            try:
+                picker.wait_for(state="hidden", timeout=1000)
+            except BrowserTimeout:
+                if self.o.visible(PICKER, self.o.page, timeout=0):
+                    inp.press("Escape")
+                try:
+                    picker.wait_for(state="hidden", timeout=2000)
+                except BrowserTimeout as exc:
+                    raise ToolError(f"Date picker did not close after entering {value!r}.", self.o.diagnose()) from exc

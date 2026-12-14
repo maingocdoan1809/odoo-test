@@ -21,7 +21,7 @@ from .run.context import CONTEXT_CHARS, _case_header_lines, build_context, case_
 from .run.deadline import Deadline, DeadlineExceeded
 from .run.runlog import digest_runs  # noqa: F401
 from .run.inspection import text_for_agent
-from .runner import LiveProc, _children, _run_subprocess, _stop, plan_of
+from .runner import LiveProc, _children, _children_lock, _run_subprocess, _stop, plan_of
 from .ui.intent import Intent
 
 class _Budget(Exception):
@@ -135,6 +135,7 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None, deadline=None):
     ask_review.stateful = kept
 
     step = 0
+    last_exec_code, last_exec_res = None, None
     try:
         if deadline is not None and live_mode:
             with suppress(OSError):
@@ -203,6 +204,10 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None, deadline=None):
                 paths.write_text(script_path, code)
                 try:
                     if live_mode:
+                        if live is not None and resume is not None and last_exec_code is not None and not can_resume(last_exec_code, code, resume, last_exec_res):
+                            resume = None
+                            live.close(trace=True)
+                            live = None
                         opened_browser = live is None
                         if opened_browser:
                             live, fresh, total = new_live(), fresh + 1, total + 1
@@ -224,6 +229,7 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None, deadline=None):
                     observation = text_for_agent(res["inspection"], res.get("error"))
                 failure = failure_text(res, diagnosis=not observation)      # the live snapshot replaces the old one
                 step = next((s["n"] for s in res.get("steps", []) if s["status"] in ("ERROR", "FAIL")), 0)
+                last_exec_code, last_exec_res = code, res
                 if live_mode and step > 0:
                     resume = step
                 else:
@@ -272,13 +278,14 @@ def run_case(sid, cid, *, ask, runner=_run_subprocess, rpc=None, deadline=None):
             recent_failures.append(f"Attempt {attempt}, step {step}: {res['verdict']} {res.get('error', '')[:300]}")
             rewrites += 1
             per_failure[failure_key] = tries + 1
-            if resume is not None and not can_resume(code, fixed, resume, res):
-                resume = None
-                live.close(trace=True)
-                live = None
-            elif live is not None and resume is None:
-                live.close()
-                live = None
+            if step != -1:
+                if resume is not None and not can_resume(last_exec_code or code, fixed, resume, last_exec_res or res):
+                    resume = None
+                    live.close(trace=True)
+                    live = None
+                elif live is not None and resume is None:
+                    live.close()
+                    live = None
             code = fixed
             store.event(sid, "script_fixed", cid, {"fix": rewrites, "step": step, "resumed_from": resume})
     except (_Budget, DeadlineExceeded) as e:
@@ -338,7 +345,7 @@ def runner_active(sid):
 
 
 def worker_count(sess, ws, workers=None):
-    return workers or sess["data"].get("workers") or int(ws.get("workers", 4))
+    return workers or sess["data"].get("workers") or int(ws.get("workers", 2))
 
 
 def run_session(sid, *, runner=_run_subprocess, workers=None):
@@ -372,6 +379,7 @@ def _run_owned_session(sid, sess, runner, workers):
         for cid in unfinished:
             _replay_queue.put((sid, cid, False))
     rpc_cache = {}
+    rpc_lock = threading.Lock()
 
     def one(cid):
         if _stop.is_set():
@@ -392,9 +400,10 @@ def _run_owned_session(sid, sess, runner, workers):
                 if deadline is not None:
                     rpc = _rpc(ws, "main", profile, deadline=deadline)
                 else:
-                    if profile not in rpc_cache:
-                        rpc_cache[profile] = _rpc(ws, "main", profile)
-                    rpc = rpc_cache[profile]
+                    with rpc_lock:
+                        if profile not in rpc_cache:
+                            rpc_cache[profile] = _rpc(ws, "main", profile)
+                        rpc = rpc_cache[profile]
         except OqaError:
             pass
         box = mailbox.Mailbox(sid, cid, stop=_stop.is_set, deadline=deadline)
@@ -416,7 +425,9 @@ def _run_owned_session(sid, sess, runner, workers):
 
 def stop(sid, reason="user"):
     _stop.set()
-    for p in list(_children):
+    with _children_lock:
+        procs = list(_children)
+    for p in procs:
         paths.kill_tree(p)
     for c in store.cases(sid):
         if c["status"] == "RUNNING":

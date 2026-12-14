@@ -1,13 +1,29 @@
 ({
   pending: () => {
-  if (window.__oqaHooked) return; window.__oqaHooked = true; window.__oqaPending = 0;
+  if (window.__oqaHooked) return; window.__oqaHooked = true; window.__oqaPending = 0; window.__oqaLastIdle = 0;
+  const ignore = u => /\/(?:longpolling|bus|websocket)\b/i.test(String(u || ''));
+  const dec = () => { window.__oqaPending = Math.max(0, window.__oqaPending - 1); if (window.__oqaPending === 0) window.__oqaLastIdle = Date.now(); };
   const of = window.fetch;
-  window.fetch = function(...a) { window.__oqaPending++; return of.apply(this, a).finally(() => { window.__oqaPending--; }); };
+  window.fetch = function(...a) {
+    const url = typeof a[0] === 'string' ? a[0] : (a[0] && a[0].url) || '';
+    if (ignore(url)) return of.apply(this, a);
+    let done = false; const finish = () => { if (!done) { done = true; dec(); } };
+    window.__oqaPending++;
+    try { return of.apply(this, a).finally(finish); } catch (e) { finish(); throw e; }
+  };
+  const oo = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function(m, url, ...rest) { this.__oqaUrl = url; return oo.call(this, m, url, ...rest); };
   const os = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.send = function(...a) { window.__oqaPending++; this.addEventListener('loadend', () => { window.__oqaPending--; }); return os.apply(this, a); };
+  XMLHttpRequest.prototype.send = function(...a) {
+    if (ignore(this.__oqaUrl)) return os.apply(this, a);
+    let done = false; const finish = () => { if (!done) { done = true; dec(); } };
+    window.__oqaPending++; this.addEventListener('loadend', finish, {once: true});
+    try { return os.apply(this, a); } catch (e) { finish(); throw e; }
+  };
 },
 
   quiet: () => (window.__oqaPending || 0) === 0
+  && (!window.__oqaLastIdle || (Date.now() - window.__oqaLastIdle) >= 100)
   && !document.querySelector('.o_loading_indicator, .o_blockUI, .o-main-components-container .o_loading')
   && !!document.querySelector('.o_action_manager, .o_web_client, body'),
 

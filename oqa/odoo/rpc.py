@@ -1,7 +1,10 @@
 """JSON-RPC to Odoo with a session cookie, as one user (a profile). Used for metadata, setup data and lookups, never to judge a verdict."""
 import datetime as dt
+import http.client
 import http.cookiejar
 import json
+import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -56,34 +59,56 @@ class Odoo:
         self.version = None
         self.user_context = {}
         self._fields = {}
+        self._lock = threading.RLock()
 
-    def _post(self, route, params, timeout=60):
-        if self.deadline is not None:
-            self.deadline.check()
-            timeout = min(timeout, max(0.001, self.deadline.remaining()))
+    def _post(self, route, params, timeout=60, *, retry=False):
         body = json.dumps({"jsonrpc": "2.0", "method": "call", "params": params}, default=_json_value).encode()
         headers = {"Content-Type": "application/json"}
-        try:
-            if self.browser_request is not None:
-                resp = self.browser_request.post(self.url + route, data=body, headers=headers, timeout=timeout * 1000)
-                try:
-                    answer = resp.json()
-                finally:
-                    resp.dispose()
+        delays = (0.3, 0.8) if retry else ()
+        for attempt in range(len(delays) + 1):
+            if self.deadline is not None:
+                self.deadline.check()
+                req_timeout = min(timeout, max(0.001, self.deadline.remaining()))
             else:
-                req = urllib.request.Request(self.url + route, data=body, headers=headers)
-                with self.opener.open(req, timeout=timeout) as resp:
-                    answer = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.URLError as e:
-            raise RpcError(f"Odoo at {self.url} does not answer ({e.reason if hasattr(e, 'reason') else e}). Is it running?") from e
-        if answer.get("error"):
-            err = answer["error"]
-            msg = (err.get("data") or {}).get("message") or err.get("message")
-            raise RpcError(f"Odoo refused {route}: {msg}")
-        return answer.get("result")
+                req_timeout = timeout
+            try:
+                if self.browser_request is not None:
+                    resp = self.browser_request.post(self.url + route, data=body, headers=headers, timeout=req_timeout * 1000)
+                    try:
+                        answer = resp.json()
+                    finally:
+                        resp.dispose()
+                else:
+                    req = urllib.request.Request(self.url + route, data=body, headers=headers)
+                    with self._lock:
+                        with self.opener.open(req, timeout=req_timeout) as resp:
+                            answer = json.loads(resp.read().decode("utf-8"))
+            except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, OSError) as e:
+                if attempt < len(delays):
+                    time.sleep(delays[attempt])
+                    continue
+                reason = e.reason if hasattr(e, "reason") else e
+                raise RpcError(f"Odoo at {self.url} does not answer ({reason}). Is it running?") from e
+            except (json.JSONDecodeError, ValueError) as e:
+                raise RpcError(f"Odoo at {self.url}{route} returned non-JSON response ({e}).") from e
+            except Exception as e:
+                if isinstance(e, OqaError):
+                    raise
+                raise RpcError(f"Odoo request {route} failed ({e}).") from e
+            if not isinstance(answer, dict):
+                raise RpcError(f"Odoo at {self.url}{route} returned unexpected payload.")
+            if answer.get("error"):
+                err = answer["error"]
+                msg = (err.get("data") or {}).get("message") or err.get("message") or ""
+                transient = any(tok in msg.lower() for tok in ("could not serialize access", "deadlock detected"))
+                if transient and attempt < len(delays):
+                    time.sleep(delays[attempt])
+                    continue
+                raise RpcError(f"Odoo refused {route}: {msg}")
+            return answer.get("result")
 
     def server_version(self):
-        info = self._post("/web/webclient/version_info", {})
+        info = self._post("/web/webclient/version_info", {}, retry=True)
         self.version = info.get("server_version_info") or [0]
         return info.get("server_version", "")
 
@@ -113,7 +138,8 @@ class Odoo:
             raise RpcError(f"{model}.{method} changes data: only setup code may call it (data.create / data.write / data.call).")
         kwargs = dict(kwargs or {})
         kwargs.setdefault("context", self.user_context)
-        return self._post(f"/web/dataset/call_kw/{model}/{method}", {"model": model, "method": method, "args": args or [], "kwargs": kwargs})
+        return self._post(f"/web/dataset/call_kw/{model}/{method}", {"model": model, "method": method, "args": args or [], "kwargs": kwargs},
+                          retry=not write and method in READ_METHODS)
 
     def search_read(self, model, domain=None, fields=None, limit=80, order=None):
         kw = {"fields": fields or ["display_name"], "limit": limit}
@@ -127,9 +153,13 @@ class Odoo:
         return menu_trees(self)
 
     def fields(self, model):
-        if model not in self._fields:
-            self._fields[model] = self.call(model, "fields_get", [], {"attributes": ["string", "type", "relation", "relation_field", "domain", "required", "readonly", "selection"]})
-        return self._fields[model]
+        with self._lock:
+            cached = self._fields.get(model)
+        if cached is None:
+            cached = self.call(model, "fields_get", [], {"attributes": ["string", "type", "relation", "relation_field", "domain", "required", "readonly", "selection"]})
+            with self._lock:
+                self._fields[model] = cached
+        return cached
 
     def xmlid(self, xmlid):
         """(model, id) of an XML ID, read with the user's rights."""

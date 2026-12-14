@@ -294,12 +294,14 @@ class Lines(EmbeddedControls):
         if missing and toggle.count() == 1:
             o._click_target(toggle)
             try:
+                o.visible(".o-dropdown--menu, .dropdown-menu", o.page, timeout=1)
                 for name in missing:
                     boxes = o.visible(f":is(.o-dropdown--menu, .dropdown-menu) input[name='{name}']", o.page, timeout=0)
                     if len(boxes) == 1 and not boxes[0].is_checked():
                         o._click_target(boxes[0])
             finally:
-                o.page.keyboard.press("Escape")
+                if toggle.get_attribute("aria-expanded") == "true":
+                    o._click_target(toggle)
 
     def _fill(self, field, row, values, replace_tags, *, new=False, index=None):
         o = self.form.o

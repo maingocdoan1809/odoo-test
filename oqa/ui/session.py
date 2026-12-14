@@ -45,6 +45,7 @@ class Odoo(FormMemory, Expects):
         self.in_setup = False
         self.model = None                              # model of the screen on display
         self.action_xmlid = None
+        self._action_models = {}
         self._shot_hashes = set()
         from .listview import ListView
         from .widgets import Form
@@ -178,8 +179,13 @@ class Odoo(FormMemory, Expects):
         handles = [h for h in handles if h]
         if handles:
             try:
-                handles[0].evaluate("e => e.scrollIntoView({block: 'center', inline: 'nearest'})")
-                self.page.wait_for_timeout(120)
+                scrolled = handles[0].evaluate(
+                    "e => { const r = e.getBoundingClientRect();"
+                    " if (r.top < 0 || r.bottom > window.innerHeight || r.left < 0 || r.right > window.innerWidth) {"
+                    " e.scrollIntoView({block: 'center', inline: 'nearest'}); return true; } return false; }"
+                )
+                if scrolled:
+                    self.page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
             except Exception:
                 pass
             self.page.evaluate(js.HIGHLIGHT, handles)
@@ -268,10 +274,13 @@ class Odoo(FormMemory, Expects):
             known = next((spec["xmlid"] for spec in self.screens.values() if spec.get("action_id") == action_id), None)
             if known or self.screens.get(self.action_xmlid, {}).get("action_id", action_id) != action_id:
                 self.action_xmlid = known
+            if action_id in self._action_models:
+                self.model = self._action_models[action_id]
+                return
             try:
                 rows = self.rpc.call("ir.actions.act_window", "read", [[action_id]], {"fields": ["res_model"]})
                 if rows and rows[0].get("res_model"):
-                    self.model = rows[0]["res_model"]
+                    self.model = self._action_models[action_id] = rows[0]["res_model"]
                     return
             except Exception:
                 pass
@@ -286,12 +295,15 @@ class Odoo(FormMemory, Expects):
         self.page.locator(".o_navbar_apps_menu button, .o_menu_toggle").first.click()
         self.page.locator(".o_app, .dropdown-item.o_app").filter(has_text=re.compile(r"^\s*" + re.escape(parts[0]) + r"\s*$")).first.click()
         self.settle()
+        from playwright.sync_api import TimeoutError as BrowserTimeout
         for label in parts[1:]:
             item = self.page.locator(".o_menu_sections .dropdown-toggle, .o_menu_sections a, .o_menu_sections .dropdown-item, .o_menu_sections button").filter(
                 has_text=re.compile(r"^\s*" + re.escape(label) + r"\s*$"))
-            if not item.count():
+            try:
+                item.first.wait_for(state="visible", timeout=2000)
+            except BrowserTimeout:
                 raise ToolError(f"Menu {label!r} not found under {path!r}.", self.diagnose())
-            item.first.click()
+            self._click_target(item.first)
             self.settle()
         self._wait_view()
 
@@ -353,7 +365,7 @@ class Odoo(FormMemory, Expects):
         return f"{selector}, [role=tab][name='{name}']" if tabs else selector
 
     def _answer_dialog(self, confirm, *, required=True):
-        dialogs = self.visible(".modal .modal-content", self.page, timeout=2)
+        dialogs = self.visible(".modal:not(.o_inactive_modal) .modal-content", self.page, timeout=2)
         if not dialogs:
             if required:
                 raise ToolError("No confirmation dialog appeared.", self.diagnose())
@@ -363,7 +375,9 @@ class Odoo(FormMemory, Expects):
         if len(buttons) != 1:
             raise ToolError("The dialog has no unique confirmation button. Choose the intended button by name or label.", self.diagnose())
         self.shot("Confirm dialog" if confirm else "Dismiss dialog", buttons)
-        buttons[0].click()
+        self._click_target(buttons[0])
+        with suppress(Exception):
+            dialogs[-1].wait_for(state="hidden", timeout=3000)
         self.settle()
 
     def _open_actions(self):
