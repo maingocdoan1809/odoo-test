@@ -52,6 +52,9 @@ def record_commands(commands, screen=None):
             return method(*args, **kwargs)
         except Exception as exc:
             status, error = _FAILURE_STATUS.get(type(exc), "error"), type(exc).__name__
+            if status == "error" and screen is not None:
+                from ..ui.gap import enrich
+                enrich(screen, exc, name, args, kwargs)
             raise
         finally:
             owner = getattr(method, "__self__", None)

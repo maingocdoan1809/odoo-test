@@ -82,30 +82,37 @@ class Live:
         login, password = workspace.credentials(ws_data, env_name, profile)
         self.o = None
         self.pw = sync_playwright().start()
-        self.browser = launch(self.pw, headless)
-        # Headless: the fixed 1920x1080 of every recorded run. Headed (a person watches a replay): the window the person has, as big
-        # as the screen allows, so nothing is cut off whatever the screen's size, ratio or Windows scaling.
-        self.context = self.browser.new_context(**({"viewport": VIEWPORT, "device_scale_factor": 1} if headless else {"no_viewport": True}),
-                                                ignore_https_errors=True)
-        self.rpc = Rpc(e["url"], e["db"], browser_request=self.context.request)
+        self.browser = self.context = self.page = None
         try:
-            self.rpc.login(login, password)
-        except Exception as err:
+            self.browser = launch(self.pw, headless)
+            # Headless: the fixed 1920x1080 of every recorded run. Headed (a person watches a replay): the window the person has, as big
+            # as the screen allows, so nothing is cut off whatever the screen's size, ratio or Windows scaling.
+            self.context = self.browser.new_context(**({"viewport": VIEWPORT, "device_scale_factor": 1} if headless else {"no_viewport": True}),
+                                                    ignore_https_errors=True)
+            self.rpc = Rpc(e["url"], e["db"], browser_request=self.context.request)
+            try:
+                self.rpc.login(login, password)
+            except Exception as err:
+                self.close()
+                raise OqaError(f"Cannot connect to Odoo ({e['url']}): {err}") from err
+            self._tracing = os.environ.get("OQA_TRACE") == "1"
+            if self._tracing:
+                self.context.tracing.start(screenshots=not compact_evidence, snapshots=not compact_evidence)
+            self.page = self.context.new_page()
+            self.page.set_default_timeout(10000)
+            if not headless:
+                fit_window(self.page)
+            self.screens, self._ws_data, self._env, self._compact = {}, ws_data, e, compact_evidence
+            self.ws, self._run_id, self._files_dir, self._fixture_run = ws, run_id, files_dir, fixture_run
+            self._fixtures = fixtures
+            self.step_progress = None
+            self.bind_case(case, self.plan, self.out)
+            self.page.goto(e["url"] + "/web", wait_until="domcontentloaded", timeout=45000)
+        except BaseException:
+            # A failed start (goto timeout, login error) must stop Playwright, or the next start in this thread says
+            # "Sync API inside the asyncio loop" and every later case of the group is BLOCKED.
             self.close()
-            raise OqaError(f"Cannot connect to Odoo ({e['url']}): {err}") from err
-        self._tracing = os.environ.get("OQA_TRACE") == "1"
-        if self._tracing:
-            self.context.tracing.start(screenshots=not compact_evidence, snapshots=not compact_evidence)
-        self.page = self.context.new_page()
-        self.page.set_default_timeout(10000)
-        if not headless:
-            fit_window(self.page)
-        self.screens, self._ws_data, self._env, self._compact = {}, ws_data, e, compact_evidence
-        self.ws, self._run_id, self._files_dir, self._fixture_run = ws, run_id, files_dir, fixture_run
-        self._fixtures = fixtures
-        self.step_progress = None
-        self.bind_case(case, self.plan, self.out)
-        self.page.goto(e["url"] + "/web", wait_until="domcontentloaded", timeout=45000)
+            raise
         self.runs = 0
 
     def bind_case(self, case, plan, out):
@@ -167,6 +174,9 @@ class Live:
             if isinstance(err, Blocked) and err.dependency:
                 step = next((s["n"] for s in reversed(self.o.log["steps"]) if s["status"] == "BLOCKED"), self.plan.get("pgadmin_step"))
                 result.update(dependency=err.dependency, blocked_step=step)
+            fallback = (getattr(err, "diagnosis", None) or {}).get("fallback") if isinstance(getattr(err, "diagnosis", None), dict) else None
+            if fallback or getattr(err, "_oqa_gap", False):
+                result["tool_gap"] = fallback or {"call": "", "suggest": []}
             if result["verdict"] in ("ERROR", "NEEDS_SETUP"):
                 tb = [f for f in traceback.extract_tb(err.__traceback__) if f.filename == script]
                 if tb:
@@ -189,7 +199,7 @@ class Live:
                     cleanup()
                 except Exception:
                     pass
-        if getattr(self, "_tracing", False):
+        if getattr(self, "_tracing", False) and self.context is not None:
             try:
                 if keep_trace:
                     self.context.tracing.stop(path=str(self.out / "trace.zip"))
@@ -197,7 +207,7 @@ class Live:
                     self.context.tracing.stop()
             except Exception:
                 pass
-        for closer in (self.context.close, self.browser.close, self.pw.stop):
+        for closer in (getattr(self.context, "close", None), getattr(self.browser, "close", None), self.pw.stop):
             try:
                 closer()
             except Exception:

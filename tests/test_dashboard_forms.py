@@ -1,0 +1,65 @@
+"""Dashboard: answers, conflict choices and PASS confirmation live inside the case; no window prompt."""
+import threading
+import time
+
+import pytest
+
+from oqa import store
+from oqa.web import server
+from tests.conftest import _session
+from tests.test_form_browser import page  # noqa: F401  (a real browser, skipped without one)
+
+
+def _serve():
+    srv, url = server.serve(0, open_browser=False)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, url
+
+
+def test_questions_and_conflicts_are_answered_in_the_case(tmp_path, page):
+    sid = _session(tmp_path)
+    store.update_case(sid, "C1", analysis={"verdict": "needs_info", "steps": [{"n": 1, "action": "Open"}], "questions": ["Which limit?"],
+                                           "conflicts": [{"step": 1, "testcase": "14.0", "bd": "14", "ref": "BD p.3"}]}, status="REVIEW")
+    store.set_phase(sid, "REVIEW")
+    srv, url = _serve()
+    try:
+        dialogs = []
+        page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+        page.goto(f"{url}?session={sid}&ws=w")
+        page.locator("details.case summary").first.click()
+        page.get_by_label("Theo BD: 14", exact=False).check()
+        page.get_by_label("Which limit?").fill("14 days")
+        page.get_by_role("button", name="Lưu câu trả lời").click()
+        deadline = time.time() + 5
+        while time.time() < deadline and not (store.case(sid, "C1")["analysis"].get("answers")):
+            time.sleep(0.1)
+        a = store.case(sid, "C1")["analysis"]
+        assert a["answers"] == {"Which limit?": "14 days"} and a["decisions"] == {"0": "bd"} and not dialogs
+    finally:
+        srv.shutdown()
+
+
+def test_flagged_pass_is_confirmed_in_the_case_with_filters(tmp_path, page):
+    sid = _session(tmp_path)
+    store.update_case(sid, "C1", analysis={"verdict": "ready", "steps": [{"n": 1, "action": "Open"}]})
+    store.finish_case(sid, "C1", {"verdict": "PASS", "steps": [], "review_flags": ["uses_free(1)", "unsourced_expected"]}, None, time.time())
+    store.set_phase(sid, "RUN")
+    srv, url = _serve()
+    try:
+        dialogs = []
+        page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+        page.goto(f"{url}?session={sid}&ws=w")
+        page.get_by_role("button", name="Cần duyệt").click()
+        page.get_by_label("Lọc theo lý do cần duyệt").select_option("uses_free")
+        page.locator("details.case summary").first.click()
+        page.get_by_role("button", name="Từ chối và chạy lại").click()
+        assert "cần ghi lý do" in page.locator("[data-err]").inner_text()
+        page.get_by_label("Ảnh chụp chứng minh điều gì", exact=False).fill("Status shows Closed")
+        page.get_by_role("button", name="Duyệt PASS").click()
+        deadline = time.time() + 5
+        while time.time() < deadline and not (store.case(sid, "C1")["result"] or {}).get("review"):
+            time.sleep(0.1)
+        review = store.case(sid, "C1")["result"]["review"]
+        assert review["status"] == "APPROVE" and "Closed" in review["reason"] and not dialogs
+    finally:
+        srv.shutdown()

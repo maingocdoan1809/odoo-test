@@ -213,6 +213,19 @@ def _digest(a):
     _print("\n".join(runs) if runs else "(no failed or repaired case)")
 
 
+def _repair(a):
+    """Without --run: what each BLOCKED/ERROR case needs (edit the script). With --run: rerun the edited ones (max 2 repairs each)."""
+    from .run import repair
+    if a.giveup:
+        done, closed = repair.give_up(a.session, ids=_ids(a), scripts=a.scripts)
+        _print({"given_up": done, "session_closed": closed})
+    elif a.run:
+        go, waiting = repair.run(a.session, a.scripts, env_name=a.env, headless=not a.headed, parallel=a.parallel)
+        _print({"rerun": go, "waiting_for_edit": waiting, "summary": batch.summary(a.session)})
+    else:
+        _print({"max_repairs": repair.MAX_REPAIRS, "cases": repair.queue(a.session, a.scripts)})
+
+
 def _summary(a):
     _print(batch.summary(a.session))
 
@@ -246,7 +259,7 @@ def cmd_session(a):
      "prompt": lambda a: print(analyze.build_prompt(analyze._ctx(a.session), analyze.pending(a.session, _ids(a)))[0]),
      "import-analysis": lambda a: _print(analyze.import_answer(a.session, _load_json(a.json), ids=list(_ids(a) or []))),
      "reference": _reference, "run": _run, "watch": _watch, "wait": _wait, "ready": _ready, "digest": _digest, "summary": _summary,
-     "approve-pass": _approve_pass, "reject-pass": _reject_pass, "requeue": _requeue, "env-check": _env_check}[a.se_cmd](a)
+     "approve-pass": _approve_pass, "reject-pass": _reject_pass, "requeue": _requeue, "repair": _repair, "env-check": _env_check}[a.se_cmd](a)
     return 0
 
 

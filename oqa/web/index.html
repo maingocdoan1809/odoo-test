@@ -37,6 +37,10 @@ button:disabled{opacity:.5;cursor:default}
 .BLOCKED,.ERROR{background:#fff1da;color:#67451a}
 .RUNNING{background:#e3edfb;color:#164d9a}
 .WAIT,.NOT_RUN{background:#eef1f5;color:#556375}
+.ask{border:1px solid #e6cfa0;background:#fff7e6;border-radius:8px;padding:10px 14px;margin:8px 0}
+.ask h4{margin:0 0 6px}.ask-item{display:block;margin:8px 0;border:0;padding:0}.ask textarea{display:block;width:100%;margin-top:4px;font:inherit;padding:6px}
+.ask fieldset label{display:block;margin:4px 0}.ask ul{margin:4px 0;padding-left:20px}
+.filters2{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}.filters2 select{font:inherit;padding:4px}
 .review{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
 .oracle{font-size:.86rem;color:#556375;margin:0 0 8px}
 .points{list-style:none;margin:4px 0 8px;padding:0;font-size:.9rem}
@@ -93,8 +97,12 @@ const api = async (p, b) => {
 };
 const img = p => "/api/image?path=" + encodeURIComponent(p);
 const params = new URLSearchParams(location.search);
-const S = {ws: params.get("ws") || "", sid: params.get("session") || "", filter: "Tất cả", query: "", open: new Set(), state: null};
-const FILTERS = ["Tất cả", "PASS", "FAIL", "BLOCKED", "Đang chạy", "Chưa chạy"];
+const S = {ws: params.get("ws") || "", sid: params.get("session") || "", filter: "Tất cả", query: "", flag: "", cls: "", open: new Set(), draft: {}, state: null, dirty: false};
+const FILTERS = ["Tất cả", "PASS", "FAIL", "BLOCKED", "Cần duyệt", "Cần trả lời", "Đang chạy", "Chưa chạy"];
+const flagKey = f => String(f).replace(/\(.*$/, "");
+const draft = (key, fallback) => (key in S.draft ? S.draft[key] : fallback);
+const needsAsk = c => { const a = c.analysis || {}; return (a.questions || []).some(q => !((a.answers || {})[q] || "").trim()) || (a.conflicts || []).some((_, i) => !((a.decisions || {})[i])); };
+const pendingReview = c => !!(c.result && c.result.review_flags && !c.result.review && c.verdict === "PASS");
 const secs = n => n == null ? "" : n >= 60 ? `${Math.floor(n / 60)}p${String(Math.round(n % 60)).padStart(2, "0")}` : `${Math.round(n * 10) / 10}s`;
 const PHASE = {ANALYZE: "Đang phân tích", REVIEW: "Chờ duyệt", RUN: "Đang chạy", REPORT: "Đang xuất báo cáo", DONE: "Hoàn tất", STOPPED: "Đã dừng"};
 
@@ -140,6 +148,28 @@ function stepHtml(step, plan, missing) {
     ${step.error ? `<div class="err">${esc(step.error)}</div>` : ""}</article>`;
 }
 
+function askHtml(c, a, editable) {
+  const qs = a.questions || [], cf = a.conflicts || [], ans = a.answers || {}, dec = a.decisions || {};
+  if (!qs.length && !cf.length) return "";
+  if (!editable) return `<section class="ask"><h4>Câu hỏi và quyết định đã ghi</h4><ul>${cf.map((k, i) => `<li>Xung đột${k.step ? " bước " + esc(k.step) : ""}: ${dec[i] === "bd" ? "theo BD" : dec[i] === "testcase" ? "theo testcase" : "chưa chọn"}</li>`).join("")}${qs.map(q => `<li>${esc(q)} → ${esc(ans[q] || "chưa trả lời")}</li>`).join("")}</ul></section>`;
+  const conflicts = cf.map((k, i) => `<fieldset class="ask-item"><legend>Xung đột${k.step ? " · bước " + esc(k.step) : ""}${k.ref ? " · " + esc(k.ref) : ""}${dec[i] ? "" : ' <span class="badge BLOCKED">chưa chọn</span>'}</legend>
+      <label><input type="radio" name="cf-${esc(c.id)}-${i}" data-conflict="${esc(c.id)}" data-idx="${i}" value="bd"${dec[i] === "bd" ? " checked" : ""}> Theo BD: ${esc(k.bd)}</label>
+      <label><input type="radio" name="cf-${esc(c.id)}-${i}" data-conflict="${esc(c.id)}" data-idx="${i}" value="testcase"${dec[i] === "testcase" ? " checked" : ""}> Theo testcase: ${esc(k.testcase)}</label></fieldset>`).join("");
+  const questions = qs.map((q, i) => `<label class="ask-item">${esc(q)}<textarea rows="2" data-answer="${esc(c.id)}" data-qi="${i}" data-draft="a:${esc(c.id)}:${i}">${esc(draft(`a:${c.id}:${i}`, ans[q] || ""))}</textarea></label>`).join("");
+  return `<section class="ask"><h4>Cần bạn quyết định</h4>${conflicts}${questions}${qs.length ? `<button type="button" data-save-answers="${esc(c.id)}">Lưu câu trả lời</button>` : ""}</section>`;
+}
+
+function reviewHtml(c) {
+  const r = c.result || {};
+  if (!pendingReview(c)) return "";
+  return `<section class="ask review-box"><h4>PASS này cần người xác nhận</h4>
+    <ul>${r.review_flags.map(f => `<li>${esc(f)}</li>`).join("")}</ul>
+    <label class="ask-item">Ảnh chụp chứng minh điều gì (duyệt) hoặc lý do từ chối
+      <textarea rows="2" data-reason="${esc(c.id)}" data-draft="r:${esc(c.id)}">${esc(draft(`r:${c.id}`, ""))}</textarea></label>
+    <div class="actions"><button type="button" data-approve="${esc(c.id)}">Duyệt PASS</button>
+      <button type="button" class="danger" data-reject="${esc(c.id)}">Từ chối và chạy lại</button> <span class="warn" data-err="${esc(c.id)}"></span></div></section>`;
+}
+
 function caseHtml(c, events, gaps, review) {
   const a = c.analysis || {}, raw = c.raw || {}, res = c.result || {};
   const steps = stepsOf(c, events), planned = a.steps || [], status = statusOf(c);
@@ -157,6 +187,8 @@ function caseHtml(c, events, gaps, review) {
   const body = `<div class="case-body">
     <p class="source">${esc(cell)}${c.attempts > 1 ? ` · lần chạy ${c.attempts}` : ""}${res.error_class ? ` · loại lỗi ${esc(res.error_class)}` : ""}${c.script ? ` · <a href="/api/file?path=${encodeURIComponent(c.script)}" target="_blank">Script</a>` : ""}
       ${(res.rpc_writes || []).length ? ` · ${res.rpc_writes.length} lần ghi dữ liệu chuẩn bị` : ""}${c.replay ? ` · replay ${esc(c.replay.status)}` : ""}</p>
+    ${askHtml(c, a, review)}
+    ${reviewHtml(c)}
     ${a.design && a.design.notes ? `<p class="meta">Thiết kế test: ${esc((a.design.techniques || []).join(", "))} · ${esc(a.design.notes)}</p>` : ""}
     ${c.result && c.result.review ? `<p class="meta">Duyệt PASS: ${esc(c.result.review.status)} · ${esc(c.result.review.reason || "")}</p>` : ""}
     ${raw.expected ? `<details class="compare"><summary>Kỳ vọng trong workbook</summary><pre>${esc(raw.expected)}</pre></details>` : ""}
@@ -171,6 +203,14 @@ function caseHtml(c, events, gaps, review) {
                       : `<span class="number">${esc(c.id)}</span>`;
   return `<details class="case" data-id="${esc(c.id)}"${open}><summary>${pick}<b>${esc(raw.title || a.title || "")}</b>
     <span class="badge ${esc(status)}">${status === "WAIT" ? "—" : esc(status) + esc(cls)}${needsReview ? " · cần duyệt" : ""}</span><span class="meta">${esc(review ? `${planned.length} bước` : right)}</span></summary>${body}</details>`;
+}
+
+function filterSelects(cases) {
+  const flags = [...new Set(cases.flatMap(c => ((c.result || {}).review_flags || []).map(flagKey)))].sort();
+  const classes = [...new Set(cases.map(c => (c.result || {}).error_class).filter(Boolean))].sort();
+  const opt = (list, cur) => list.map(v => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
+  return (flags.length ? `<select id="flag" aria-label="Lọc theo lý do cần duyệt"><option value="">Mọi lý do duyệt</option>${opt(flags, S.flag)}</select>` : "")
+    + (classes.length ? `<select id="cls" aria-label="Lọc theo loại lỗi"><option value="">Mọi loại lỗi</option>${opt(classes, S.cls)}</select>` : "");
 }
 
 function render() {
@@ -207,8 +247,7 @@ function render() {
   if (s.runner_missing) notice += '<div class="notice">Phiên đang ở trạng thái chạy nhưng không có runner. Bấm Tiếp tục hoặc chạy <code>oqa batch --session ' + esc(sess.id) + '</code>.</div>';
   if (review && (s.blockers || []).length) notice += `<div class="notice">Cần xử lý trước khi chạy:<ul>${s.blockers.map(b => `<li>${esc(b)}</li>`).join("")}</ul></div>`;
   const reviews = s.pending_reviews || {};
-  if (Object.keys(reviews).length) notice += `<div class="notice">PASS cần người xem trước khi đóng phiên:${Object.entries(reviews).map(([id, flags]) => `<div class="review"><b>${esc(id)}</b> <span class="meta">${esc(flags.join(", "))}</span>
-      <button type="button" data-approve="${esc(id)}">Duyệt PASS</button> <button type="button" class="danger" data-reject="${esc(id)}">Từ chối</button></div>`).join("")}</div>`;
+  if (Object.keys(reviews).length) notice += `<div class="notice">${Object.keys(reviews).length} PASS cần người xác nhận trước khi đóng phiên. Mở từng case để duyệt hoặc từ chối ngay trong case, hoặc lọc bằng “Cần duyệt”.</div>`;
   if (phase === "REPORT") notice += '<div class="notice">Kết quả các case đã lưu. Xuất báo cáo chưa xong: bấm Xuất Excel để thử lại, không phải chạy lại giao diện.</div>';
   $("#notice").innerHTML = notice;
 
@@ -222,14 +261,17 @@ function render() {
     (!review ? `<button type="button" id="export">Xuất Excel</button>` : "");
 
   const tally = {"Tất cả": cases.length, PASS: counts.PASS, FAIL: counts.FAIL, BLOCKED: counts.BLOCKED,
-    "Đang chạy": cases.filter(c => c.status === "RUNNING").length, "Chưa chạy": cases.filter(c => !c.verdict && c.status !== "RUNNING").length};
-  $("#filters").innerHTML = FILTERS.filter(f => !review || f === "Tất cả").map(f => `<button type="button" data-filter="${f}" aria-pressed="${f === S.filter}">${f} <b>${tally[f]}</b></button>`).join("") +
-    `<input id="q" type="search" placeholder="Tìm theo ID hoặc tên" aria-label="Tìm theo ID hoặc tên" value="${esc(S.query)}">`;
+    "Cần duyệt": cases.filter(pendingReview).length, "Cần trả lời": cases.filter(needsAsk).length, "Đang chạy": cases.filter(c => c.status === "RUNNING").length, "Chưa chạy": cases.filter(c => !c.verdict && c.status !== "RUNNING").length};
+  $("#filters").innerHTML = FILTERS.filter(f => !review ? true : ["Tất cả", "Cần trả lời"].includes(f)).map(f => `<button type="button" data-filter="${f}" aria-pressed="${f === S.filter}">${f} <b>${tally[f]}</b></button>`).join("") +
+    `<input id="q" type="search" placeholder="Tìm theo ID hoặc tên" aria-label="Tìm theo ID hoặc tên" value="${esc(S.query)}">` + filterSelects(cases);
 
   const q = S.query.trim().toLowerCase();
   const match = c => {
     const st = statusOf(c);
-    const byFilter = S.filter === "Tất cả" || st === S.filter || (S.filter === "Đang chạy" && st === "RUNNING") || (S.filter === "Chưa chạy" && st === "WAIT");
+    const flags = ((c.result || {}).review_flags || []).map(flagKey);
+    if (S.flag && !flags.includes(S.flag)) return false;
+    if (S.cls && ((c.result || {}).error_class || "") !== S.cls) return false;
+    const byFilter = S.filter === "Tất cả" || (S.filter === "Cần duyệt" && pendingReview(c)) || (S.filter === "Cần trả lời" && needsAsk(c)) || st === S.filter || (S.filter === "Đang chạy" && st === "RUNNING") || (S.filter === "Chưa chạy" && st === "WAIT");
     return byFilter && (!q || (c.id + " " + ((c.raw || {}).title || "")).toLowerCase().includes(q));
   };
   const shown = cases.filter(match);
@@ -240,6 +282,7 @@ async function load() {
   if (!S.sid) { S.state = null; return render(); }
   S.state = await api("/api/state?session=" + encodeURIComponent(S.sid));
   const active = document.activeElement;
+  if (active && active.matches && active.matches("#cases textarea")) { S.dirty = true; return; }   // do not wipe what the person is typing
   const typing = active && active.id === "q";
   render();
   if (typing) { const q = $("#q"); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
@@ -272,17 +315,31 @@ document.addEventListener("click", e => {
   else if (t.id === "rerun-failed") act("rerun-failed", {});
   else if (t.id === "confirm") act("confirm", {sha: S.state.sha});
   else if (t.id === "export") location.href = `/api/report-download?session=${encodeURIComponent(S.sid)}`;
-  else if (t.dataset.approve) { const why = prompt("Ảnh chụp chứng minh điều gì? (ghi lại trong báo cáo)", ""); if (why !== null) act("review-pass", {case: t.dataset.approve, action: "APPROVE", reason: why}); }
-  else if (t.dataset.reject) { const why = prompt("Lý do từ chối PASS này?", ""); if (why) act("review-pass", {case: t.dataset.reject, action: "REJECT", reason: why}); }
+  else if (t.dataset.approve || t.dataset.reject) {
+    const id = t.dataset.approve || t.dataset.reject, reject = !!t.dataset.reject;
+    const why = (S.draft[`r:${id}`] || "").trim();
+    if (reject && !why) { const m = document.querySelector(`[data-err="${CSS.escape(id)}"]`); if (m) m.textContent = "Từ chối cần ghi lý do."; return; }
+    delete S.draft[`r:${id}`]; act("review-pass", {case: id, action: reject ? "REJECT" : "APPROVE", reason: why});
+  }
+  else if (t.dataset.saveAnswers) {
+    const id = t.dataset.saveAnswers, a = (S.state.cases.find(c => c.id === id) || {}).analysis || {}, answers = {};
+    (a.questions || []).forEach((q, i) => { answers[q] = draft(`a:${id}:${i}`, (a.answers || {})[q] || ""); });
+    (a.questions || []).forEach((_, i) => delete S.draft[`a:${id}:${i}`]);
+    act("review", {case: id, answers});
+  }
   else if (t.dataset.rerun) act("rerun", {case: t.dataset.rerun});
   else if (t.dataset.replay) act("replay", {case: t.dataset.replay});
 });
-document.addEventListener("input", e => { if (e.target.id === "q") { S.query = e.target.value; render(); const q = $("#q"); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
+document.addEventListener("input", e => { if (e.target.dataset && e.target.dataset.draft) S.draft[e.target.dataset.draft] = e.target.value; if (e.target.id === "q") { S.query = e.target.value; render(); const q = $("#q"); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
 document.addEventListener("change", async e => {
   if (e.target.id === "ws") { S.ws = e.target.value; S.sid = ""; await loadSessions(); await load(); }
   else if (e.target.id === "sess") { S.sid = e.target.value; S.open.clear(); await load(); }
+  else if (e.target.id === "flag") { S.flag = e.target.value; render(); }
+  else if (e.target.id === "cls") { S.cls = e.target.value; render(); }
+  else if (e.target.dataset.conflict) { await act("review", {case: e.target.dataset.conflict, decision: {index: Number(e.target.dataset.idx), follow: e.target.value}}); }
   else if (e.target.dataset.pick) { await act("select", {cases: {[e.target.dataset.pick]: e.target.checked}}); }
 });
+document.addEventListener("focusout", e => { if (S.dirty && e.target.matches && e.target.matches("#cases textarea")) { S.dirty = false; setTimeout(() => { if (!document.activeElement.matches || !document.activeElement.matches("#cases textarea")) load(); }, 150); } });
 document.addEventListener("toggle", e => {
   const d = e.target;
   if (d.classList && d.classList.contains("case")) d.open ? S.open.add(d.dataset.id) : S.open.delete(d.dataset.id);
