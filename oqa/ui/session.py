@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .. import OqaError
 from ..odoo import meta
+from . import vocab
 from . import js
 from .diagnostics import expression_values, hidden_button_reason  # noqa: F401
 from .controls import Controls, click_target, matches_label
@@ -55,6 +56,8 @@ class Odoo(FormMemory, Expects, Proof):
         self.step_progress = None
         self.dialog, self.control = Dialog(self), Controls(self)
         self.free = Free(self)
+        from .inspect import Inspect
+        self.inspect = Inspect(self)
         self._pg = None
         page.add_init_script(js.PENDING_HOOK)
         try:
@@ -383,6 +386,9 @@ class Odoo(FormMemory, Expects, Proof):
         else:
             found = [b for b in self.visible("button, a.btn, .dropdown-item, [role=tab]", root)
                      if matches_label(b, norm(label).casefold())]
+            if not found:       # a plain link acts as a button too (the "Add a line" link of an x2many list)
+                found = [b for b in self.visible("a[role=button], .o_field_x2many_list_row_add > a, .o_form_button_create", root)
+                         if matches_label(b, norm(label).casefold())]
         if not found:
             if label and norm(label).casefold() in {"import", "import records", "nhập", "nhập bản ghi", "インポート"}:
                 self.list.open_import()
@@ -431,8 +437,39 @@ class Odoo(FormMemory, Expects, Proof):
             dialogs[-1].wait_for(state="hidden", timeout=3000)
         self.settle()
 
-    def _open_actions(self):
+    def _select_open_record_in_list(self):
+        """A form that has no Actions menu (Odoo hides it when the view offers no action): do what a person does, go back to the
+        list the record came from, tick the record and use the list's Actions menu. False when there is no such list."""
+        if not self.visible(".o_form_view", self.page, timeout=0):
+            return False
+        crumbs = self.visible(".o_breadcrumb a", self.page, timeout=0)
+        current = self.visible(".o_breadcrumb .active", self.page, timeout=0)
+        name = norm(current[-1].inner_text()) if current else ""
+        if not crumbs or not name:
+            return False
+        self.shot(f"No Actions menu on the form: back to {norm(crumbs[-1].inner_text())} to select {name}", [crumbs[-1]])
+        self._click_target(crumbs[-1])
+        self._wait_view()
+        try:
+            self.list.select_row(name)
+        except ToolError:
+            self.list._search(self.page, "", name, by_default=True)
+            self.list.select_row(name)
+        return True
+
+    def _actions_toggle(self):
+        """The Actions (gear) button of the screen's own control panel. A form can embed other views (the chatter's activity list)
+        that carry a gear of their own; those sit inside the content area, the screen's own sits above it."""
         toggler = self.visible(js.ACTIONS_TOGGLE, self.scope())
+        if len(toggler) > 1:
+            own = [t for t in toggler if t.evaluate("e => { const cp = e.closest('.o_control_panel'); return !!cp && !cp.closest('.o_content'); }")]
+            toggler = own or toggler
+        return toggler
+
+    def _open_actions(self):
+        toggler = self._actions_toggle()
+        if len(toggler) != 1 and self._select_open_record_in_list():
+            toggler = self._actions_toggle()
         if len(toggler) != 1:
             raise ToolError("No unique Actions menu on this screen. Select rows first for batch actions.", self.diagnose())
         if toggler[0].get_attribute("aria-expanded") != "true":
@@ -443,7 +480,15 @@ class Odoo(FormMemory, Expects, Proof):
         self._open_actions()
         item = [i for i in self.visible(".o-dropdown--menu .dropdown-item, .dropdown-menu .dropdown-item", self.page) if norm(i.inner_text()) == norm(label)]
         if len(item) != 1:
-            raise ToolError(f"Actions menu has {len(item)} items matching {label!r}; need exactly one.", self.diagnose())
+            offered = [norm(i.inner_text()) for i in self.visible(".o-dropdown--menu .dropdown-item, .dropdown-menu .dropdown-item", self.page, timeout=0)]
+            why = ""
+            if not item and re.search(vocab.get("archive_words"), label, re.I):
+                try:
+                    if self.model and "active" not in (self.rpc.fields(self.model) or {}):
+                        why = f" Model {self.model} has no `active` field in this database, so Odoo offers no archive here (environment, not the script)."
+                except Exception:
+                    pass
+            raise ToolError(f"Actions menu has {len(item)} items matching {label!r}; need exactly one. Offered: {offered}.{why}", self.diagnose())
         original = self.form_fixture() if item[0].locator(".fa-clone").count() == 1 else None
         self.shot(f"Actions > {label}", item)
         copied_since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()) if original else None
@@ -453,6 +498,18 @@ class Odoo(FormMemory, Expects, Proof):
             self.remember_saved_fixture(original, copied_since=copied_since)
         if confirm is not None:
             self._answer_dialog(confirm, required=False)
+        self._refuse_if_error_dialog(f"Actions > {label}")
+
+    def _refuse_if_error_dialog(self, action):
+        """Odoo answered the action with an error dialog (validation error, access error, server error): the action did not take effect.
+        Take the picture of it and say what it says, instead of letting the script go on as if the action had worked."""
+        dialogs = self.visible(".modal:not(.o_inactive_modal) .modal-content", self.page, timeout=1)
+        for dialog in dialogs[-1:]:
+            title = norm((dialog.locator(".modal-title").first.inner_text() if dialog.locator(".modal-title").count() else ""))
+            if re.search(r"error|エラー|lỗi|invalid|warning|警告|cảnh báo", title, re.I):
+                body = norm(dialog.locator(".modal-body").first.inner_text()) if dialog.locator(".modal-body").count() else ""
+                self.shot(f"{action} was refused: {title}", [dialog], ok=False)
+                raise ToolError(f"{action} was refused by Odoo with the dialog {title!r}: {body[:600]}", self.diagnose())
 
     @property
     def pgadmin(self):

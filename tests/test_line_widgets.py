@@ -5,7 +5,7 @@ import pytest
 from oqa.ui.errors import ExpectFailed, ToolError
 from oqa.ui.expect import Expects
 from oqa.ui.js import ROW_CELLS
-from oqa.ui.lines import ADD, CARDS, ROWS
+from oqa.ui.lines import ADD, CARD_FORM, CARDS, ROWS
 from oqa.ui.widgets import Form
 
 
@@ -464,3 +464,70 @@ def test_line_fill_reapplies_numeric_column_overwritten_by_async_onchange():
         {"product_id": "Service A", "quantity": 1, "price_unit": 70},
         {"price_unit": 70},
     ]
+
+
+def test_list_add_that_opens_a_dialog_fills_the_dialog_and_saves():
+    """A list x2many without inline editing opens a record dialog on Add: write the values there and press Save & close."""
+    o = MagicMock()
+    form = Form(o)
+    table, add_link, dialog, save = MagicMock(), MagicMock(), MagicMock(), MagicMock()
+    table.locator.return_value.count.return_value = 0               # no .o_selected_row after the click
+    dialog.evaluate.return_value = True                             # the dialog does not contain the table
+    save.inner_text.return_value = "保存して閉じる"
+
+    def visible(selector, root, **kwargs):
+        if selector == ADD:
+            return [add_link]
+        if selector == CARD_FORM:
+            return [dialog]
+        if selector == ".o_form_button_save":
+            return []
+        return [save]                                                # the dialog's buttons
+    o.visible.side_effect = visible
+    o.model = "parent.model"
+    o.rpc.fields.return_value = {"incident_task_ids": {"relation": "task.model"}}
+    form.lines._field = MagicMock(return_value=table)
+    form.lines._kind = MagicMock(return_value="list")
+    form.lines._show_optional = MagicMock()
+    seen = {}
+    form.set = MagicMock(side_effect=lambda **v: seen.update(model=o.model, values=v))
+
+    form.lines.add("incident_task_ids", subject="S1")
+
+    assert seen == {"model": "task.model", "values": {"subject": "S1"}}
+    assert o._click_target.call_args_list == [call(save)]
+    assert o.model == "parent.model"
+
+
+def test_link_many_searches_once_by_the_shared_prefix_when_the_picker_page_lacks_the_records():
+    o = MagicMock()
+    form = Form(o)
+    dialog = MagicMock()
+    row_a, row_b = MagicMock(), MagicMock()
+    texts = ["AUTO_TEST_case-c1_X", "AUTO_TEST_case-c2_X"]
+    form.lines._positioned_item = MagicMock(side_effect=[(0, row_a), (1, row_b)])
+
+    form.lines._link_by_search(dialog, texts)
+
+    o.list._search.assert_called_once_with(dialog, "", "AUTO_TEST_case-c", by_default=True)
+    assert o.list._select.call_count == 2
+    o.dialog._confirm_records.assert_called_once_with(dialog)
+
+
+def test_link_many_without_a_shared_search_text_asks_for_search_value():
+    o = MagicMock()
+    with pytest.raises(ToolError, match="share no search text"):
+        Form(o).lines._link_by_search(MagicMock(), ["Alpha", "Zulu"])
+
+
+def test_expect_text_in_dialog_accepts_an_odoo_notification_and_says_so():
+    from oqa.ui.session import Odoo
+    o = MagicMock()
+    modal, toast, hit = MagicMock(), MagicMock(), MagicMock()
+    modal.get_by_text.return_value.count.return_value = 0
+    toast.get_by_text.return_value.count.return_value = 1
+    toast.get_by_text.return_value.nth.return_value = hit
+    hit.is_visible.return_value = True
+    o.page.locator.side_effect = lambda sel: MagicMock(last=modal) if sel == ".modal .modal-content" else toast
+    Odoo.expect_text(o, "ステータス", within="dialog")
+    assert "in a notification, not a dialog" in o._check.call_args.args[1]

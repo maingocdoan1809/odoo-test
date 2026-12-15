@@ -94,7 +94,7 @@ class Ui:
             found = [e for e in found if _enabled(e)] or found
         if op == "count":
             return len(found)
-        if nth is None and len(found) > 1 and op in _WRITE_OPS:
+        if nth is None and len(found) > 1 and (op in _WRITE_OPS or field):
             rank = [e for e in found if _interactive(e)]
             if len(rank) == 1:
                 found = rank
@@ -222,5 +222,10 @@ def enrich(session, exc, call, args=(), kwargs=None):
         diagnosis = getattr(exc, "diagnosis", None)
         if isinstance(diagnosis, dict):
             diagnosis["fallback"] = {"call": call, "controls": items[:40], "suggest": calls}
+            try:
+                from .inspect import snapshot
+                diagnosis["fallback"]["dom"] = snapshot(session)
+            except Exception:
+                pass
     except Exception:
         pass

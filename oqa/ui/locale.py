@@ -106,6 +106,13 @@ def as_profile(o, profile):
     o.settle()
     try:
         yield o
+    except BaseException as exc:
+        # The failure picture must show the page where it failed, not the first page the finally block puts back.
+        try:
+            o.shot(f"ERROR as {profile}: {str(exc)[:80]}", ok=False)
+        except Exception:
+            pass
+        raise
     finally:
         try:
             restore_lang(o)

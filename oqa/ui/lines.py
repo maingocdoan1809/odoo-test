@@ -6,11 +6,12 @@ from .dialog import MODAL
 from .embedded_controls import DESCRIPTION_ROW, LINE_DESCRIPTION, EmbeddedControls
 from .errors import ExpectFailed, _num
 
-ADD = ".o_field_x2many_list_row_add > a"
+from . import vocab
+
+ADD = vocab.selector("add_line")      # default; call sites read vocab again so a workspace override applies
 ROWS = f"{LIST_ROWS}:visible"
 CARDS = f"{KANBAN_CARDS}:visible"
 CARD_FORM = f"{MODAL}:is(.o_form_view, :has(.o_form_view))"
-SAVE_LABELS = {"Save", "Save & Close", "Lưu", "保存"}
 
 
 def row_values(table):
@@ -47,7 +48,7 @@ class Lines(EmbeddedControls):
                 raise ToolError("An explicit add control requires an embedded list.", o.diagnose())
             return self._add_kanban(field, table, values, replace_tags)
         self._show_optional(table, values.keys() | (replace_tags or {}).keys())
-        links = o.visible(ADD, table)
+        links = o.visible(vocab.selector("add_line"), table)
         if control is not None:
             links = [link for link in links if matches_label(link, norm(control).casefold())]
             if len(links) != 1:
@@ -58,7 +59,14 @@ class Lines(EmbeddedControls):
         o.shot(f"Add a line to {field}", links[:1])
         links[0].click(timeout=3000)
         o.settle()
-        return self._fill(field, table.locator(".o_selected_row:visible"), values, replace_tags, new=True)
+        selected = table.locator(".o_selected_row:visible")
+        if not selected.count():
+            # The list has no inline editor: Add opened a record dialog (a list subview with its own form). Fill that dialog.
+            dialogs = [f for f in o.visible(CARD_FORM, o.page, timeout=2)
+                       if f.evaluate("(form, widget) => !form.contains(widget)", table.element_handle()) is True]
+            if dialogs:
+                return self._edit_dialog(field, dialogs[-1], self._relation(field), values, replace_tags)
+        return self._fill(field, selected, values, replace_tags, new=True)
 
     @staticmethod
     def _kind(widget):
@@ -136,7 +144,7 @@ class Lines(EmbeddedControls):
             buttons = o.visible(".o_form_button_cancel" if discard else ".o_form_button_save", dialog, timeout=0)
             if not buttons and not discard:
                 buttons = [b for b in o.visible("button", dialog, timeout=0)
-                         if norm(b.inner_text() or b.get_attribute("aria-label")) in SAVE_LABELS]
+                         if norm(b.inner_text() or b.get_attribute("aria-label")) in vocab.get("save_labels")]
             if len(buttons) != 1:
                 raise ToolError(f"The {field!r} card dialog has no unique {verb} control.", o.diagnose())
             o.shot(f"{verb} {field} card", buttons)
@@ -231,7 +239,7 @@ class Lines(EmbeddedControls):
         o, widget = self.form.o, self._field(field)
         if o.rpc.fields(o.model).get(field, {}).get("type") != "many2many":
             raise ToolError(f"{field!r} is not a many2many field.", o.diagnose())
-        controls = self._kanban_add_controls(field, widget) if self._kind(widget) == "kanban" else o.visible(ADD, widget)
+        controls = self._kanban_add_controls(field, widget) if self._kind(widget) == "kanban" else o.visible(vocab.selector("add_line"), widget)
         if len(controls) != 1:
             raise ToolError(f"{field!r} has no unique Add control.", o.diagnose())
         o.shot(f"Link an existing record to {field}", controls)
@@ -243,6 +251,27 @@ class Lines(EmbeddedControls):
         dialog = dialogs[0]
         if search_label:
             o.list._search(dialog, search_label, search_value)
+        try:
+            rows = [self._positioned_item(dialog, ROWS, text) for text in records]
+        except ToolError as err:
+            if search_label or "Found 0 records" not in str(err):
+                raise
+            return self._link_by_search(dialog, records)       # the picker shows one page only: find each record with its search box
+        if len({position for position, _ in rows}) != len(records):
+            raise ToolError("Multiple record texts refer to the same dialog row.", o.diagnose())
+        for _, row in rows:
+            o.list._select(".o_list_record_selector input[type=checkbox]", row, True)
+        o.dialog._confirm_records(dialog)
+
+    def _link_by_search(self, dialog, records):
+        """Odoo hides the picker's search box once a row is ticked, so search once, by what the records share, then tick all of them."""
+        import os
+        o = self.form.o
+        term = os.path.commonprefix(records) if len(records) > 1 else records[0]
+        if len(term.strip()) < 4:
+            raise ToolError(f"The picker shows one page and the records {records!r} share no search text; pass search_label and "
+                            f"search_value to o.form.lines.link_many.", o.diagnose())
+        o.list._search(dialog, "", term, by_default=True)
         rows = [self._positioned_item(dialog, ROWS, text) for text in records]
         if len({position for position, _ in rows}) != len(records):
             raise ToolError("Multiple record texts refer to the same dialog row.", o.diagnose())
