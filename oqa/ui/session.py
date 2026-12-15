@@ -16,6 +16,7 @@ from .expect import Expects, FIND_S
 from .form_memory import FormMemory
 from .free import Free
 from .intent import Intent
+from .proof import Proof, forms
 from .shadow import Shadow
 from .location import describe, where as locate
 from .notebook import Notebook
@@ -25,7 +26,7 @@ VIEWPORT = {"width": 1920, "height": 1080}
 SETTLE_S = 3.0          # max wait for Odoo to go quiet; then we act anyway and the next check decides
 
 
-class Odoo(FormMemory, Expects):
+class Odoo(FormMemory, Expects, Proof):
     intent = Intent()                                   # nothing required until a plan says so
     shadow = None                                       # the form simulation, set by __init__
     compact_evidence = False
@@ -255,10 +256,13 @@ class Odoo(FormMemory, Expects):
             self.current["evidence"].append(item)
         return item
 
-    def _check(self, kind, detail, targets=(), *, screenshot=True):
+    def _check(self, kind, detail, targets=(), *, screenshot=True, expected=None):
         if self.current is None:
             raise ToolError("Checks belong inside a step: with o.step(n, title): ...")
-        self.current["checks"].append({"kind": kind, "detail": detail, "at": describe(self.where())})
+        record = {"kind": kind, "detail": detail, "at": describe(self.where())}
+        if expected is not None:
+            record.update(expected=str(expected)[:200], items=forms(expected)[:30], source=self.source_of(expected))
+        self.current["checks"].append(record)
         if screenshot and not self.compact_evidence:
             self.shot(detail, targets)
             if targets:

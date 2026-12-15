@@ -7,6 +7,7 @@ from pathlib import Path
 from .. import paths
 from .errors import FileNeeded, FixtureNeeded, ToolError, _num
 from . import mailsim
+from .proof import GLOBAL_MODELS
 from .setup_values import check_values, refused
 
 
@@ -112,6 +113,8 @@ class Data:
             notes.append("not_approved")
         if ids is not None and not self._created.get(model, set()).issuperset(ids):
             notes.append("existing_records")
+        if model in GLOBAL_MODELS and not self.o.holds_exclusive():
+            notes.append("global_unlocked")
         if notes:
             self.o.log.setdefault("write_notes", []).append({"model": model, "op": op, "notes": notes,
                                                              "step": (self.o.current or {}).get("n")})

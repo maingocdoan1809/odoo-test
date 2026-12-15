@@ -174,7 +174,9 @@ class Live:
                 result["diagnosis"] = getattr(err, "diagnosis", None) or self.o.diagnose()
         result["error_class"] = classify(result)
         steps = [{k: v for k, v in s.items() if k != "started"} for s in self.o.log["steps"]]
-        result.update(steps=steps, commands=commands, rpc_writes=self.o.log["rpc_writes"], write_notes=self.o.log.get("write_notes", []), free=self.o.log.get("free", []), findings=self.o.log.get("findings", []), observed=sorted(set(self.o.log["observed"]))[:200],
+        result.update(steps=steps, commands=commands, rpc_writes=self.o.log["rpc_writes"], write_notes=self.o.log.get("write_notes", []), free=self.o.log.get("free", []), findings=self.o.log.get("findings", []),
+                      oracle=self.o.log.get("oracle", []), shared=self.o.log.get("shared", []), exclusive=self.o.log.get("exclusive", []),
+                      created={m: len(ids) for m, ids in self.data._created.items() if ids}, observed=sorted(set(self.o.log["observed"]))[:200],
                       run_keys=list(self.data._keys.values()), seconds=round(time.time() - t0, 1),
                       total_seconds=round(time.time() - self.started, 1))
         paths.write_json(self.out / "result.json", result)

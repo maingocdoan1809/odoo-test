@@ -7,7 +7,7 @@ Read PLAN.md (design and decisions) and LESSONS.md (what v1 taught) before chang
   `$env:PYTHONPATH='.'; & "$env:USERPROFILE\.odoo-test-v2\venv\Scripts\python.exe" -m oqa script FILE --ws rtd`.
 - Use the CLI that is currently coordinating the work to analyze, write and repair testcases.
 - Every Odoo-base lesson goes into `oqa/ui/` with a test, never only into prompts or knowledge.
-- Scripts never contain CSS, ids, action numbers, sleeps or values of one run (`oqa/run/lint.py` enforces it).
+- Scripts never contain CSS, ids, action numbers, sleeps or values of one run. `oqa/run/lint.py` reports it as warnings, and a PASS with warnings waits for a person. What is hard-gated is the result: expected values come from the text or `o.oracle`, actual values come from the screen (`oqa/ui/proof.py`).
 - What a testcase checks is done and verified on the screen; RPC writes only in `o.setup()` for approved setup.
 - Keep modules around 400–600 lines (no strict 400-line cap) and the core under 5k lines.
 
