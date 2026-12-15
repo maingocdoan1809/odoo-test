@@ -11,10 +11,11 @@ PAGE_OPS = {"click", "dblclick", "fill", "type", "press", "check", "uncheck", "s
 
 
 class Free:
-    """Actions: http, rpc, page, shot. Opening a page is o.open(url, public=...), not o.free. See each method for its parameters."""
+    """Actions: ui (by meaning, no CSS), http, rpc, page, shot. Opening a page is o.open(url, public=...), not o.free. See each method for its parameters."""
 
     def __init__(self, o):
-        self.o, self.home, self._public = o, None, None
+        from .gap import Ui
+        self.o, self.home, self._public, self._ui = o, None, None, Ui(o)
 
     def __call__(self, action, why, **params):
         if not isinstance(why, str) or len(why.strip()) < 8:
@@ -119,6 +120,12 @@ class Free:
             loc.first.select_option(value, timeout=ms)
         self.o.settle()
         return None
+
+    def do_ui(self, op, name=None, field=None, within=None, value=None, nth=None, exact=False, timeout=10):
+        """Act on what is visible by meaning, no CSS: op click|dblclick|hover|fill|type|press|select|check|uncheck|text|wait|count,
+        name= visible text/label/placeholder, field= technical field name, within= dialog title or tab text, nth= when several
+        match. Picks the one editable match when a field is shown twice. Takes before/after shots."""
+        return self._ui(op, name=name, field=field, within=within, value=value, nth=nth, exact=exact, timeout=timeout)
 
     def do_shot(self, caption):
         """Screenshot of the page on display, as evidence of the current step."""

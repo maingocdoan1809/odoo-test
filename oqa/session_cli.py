@@ -67,18 +67,21 @@ def register(sub, cmd_session):
     q.add_argument("--refs", nargs="*")
     q.add_argument("--files")
     q.add_argument("--profile", default="admin")
-    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "run", "reference", "wait", "ready", "watch", "digest", "summary", "approve-pass", "reject-pass", "requeue", "env-check"):
+    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "run", "reference", "wait", "ready", "watch", "digest", "summary", "approve-pass", "reject-pass", "requeue", "repair", "env-check"):
         q = s.add_parser(name)
         q.add_argument("--session", required=True)
         if name in ("import-cases", "import-analysis", "patch-cases", "read-layout"):
             q.add_argument("json", help="JSON file, or - for stdin")
         if name == "drop-cases":
             q.add_argument("--ids", required=True)
-        if name in ("prompt", "import-analysis", "requeue", "run"):
+        if name in ("prompt", "import-analysis", "requeue", "run", "repair"):
             q.add_argument("--ids", help="comma-separated case ids (default: all selected)")
-        if name in ("run", "ready"):
+        if name in ("run", "ready", "repair"):
             q.add_argument("--scripts", help="folder with <case id>.py (default: the script stored on each case)")
-        if name == "run":
+        if name == "repair":
+            q.add_argument("--run", action="store_true", help="rerun the cases whose script was edited since the failed attempt")
+            q.add_argument("--giveup", action="store_true", help="stop repairing: keep the queued cases BLOCKED and let the session close")
+        if name in ("run", "repair"):
             q.add_argument("--env", default="main")
             q.add_argument("--parallel", type=int, default=1, help="browsers at the same time")
             q.add_argument("--headed", action="store_true")

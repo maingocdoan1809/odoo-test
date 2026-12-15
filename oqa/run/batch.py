@@ -29,7 +29,7 @@ FINAL = {"PASS", "FAIL", "BLOCKED"}
 DEFAULT_VALUE = re.compile(r"(?:got\s+(?:0(?:\.0+)?|false|null|\"\"|'')|=\s*'?0(?:\.0+)?'?\s*\u2713)$", re.I)
 _stop = threading.Event()
 
-INFRA = ("Target closed", "Target page", "browser has been closed", "Connection closed", "net::ERR", "Timeout 45000ms")
+INFRA = ("Target closed", "Target page", "browser has been closed", "Connection closed", "net::ERR", "Timeout 45000ms", "inside the asyncio loop")
 
 
 def rpc_for(ws_data, env_name, profile):
@@ -246,6 +246,9 @@ def finish_if_ready(sid):
     """Close the run (report, DONE) once nothing is running, queued or waiting for review."""
     if pending_reviews(sid):
         return False
+    from . import repair
+    if repair.open_count(sid):                       # a BLOCKED case still has edits left: the coordinator repairs it first
+        return False
     if store.advance_if_idle(sid, "RUN", "REPORT"):
         write_report(sid)
         return True
@@ -448,6 +451,12 @@ def run_session(sid, *, ids=None, scripts=None, env_name="main", headless=True, 
         if gaps:
             store.event(sid, "evidence_gaps", data={"cases": gaps})
             _say(out, "Missing evidence: " + "; ".join(f"{k}: steps {v}" for k, v in gaps.items()))
+        from . import repair
+        todo = repair.queue(sid, scripts)
+        if todo:
+            store.event(sid, "repair_needed", data={"cases": [i["case"] for i in todo]})
+            _say(out, f"REPAIR NEEDED: {len(todo)} case(s) BLOCKED/ERROR can still be fixed by editing the script "
+                      f"({', '.join(i['case'] for i in todo[:12])}). Run `oqa session repair --session {sid}`, edit, then `... repair --run`.")
         finish_if_ready(sid)
         return results
 
