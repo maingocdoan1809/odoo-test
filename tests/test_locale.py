@@ -140,6 +140,8 @@ def test_as_profile_uses_isolated_context_and_restores_on_exit(monkeypatch):
 
     o = _make_o("en_US", browser=FakeBrowser())
     home_page, home_rpc = o.page, o.rpc
+    failure_pages = []
+    o.shot = lambda caption, targets=(), ok=True: failure_pages.append((o.page, ok, caption))
     with pytest.raises(ValueError, match="check fail"):
         with locale.as_profile(o, "admin_ja"):
             assert o.profile == "admin_ja" and o.control.lang() == "ja_JP"
@@ -148,6 +150,8 @@ def test_as_profile_uses_isolated_context_and_restores_on_exit(monkeypatch):
             raise ValueError("check fail")
     assert o.page is home_page and o.rpc is home_rpc and o.profile == "admin_en"
     assert o.model == "sale.order" and created["ctx"].page.closed and created["ctx"].closed
+    # The failure picture shows the profile's page, not the page restored afterwards.
+    assert failure_pages and failure_pages[0][0] is created["ctx"].page and failure_pages[0][1] is False
 
 
 def test_debug_data_labels_match_japanese_and_vietnamese():

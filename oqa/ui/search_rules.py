@@ -4,6 +4,7 @@ import re
 from contextlib import contextmanager
 from datetime import date, datetime
 
+from . import vocab
 from .errors import ToolError, norm
 
 RULE = ".o_tree_editor_condition"
@@ -292,11 +293,31 @@ class SearchRules:
     def _edit_rule(self, rule, field, operator, value):
         o = self.o
         o._click_target(_unique(o, ".o_model_field_selector_value", rule, "field selector"))
-        path = field.split(".")
+        path, model = field.split("."), o.model
         for index, part in enumerate(path):
             button = "name" if index == len(path) - 1 else "relation"
-            o._click_target(_unique(o, f"{FIELD}[data-name='{part}'] .o_model_field_selector_popover_item_{button}",
-                                    o.page, f"field choice for {part!r} in {field!r}"))
+            choice = f"{FIELD}[data-name='{part}'] .o_model_field_selector_popover_item_{button}"
+            description = f"field choice for {part!r} in {field!r}"
+            try:
+                target = _unique(o, choice, o.page, description)
+            except ToolError:
+                # The popover lists only the first fields: type the field's label (or its technical name) into its search box.
+                spec = ((o.rpc.fields(model) or {}).get(part, {}) or {}) if model else {}
+                try:    # the picker is in the screen's language; rpc.fields is not
+                    from .locale import current_lang
+                    shown = o.rpc.call(model, "fields_get", [[part]], {"attributes": ["string"], "context": {"lang": current_lang(o)}})
+                    spec = {**spec, "string": (shown.get(part) or {}).get("string") or spec.get("string")}
+                except Exception:
+                    pass
+                box = o.visible(".o_model_field_selector_popover input[type=text], .o_model_field_selector_popover_search input",
+                                o.page, timeout=0)
+                if not box:
+                    raise
+                box[0].fill(spec.get("string") or part, timeout=3000)
+                o.settle()
+                target = _unique(o, choice, o.page, description)
+            o._click_target(target)
+            model = ((o.rpc.fields(model) or {}).get(part, {}) or {}).get("relation") if model and isinstance(model, str) else None
         operations = _unique(o, f"{EDITOR}:nth-child(2) select", rule, "custom filter operator")
         options = operations.locator("option").evaluate_all("items => items.map(item => item.value)")
         choice = json.dumps(operator)
@@ -340,7 +361,15 @@ class SearchRules:
                 o._click_target(add)
             editor = add.locator("xpath=..")
             name_input = _unique(o, ".o_accordion_values input[type=text]", editor, "favorite name")
-            default_box = _unique(o, ".o_accordion_values input[type=checkbox]", editor, "default filter checkbox")
+            boxes = o.visible(".o_accordion_values input[type=checkbox]", editor, timeout=3)
+            # Odoo 19 also offers "share with all users": pick the box whose label says default, else the first one (Odoo lists it first).
+            named = [b for b in boxes if re.search(vocab.get("default_words"), norm(b.locator("xpath=..").inner_text()), re.I)]
+            if len(named) == 1:
+                default_box = named[0]
+            elif boxes:
+                default_box = boxes[0]
+            else:
+                raise ToolError("Expected one default filter checkbox, found 0.", o.diagnose())
             name_input.fill(name, timeout=3000)
             default_box.set_checked(default, timeout=3000)
             save = _unique(o, ".o_save_favorite:enabled", editor, "Save favorite button")
@@ -354,13 +383,28 @@ class SearchRules:
             row = self._named_search_item(self._favorite_rows(menu), name, "favorites")
             self._set_search_item(row, enabled, f"Favorite {name}")
 
+    def delete_favorite(self, name, *, confirm=True):
+        """Delete a saved search with the trash icon on its row in the favorites list, and answer the confirmation dialog."""
+        o = self.o
+        with self._search_section("favorite") as menu:
+            row = self._named_search_item(self._favorite_rows(menu), name, "favorites")
+            row.hover(timeout=3000)
+            trash = _unique(o, vocab.selector("favorite_delete"), row, "favorite delete icon")
+            o.shot(f"Delete search favorite {name}", [row])
+            o._click_target(trash)
+            o.settle()
+            o._answer_dialog(confirm, required=False)      # inside the menu context: its exit clicks the toggler, which a dialog would block
+
     def edit_search_favorite(self, name):
         """Open the saved filter's own Odoo form through its edit icon."""
         o = self.o
         with self._search_section("favorite") as menu:
             row = self._named_search_item(self._favorite_rows(menu), name, "favorites")
             row.hover(timeout=3000)
-            edit = _unique(o, ".fa-pencil", row, "favorite Edit control")
+            if not o.visible(vocab.selector("favorite_edit"), row, timeout=1):
+                raise ToolError(f"Favorite {name!r} has no edit icon: Odoo shows it only in developer mode (o.control.debug(True)); "
+                                f"to remove the favorite use o.list.delete_favorite({name!r}).", o.diagnose())
+            edit = _unique(o, vocab.selector("favorite_edit"), row, "favorite Edit control")
             o.shot(f"Edit search favorite {name}", [row])
             o._click_target(edit)
             o._wait_view(".o_form_view")

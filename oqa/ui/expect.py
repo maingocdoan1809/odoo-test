@@ -203,14 +203,18 @@ class Expects(ViewChecks):
         return actual
 
     def expect_text(self, text, within=None):
-        root = self.page.locator(".modal .modal-content").last if within == "dialog" else self.scope()
+        """Text visible on screen. within="dialog" is where Odoo shows a message: a dialog first, else a notification (toast);
+        the check records which one it was."""
+        roots = ([(self.page.locator(".modal .modal-content").last, ""), (self.page.locator(".o_notification"), " (in a notification, not a dialog)")]
+                 if within == "dialog" else [(self.scope(), "")])
         end = time.time() + FIND_S
         while time.time() < end:
-            loc = root.get_by_text(text, exact=False)
-            vis = [loc.nth(i) for i in range(min(loc.count(), 10)) if loc.nth(i).is_visible()]
-            if vis:
-                self._check("text", f"shows {text!r}", vis[:1], expected=text if isinstance(text, str) else None)
-                return
+            for root, where in roots:
+                loc = root.get_by_text(text, exact=False)
+                vis = [loc.nth(i) for i in range(min(loc.count(), 10)) if loc.nth(i).is_visible()]
+                if vis:
+                    self._check("text", f"shows {text!r}{where}", vis[:1], expected=text if isinstance(text, str) else None)
+                    return
             self.page.wait_for_timeout(100)
         raise ExpectFailed(f"Text {text!r} is not visible", text, self.diagnose())
 

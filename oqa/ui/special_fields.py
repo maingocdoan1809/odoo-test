@@ -155,6 +155,7 @@ class SpecialFields(DateRanges, Relations, SmartButtons, VisualFields, Propertie
             return
         selects = o.visible("select", widget, timeout=0)
         inputs = o.visible(".o-autocomplete input[role=combobox]", widget, timeout=0)
+        empty_text = ""
         o.shot(f"Clear relation {name}", [widget])
         if len(selects) == 1:
             choices = selects[0].locator("option").evaluate_all("nodes => nodes.map(node => node.value)")
@@ -165,10 +166,19 @@ class SpecialFields(DateRanges, Relations, SmartButtons, VisualFields, Propertie
         elif len(inputs) == 1 and inputs[0].is_editable():
             inputs[0].fill("", timeout=3000)
             inputs[0].blur(timeout=3000)
+        elif len(o.visible(".o_select_menu_toggler, .o_select_menu_input", widget, timeout=0)) == 1:
+            # Odoo 19 select menu: no <select>, the empty value is the "--None--" item at the top of the dropdown.
+            o._click_target(o.visible(".o_select_menu_toggler, .o_select_menu_input", widget, timeout=0)[0])
+            items = o.visible(".o_select_menu_menu .o-dropdown-item", o.page, timeout=2)
+            blanks = [i for i in items if re.fullmatch(r"\s*|[-–—ー]{1,3}[^-–—ー]{0,12}[-–—ー]{1,3}", norm(i.inner_text()))]
+            if len(blanks) != 1:
+                raise ToolError(f"{name!r} select menu has {len(blanks)} empty choices; a required selection cannot be cleared.", o.diagnose())
+            empty_text = norm(blanks[0].inner_text())
+            o._click_target(blanks[0])
         else:
             raise ToolError(f"{name!r} has no unique editable relation control.", o.diagnose())
         o.settle()
-        if norm(self.read(name, self._editable_relation_widget(name))):
+        if norm(self.read(name, self._editable_relation_widget(name))) not in ("", empty_text):
             raise ToolError(f"{name!r} stayed populated after clearing.", o.diagnose())
 
     def remove_tag(self, name, label):

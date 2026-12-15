@@ -202,6 +202,26 @@ def cmd_script(a):
     return 0 if res["verdict"] == "PASS" else 1
 
 
+def cmd_inspect(a):
+    """Open one screen in a real browser and print its live DOM (fields, widget kinds, editable state, buttons, dialogs). No script."""
+    from .run import case
+    from .ui import inspect as dom
+    out = paths.ws_dir(a.ws) / "manual" / ("inspect-" + paths.run_id())
+    live = case.Live(a.ws, a.env, a.profile, out, case="inspect", plan={"steps": []}, headless=not a.headed)
+    try:
+        o = live.o
+        if a.url:
+            o.page.goto(a.url if a.url.startswith("http") else o.page.url.split("/odoo")[0].split("/web")[0] + a.url, wait_until="domcontentloaded")
+            o._wait_view()
+        for step in a.do or []:
+            op, _, name = step.partition("=")
+            o.free("ui", why="inspect: reach the part of the screen to read", op=op, name=name)
+        print(dom.render(dom.snapshot(o, within=a.within, selector=a.selector, html=a.html, limit=a.limit)))
+    finally:
+        live.close()
+    return 0
+
+
 def cmd_batch(a):
     from .run import batch
     ids = set(a.cases.split(",")) if a.cases else None
@@ -337,6 +357,19 @@ def main(argv=None):
     p.add_argument("--out")
     p.add_argument("--headed", action="store_true")
     p.set_defaults(fn=cmd_script)
+
+    p = sub.add_parser("inspect", help="open a screen and print its live DOM: fields with widget kind and editable state, buttons, dialogs")
+    p.add_argument("--ws", required=True)
+    p.add_argument("--env", default="main")
+    p.add_argument("--profile", default="admin")
+    p.add_argument("--url", help="path such as /odoo/action-315/204, or a full URL (default: the home page)")
+    p.add_argument("--do", action="append", help="op=visible text, run before reading (click, hover, ...): --do click=関連 --do click=新規追加")
+    p.add_argument("--within", help="a dialog title, tab or block text; default: the open dialog, else the page")
+    p.add_argument("--selector", help="a CSS region (investigation only)")
+    p.add_argument("--html", type=int, default=0, help="also print this many characters of the region's HTML")
+    p.add_argument("--limit", type=int, default=60)
+    p.add_argument("--headed", action="store_true")
+    p.set_defaults(fn=cmd_inspect)
 
     p = sub.add_parser("batch", help="run many cases of a session in one browser each (no agent), steps appear on the dashboard live")
     p.add_argument("--session", required=True)

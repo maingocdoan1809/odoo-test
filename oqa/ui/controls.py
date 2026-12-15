@@ -67,7 +67,7 @@ class Controls(LabeledInputs, Navigation):
         from .js import ACTIONS_TOGGLE
 
         o = self.o
-        toggles = o.visible(ACTIONS_TOGGLE, o.scope())
+        toggles = o._actions_toggle()
         if len(toggles) != 1:
             raise ToolError("No unique Actions menu on this screen.", o.diagnose())
         toggle = toggles[0]

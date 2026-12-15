@@ -6,6 +6,7 @@ from pathlib import Path
 from .. import OqaError
 from ..odoo import meta
 from .calendar_view import CalendarView
+from . import vocab
 from .errors import FileNeeded
 from .hierarchy import Hierarchy
 from .js import IMPORT_PREVIEW, IMPORT_READY, RECORDS, TOP_LEVEL
@@ -64,7 +65,7 @@ class ListView(SearchRules, ListGroups, ListSelection, ImportMapping, CalendarVi
         """by_default: the record name is searched by the first suggestion Odoo offers (its default quick search), whatever the
         search view calls that field ("Product" for a product's name), when no suggestion carries the model's own label."""
         o = self.o
-        box = root.locator(".o_searchview_input").first
+        box = root.locator(vocab.selector("search_input")).first
         box.fill(str(value))
         items = o.visible(".o_searchview_autocomplete li, .o_searchview_autocomplete .o-dropdown-item, .o_searchview_autocomplete a", o.page)
         texts = [norm(i.inner_text()) for i in items]

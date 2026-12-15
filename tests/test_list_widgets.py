@@ -208,6 +208,7 @@ def test_actions_menu_confirms_the_selected_item_when_requested():
     item.inner_text.return_value = "Archive"
     o.visible.side_effect = [[toggle], [item], [dialog], [button]]
     o._open_actions.side_effect = lambda: Odoo._open_actions(o)
+    o._actions_toggle.side_effect = lambda: Odoo._actions_toggle(o)
     o._answer_dialog.side_effect = lambda confirm, required: Odoo._answer_dialog(o, confirm, required=required)
 
     Odoo.action_menu(o, "Archive", confirm=True)
@@ -220,9 +221,17 @@ def test_actions_menu_prefers_gear_when_print_shares_the_toolbar():
     o, actions, printing = MagicMock(), MagicMock(), MagicMock()
     o.visible.side_effect = lambda selector, *args, **kwargs: (
         [actions] if ".o_cp_action_menus:not(:has(button .fa-cog" in selector else [actions, printing])
+    o._actions_toggle.side_effect = lambda: Odoo._actions_toggle(o)
     Odoo._open_actions(o)
     actions.click.assert_called_once()
     printing.click.assert_not_called()
+
+
+def test_actions_gear_of_the_screen_wins_over_the_gear_of_an_embedded_view():
+    o, own, embedded = MagicMock(), MagicMock(), MagicMock()
+    own.evaluate.return_value, embedded.evaluate.return_value = True, False     # embedded: its control panel sits inside .o_content
+    o.visible.return_value = [embedded, own]
+    assert Odoo._actions_toggle(o) == [own]
 
 
 def test_select_all_matching_expands_page_selection_and_confirms_total():

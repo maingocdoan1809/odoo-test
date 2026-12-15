@@ -78,6 +78,8 @@ class Live:
         self.plan, self.case, self.env_name, self.profile = plan or {}, case, env_name, profile
         self.started = time.time()
         ws_data = workspace.load(ws)
+        from ..ui import vocab
+        vocab.configure(ws_data.get("ui_vocab"))
         e = workspace.env(ws_data, env_name)
         login, password = workspace.credentials(ws_data, env_name, profile)
         self.o = None
