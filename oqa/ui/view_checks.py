@@ -60,7 +60,7 @@ class ViewChecks:
         if norm(actual) != norm(expected) and not (type(expected) in (int, float) and self._number(actual) == expected):
             self.shot(detail, targets, ok=False)
             raise ExpectFailed(detail, expected, actual)
-        self._check(kind, detail, targets)
+        self._check(kind, detail, targets, expected=expected)
         return actual
 
     def expect_calendar_period(self, title):

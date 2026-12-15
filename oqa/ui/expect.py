@@ -65,7 +65,7 @@ class Expects(ViewChecks):
             detail = f"Input {label!r}: expected {equals!r}, got {actual!r}"
             self.shot(detail, [control], ok=False)
             raise ExpectFailed(detail, equals, actual)
-        self._check("input", f"{label}: {actual!r}", [control])
+        self._check("input", f"{label}: {actual!r}", [control], expected=equals)
         return actual
 
     def expect_download(self, download, *, filename=None, suffix=None, header=None, rows=None, contains=None):
@@ -199,7 +199,7 @@ class Expects(ViewChecks):
             impossible_value(self, name, equals)
             self.shot(f"{name}: expected {want}, got {actual!r}", [w], ok=False)
             raise ExpectFailed(f"Field {name}: expected {want}, got {actual!r}", want, actual)
-        self._check("field", f"{name} {want or '= ' + repr(actual)} ✓ ({actual})", [w])
+        self._check("field", f"{name} {want or '= ' + repr(actual)} ✓ ({actual})", [w], expected=equals)
         return actual
 
     def expect_text(self, text, within=None):
@@ -209,7 +209,7 @@ class Expects(ViewChecks):
             loc = root.get_by_text(text, exact=False)
             vis = [loc.nth(i) for i in range(min(loc.count(), 10)) if loc.nth(i).is_visible()]
             if vis:
-                self._check("text", f"shows {text!r}", vis[:1])
+                self._check("text", f"shows {text!r}", vis[:1], expected=text if isinstance(text, str) else None)
                 return
             self.page.wait_for_timeout(100)
         raise ExpectFailed(f"Text {text!r} is not visible", text, self.diagnose())
@@ -256,7 +256,7 @@ class Expects(ViewChecks):
         if total != int(n):
             self.shot(f"count: expected {n}, got {total}", target, ok=False)
             raise ExpectFailed(f"Expected {n} records, the screen shows {total}", n, total)
-        self._check("count", f"{n} records ✓", target)
+        self._check("count", f"{n} records ✓", target, expected=n)
         return total
 
     def expect_page(self, first, last, total):

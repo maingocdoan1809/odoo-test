@@ -3,7 +3,7 @@ Returns a list of problems; empty means the script may be saved."""
 import ast
 import re
 
-ALLOWED_IMPORTS = {"re", "datetime"}
+ALLOWED_IMPORTS = {"re", "datetime", "shared"}
 WRITE_CALLS = {"create", "create_many", "write", "call", "mail_in"}
 READ_RPC_OPS = {"search", "search_read", "search_count", "read", "fields_get"}
 VACUOUS_MATCHES = {"", ".*", "^.*$"}
@@ -27,7 +27,7 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
             bad = [n for n in names if n.split(".")[0] not in ALLOWED_IMPORTS]
             if bad:
-                problems.append(f"Import {', '.join(bad)} is not allowed: use only o and data.")
+                problems.append(f"Import {', '.join(bad)} is not allowed: use o and data, or `from shared import ...` for helpers of this session.")
 
     def in_with(node, name):
         """Walk parents: which `with o.<name>(...)` blocks contain this node."""
@@ -103,6 +103,8 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
                     if type(value) is int or isinstance(value, str) and value.isdigit():
                         problems.append(f"Line {node.lineno}: button name {value!r} is a database-specific action id; "
                                         "use the action XML ID the sitemap shows for that button.")
+        if isinstance(node, ast.Attribute) and node.attr.startswith("_") and not node.attr.startswith("__") and isinstance(node.value, ast.Name) and node.value.id == "o":
+            problems.append(f"Line {node.lineno}: o.{node.attr} is private. Read a custom widget with o.expect_dom(label, selector, equals=...) and take expected values from o.oracle(...).")
         if isinstance(node, ast.Attribute) and node.attr in {"rpc", "_created", "_generated", "_remember_created", "remember_saved_fixture"}:
             problems.append(f"Line {node.lineno}: direct RPC and fixture internals are not allowed; use the documented data methods.")
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -137,6 +139,16 @@ def check(source, *, run_keys=(), observed=(), setup_allowed=None, under_test=()
         if steps and s.lineno > steps[0].lineno:
             problems.append(f"Line {s.lineno}: o.setup() must come before step 1.")
     return list(dict.fromkeys(problems))
+
+
+def check_shared(source):
+    """The helper file of a session is free code: only a file that cannot load, or one that waits with sleeps, is a problem."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as e:
+        return [f"shared.py syntax error line {e.lineno}: {e.msg}"]
+    return [f"shared.py line {n.lineno}: no fixed waits ({ast.unparse(n.func)}); the library waits for Odoo itself."
+            for n in ast.walk(tree) if isinstance(n, ast.Call) and (ast.unparse(n.func) in ("time.sleep", "sleep") or ast.unparse(n.func).endswith("wait_for_timeout"))]
 
 
 def _overlapping_amounts(step):

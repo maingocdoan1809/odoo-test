@@ -39,6 +39,7 @@ Rules:
 - If both Steps and Expected have matching numbers, preserve one step per pair. Otherwise split compound steps only where needed for observable evidence.
 - Keep implementation choices open when the workbook does not constrain them. For example, a test about invoice amounts can use any eligible product; it need not require a product-free line or a product without default taxes.
 - When only a business attribute is required, describe entering or verifying the attribute. Require selection from a reference model only when the source specifies that relationship.
+- When a step's expected result is a figure the data decides (a count, an average, a set of records, a date computed from today), say in `design` which query the script uses as its oracle and with which profile. A figure the text states stays as the text states it.
 - `points` lists every separate thing the step's expected result states (a numbered line, each colour, unit, label, count or listed item), one entry each, in the testcase's words. The script must prove each point with its own check; do not merge two points into one.
 - Every step has an observable `expected` that the screen can show. A count, list or value check is done on screen, never through the database API.
 - Treat the workbook's Precondition as the starting state. Use "rpc" for preparation of this state when it does not perform an operation under test. Keep the tested action and its checks on screen.

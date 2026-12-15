@@ -71,6 +71,9 @@ def precheck(sid, c, source, rpc=None, ws="", profile="admin"):
              "expected_fields": plan.get("expected_fields") or {},
              "case_text": json.dumps([c.get("raw"), c.get("analysis")], ensure_ascii=False)}
     problems = lint.check(source, session_id=sid, case_id=c["id"], **rules)
+    helpers = session_dir(sid) / "common" / "shared.py"
+    if helpers.is_file():
+        problems += lint.check_shared(helpers.read_text(encoding="utf-8-sig"))
     hard = [p for p in problems if p.startswith(HARD)]
     if hard:
         return {"verdict": "BLOCKED", "error": "script cannot run: " + "; ".join(hard), "error_class": "SCRIPT", "problems": hard, "steps": []}, []
@@ -90,6 +93,28 @@ def snapshot(script, folder):
     copy = folder / "script.py"
     shutil.copyfile(script, copy)
     return copy, hashlib.sha256(copy.read_bytes()).hexdigest()
+
+
+SHARED_STUB = '''"""Helpers shared by every case of this session. Write a helper here once, import it in a case with `from shared import name`.
+A helper takes `o` (and `data`) as arguments and uses only the o.* and data.* calls. Keep a case script to its data, its steps and its points."""
+'''
+
+
+def use_shared(sid, folder):
+    """Make `<session>/common/shared.py` importable as `shared` for the next script, and keep the exact copy beside its evidence.
+    Returns the sha256 of the file (None when it is empty)."""
+    common = session_dir(sid) / "common"
+    common.mkdir(parents=True, exist_ok=True)
+    source = common / "shared.py"
+    if not source.is_file():
+        source.write_text(SHARED_STUB, encoding="utf-8")
+    if str(common) not in sys.path:
+        sys.path.insert(0, str(common))
+    sys.modules.pop("shared", None)                  # the file may have changed since the last case
+    if source.read_text(encoding="utf-8-sig").strip() == SHARED_STUB.strip():
+        return None
+    shutil.copyfile(source, folder / "shared.py")
+    return hashlib.sha256(source.read_bytes()).hexdigest()
 
 
 def environment(rpc):
@@ -121,6 +146,27 @@ def split_points(expected):
     return [" ".join(p) for p in points]
 
 
+def _digits(text):
+    return re.sub(r"[\s,\u3000]", "", str(text))
+
+
+def unsourced_expected(c, res):
+    """Values the script typed in as expected that appear nowhere in the approved testcase text and did not come from o.oracle.
+    A PASS built on them proves the script agrees with itself, so it waits for a person."""
+    planned = {p["n"]: p for p in (c["analysis"] or {}).get("steps", [])}
+    found = {}
+    for step in res.get("steps") or []:
+        plan = planned.get(step["n"]) or {}
+        text = _digits(json.dumps([plan, c.get("raw")], ensure_ascii=False))
+        for check in step.get("checks") or []:
+            if check.get("source") != "literal":
+                continue
+            for item in map(_digits, check.get("items") or []):
+                if re.search(r"\d", item) and item not in text:
+                    found.setdefault(step["n"], []).append(item[:60])
+    return found
+
+
 def complete_steps(c, res):
     """Every approved step appears in the result: with the approved oracle next to what ran, and NOT_RUN for the steps a stop,
     a failure or a blocked script never reached (they are not 'missing evidence')."""
@@ -141,6 +187,8 @@ def complete_steps(c, res):
     res["steps"] = sorted(steps + extra, key=lambda s: s["n"])
     res["uncovered_points"] = {s["n"]: [pt["k"] for pt in s.get("point_status", []) if not pt["covered"]]
                                for s in res["steps"] if s["status"] == "PASS" and any(not pt["covered"] for pt in s.get("point_status", []))}
+    if res.get("verdict") == "PASS":
+        res["unsourced_expected"] = unsourced_expected(c, res)
     return res
 
 
@@ -150,8 +198,12 @@ def review_flags(res):
     flags = []
     if res.get("uncovered_points"):
         flags.append(f"uncovered_points({sum(len(v) for v in res['uncovered_points'].values())})")
+    if res.get("unsourced_expected"):
+        flags.append(f"unsourced_expected({sum(len(v) for v in res['unsourced_expected'].values())})")
     notes = {n for w in res.get("write_notes") or [] for n in w["notes"]}
-    flags += [f"rpc_{n}" for n in ("on_tested_model", "existing_records") if n in notes]
+    flags += [f"rpc_{n}" for n in ("on_tested_model", "existing_records", "global_unlocked") if n in notes]
+    if lint := [w for w in res.get("warnings") or [] if w.get("kind") == "lint"]:
+        flags.append(f"lint_warnings({len(lint)})")
     if res.get("free"):
         flags.append(f"uses_free({len(res['free'])})")
     steps = res.get("steps") or []
@@ -247,6 +299,7 @@ def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=s
                 number = (store.case(sid, cid)["attempts"] or 0) + 1
                 d = case_dir(sid, cid) / ("batch" if number == 1 else f"batch{number}")
                 copy, digest = snapshot(script, d)
+                shared_digest = use_shared(sid, d)
                 started = time.time()
                 store.update_case(sid, cid, status="RUNNING", started=started, attempts=number, replay=None)
                 store.event(sid, "case_started", cid, {"batch": True})
@@ -267,7 +320,7 @@ def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=s
                         env_info, listing = environment(live.rpc)
                         paths.write_json(case_dir(sid, cid) / "batch" / "environment.json", {**env_info, "list": listing})
                     res = live.run(str(copy))
-                    res.update(script_sha256=digest, environment=env_info, warnings=warnings)
+                    res.update(script_sha256=digest, shared_sha256=shared_digest, environment=env_info, warnings=warnings)
                 except OqaError as err:
                     res = {"verdict": "BLOCKED", "error": str(err), "steps": []}
                 except Exception as err:                               # noqa: BLE001 - a dead browser must not stop the group
