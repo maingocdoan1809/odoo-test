@@ -401,6 +401,7 @@ class Odoo(FormMemory, Expects, Proof):
             raise ToolError(f"{len(found)} visible buttons match {name or label!r}: scope the step (dialog, record) first.", self.diagnose())
         self.shot(f"Click {label or name}", found)
         self._click_target(found[0])
+        self.page.wait_for_timeout(150)
         self.settle()
         if confirm is not None:
             self._answer_dialog(confirm)

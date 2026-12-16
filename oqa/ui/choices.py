@@ -111,10 +111,17 @@ class Choices:
                 return real[0]
             o.page.wait_for_timeout(150)
         inp.press("Escape")
-        name_hint, reason = self._lookup_first(name)
-        if name_hint:
-            self._pick(w, name, name_hint)
-            return name_hint
+        candidates, reason = self._lookup_first(name)
+        last_err = None
+        for cand in candidates[:5]:
+            try:
+                self._pick(w, name, cand)
+                return cand
+            except ToolError as e:
+                last_err = e
+                inp.press("Escape")
+        if last_err is not None:
+            raise last_err
         raise ToolError(f"{name}: no selectable option with the current form values. {reason}", o.diagnose())
 
     def _lookup_first(self, name):
@@ -125,16 +132,23 @@ class Choices:
             field = next((f for f in form if f["name"] == name), info)
             domain, rel = field.get("domain") or info.get("domain") or [], field.get("relation") or info.get("relation")
             if not rel:
-                return None, "Check the fields that control this widget."
+                return [], "Check the fields that control this widget."
             lookup = meta.literal_domain(domain)
             if lookup is None:
-                return None, meta.domain_hint(domain, self.values(), form)
-            rows = o.rpc.search_read(rel, lookup, ["display_name"], limit=1)
+                return [], meta.domain_hint(domain, self.values(), form)
+            rows = o.rpc.search_read(rel, lookup, ["display_name"], limit=20)
         except OqaError as e:
-            return None, f"Read-only lookup did not complete: {e}"
+            return [], f"Read-only lookup did not complete: {e}"
         if not rows:
             raise FixtureNeeded(o, rel, lookup, field=name)
-        return rows[0]["display_name"], ""
+        seen, names = set(), []
+        for r in rows:
+            t = norm(r.get("display_name") or "")
+            if t and t not in seen:
+                seen.add(t)
+                names.append(t)
+        names.sort(key=lambda t: (len(t) < 4, -len(t)))
+        return names, ""
 
     def _select(self, w, name, value):
         value = selection_label(self, name, value)
