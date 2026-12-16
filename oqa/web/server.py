@@ -141,7 +141,8 @@ class Handler(BaseHTTPRequestHandler):
                 store.init()
                 with store.conn() as c:
                     counts = dict(c.execute("SELECT ws, COUNT(*) FROM sessions GROUP BY ws").fetchall())
-                return self._send(200, [{**workspace.load(w), "session_count": counts.get(w, 0)} for w in workspace.names()])
+                return self._send(200, [{**workspace.load(w), "session_count": counts.get(w, 0),
+                                         "saved_secrets": workspace.secret_keys(w)} for w in workspace.names()])
             if route in ("/api/image", "/api/file"):
                 p = Path(q["path"]).resolve()
                 if not p.is_relative_to(paths.home().resolve()) or not p.is_file():
@@ -267,12 +268,37 @@ class Handler(BaseHTTPRequestHandler):
                     threading.Thread(target=batch.finish_if_ready, args=(sid,), daemon=True).start()
                 return self._send(200, {"ok": True})
             if route == "/api/workspace":
-                ws = body["name"]
-                data = workspace.save(ws, body["data"])
+                ws = str(body.get("name") or "").strip()
+                payload = dict(body.get("data") or {})
+                if "workers" in payload:
+                    try:
+                        payload["workers"] = max(1, min(16, int(payload["workers"])))
+                    except (TypeError, ValueError) as exc:
+                        raise OqaError("Số worker phải là số nguyên từ 1 đến 16.") from exc
+                data = workspace.save(ws, payload)
                 for key, pw in (body.get("passwords") or {}).items():
                     if pw:
                         workspace.set_secret(f"{ws}/{key}", pw)
-                return self._send(200, data)
+                return self._send(200, {**data, "saved_secrets": workspace.secret_keys(ws)})
+            if route == "/api/workspace-check":
+                from ..odoo.rpc import Odoo
+                ws_data = workspace.load(str(body.get("name") or "").strip())
+                results = []
+                for env_name in ws_data.get("envs") or {}:
+                    try:
+                        e = workspace.env(ws_data, env_name)
+                    except OqaError as err:
+                        results.append({"env": env_name, "profile": "", "ok": False, "detail": str(err)})
+                        continue
+                    for prof in ws_data.get("profiles") or {}:
+                        try:
+                            login, pw = workspace.credentials(ws_data, env_name, prof)
+                            o = Odoo(e["url"], e["db"]).login(login, pw)
+                            results.append({"env": env_name, "profile": prof, "ok": True,
+                                            "detail": f"Odoo {o.server_version()} · DB {o.db}"})
+                        except Exception as err:
+                            results.append({"env": env_name, "profile": prof, "ok": False, "detail": str(err)})
+                return self._send(200, {"results": results})
             if route == "/api/knowledge":
                 if body.get("delete"):
                     store.delete_knowledge(body["id"])

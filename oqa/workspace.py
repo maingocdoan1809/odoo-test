@@ -1,8 +1,11 @@
 """Workspace = one Odoo project: environments (url, db), profiles (login per environment), PgAdmin, test prefix.
 Passwords live in <home>/secrets.json (mode 600), never in workspace.json."""
 import os
+import re
 
 from . import OqaError, paths
+
+_WS_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 DEFAULT = {"name": "", "envs": {"main": {"url": "", "db": ""}}, "profiles": {"admin": {"login": "admin"}},
            "test_prefix": "AUTO_TEST_", "workers": 2, "lang": "vi", "pgadmin": {},
@@ -22,7 +25,13 @@ def load(ws):
     return {**DEFAULT, **data, "name": ws}
 
 
+def valid_name(ws):
+    return isinstance(ws, str) and bool(_WS_NAME.match(ws))
+
+
 def save(ws, data):
+    if not valid_name(ws):
+        raise OqaError("Tên workspace chỉ gồm chữ cái, số, dấu chấm, gạch ngang, gạch dưới và không bắt đầu bằng dấu chấm.")
     data = {**DEFAULT, **data, "name": ws}
     paths.write_json(path(ws), data)
     return data
@@ -53,6 +62,13 @@ def secret_key(ws, env_name, profile):
 
 def get_secret(key):
     return (paths.read_json(_secrets_file(), {}) or {}).get(key)
+
+
+def secret_keys(ws):
+    """Sub-keys ('env/profile' or 'env/pgadmin') that already have a non-empty secret saved for this workspace."""
+    prefix = f"{ws}/"
+    data = paths.read_json(_secrets_file(), {}) or {}
+    return sorted(k[len(prefix):] for k, v in data.items() if k.startswith(prefix) and v not in (None, ""))
 
 
 def set_secret(key, value):
