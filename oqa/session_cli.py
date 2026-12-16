@@ -67,7 +67,7 @@ def register(sub, cmd_session):
     q.add_argument("--refs", nargs="*")
     q.add_argument("--files")
     q.add_argument("--profile", default="admin")
-    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "run", "reference", "wait", "ready", "watch", "digest", "summary", "approve-pass", "reject-pass", "requeue", "repair", "env-check"):
+    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "run", "reference", "wait", "ready", "watch", "digest", "summary", "approve-pass", "reject-pass", "requeue", "repair", "env-check", "sitemap"):
         q = s.add_parser(name)
         q.add_argument("--session", required=True)
         if name in ("import-cases", "import-analysis", "patch-cases", "read-layout"):
@@ -94,6 +94,14 @@ def register(sub, cmd_session):
             q.add_argument("--keep-evidence", action="store_true", help="retain screenshots from previous attempts")
         if name == "wait":
             q.add_argument("--timeout", type=int, default=600)
+        if name == "env-check":
+            q.add_argument("--sync-lang", action="store_true", help="switch Odoo profile language to match the testcase UI language")
+            q.add_argument("--lang", help="explicit Odoo lang code to switch to (e.g. en_US, ja_JP, vi_VN)")
+            q.add_argument("--accept-lang", action="store_true", help="keep the profile's current Odoo language even if it differs from testcase text")
+        if name == "sitemap":
+            q.add_argument("--screen", help="action XML ID (default: next unread screen)")
+            q.add_argument("--part", type=int, help="1-based chunk index (default: next unread part)")
+            q.add_argument("--max-chars", type=int, default=8000, help="max characters per chunk (default: 8000)")
         if name == "watch":
             q.add_argument("--after", type=int, default=-1, help="last event seen: the number printed by the previous call (default 0: everything so far)")
             q.add_argument("--timeout", type=int, default=900)

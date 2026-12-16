@@ -15,7 +15,8 @@ Steps to run a workbook: `skills/odoo-test/SKILL.md`. This file is the process: 
 | # | Stage | Gate to pass |
 |---|---|---|
 | 1 | Read (`session new`, `cases`) | every case has id, title, steps; doubts printed by `oqa` are resolved |
-| 2 | Analyse (`session prompt` -> `import-analysis`) | no missing or unknown ids; each step has a basis (BD > testcase); `under_test` and `setup` listed |
+| 2 | Analyse (`session prompt` -> `import-analysis`) | no missing or unknown ids; each step has a basis (BD > testcase); `under_test`, `setup` and target UI `lang` listed |
+| 2b | Lang & Full Sitemap (`session env-check`, `session sitemap`) | hard gate enforced by `oqa batch`: profile Odoo language matches testcase UI language (`--sync-lang` or `--accept-lang`), and every chunk (`1..N`) of every screen in `analysis.screens` has been read in full in that language |
 | 3 | Approve (dashboard) | `session env-check` shown to the user; the user confirms; the plan hash must match |
 | 4 | Scripts | `oqa lint` passes; steps match the approved ones; no CSS, ids, sleeps or values of one run |
 | 5 | Run (`oqa batch`) | one browser per profile group; per case: its own steps, evidence, verdict; a browser error retries that case once |

@@ -419,10 +419,20 @@ def summary(sid):
             "missing_evidence": evidence_gaps(sid), "pending_reviews": pending_reviews(sid)}
 
 
-def run_session(sid, *, ids=None, scripts=None, env_name="main", headless=True, parallel=1, out=sys.stdout, only_with_script=False):
+def run_session(sid, *, ids=None, scripts=None, env_name="main", headless=True, parallel=1, out=sys.stdout, only_with_script=False, enforce_gates=False):
     """Group the selected cases by profile and run each group in one browser; `parallel` groups at a time.
     only_with_script: leave a case without a script QUEUED (the dashboard starts a run before the coordinator wrote them all)."""
     from concurrent.futures import ThreadPoolExecutor
+    if enforce_gates:
+        from . import gates
+        sess = store.session(sid)
+        rpc = None
+        if sess:
+            try:
+                rpc = rpc_for(workspace.load(sess["ws"]), env_name, (sess.get("data") or {}).get("profile") or "admin")
+            except Exception:                                    # noqa: BLE001
+                rpc = None
+        gates.require_ready(sid, rpc=rpc, ids=ids)
     with run_lock(session_dir(sid) / "runner.lock"):
         _stop.clear()
         for c in store.cases(sid):

@@ -1,6 +1,6 @@
 {
   "name": "odoo-test",
-  "version": "2.5.1",
+  "version": "2.6.0",
   "description": "Odoo UI testcase automation: batch runs of many cases in one browser, live step events on the dashboard, multi-language evidence.",
   "author": {
     "name": "doanmn"
