@@ -75,7 +75,7 @@ def _import_cases(a):
 
 def _run(a):
     """Runs the confirmed session in this process (blocks until it is DONE or STOPPED). The dashboard does the same on Confirm."""
-    batch.run_session(a.session, ids=_ids(a), scripts=a.scripts, env_name=a.env, headless=not a.headed, parallel=a.parallel)
+    batch.run_session(a.session, ids=_ids(a), scripts=a.scripts, env_name=a.env, headless=not a.headed, parallel=a.parallel, enforce_gates=True)
     _print(batch.summary(a.session))
 
 
@@ -176,13 +176,34 @@ def _watch(a):
 
 
 def _env_check(a):
-    """Cases whose text names a field the profile cannot see: read before confirming the plan (no browser, no agent)."""
-    from .run import envcheck
+    """Compare testcase UI language with the live profile (optionally switching it), and check for profile-hidden fields."""
+    from .run import envcheck, gates
     sess = store.session(a.session)
     ws = workspace.load(sess["ws"])
-    found = envcheck.check(a.session, batch.rpc_for(ws, sess["data"].get("env") or "main", sess["data"].get("profile") or "admin"))
-    _print({"session": a.session, "likely_blocked": found,
-            "then": "tell the user which Settings or apps to enable, or accept BLOCKED for these cases" if found else "no case names a hidden field"})
+    rpc = batch.rpc_for(ws, sess["data"].get("env") or "main", sess["data"].get("profile") or "admin")
+    lang_info = gates.check_and_sync_lang(
+        a.session, rpc, sync=getattr(a, "sync_lang", False),
+        target_lang=getattr(a, "lang", None), accept=getattr(a, "accept_lang", False),
+    )
+    found = envcheck.check(a.session, rpc)
+    if lang_info.get("mismatch") and not lang_info.get("accepted"):
+        then = (f"Language mismatch: testcase expects {lang_info['target_lang']!r} but profile is in {lang_info['live_lang']!r}. "
+                f"Run `oqa session env-check --session {a.session} --sync-lang` (or `--accept-lang`), then `oqa session sitemap --session {a.session}`.")
+    elif found:
+        then = f"tell the user which Settings or apps to enable, or accept BLOCKED for these cases; then run `oqa session sitemap --session {a.session}`"
+    else:
+        then = f"no hidden-field or language blocker; next read the full sitemap: `oqa session sitemap --session {a.session}`"
+    _print({"session": a.session, "lang": lang_info, "likely_blocked": found, "then": then})
+
+
+def _sitemap(a):
+    """Read the full sitemap of every screen in analysis in bounded chunks; records progress for the batch gate."""
+    from .run import gates
+    sess = store.session(a.session)
+    ws = workspace.load(sess["ws"])
+    rpc = batch.rpc_for(ws, sess["data"].get("env") or "main", sess["data"].get("profile") or "admin")
+    res = gates.read_sitemap(a.session, rpc, screen=a.screen, part=a.part, max_chars=a.max_chars)
+    print(res["text"])
 
 
 def _reference(a):
@@ -259,7 +280,7 @@ def cmd_session(a):
      "prompt": lambda a: print(analyze.build_prompt(analyze._ctx(a.session), analyze.pending(a.session, _ids(a)))[0]),
      "import-analysis": lambda a: _print(analyze.import_answer(a.session, _load_json(a.json), ids=list(_ids(a) or []))),
      "reference": _reference, "run": _run, "watch": _watch, "wait": _wait, "ready": _ready, "digest": _digest, "summary": _summary,
-     "approve-pass": _approve_pass, "reject-pass": _reject_pass, "requeue": _requeue, "repair": _repair, "env-check": _env_check}[a.se_cmd](a)
+     "approve-pass": _approve_pass, "reject-pass": _reject_pass, "requeue": _requeue, "repair": _repair, "env-check": _env_check, "sitemap": _sitemap}[a.se_cmd](a)
     return 0
 
 

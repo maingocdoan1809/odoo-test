@@ -225,7 +225,7 @@ def cmd_inspect(a):
 def cmd_batch(a):
     from .run import batch
     ids = set(a.cases.split(",")) if a.cases else None
-    results = batch.run_session(a.session, ids=ids, scripts=a.scripts, env_name=a.env, headless=not a.headed, parallel=a.parallel)
+    results = batch.run_session(a.session, ids=ids, scripts=a.scripts, env_name=a.env, headless=not a.headed, parallel=a.parallel, enforce_gates=True)
     bad = [k for k, v in results.items() if v["verdict"] != "PASS"]
     _print({"cases": len(results), "pass": len(results) - len(bad), "not_pass": bad})
     return 1 if bad else 0

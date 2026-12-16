@@ -302,7 +302,9 @@ def parse_arch(arch, fields_info=None, view_type="form", *, related_fields=None)
                 walk(child, parents + [el])
 
     walk(root, [])
+    attrs = {k: root.get(k) for k in ("create", "edit", "delete", "duplicate") if root.get(k) is not None}
     return {"type": view_type, "fields": fields, "buttons": buttons, "filters": filters, "notebooks": layout.notebooks,
+            **({"attrs": attrs} if attrs else {}),
             **({"main_fields": layout.main_fields} if view_type == "form" else {})}
 
 

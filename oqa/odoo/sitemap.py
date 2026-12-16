@@ -23,9 +23,10 @@ def build(odoo, ws, profile):
     inventory = catalog.collect(odoo)
     actions = [{k: a[k] for k in ("xmlid", "name", "model", "menu", "view_mode", "debug_menu_paths")}
                for a in inventory["actions"] if a["xmlid"]]
+    lang = (getattr(odoo, "user_context", None) or {}).get("lang") or ""
     data = {"built": time.strftime("%Y-%m-%d %H:%M"), "version": odoo.server_version(), "profile": profile,
-            "actions": sorted(actions, key=lambda a: (not a["menu"], a["menu"], a["name"])), "screens": {},
-            "catalog": inventory}
+            "lang": lang, "actions": sorted(actions, key=lambda a: (not a["menu"], a["menu"], a["name"])),
+            "screens": {}, "catalog": inventory}
     with _screen_cache_lock:
         paths.write_json(_file(ws, profile), data)
     return data
@@ -38,10 +39,11 @@ def load(ws, profile):
 def screen(odoo, ws, profile, xmlid, *, include_model_fields_on_error=False):
     data = load(ws, profile) or {"actions": [], "screens": {}}
     cached = data.get("screens", {}).get(xmlid, {})
-    if cached.get("schema") == SCREEN_SCHEMA:
+    current_lang = (getattr(odoo, "user_context", None) or {}).get("lang") or ""
+    if cached.get("schema") == SCREEN_SCHEMA and (not current_lang or cached.get("lang") == current_lang):
         return cached
     detail = {**meta.screen(odoo, xmlid, include_model_fields_on_error=include_model_fields_on_error),
-              "schema": SCREEN_SCHEMA}
+              "schema": SCREEN_SCHEMA, "lang": current_lang}
     if detail.get("view_error"):
         return detail
     with _screen_cache_lock:

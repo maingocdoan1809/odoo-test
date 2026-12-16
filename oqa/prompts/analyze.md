@@ -14,6 +14,7 @@ For each case return:
  "sufficiency": {"score": 1-5, "missing": ["..."]},  // preconditions, data, expected values present?
  "quality_notes": ["short, concrete problems in the testcase itself"],
  "profile": "<profile name from the workspace list>",
+ "lang": "<Odoo lang code the testcase UI expects, e.g. en_US | ja_JP | vi_VN>",
  "screens": ["module.action_xmlid", ...],            // ONLY xmlids from the action list below
  "steps": [{"n": 1, "action": "...", "expected": "observable result on screen",
             "fields": ["exact_technical_field_if_checked"],
