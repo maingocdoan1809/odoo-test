@@ -68,7 +68,6 @@
       if (!r.width && !r.height) continue;
       const pad = 4, box = document.createElement('div');
       box.style.cssText = 'position:fixed;box-sizing:border-box;border:3px solid #e5383b;border-radius:7px;' +
-        'box-shadow:0 0 0 2px #fff,0 0 0 6px rgba(229,56,59,.30),0 6px 16px rgba(0,0,0,.28);' +
         'left:' + (r.left - pad) + 'px;top:' + (r.top - pad) + 'px;width:' + (r.width + 2 * pad) + 'px;height:' + (r.height + 2 * pad) + 'px;';
       layer.appendChild(box);
     }

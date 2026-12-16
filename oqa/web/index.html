@@ -66,7 +66,9 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f8fb;margin:0;padd
 dialog{width:min(96vw,1450px);padding:12px;border:0;border-radius:10px;max-height:95vh}
 dialog::backdrop{background:#152334d9}
 dialog img{display:block;width:100%;height:auto}
-.zoom-head{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:8px}
+.zoom-head{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:8px;flex-wrap:wrap}
+.zoom-nav{display:inline-flex;align-items:center;gap:8px}
+.zoom-nav button:disabled{opacity:.4;cursor:not-allowed}
 label.pick{display:flex;gap:8px;align-items:center}
 .empty{padding:40px 0;text-align:center;color:#556375}
 @media(max-width:620px){main{padding:15px}.case>summary{grid-template-columns:34px 1fr 75px}.case>summary>span:last-child{display:none}.pair{grid-template-columns:1fr}}
@@ -85,7 +87,7 @@ label.pick{display:flex;gap:8px;align-items:center}
   <div class="controls" id="filters"></div>
   <div id="cases"></div>
 </main>
-<dialog id="zoom"><div class="zoom-head"><b id="zoom-title"></b><span><a id="zoom-raw" target="_blank" rel="noopener">Ảnh gốc</a> <button type="button" id="zoom-close">Đóng</button></span></div><img id="zoom-img" alt=""></dialog>
+<dialog id="zoom"><div class="zoom-head"><b id="zoom-title"></b><span class="zoom-nav"><button type="button" id="zoom-prev" title="Ảnh trước (←)">← Trước</button><span id="zoom-pos" class="meta"></span><button type="button" id="zoom-next" title="Ảnh kế tiếp (→)">Sau →</button><button type="button" id="zoom-close">Đóng</button></span></div><img id="zoom-img" alt=""></dialog>
 <script>
 const $ = s => document.querySelector(s);
 const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
@@ -123,11 +125,11 @@ function stepsOf(c, events) {
   return [...byN.values()].sort((a, b) => a.n - b.n);
 }
 
-function figure(item, label) {
+function figure(item, label, stepNum) {
   if (!item || !item.path) return `<figure><div class="meta">${esc(label)} · không có ảnh</div></figure>`;
   const raw = img(item.path);
-  return `<figure><a class="zoom" href="${raw}" data-title="${esc(label)}" data-caption="${esc(item.caption || "")}"><img src="${raw}" loading="lazy" alt="${esc(label)}"></a>
-    <figcaption>${esc(label)}${item.caption && !["Trước bước", "Sau bước"].includes(item.caption) ? " · " + esc(item.caption) : ""} · <a href="${raw}" target="_blank" rel="noopener">Ảnh gốc</a></figcaption></figure>`;
+  return `<figure><a class="zoom" href="${raw}" data-step="${esc(stepNum ?? "")}" data-title="${esc(label)}" data-caption="${esc(item.caption || "")}"><img src="${raw}" loading="lazy" alt="${esc(label)}"></a>
+    <figcaption>${esc(label)}${item.caption && !["Trước bước", "Sau bước"].includes(item.caption) ? " · " + esc(item.caption) : ""}</figcaption></figure>`;
 }
 
 function stepHtml(step, plan, missing) {
@@ -143,7 +145,7 @@ function stepHtml(step, plan, missing) {
     ${plan?.expected ? `<p class="meta">Mong đợi: ${esc(plan.expected)}</p>` : ""}
     ${o && o.quote ? `<p class="oracle">Căn cứ: ${esc(o.source === "bd" ? "BD" : "Testcase")}${o.ref ? " · " + esc(o.ref) : ""} · “${esc(o.quote)}”</p>` : ""}
     ${status !== "NOT_RUN" && (step.point_status || []).length ? `<ul class="points">${step.point_status.map(p => `<li class="${p.covered ? "ok" : "diff"}">${p.covered ? "Đã kiểm" : "Chưa kiểm"} · ${esc(p.k)}. ${esc(p.text)}${p.covered && p.checks.length ? ` <span class="meta">(${p.checks.length} phép kiểm)</span>` : ""}</li>`).join("")}</ul>` : ""}
-    ${status === "NOT_RUN" ? `<p class="meta">${esc(step.reason || "Chưa chạy tới bước này.")}</p>` : status === "RUNNING" ? '<p class="live">Đang thực hiện…</p>' : `<div class="media">${figure(before, "Trước bước")}${figure(after, "Sau bước")}${extra.map(e => figure(e, "Kiểm tra")).join("")}</div>`}
+    ${status === "NOT_RUN" ? `<p class="meta">${esc(step.reason || "Chưa chạy tới bước này.")}</p>` : status === "RUNNING" ? '<p class="live">Đang thực hiện…</p>' : `<div class="media">${figure(before, "Trước bước", step.n)}${figure(after, "Sau bước", step.n)}${extra.map(e => figure(e, "Kiểm tra", step.n)).join("")}</div>`}
     ${checks ? `<details class="compare"><summary><span class="${status === "PASS" ? "ok" : "diff"}">${status === "PASS" ? "Khớp" : "Lệch"}</span>${(step.checks || []).length} phép kiểm</summary><ul>${checks}</ul></details>` : ""}
     ${step.error ? `<div class="err">${esc(step.error)}</div>` : ""}</article>`;
 }
@@ -299,16 +301,40 @@ async function loadSessions() {
 
 const act = async (route, body) => { try { await api("/api/" + route, {session: S.sid, ...body}); } catch (e) { alert(e.message); } await load(); };
 
+const Z = {items: [], idx: 0};
+function renderZoom() {
+  const item = Z.items[Z.idx];
+  if (!item) return;
+  const cap = item.caption && !["Trước bước", "Sau bước"].includes(item.caption) ? " · " + item.caption : "";
+  const prefix = [item.caseId, item.step ? "Bước " + item.step : ""].filter(Boolean).join(" · ");
+  $("#zoom-title").textContent = (prefix ? prefix + " · " : "") + item.title + cap;
+  $("#zoom-pos").textContent = `${Z.idx + 1} / ${Z.items.length}`;
+  $("#zoom-img").src = item.href;
+  $("#zoom-prev").disabled = Z.idx <= 0;
+  $("#zoom-next").disabled = Z.idx >= Z.items.length - 1;
+}
+function stepZoom(delta) {
+  const next = Z.idx + delta;
+  if (next < 0 || next >= Z.items.length) return;
+  Z.idx = next;
+  renderZoom();
+}
+
 document.addEventListener("click", e => {
   const t = e.target;
   if (t.closest("a.zoom")) {
     e.preventDefault();
     const a = t.closest("a.zoom");
-    $("#zoom-title").textContent = a.dataset.title + (a.dataset.caption && !["Trước bước", "Sau bước"].includes(a.dataset.caption) ? " · " + a.dataset.caption : "");
-    $("#zoom-img").src = a.href;
-    $("#zoom-raw").href = a.href;
+    const box = a.closest("details.case");
+    const caseId = box?.dataset?.id || "";
+    const anchors = box ? [...box.querySelectorAll("a.zoom")] : [a];
+    Z.items = anchors.map(x => ({href: x.href, title: x.dataset.title || "", caption: x.dataset.caption || "", step: x.dataset.step || "", caseId}));
+    Z.idx = Math.max(0, anchors.indexOf(a));
+    renderZoom();
     $("#zoom").showModal();
-  } else if (t.id === "zoom-close") $("#zoom").close();
+  } else if (t.id === "zoom-prev") stepZoom(-1);
+  else if (t.id === "zoom-next") stepZoom(1);
+  else if (t.id === "zoom-close" || t.id === "zoom") $("#zoom").close();
   else if (t.dataset.filter) { S.filter = t.dataset.filter; render(); }
   else if (t.id === "stop") act("stop", {});
   else if (t.id === "resume") act("resume", {});
@@ -344,6 +370,11 @@ document.addEventListener("toggle", e => {
   const d = e.target;
   if (d.classList && d.classList.contains("case")) d.open ? S.open.add(d.dataset.id) : S.open.delete(d.dataset.id);
 }, true);
+document.addEventListener("keydown", e => {
+  if (!$("#zoom").open) return;
+  if (e.key === "ArrowLeft") { e.preventDefault(); stepZoom(-1); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); stepZoom(1); }
+});
 
 // Live: the server tells us when the database changed; fetch the state again (at most twice a second).
 let timer = null;
