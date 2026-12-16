@@ -26,7 +26,7 @@ def test_questions_and_conflicts_are_answered_in_the_case(tmp_path, page):
         dialogs = []
         page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         page.goto(f"{url}?session={sid}&ws=w")
-        page.locator("details.case summary").first.click()
+        page.locator(".case-row").first.click()
         page.get_by_label("Theo BD: 14", exact=False).check()
         page.get_by_label("Which limit?").fill("14 days")
         page.get_by_role("button", name="Lưu câu trả lời").click()
@@ -51,7 +51,7 @@ def test_flagged_pass_is_confirmed_in_the_case_with_filters(tmp_path, page):
         page.goto(f"{url}?session={sid}&ws=w")
         page.get_by_role("button", name="Cần duyệt").click()
         page.get_by_label("Lọc theo lý do cần duyệt").select_option("uses_free")
-        page.locator("details.case summary").first.click()
+        page.locator(".case-row").first.click()
         page.get_by_role("button", name="Từ chối và chạy lại").click()
         assert "cần ghi lý do" in page.locator("[data-err]").inner_text()
         page.get_by_label("Ảnh chụp chứng minh điều gì", exact=False).fill("Status shows Closed")
@@ -61,5 +61,37 @@ def test_flagged_pass_is_confirmed_in_the_case_with_filters(tmp_path, page):
             time.sleep(0.1)
         review = store.case(sid, "C1")["result"]["review"]
         assert review["status"] == "APPROVE" and "Closed" in review["reason"] and not dialogs
+    finally:
+        srv.shutdown()
+
+
+def test_accordions_and_dom_stay_stable_across_live_updates(tmp_path, page):
+    sid = _session(tmp_path)
+    store.add_cases(sid, [{"id": "C2", "title": "Second case"}])
+    store.update_case(sid, "C1", analysis={"verdict": "ready", "steps": [{"n": 1, "action": "Open"}]},
+                      result={"verdict": "PASS", "steps": [{"n": 1, "status": "PASS", "checks": [{"detail": "ok"}]}]})
+    store.set_phase(sid, "RUN")
+    srv, url = _serve()
+    try:
+        page.goto(f"{url}?session={sid}&ws=w")
+        page.locator(".case-row").first.click()
+        acc = page.locator("#case-detail details.compare").first
+        acc.locator("summary").click()
+        assert acc.evaluate("el => el.open") is True
+
+        # Mark DOM node to verify no-op refresh does not replace it (zero flicker)
+        page.evaluate("document.querySelector('#case-detail details.compare').__marker = 42")
+        page.evaluate("load()")
+        time.sleep(0.2)
+        assert page.evaluate("document.querySelector('#case-detail details.compare')?.__marker") == 42
+        assert acc.evaluate("el => el.open") is True
+
+        # Trigger a real update on the same case: accordion MUST remain open
+        store.update_case(sid, "C1", result={"verdict": "PASS", "seconds": 3.5,
+                                             "steps": [{"n": 1, "status": "PASS", "checks": [{"detail": "ok"}, {"detail": "ok2"}]}]})
+        deadline = time.time() + 5
+        while time.time() < deadline and "2 phép kiểm" not in page.locator("#case-detail").inner_text():
+            time.sleep(0.1)
+        assert page.locator("#case-detail details.compare").first.evaluate("el => el.open") is True
     finally:
         srv.shutdown()
