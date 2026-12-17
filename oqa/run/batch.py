@@ -242,9 +242,43 @@ def settle_review(sid, cid, action, reason=""):
     return not pending_reviews(sid)
 
 
+TRIAGE_CLASSES = ("product", "script", "env", "bd")
+
+
+def pending_triage(sid):
+    """FAIL cases nobody has judged yet: {case id: error}. A FAIL is a claim about the product; it counts only once judged."""
+    return {c["id"]: str((c["result"] or {}).get("error") or "")[:240] for c in store.cases(sid)
+            if c["selected"] and c["verdict"] == "FAIL" and ((c["result"] or {}).get("triage") or {}).get("status") != "done"}
+
+
+def settle_triage(sid, cid, cls, note, bd_ref=""):
+    """Record the judgement of one FAIL.
+    product: the screen contradicts the approved text (needs --bd-ref: where the expectation comes from) and stays FAIL.
+    script / env / bd: the FAIL was not a product defect. script goes back to repair as BLOCKED(SCRIPT); env and bd stay BLOCKED
+    with the reason, so nobody reads them as a product result."""
+    c = store.case(sid, cid)
+    if not c or c["verdict"] != "FAIL":
+        raise OqaError(f"{cid} is not a FAIL waiting for judgement.")
+    if cls not in TRIAGE_CLASSES:
+        raise OqaError(f"Class must be one of {', '.join(TRIAGE_CLASSES)}.")
+    if not (note or "").strip():
+        raise OqaError("A judgement needs a note: what the screen showed, what the approved text says, and why that class.")
+    if cls == "product" and not (bd_ref or "").strip():
+        raise OqaError("A product FAIL needs --bd-ref: the BD sheet/row or testcase cell the expectation comes from.")
+    result = dict(c["result"] or {})
+    result["triage"] = {"status": "done", "class": cls, "note": note.strip(), "bd_ref": (bd_ref or "").strip(), "at": time.strftime("%Y-%m-%d %H:%M")}
+    if cls == "product":
+        store.update_case(sid, cid, result=result)
+    else:
+        result.update(error_class={"script": "SCRIPT", "env": "ENV", "bd": "BD"}[cls], error=f"Judged {cls}, not a product FAIL: {note.strip()} (was: {result.get('error')})")
+        store.update_case(sid, cid, result=result, verdict="BLOCKED")
+    store.event(sid, "fail_triaged", cid, {"class": cls, "note": note.strip()[:300]})
+    return not pending_triage(sid)
+
+
 def finish_if_ready(sid):
-    """Close the run (report, DONE) once nothing is running, queued or waiting for review."""
-    if pending_reviews(sid):
+    """Close the run (report, DONE) once nothing is running, queued, waiting for review or waiting for a FAIL judgement."""
+    if pending_reviews(sid) or pending_triage(sid):
         return False
     from . import repair
     if repair.open_count(sid):                       # a BLOCKED case still has edits left: the coordinator repairs it first
@@ -342,11 +376,17 @@ def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=s
             if verdict == "PASS" and (flags := review_flags(res)):
                 res["review_flags"] = flags
                 store.event(sid, "review_required", cid, {"flags": flags})
+            if verdict == "FAIL":
+                res["triage"] = {"status": "pending"}
             finished = time.time()
             store.finish_case(sid, cid, res, str(copy), finished)
             store.event(sid, "case_done", cid, {"verdict": verdict, "seconds": round(finished - started, 1), "fixes": 0, "batch": True})
             results[cid] = res
             _say(out, f"{cid}  {verdict}  {round(finished - started, 1)}s  {len(res.get('steps', []))} step(s)")
+            if verdict == "FAIL":
+                store.event(sid, "fail_needs_triage", cid, {"error": str(res.get("error") or "")[:300]})
+                _say(out, f"  -> {cid} FAIL is not a result yet: judge it now (evidence, the script, the BD) and run "
+                          f"`oqa session triage --session {sid} --case {cid} --class product|script|env|bd --note ...`")
             if wait_between:
                 time.sleep(wait_between)
     finally:
@@ -416,7 +456,7 @@ def summary(sid):
             "counts": dict(Counter(c["verdict"] or c["status"] for c in cases)),
             "failures": [{"case": c["id"], "verdict": c["verdict"], "error": str((c.get("result") or {}).get("error") or "")[:240]}
                          for c in cases if c["verdict"] in ("FAIL", "BLOCKED")],
-            "missing_evidence": evidence_gaps(sid), "pending_reviews": pending_reviews(sid)}
+            "missing_evidence": evidence_gaps(sid), "pending_reviews": pending_reviews(sid), "pending_triage": pending_triage(sid)}
 
 
 def run_session(sid, *, ids=None, scripts=None, env_name="main", headless=True, parallel=1, out=sys.stdout, only_with_script=False, enforce_gates=False):

@@ -108,6 +108,7 @@ WATCHED = {"confirmed": "the user confirmed on the dashboard: write the scripts 
            "runner_recovered": "the new runner requeued unfinished cases after the previous runner exited",
            "reviewed": "the user changed or answered this case on the dashboard (read it with `session cases`)",
            "error": "the session stopped with an error",
+           "fail_needs_triage": "a case FAILED: judge it now with `session triage` (product, script, env or bd); it is not a result until then",
            "dashboard_action": "the user clicked on the dashboard (route, case, text below): react to it; a rerun means the scripts must exist, then `oqa batch`"}
 
 
@@ -224,6 +225,29 @@ def _approve_pass(a):
     _print({"case": a.case, "review": "APPROVE", "still_pending": sorted(batch.pending_reviews(a.session))})
 
 
+def _env_gate(a):
+    """Everything the selected cases need from the environment (profiles, PgAdmin, clock), before anything runs.
+    --waive lifts one requirement and records the user's own words; the coordinator never waives on its own."""
+    from .run import readiness
+    ids = _ids(a)
+    if a.waive:
+        readiness.waive(a.session, a.waive, a.user_said or "", cases=sorted(ids) if ids else None)
+    _print(readiness.report(a.session, ids))
+
+
+def _triage(a):
+    """Without --case: the FAILs nobody judged yet. With --case: record the judgement (product, script, env, bd)."""
+    if not a.case:
+        pending = batch.pending_triage(a.session)
+        _print({"pending": pending, "then": "for each: read the evidence and the script, compare with the approved text, then "
+                f"`oqa session triage --session {a.session} --case ID --class product|script|env|bd --note ... [--bd-ref ...]`" if pending else "nothing to judge"})
+        return
+    done = batch.settle_triage(a.session, a.case, a.cls, a.note or "", a.bd_ref or "")
+    if done:
+        batch.finish_if_ready(a.session)
+    _print({"case": a.case, "class": a.cls, "still_pending": sorted(batch.pending_triage(a.session))})
+
+
 def _reject_pass(a):
     batch.settle_review(a.session, a.case, "REJECT", a.reason)
     _print({"case": a.case, "status": "QUEUED", "next": f"fix the script, then `oqa batch --session {a.session} --cases {a.case}`"})
@@ -280,7 +304,7 @@ def cmd_session(a):
      "prompt": lambda a: print(analyze.build_prompt(analyze._ctx(a.session), analyze.pending(a.session, _ids(a)))[0]),
      "import-analysis": lambda a: _print(analyze.import_answer(a.session, _load_json(a.json), ids=list(_ids(a) or []))),
      "reference": _reference, "run": _run, "watch": _watch, "wait": _wait, "ready": _ready, "digest": _digest, "summary": _summary,
-     "approve-pass": _approve_pass, "reject-pass": _reject_pass, "requeue": _requeue, "repair": _repair, "env-check": _env_check, "sitemap": _sitemap}[a.se_cmd](a)
+     "env-gate": _env_gate, "triage": _triage, "approve-pass": _approve_pass, "reject-pass": _reject_pass, "requeue": _requeue, "repair": _repair, "env-check": _env_check, "sitemap": _sitemap}[a.se_cmd](a)
     return 0
 
 

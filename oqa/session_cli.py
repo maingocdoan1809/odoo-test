@@ -67,7 +67,7 @@ def register(sub, cmd_session):
     q.add_argument("--refs", nargs="*")
     q.add_argument("--files")
     q.add_argument("--profile", default="admin")
-    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "run", "reference", "wait", "ready", "watch", "digest", "summary", "approve-pass", "reject-pass", "requeue", "repair", "env-check", "sitemap"):
+    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "run", "reference", "wait", "ready", "watch", "digest", "summary", "approve-pass", "reject-pass", "requeue", "repair", "env-check", "env-gate", "triage", "sitemap"):
         q = s.add_parser(name)
         q.add_argument("--session", required=True)
         if name in ("import-cases", "import-analysis", "patch-cases", "read-layout"):
@@ -98,6 +98,15 @@ def register(sub, cmd_session):
             q.add_argument("--sync-lang", action="store_true", help="switch Odoo profile language to match the testcase UI language")
             q.add_argument("--lang", help="explicit Odoo lang code to switch to (e.g. en_US, ja_JP, vi_VN)")
             q.add_argument("--accept-lang", action="store_true", help="keep the profile's current Odoo language even if it differs from testcase text")
+        if name == "env-gate":
+            q.add_argument("--ids", help="comma-separated case ids (default: all selected)")
+            q.add_argument("--waive", help="requirement id to lift (profile:NAME, pgadmin, clock); only on the user's word")
+            q.add_argument("--user-said", help="the user's own words accepting the waiver (stored in the event)")
+        if name == "triage":
+            q.add_argument("--case", help="FAIL case to judge (omit to list the FAILs not judged yet)")
+            q.add_argument("--class", dest="cls", choices=("product", "script", "env", "bd"), help="product defect, wrong script, environment, or BD unclear")
+            q.add_argument("--note", help="what the screen showed, what the approved text says, why this class")
+            q.add_argument("--bd-ref", help="for product: the BD sheet/row or testcase cell the expectation comes from")
         if name == "sitemap":
             q.add_argument("--screen", help="action XML ID (default: next unread screen)")
             q.add_argument("--part", type=int, help="1-based chunk index (default: next unread part)")

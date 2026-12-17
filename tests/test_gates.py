@@ -49,6 +49,9 @@ def _big_screen(xmlid="mod.act_ticket", lang="en_US", n_fields=70):
 
 
 def _make_session(ws="demo_ws", lang=None, screens=("mod.act_ticket",)):
+    from oqa import workspace
+    workspace.save(ws, {"envs": {"main": {"url": "http://x", "db": "d"}}, "profiles": {"admin": {"login": "a"}}})
+    workspace.set_secret(workspace.secret_key(ws, "main", "admin"), "pw")      # the environment gate runs before the language gate
     sid = store.new_session(ws, "/tmp/fake.xlsx", {"profile": "admin", "mode": "coordinator"})
     store.add_cases(sid, [{
         "id": "TC01",

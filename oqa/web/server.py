@@ -63,6 +63,34 @@ def _stages(session, events, timing):
             "total": (end if over else now) - created, "current": current}
 
 
+_ENV_CACHE = {}
+
+
+def env_gate(sid, ttl=10):
+    """Readiness view for the dashboard, cached: the PgAdmin probe is a network call and the state is polled often."""
+    from .. import store as st
+    from ..run import readiness
+    now = time()
+    hit = _ENV_CACHE.get(sid)
+    stamp = st.events(sid)[-1]["rowid"] if st.events(sid) else 0
+    if hit and now - hit[0] < ttl and hit[1] == stamp:
+        return hit[2]
+    try:
+        value = readiness.view(sid)
+    except OqaError as err:            # a session whose workspace is gone still opens; the gate says why it cannot run
+        value = {"items": [{"id": "workspace", "kind": "workspace", "status": "missing", "cases": [], "waived": False,
+                            "detail": str(err), "fix": "create the workspace again"}], "unresolved": ["workspace"]}
+    _ENV_CACHE[sid] = (now, stamp, value)
+    return value
+
+
+def _guard_environment(sid):
+    """No run starts from the dashboard while an environment requirement is missing and not waived by the user."""
+    from ..run import readiness
+    _ENV_CACHE.pop(sid, None)
+    readiness.require(sid)
+
+
 def state(sid):
     sess = store.session(sid)
     if not sess:
@@ -78,11 +106,14 @@ def state(sid):
     for event in events:
         if event["case_id"] and event["kind"] in live_kinds:
             activity[event["case_id"]].append(event)
+    env = env_gate(sid)
     return {"session": sess, "cases": cases, "counts": counts, "sha": analyze.strategy_hash(sid),
-            "pending_reviews": batch.pending_reviews(sid),
+            "pending_reviews": batch.pending_reviews(sid), "pending_triage": batch.pending_triage(sid), "env_gate": env,
             "runner_missing": sess["phase"] == "RUN" and not batch.active(sid) and not batch.pending_reviews(sid),
             "timing": (timing := _run_timing(sess, events, cases)), "stages": _stages(sess, events, timing),
-            "blockers": analyze.ready_to_confirm(sid) if sess["phase"] == "REVIEW" else [],
+            "blockers": (analyze.ready_to_confirm(sid) if sess["phase"] == "REVIEW" else []) + (
+                [f"Môi trường: {i['id']} thiếu ({len(i['cases'])} case). {i['detail']}." for i in env["items"] if i["id"] in env["unresolved"]]
+                if sess["phase"] == "REVIEW" else []),
             "events": [e for e in events if not e["case_id"]][-20:], "case_activity": {cid: list(items) for cid, items in activity.items()}, "case_timings": case_timings,
             "pending_replays": replay.pending(sid),
             "missing_evidence": batch.evidence_gaps(sid)}
@@ -230,7 +261,16 @@ class Handler(BaseHTTPRequestHandler):
                 store.update_review_case(sid, body["case"], analysis=body.get("analysis"),
                                          decision=body.get("decision"), skip=body.get("skip"), answers=body.get("answers"))
                 return self._send(200, {"ok": True})
+            if route == "/api/env-waive":
+                from ..run import readiness
+                reason = str(body.get("reason") or "").strip()
+                if not reason:
+                    raise OqaError("Miễn một yêu cầu môi trường cần ghi lý do.")
+                readiness.waive(sid, str(body.get("requirement") or ""), f"Xác nhận trên dashboard: {reason}")
+                _ENV_CACHE.pop(sid, None)
+                return self._send(200, {"ok": True})
             if route == "/api/confirm":
+                _guard_environment(sid)
                 analyze.confirm(sid, body["sha"])
                 _start_batch(sid)
                 return self._send(200, {"ok": True})
@@ -240,6 +280,7 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/replay":
                 return self._send(202, {"queued": batch.replay_case(sid, body["case"])})
             if route in ("/api/resume", "/api/rerun", "/api/rerun-failed"):
+                _guard_environment(sid)
                 sess = analyze.require_confirmed(sid)
                 phases = ("RUN", "STOPPED") if route == "/api/resume" else ("DONE", "STOPPED")
                 if sess["phase"] not in phases:
