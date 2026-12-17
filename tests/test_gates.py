@@ -13,10 +13,12 @@ class _FakeRpc:
         self._available = list(available)
         self.writes = []
 
-    def call(self, model, method, args, kwargs=None):
+    def call(self, model, method, args=None, kwargs=None, write=False):
         if model == "res.lang" and method == "search_read":
             return [{"code": c, "name": c} for c in self._available]
         if model == "res.users" and method == "write":
+            if not write:                                   # the guard of the real Rpc.call
+                raise AssertionError(f"{model}.{method} changes data: only setup code may call it")
             self.writes.append((args, kwargs))
             return True
         raise AssertionError(f"Unexpected RPC: {model}.{method}")

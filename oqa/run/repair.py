@@ -12,7 +12,7 @@ from .taxonomy import GUIDANCE
 
 MAX_REPAIRS = 2
 REPAIRABLE_VERDICTS = ("BLOCKED", "ERROR", "NEEDS_SETUP")
-NOT_BY_EDITING = ("ENV", "PRODUCT")
+NOT_BY_EDITING = ("ENV", "PRODUCT", "UNDETERMINED")
 
 
 def _file(sid):
@@ -36,6 +36,8 @@ def queue(sid, scripts=None):
     for c in store.cases(sid):
         r = c.get("result") or {}
         if not c["selected"] or c["verdict"] not in REPAIRABLE_VERDICTS or r.get("repair_exhausted"):
+            continue
+        if (r.get("judge") or {}).get("state") == "pending":      # a raw result: the judges decide first whether it is a script problem
             continue
         cls = r.get("error_class") or ""
         if cls in NOT_BY_EDITING and not r.get("tool_gap"):

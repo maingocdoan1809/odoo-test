@@ -171,7 +171,7 @@ def test_hidden_button_error_reports_live_condition_and_visible_alternative():
 
 def test_action_button_xmlid_is_resolved_at_runtime():
     o = object.__new__(Odoo)
-    o.scope, o.visible, o.shot, o._click_target, o.settle, o.rpc = (MagicMock() for _ in range(6))
+    o.scope, o.visible, o.shot, o._click_target, o.settle, o.rpc, o.page = (MagicMock() for _ in range(7))
     button = MagicMock()
     o.rpc.xmlid.return_value = "ir.actions.server", 346
     o.visible.return_value = [button]

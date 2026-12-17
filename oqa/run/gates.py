@@ -96,7 +96,7 @@ def check_and_sync_lang(sid, rpc, *, sync=False, target_lang=None, accept=False,
         if status["available_langs"] and desired not in status["available_langs"]:
             raise OqaError(f"Language {desired!r} is not active in Odoo. Active: {', '.join(status['available_langs'])}")
         switched_from = status["live_lang"]
-        rpc.call("res.users", "write", [[rpc.uid], {"lang": desired}])
+        rpc.call("res.users", "write", [[rpc.uid], {"lang": desired}], write=True)       # the tool's own setup step: the guard of Rpc.call allows it only with write=True
         if isinstance(getattr(rpc, "user_context", None), dict):
             rpc.user_context["lang"] = desired
         status["live_lang"] = desired
@@ -232,6 +232,25 @@ def _latest_lang_check(sid):
         if ev.get("kind") == "lang_checked":
             latest = ev.get("data") or {}
     return latest
+
+
+def lang_block(sid, case, rpc):
+    """Why a case must not run now: the profile's language, read from Odoo at this moment, is not the one the case checks.
+    The gate in `require_ready` trusts the event of an earlier `env-check`; a language changed since then (by a person, or by a
+    run that restored it) would turn every label check of the case into a FAIL that is not a product defect. Empty when it is fine,
+    when the user accepted the mismatch, or when Odoo cannot be asked."""
+    target = detect_testcase_lang(case)
+    ev = _latest_lang_check(sid) or {}
+    if rpc is None or not target or (ev.get("accepted") and ev.get("mismatch")):
+        return ""
+    try:
+        live = normalize_lang(rpc.call("res.users", "read", [[rpc.uid]], {"fields": ["lang"]})[0].get("lang"))
+    except Exception:                                            # noqa: BLE001 - not being able to ask is not a reason to block
+        return ""
+    if live and live != target:
+        return (f"The profile's Odoo language is {live!r} now, but this case checks a {target!r} screen: its label checks would fail "
+                f"without any product defect. Run `oqa session env-check --session {sid} --sync-lang`, then run the case again.")
+    return ""
 
 
 def require_ready(sid, *, rpc=None, ids=None):

@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 from . import OqaError, analyze, intake, store, workbook, workspace
-from .run import batch
+from .run import batch, calibrate, judge
 from .session_cli import _ids, _load_json, _print, cmd_knowledge, register as _register_cli  # noqa: F401
 
 
@@ -13,7 +13,7 @@ def _new(a):
     from .odoo import sitemap
     if not sitemap.load(a.ws, a.profile):
         raise OqaError(f"No Odoo map for {a.ws}/{a.profile}: run `oqa sitemap build --ws {a.ws} --profile {a.profile}` first.")
-    sid = store.new_session(a.ws, str(Path(a.file).resolve()), {"profile": a.profile, "mode": "coordinator",
+    sid = store.new_session(a.ws, str(Path(a.file).resolve()), {"profile": a.profile, "mode": "coordinator", "judge": True,
                             "refs": [str(Path(r).resolve()) for r in a.refs or []], "files_dir": str(Path(a.files).resolve()) if a.files else ""})
     try:
         cases = workbook.read(a.file, a.cases)
@@ -108,6 +108,9 @@ WATCHED = {"confirmed": "the user confirmed on the dashboard: write the scripts 
            "runner_recovered": "the new runner requeued unfinished cases after the previous runner exited",
            "reviewed": "the user changed or answered this case on the dashboard (read it with `session cases`)",
            "error": "the session stopped with an error",
+           "judge_needed": "a case ended: its raw result becomes a verdict only through two judges (`session pack` then `session judge`)",
+           "case_judged": "the judges decided a case (a SCRIPT outcome goes to `session repair`)",
+           "judge_again": "the judges disagree: both answer another round",
            "fail_needs_triage": "a case FAILED: judge it now with `session triage` (product, script, env or bd); it is not a result until then",
            "dashboard_action": "the user clicked on the dashboard (route, case, text below): react to it; a rerun means the scripts must exist, then `oqa batch`"}
 
@@ -248,6 +251,39 @@ def _triage(a):
     _print({"case": a.case, "class": a.cls, "still_pending": sorted(batch.pending_triage(a.session))})
 
 
+def _pack(a):
+    """What one judge reads: the picture to open, the claims, the numbered elements. The verifier's pack hides the raw verdict and the script."""
+    if not a.case or not a.role:
+        raise OqaError("session pack needs --case and --role author|verifier.")
+    print(judge.render(a.session, a.case, a.role))
+
+
+def _judge(a):
+    """Without --case: what waits for the judges. With --case --role --agent --answers: record one judge's answers; the verdict is decided
+    by the table in oqa/run/verdict.py when both judges of the round have answered."""
+    if not a.case:
+        waiting = judge.pending(a.session)
+        _print({"pending": waiting, "then": "for each case: `oqa session pack --session %s --case ID --role author` (then --role verifier, "
+                "another agent), write the answer file, `oqa session judge --session %s --case ID --role R --agent NAME --answers FILE`"
+                % (a.session, a.session) if waiting else "nothing waits for the judges"})
+        return
+    if not (a.role and a.agent and a.answers):
+        raise OqaError("session judge needs --role, --agent and --answers FILE.")
+    res = judge.submit(a.session, a.case, a.role, a.agent, _load_json(a.answers))
+    if res.get("outcome") and res["outcome"] != "AGAIN":
+        batch.finish_if_ready(a.session)
+    _print(res)
+
+
+def _calibrate(a):
+    """Measure the judges: build controls (a PASS case with one claim made false) that wait among the real cases. Without --count: the
+    measurement so far. A judge that approves a false claim has its PASS approvals reopened for other agents."""
+    made = calibrate.create(a.session, a.count) if a.count else []
+    _print({"created": made, "measured": calibrate.report(a.session),
+            "then": "judge the controls like any case (`session judge`, `session pack`): the tool does not tell which case is a control"
+            if made else "run with --count N to build controls"})
+
+
 def _reject_pass(a):
     batch.settle_review(a.session, a.case, "REJECT", a.reason)
     _print({"case": a.case, "status": "QUEUED", "next": f"fix the script, then `oqa batch --session {a.session} --cases {a.case}`"})
@@ -280,11 +316,15 @@ def _requeue(a):
     or non-PASS case. With --ids: only those; other waiting cases are parked as SKIPPED for this round."""
     from .run.context import case_dir
     wanted = _ids(a)
-    queued, parked = [], []
+    queued, parked, kept = [], [], []
     for c in store.cases(a.session):
         if not c["selected"] or (c["analysis"] or {}).get("verdict") == "skip":
             continue
         if (wanted is None and c["verdict"] != "PASS") or (wanted is not None and c["id"] in wanted):
+            if judge.enabled(a.session) and (c["result"] or {}).get("judge", {}).get("state") == "done" and c["verdict"] != "PASS" \
+                    and (c["result"] or {}).get("judge", {}).get("outcome") != "SCRIPT" and not a.user_said:
+                kept.append(c["id"])                       # a judged result is not rerun until it turns green: only the user's word reopens it
+                continue
             store.update_case(a.session, c["id"], status="QUEUED", verdict=None, result=None, replay=None)
             if not a.keep_evidence:
                 for png in case_dir(a.session, c["id"]).rglob("evidence/*.png"):
@@ -296,6 +336,7 @@ def _requeue(a):
     unknown = sorted((wanted or set()) - set(queued))
     store.event(a.session, "requeued", data={"cases": queued, "parked": parked})
     _print({"queued": queued, "parked": parked, "unknown_ids": unknown,
+            **({"kept_judged": kept, "why": "a judged FAIL, BLOCKED or UNDETERMINED is a result: rerun it only with --user-said \"<the user's words>\""} if kept else {}),
             "next": f"oqa session run --session {a.session}  (parked cases come back with `session requeue` and no --ids)"})
 
 
@@ -304,7 +345,7 @@ def cmd_session(a):
      "prompt": lambda a: print(analyze.build_prompt(analyze._ctx(a.session), analyze.pending(a.session, _ids(a)))[0]),
      "import-analysis": lambda a: _print(analyze.import_answer(a.session, _load_json(a.json), ids=list(_ids(a) or []))),
      "reference": _reference, "run": _run, "watch": _watch, "wait": _wait, "ready": _ready, "digest": _digest, "summary": _summary,
-     "env-gate": _env_gate, "triage": _triage, "approve-pass": _approve_pass, "reject-pass": _reject_pass, "requeue": _requeue, "repair": _repair, "env-check": _env_check, "sitemap": _sitemap}[a.se_cmd](a)
+     "env-gate": _env_gate, "triage": _triage, "pack": _pack, "judge": _judge, "calibrate": _calibrate, "approve-pass": _approve_pass, "reject-pass": _reject_pass, "requeue": _requeue, "repair": _repair, "env-check": _env_check, "sitemap": _sitemap}[a.se_cmd](a)
     return 0
 
 

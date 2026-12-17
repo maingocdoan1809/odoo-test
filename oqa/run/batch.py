@@ -21,7 +21,7 @@ from ..lock import RunnerBusy, run_lock
 from ..odoo import sitemap
 from ..runner import _children, _children_lock, _run_subprocess, plan_of
 from ..ui.intent import Intent
-from . import lint, preflight
+from . import calibrate, gates, judge, lint, preflight
 from .case import Live
 from .context import case_dir, session_dir
 
@@ -221,11 +221,12 @@ def review_flags(res):
 def pending_reviews(sid):
     return {c["id"]: (c["result"] or {}).get("review_flags") for c in store.cases(sid)
             if c["selected"] and c["verdict"] == "PASS" and (c["result"] or {}).get("review_flags")
-            and not (c["result"] or {}).get("review")}
+            and not (c["result"] or {}).get("review") and not (c["result"] or {}).get("judge")}
 
 
 def settle_review(sid, cid, action, reason=""):
     """A person looked at a flagged PASS. APPROVE keeps it; REJECT queues the case again."""
+    _refuse_in_judged(sid, "review")
     c = store.case(sid, cid)
     if not c or cid not in pending_reviews(sid):
         raise OqaError(f"{cid} has no PASS waiting for review.")
@@ -245,10 +246,18 @@ def settle_review(sid, cid, action, reason=""):
 TRIAGE_CLASSES = ("product", "script", "env", "bd")
 
 
+def _refuse_in_judged(sid, what):
+    """A session started with judges has one road to a verdict: `session judge`. The old doors stay shut."""
+    if judge.enabled(sid):
+        raise OqaError(f"{what} is closed in this session: a verdict comes only from two judges. "
+                       f"See `oqa session judge --session {sid}` (what waits) and `oqa session pack`.")
+
+
 def pending_triage(sid):
     """FAIL cases nobody has judged yet: {case id: error}. A FAIL is a claim about the product; it counts only once judged."""
     return {c["id"]: str((c["result"] or {}).get("error") or "")[:240] for c in store.cases(sid)
-            if c["selected"] and c["verdict"] == "FAIL" and ((c["result"] or {}).get("triage") or {}).get("status") != "done"}
+            if c["selected"] and c["verdict"] == "FAIL" and ((c["result"] or {}).get("triage") or {}).get("status") != "done"
+            and not (c["result"] or {}).get("judge")}
 
 
 def settle_triage(sid, cid, cls, note, bd_ref=""):
@@ -256,6 +265,7 @@ def settle_triage(sid, cid, cls, note, bd_ref=""):
     product: the screen contradicts the approved text (needs --bd-ref: where the expectation comes from) and stays FAIL.
     script / env / bd: the FAIL was not a product defect. script goes back to repair as BLOCKED(SCRIPT); env and bd stay BLOCKED
     with the reason, so nobody reads them as a product result."""
+    _refuse_in_judged(sid, "triage")
     c = store.case(sid, cid)
     if not c or c["verdict"] != "FAIL":
         raise OqaError(f"{cid} is not a FAIL waiting for judgement.")
@@ -278,7 +288,7 @@ def settle_triage(sid, cid, cls, note, bd_ref=""):
 
 def finish_if_ready(sid):
     """Close the run (report, DONE) once nothing is running, queued, waiting for review or waiting for a FAIL judgement."""
-    if pending_reviews(sid) or pending_triage(sid):
+    if pending_reviews(sid) or pending_triage(sid) or judge.pending(sid):
         return False
     from . import repair
     if repair.open_count(sid):                       # a BLOCKED case still has edits left: the coordinator repairs it first
@@ -317,6 +327,8 @@ def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=s
                     checker = False
             number = (store.case(sid, cid)["attempts"] or 0) + 1
             blocked, warnings = precheck(sid, c, script.read_text(encoding="utf-8-sig"), checker or None, sess["ws"], profile)
+            if not blocked and (why := gates.lang_block(sid, c, checker or None)):      # read now: a language changed since env-check is a false FAIL waiting
+                blocked = {"verdict": "BLOCKED", "error": why, "error_class": "ENV", "dependency": "lang", "steps": []}
             if blocked:
                 d = case_dir(sid, cid) / ("batch" if number == 1 else f"batch{number}")
                 copy, digest = snapshot(script, d)
@@ -373,17 +385,27 @@ def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=s
             verdict = res["verdict"] if res["verdict"] in FINAL else "BLOCKED"
             res["verdict"] = verdict
             complete_steps(c, res)
-            if verdict == "PASS" and (flags := review_flags(res)):
+            judged = judge.enabled(sid)
+            if judged:
+                if flags := review_flags(res):
+                    res["review_flags"] = flags
+                judge.attach(sid, c, res, getattr(live, "page", None), number)       # the browser still shows the screen the case ended on
+                verdict = res["verdict"]
+            elif verdict == "PASS" and (flags := review_flags(res)):
                 res["review_flags"] = flags
                 store.event(sid, "review_required", cid, {"flags": flags})
-            if verdict == "FAIL":
+            if verdict == "FAIL" and not judged:
                 res["triage"] = {"status": "pending"}
             finished = time.time()
             store.finish_case(sid, cid, res, str(copy), finished)
             store.event(sid, "case_done", cid, {"verdict": verdict, "seconds": round(finished - started, 1), "fixes": 0, "batch": True})
             results[cid] = res
             _say(out, f"{cid}  {verdict}  {round(finished - started, 1)}s  {len(res.get('steps', []))} step(s)")
-            if verdict == "FAIL":
+            if judged and (res.get("judge") or {}).get("state") == "pending":
+                store.event(sid, "judge_needed", cid, {"raw": res["judge"]["raw"], "error": str(res.get("error") or "")[:300]})
+                _say(out, f"  -> {cid} {verdict} is a raw result, not a verdict yet: two judges answer through "
+                          f"`oqa session pack --session {sid} --case {cid} --role author|verifier` and `oqa session judge ...`")
+            elif verdict == "FAIL" and not judged:
                 store.event(sid, "fail_needs_triage", cid, {"error": str(res.get("error") or "")[:300]})
                 _say(out, f"  -> {cid} FAIL is not a result yet: judge it now (evidence, the script, the BD) and run "
                           f"`oqa session triage --session {sid} --case {cid} --class product|script|env|bd --note ...`")
@@ -456,7 +478,8 @@ def summary(sid):
             "counts": dict(Counter(c["verdict"] or c["status"] for c in cases)),
             "failures": [{"case": c["id"], "verdict": c["verdict"], "error": str((c.get("result") or {}).get("error") or "")[:240]}
                          for c in cases if c["verdict"] in ("FAIL", "BLOCKED")],
-            "missing_evidence": evidence_gaps(sid), "pending_reviews": pending_reviews(sid), "pending_triage": pending_triage(sid)}
+            "missing_evidence": evidence_gaps(sid), "pending_reviews": pending_reviews(sid), "pending_triage": pending_triage(sid), "pending_judge": judge.pending(sid),
+            "calibration": calibrate.report(sid)}
 
 
 def run_session(sid, *, ids=None, scripts=None, env_name="main", headless=True, parallel=1, out=sys.stdout, only_with_script=False, enforce_gates=False):
