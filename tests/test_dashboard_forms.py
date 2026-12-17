@@ -95,3 +95,36 @@ def test_accordions_and_dom_stay_stable_across_live_updates(tmp_path, page):
         assert page.locator("#case-detail details.compare").first.evaluate("el => el.open") is True
     finally:
         srv.shutdown()
+
+
+@pytest.mark.parametrize("width,height", [(1440, 600), (900, 650), (390, 680)])
+def test_review_dashboard_scrolls_as_one_page(tmp_path, page, width, height):
+    sid = _session(tmp_path)
+    store.add_cases(sid, [{"id": f"C{i}", "title": f"Case {i}"} for i in range(2, 41)])
+    for i in range(1, 20):
+        store.update_case(sid, f"C{i}", analysis={"verdict": "needs_info", "questions": ["Which value?"]}, status="REVIEW")
+    store.set_phase(sid, "REVIEW")
+    srv, url = _serve()
+    try:
+        page.set_viewport_size({"width": width, "height": height})
+        page.goto(f"{url}?session={sid}&ws=w")
+        page.locator("#notice li").last.wait_for(state="attached")
+        heading = page.locator(".sess-head")
+        heading.hover()
+        page.mouse.wheel(0, 575)
+        page.wait_for_function("window.scrollY >= 500")
+        assert heading.bounding_box()["y"] < 0
+        assert page.locator("#view-sessions").evaluate("el => el.scrollTop") == 0
+        page.locator(".case-row").last.scroll_into_view_if_needed()
+        assert page.locator("#cases").evaluate("el => el.scrollTop") == 0
+
+        if width <= 700:
+            case_row = page.locator('[data-case-id="C40"]')
+            case_row.click()
+            page.wait_for_function("window.scrollY === 0")
+            assert page.locator("#case-detail .detail-title:visible").inner_text() == "Case 40"
+            page.locator("#case-back").click()
+            page.wait_for_function("window.scrollY > 500")
+            assert case_row.evaluate("el => el === document.activeElement")
+    finally:
+        srv.shutdown()
