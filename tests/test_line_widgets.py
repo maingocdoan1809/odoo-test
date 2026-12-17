@@ -277,11 +277,11 @@ def test_many2one_reports_an_unset_dependency_without_querying_an_unresolved_dom
     ]}
     form = Form(o)
     form.values = MagicMock(return_value={"department_id": False})
-    value, reason = form._lookup_first("job_id")
-    assert value is None and "fields referenced by the live domain: department_id" in reason
+    candidates, reason = form._lookup_first("job_id")
+    assert candidates == [] and "fields referenced by the live domain: department_id" in reason
     form.values.return_value = {"department_id": "Engineering"}
-    value, reason = form._lookup_first("job_id")
-    assert value is None and "current form and context" in reason
+    candidates, reason = form._lookup_first("job_id")
+    assert candidates == [] and "current form and context" in reason
     o.rpc.search_read.assert_not_called()
 
 
@@ -297,7 +297,7 @@ def test_many2one_distinguishes_no_records_from_a_typing_hint():
     with pytest.raises(FixtureNeeded, match="data.create") as err:
         form._lookup_first("job_id")
     assert err.value.diagnosis["field"] == "job_id"
-    assert form._lookup_first("job_id") == ("Sales Manager", "")
+    assert form._lookup_first("job_id") == (["Sales Manager"], "")
 
 
 def test_radio_selection_error_lists_the_visible_labels():
@@ -337,9 +337,10 @@ def test_many2one_can_match_the_rendered_company_and_contact_across_a_separator(
 
 def test_save_reports_when_form_stays_dirty_without_a_validation_message(monkeypatch):
     o = MagicMock()
+    o.scope.return_value = o.page                           # a form on the page, not in a dialog: Save is judged by the page
     o.visible.return_value = [MagicMock()]
     o.page.url = "http://odoo/new"
-    o.page.evaluate.return_value = {"n": [], "d": [], "inv": []}
+    o.page.evaluate.return_value = {"n": [], "d": [], "inv": [], "formSaveVisible": False}
     clock = iter([0, 1, 5])
     monkeypatch.setattr("oqa.ui.widgets.time.time", lambda: next(clock))
     with pytest.raises(ToolError, match="Save neither succeeded nor showed a message"):
@@ -438,11 +439,13 @@ def test_missing_dialog_field_does_not_use_the_parent_form_metadata():
 
 def test_save_refusal_names_invalid_fields_alongside_odoo_notification():
     o = MagicMock()
+    o.scope.return_value = o.page
     o.visible.side_effect = [[MagicMock()], [MagicMock()]]
     o.page.evaluate.return_value = {
         "n": ["Missing required fields", "", ""],
         "d": [],
         "inv": ["resource_id", None, "date_from", "resource_id"],
+        "formSaveVisible": False,
     }
     with pytest.raises(ToolError) as refused:
         Form(o).save()

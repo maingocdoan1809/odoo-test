@@ -67,7 +67,7 @@ def register(sub, cmd_session):
     q.add_argument("--refs", nargs="*")
     q.add_argument("--files")
     q.add_argument("--profile", default="admin")
-    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "run", "reference", "wait", "ready", "watch", "digest", "summary", "approve-pass", "reject-pass", "requeue", "repair", "env-check", "env-gate", "triage", "sitemap"):
+    for name in ("dump", "read-layout", "cases", "patch-cases", "drop-cases", "prompt", "import-cases", "import-analysis", "run", "reference", "wait", "ready", "watch", "digest", "summary", "approve-pass", "reject-pass", "requeue", "repair", "env-check", "env-gate", "triage", "sitemap", "pack", "judge", "calibrate"):
         q = s.add_parser(name)
         q.add_argument("--session", required=True)
         if name in ("import-cases", "import-analysis", "patch-cases", "read-layout"):
@@ -91,6 +91,7 @@ def register(sub, cmd_session):
         if name == "reference":
             q.add_argument("--find", help="API keywords separated by |")
         if name == "requeue":
+            q.add_argument("--user-said", help="the user's own words reopening a judged FAIL, BLOCKED or UNDETERMINED")
             q.add_argument("--keep-evidence", action="store_true", help="retain screenshots from previous attempts")
         if name == "wait":
             q.add_argument("--timeout", type=int, default=600)
@@ -107,6 +108,14 @@ def register(sub, cmd_session):
             q.add_argument("--class", dest="cls", choices=("product", "script", "env", "bd"), help="product defect, wrong script, environment, or BD unclear")
             q.add_argument("--note", help="what the screen showed, what the approved text says, why this class")
             q.add_argument("--bd-ref", help="for product: the BD sheet/row or testcase cell the expectation comes from")
+        if name == "calibrate":
+            q.add_argument("--count", type=int, default=0, help="controls to build from cases judged PASS (omit to see the measurement so far)")
+        if name in ("pack", "judge"):
+            q.add_argument("--case", help="case id" + (" (omit to list what waits for the judges)" if name == "judge" else ""))
+            q.add_argument("--role", choices=("author", "verifier"), help="author: the agent that ran the case; verifier: another agent that sees the screen alone")
+        if name == "judge":
+            q.add_argument("--agent", help="name of the agent that answers; the verifier must be another one than the author")
+            q.add_argument("--answers", help="JSON file with the answers (the ANSWER line of `session pack` shows the shape)")
         if name == "sitemap":
             q.add_argument("--screen", help="action XML ID (default: next unread screen)")
             q.add_argument("--part", type=int, help="1-based chunk index (default: next unread part)")
