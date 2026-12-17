@@ -898,7 +898,8 @@ function render(force = false) {
     id: sess.id, wb: sess.workbook, phase, counts, sel: cases.filter(c => c.selected).length, total: cases.length,
     stepTotal, gapSteps, runSec: s.timing && s.timing.run, finishedCases,
     runId: running?.id, lastN: lastStep?.n, lastT: lastStep?.title,
-    missing: s.runner_missing, blockers: s.blockers, pendRev: Object.keys(s.pending_reviews || {}).length
+    missing: s.runner_missing, blockers: s.blockers, pendRev: Object.keys(s.pending_reviews || {}).length,
+    env: (s.env_gate || {}).items, pendTri: Object.keys(s.pending_triage || {})
   });
   if (headerSig !== S.sig.header) {
     S.sig.header = headerSig;
@@ -924,6 +925,14 @@ function render(force = false) {
     if (review && (s.blockers || []).length) notice += `<div class="notice">Cần xử lý trước khi chạy:<ul>${s.blockers.map(b => `<li>${esc(b)}</li>`).join("")}</ul></div>`;
     const reviews = s.pending_reviews || {};
     if (Object.keys(reviews).length) notice += `<div class="notice">${Object.keys(reviews).length} PASS cần người xác nhận trước khi đóng phiên. Chọn case bên trái để duyệt hoặc lọc bằng “Cần duyệt”.</div>`;
+    const gate = s.env_gate || {items: [], unresolved: []};
+    if (!["DONE"].includes(phase) && gate.items.some(i => i.status !== "ok")) {
+      notice += `<div class="notice"><b>Cổng môi trường</b>: chưa chạy được khi còn mục thiếu. Chỉ bạn mới được miễn từng mục.<ul>` +
+        gate.items.filter(i => i.status !== "ok").map(i => `<li><b>${esc(i.id)}</b> (${i.cases.length} case: ${esc(i.cases.slice(0, 8).join(", "))}${i.cases.length > 8 ? "…" : ""}): ${esc(i.detail)}.` +
+          (i.waived ? ' <span class="badge PASS">Đã miễn</span>' : ` Cách xử lý: ${esc(i.fix)} <button type="button" class="tonal sm" data-env-waive="${esc(i.id)}">Chấp nhận chạy không có mục này</button>`) + "</li>").join("") + "</ul></div>";
+    }
+    const tri = Object.keys(s.pending_triage || {});
+    if (tri.length) notice += `<div class="notice">${tri.length} FAIL chưa được đánh giá (${esc(tri.slice(0, 10).join(", "))}${tri.length > 10 ? "…" : ""}). FAIL chưa phải kết quả cho tới khi được phân loại product, script, env hoặc bd bằng <code>oqa session triage</code>; phiên chưa đóng được.</div>`;
     if (phase === "REPORT") notice += '<div class="notice">Kết quả các case đã lưu. Xuất báo cáo chưa xong: bấm Xuất Excel để thử lại.</div>';
     $("#notice").innerHTML = notice;
 
@@ -1493,6 +1502,11 @@ document.addEventListener("click", e => {
   else if (t.id === "resume") act("resume", {});
   else if (t.id === "rerun-failed") act("rerun-failed", {});
   else if (t.id === "confirm") act("confirm", {sha: S.state.sha});
+  else if (t.dataset && t.dataset.envWaive) {
+    const why = (window.prompt(`Lý do chấp nhận chạy khi thiếu ${t.dataset.envWaive}:`) || "").trim();
+    if (!why) { showToast("Miễn một yêu cầu môi trường cần ghi lý do.", "err"); return; }
+    act("env-waive", {requirement: t.dataset.envWaive, reason: why});
+  }
   else if (t.id === "export") location.href = `/api/report-download?session=${encodeURIComponent(S.sid)}`;
   else if (t.dataset && (t.dataset.approve || t.dataset.reject)) {
     const id = t.dataset.approve || t.dataset.reject, reject = !!t.dataset.reject;

@@ -16,11 +16,13 @@ Steps to run a workbook: `skills/odoo-test/SKILL.md`. This file is the process: 
 |---|---|---|
 | 1 | Read (`session new`, `cases`) | every case has id, title, steps; doubts printed by `oqa` are resolved |
 | 2 | Analyse (`session prompt` -> `import-analysis`) | no missing or unknown ids; each step has a basis (BD > testcase); `under_test`, `setup` and target UI `lang` listed |
+| 2a | Environment (`session env-gate`) | hard gate enforced by `oqa batch`: every analysis profile exists in the workspace with a saved password, PgAdmin answers when a case reads the DB, and no case needs a clock the tool cannot set. Only the user waives a requirement (`--waive ID --user-said`) |
 | 2b | Lang & Full Sitemap (`session env-check`, `session sitemap`) | hard gate enforced by `oqa batch`: profile Odoo language matches testcase UI language (`--sync-lang` or `--accept-lang`), and every chunk (`1..N`) of every screen in `analysis.screens` has been read in full in that language |
 | 3 | Approve (dashboard) | `session env-check` shown to the user; the user confirms; the plan hash must match |
 | 4 | Scripts | `oqa lint` passes; steps match the approved ones; no CSS, ids, sleeps or values of one run |
 | 5 | Run (`oqa batch`) | one browser per profile group; per case: its own steps, evidence, verdict; a browser error retries that case once |
 | 5b | Repair | a BLOCKED/ERROR case (class UI, SCRIPT, SETUP, TOOL_GAP) is never final on the first try: `oqa session repair` lists the error, the `o.free('ui', ...)` calls the tool suggests and the guidance; the coordinator edits the script, `oqa session repair --run` reruns only edited scripts. At most 2 repairs per case, then `repair_exhausted`. ENV and PRODUCT are not repaired by editing. The session does not close while a case still has repairs left; `oqa session repair --giveup [--ids ...]` keeps those cases BLOCKED and lets it close |
+| 5c | Judge FAIL (`session triage`) | every FAIL gets a class (product, script, env, bd) and a note before anything is reported; product needs a BD reference; the session does not close with a FAIL unjudged |
 | 6 | Evidence | every approved step has a before and an after picture, or a BLOCKED reason; `evidence_gaps` lists the rest |
 | 7 | Report | the workbook is exported from the stored results; a failure keeps the results and `oqa report` retries it |
 

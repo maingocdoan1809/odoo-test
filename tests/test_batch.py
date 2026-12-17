@@ -112,6 +112,9 @@ def test_a_failing_report_keeps_the_results_and_leaves_the_session_in_report(tmp
     monkeypatch.setattr(batch.report, "write", broken)
     sid = _session(tmp_path, ["C1", "C2"])
     batch.run_session(sid, scripts=str(tmp_path), out=None)
+    assert store.session(sid)["phase"] == "RUN"           # C2 FAILED: the session waits for someone to judge it
+    batch.settle_triage(sid, "C2", "product", "screen differs from the approved text", "testcase row 3")
+    batch.finish_if_ready(sid)
     assert store.session(sid)["phase"] == "REPORT"
     assert [store.case(sid, i)["verdict"] for i in ("C1", "C2")] == ["PASS", "FAIL"]
     assert any(e["kind"] == "report_failed" for e in store.events(sid))

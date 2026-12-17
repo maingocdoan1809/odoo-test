@@ -244,6 +244,9 @@ def require_ready(sid, *, rpc=None, ids=None):
             f"Run `oqa session import-analysis --session {sid} answer.json` first."
         )
 
+    from . import readiness
+    readiness.require(sid, ids)                      # profiles, PgAdmin, clock: nothing runs while one is missing, unless the user waived it
+
     lang_ev = _latest_lang_check(sid)
     if not lang_ev:
         raise OqaError(
