@@ -9,12 +9,16 @@ Same rules as [CLAUDE.md](CLAUDE.md). Read PLAN.md, LESSONS.md and HANDOFF.md **
 - **Never create, clone, copy, drop or restore a database or filestore.** Do not create a new Odoo/Docker environment. Use only what the user already has. If something is missing, ask.
 - The WSL workspace `astralink_local` (port 8081) mentioned in HANDOFF.md is not the Windows environment.
 
-- Test on Windows: `& "$env:USERPROFILE\.odoo-test-v2\venv\Scripts\python.exe" -m pytest` (no browser needed).
-- Every Odoo-base lesson goes into `oqa/ui/` with a test. Scripts never contain CSS, ids, action numbers, sleeps or values of one run.
+- Layout: `plugin/` holds the `oqa` engine, skills, and plugin tests; `studio/` holds OQA Studio (`backend/`, `web/`, `packaging/`, `tests/`); `docs/` holds Studio and Hybrid design/plan docs.
+- Test on Windows:
+  - Plugin: `$env:PYTHONPATH='plugin'; & "$env:USERPROFILE\.odoo-test-v2\venv\Scripts\python.exe" -m pytest plugin/tests`
+  - Studio backend: `$env:PYTHONPATH='plugin;studio\backend'; & "$env:USERPROFILE\.odoo-test-v2\venv\Scripts\python.exe" -m pytest studio/tests/backend`
+  - Studio web: `Set-Location studio\web; npm test -- --run`
+- Every Odoo-base lesson goes into `plugin/oqa/ui/` with a test. Scripts never contain CSS, ids, action numbers, sleeps or values of one run.
 - RPC writes only in `o.setup()`; what a testcase checks is verified on the screen.
-- Modules around 400–600 lines (no strict 400-line cap), core under 5k lines.
+- Keep modules focused (~400–600 lines where practical, no strict 400-line cap).
 - Test on WSL: the env is already there, do not report python/pytest as missing. `python` is not on PATH, use the existing venv:
-  `cd /home/doanmn/odoo-test-v2; PYTHONPATH=. ~/.odoo-test-v2/venv/bin/python -m pytest` (has playwright, openpyxl, pytest). See HANDOFF.md sections 2–3.
+  `cd /home/doanmn/odoo-test-v2; PYTHONPATH=plugin ~/.odoo-test-v2/venv/bin/python -m pytest plugin/tests` (has playwright, openpyxl, pytest). See HANDOFF.md sections 2–3.
 - Install the plugin for Claude, Codex and agy from git (`maingocdoan1809/odoo-test`, branch `v2`), not from a local folder. Commit and push first, then:
   Claude `claude plugin update odoo-test@odoo-test-marketplace` + `/reload-plugins`; Codex `codex plugin marketplace upgrade odoo-test-marketplace`;
   agy (no marketplace, always overwrites) `agy plugin install https://github.com/maingocdoan1809/odoo-test/tree/v2`.
