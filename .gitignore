@@ -1,9 +1,18 @@
 __pycache__/
 *.pyc
-.pytest_cache/
 /temp/
 /plugin/temp/
-.archify/
-.agent-room/
 debug.log
 *.result-*.xlsx
+
+# Ignore contents of hidden directories at any depth.
+**/.*/*
+
+# Shared repository configuration and plugin manifests.
+!/.github/**
+!**/.agents/plugins/
+**/.agents/plugins/*
+!**/.agents/plugins/marketplace.json
+!**/.claude-plugin/marketplace.json
+!**/.claude-plugin/plugin.json
+!**/.codex-plugin/plugin.json
