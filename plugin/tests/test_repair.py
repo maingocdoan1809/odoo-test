@@ -91,3 +91,25 @@ def test_giveup_closes_the_session_and_keeps_blocked(tmp_path, monkeypatch):
     assert done == ["C1"] and repair.queue(sid) == []
     c = store.case(sid, "C1")
     assert c["verdict"] == "BLOCKED" and c["result"]["repair_given_up"] is True
+
+
+def test_batch_records_script_sha_when_browser_start_fails(tmp_path, monkeypatch):
+    from oqa import OqaError
+    sid = _session(tmp_path)
+    script = tmp_path / "C1.py"
+    script.write_text('def test(o, data):\n    with o.step(1, "x"):\n        o.expect_visible(view="form")\n', encoding="utf-8")
+    store.update_case(sid, "C1", script=str(script), analysis={"profile": "admin", "steps": [{"n": 1}]})
+
+    class BoomLive:
+        def __init__(self, *a, **k):
+            raise OqaError("Cannot connect to Odoo")
+
+    monkeypatch.setattr(batch, "Live", BoomLive)
+    monkeypatch.setattr(batch.report, "write", lambda s: None)
+    batch.run_session(sid, scripts=str(tmp_path), out=None)
+    [item] = repair.queue(sid, scripts=str(tmp_path))
+    assert item["edited"] is False
+    script.write_text('def test(o, data):\n    with o.step(1, "fixed"):\n        o.expect_visible(view="form")\n', encoding="utf-8")
+    [item2] = repair.queue(sid, scripts=str(tmp_path))
+    assert item2["edited"] is True
+

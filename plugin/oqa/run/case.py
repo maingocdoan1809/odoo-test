@@ -69,7 +69,7 @@ def pgadmin_config(ws_data, env_name):
 
 class Live:
     def __init__(self, ws, env_name, profile, out, *, case="", plan=None, headless=True, run_id=None, files_dir=None,
-                 fixture_run=None, fixtures=None, compact_evidence=False):
+                 fixture_run=None, fixtures=None, compact_evidence=False, shared_scope=""):
         from playwright.sync_api import sync_playwright
 
         from ..ui.session import VIEWPORT
@@ -104,7 +104,7 @@ class Live:
                 fit_window(self.page)
             self.screens, self._ws_data, self._env, self._compact = {}, ws_data, e, compact_evidence
             self.ws, self._run_id, self._files_dir, self._fixture_run = ws, run_id, files_dir, fixture_run
-            self._fixtures = fixtures
+            self._fixtures, self._shared_scope = fixtures, shared_scope
             self.step_progress = None
             self.bind_case(case, self.plan, self.out)
             self.page.goto(e["url"] + "/web", wait_until="domcontentloaded", timeout=45000)
@@ -135,6 +135,7 @@ class Live:
                       sitemap_screens=self.screens, plan=self.plan)
         self.o.compact_evidence = self._compact
         self.o.profile, self.o.ws, self.o.env_name, self.o.pgadmin_config = self.profile, self.ws, self.env_name, pgadmin_config(self._ws_data, self.env_name)
+        self.o.shared_scope = getattr(self, "_shared_scope", "")
         self.o.step_progress = self.step_progress
         fixtures = self._fixtures
         self.data = Data(self.o, prefix=self._ws_data.get("test_prefix", "AUTO_TEST_"), case=case, run_id=self._run_id, files_dir=self._files_dir,

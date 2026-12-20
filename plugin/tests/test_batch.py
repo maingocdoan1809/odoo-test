@@ -196,3 +196,16 @@ def test_every_expected_point_is_listed_and_an_unchecked_one_holds_the_pass(tmp_
 
 def test_split_points_keeps_a_text_without_numbers_as_one_point():
     assert batch.split_points("Hiển thị đúng") == ["Hiển thị đúng"] and batch.split_points("") == []
+
+
+def test_stop_is_scoped_per_session(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    sid_a = _session(tmp_path / "a", ["C1"])
+    sid_b = _session(tmp_path / "b", ["C1"])
+    batch._stop_event(sid_a).clear()
+    batch._stop_event(sid_b).clear()
+    batch.stop(sid_a)
+    assert batch._stop_event(sid_a).is_set() is True
+    assert batch._stop_event(sid_b).is_set() is False
+

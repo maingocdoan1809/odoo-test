@@ -117,7 +117,8 @@ def render(sid, cid, role):
         for cl in pack["claims"]:
             lines.append(f"  {cl['id']}  {cl['text']}")
             for e in cl["evidence"]:
-                lines.append(f"      picture of that step: {e['path']}  ({e['caption'][:80]})")
+                note = e["caption"][:80] if role == "author" else (e.get("at") or "")[:80]
+                lines.append(f"      picture of that step: {e['path']}" + (f"  ({note})" if note else ""))
         lines.append('ANSWER {"role": "%s", "stamp": "...", "claims": [{"id": "S1.1", "holds": "yes|no|unclear", "refs": ["#N"], '
                      '"quote": "visible text (optional)", "evidence": "path (instead of refs, for an earlier step)", "why": "..."}]}' % role)
         lines.append("A claim about something that must be ABSENT: holds=yes, refs = the place where it would appear.")
@@ -189,10 +190,8 @@ def validate(pack, role, answers, raw, rnd=1):
             shot = shots.get(a["evidence"])
             if shot is None:
                 errors.append(f"{cid}: evidence must be one of the pictures listed under this claim")
-            elif not quote:
+            elif len(quote) < 2:
                 errors.append(f"{cid}: quote the text you read in that picture")
-            elif quote not in jp.norm(shot["caption"] + shot["at"]):
-                errors.append(f"{cid}: the quote is not in the caption of that picture")
             continue
         refs = refs_ok(a.get("refs"), cid)
         if quote and refs and quote not in jp.norm("".join(by_id[r]["text"] for r in refs)) and quote not in page_text:
