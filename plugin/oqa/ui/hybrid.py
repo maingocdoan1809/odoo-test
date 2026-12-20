@@ -101,15 +101,36 @@ class BrowserUI:
             return self.baseline(s, cmd) if op == "save" else None
         if op in {"read", "expect.field", "set"}:
             field = args.get("field") or args.get("name") or next(iter(args["values"]))
+            if locator and locator.startswith("tab:"):
+                tab_name = locator[4:].strip()
+                if not tab_name:
+                    raise LocatorError("Specify a visible notebook tab name")
+                try:
+                    self.o.notebook.open(tab_name)
+                except Exception as exc:
+                    raise LocatorError(f"Notebook tab unavailable: {tab_name}") from exc
+                after = self.location()
+                if (after.get("dialog") or after.get("model") != target["model"]
+                        or (target.get("view") and after.get("view") != target["view"])
+                        or (target.get("id") is not None and after.get("id") != target["id"])):
+                    raise Blocked("Tab switch changed record or view")
+                try:
+                    return self.o.form.widget(field, for_read=op != "set")
+                except Exception as exc:
+                    raise LocatorError("Field unavailable") from exc
+            resolved = None
             if locator and locator != field:
                 node = self.o.page.get_by_label(locator, exact=True)
                 if node.count() != 1:
                     raise LocatorError("Select a unique field")
                 if node.evaluate("e=>e.closest('.o_field_widget')?.getAttribute('name')") != field:
                     raise Blocked("Wrong field")
+                resolved = node.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " o_field_widget ")][1]')
             try:
                 return self.o.form.widget(field, for_read=op != "set")
             except Exception as exc:
+                if resolved is not None and resolved.count() == 1:
+                    return resolved
                 raise LocatorError("Field unavailable") from exc
         if op == "save":
             controls = self.o.page.locator(".o_form_button_save:visible")
@@ -122,6 +143,27 @@ class BrowserUI:
         elif locator:
             raise Blocked("No approved locator change")
         return None
+
+    def observe(self):
+        """Read-only snapshot for a paused command: location, proof screenshot, visible controls and notebook tabs."""
+        data = {"location": self.location(), "image": self.proof()}
+        try:
+            from ..run import judge_pack as jp
+            dom = self.o.page.evaluate(jp.ELEMENTS_JS, 80)
+            if isinstance(dom, dict) and isinstance(dom.get("elements"), list):
+                data["elements"] = [jp.element_line(e) for e in dom["elements"][:80]]
+        except Exception:
+            pass
+        try:
+            tabs = self.o.page.evaluate(
+                "() => [...document.querySelectorAll('.o_notebook .nav-link')]"
+                ".filter(e => e.offsetParent !== null).map(e => (e.innerText || '').trim()).filter(Boolean)"
+            )
+            if isinstance(tabs, list) and tabs:
+                data["tabs"] = tabs[:20]
+        except Exception:
+            pass
+        return data
 
     def proof(self):
         path = self.o.evidence_dir / ("hybrid-" + uuid4().hex + ".png")
@@ -231,28 +273,46 @@ class BrowserUI:
 
     def baseline(self, s, cmd):
         target = cmd["target"]
-        marker = target["marker"]
-        key = s["attempt"] + "." + cmd["id"]
-        if marker["value"] != key or self.matches(target):
-            raise Blocked("Save marker not fresh")
-        read = self.o.list.inline_value if target["view"] == "list" else self.o.form.read
-        if read(marker["field"]) != key:
-            raise Blocked("Missing attempt marker on the edited record")
-        return {"baseline": {"marker": key, "absent": True, "trial": s["trial"]}}
+        marker = target.get("marker")
+        if marker:
+            key = s["attempt"] + "." + cmd["id"]
+            if marker["value"] != key or self.matches(target):
+                raise Blocked("Save marker not fresh")
+            read = self.o.list.inline_value if target["view"] == "list" else self.o.form.read
+            if read(marker["field"]) != key:
+                raise Blocked("Missing attempt marker on the edited record")
+            return {"baseline": {"marker": key, "absent": True, "trial": s["trial"]}}
+        rec_id = target.get("id")
+        if not rec_id or target.get("view") != "form":
+            raise Blocked("Save without marker requires an existing form record")
+        rows = self.o.rpc.search_read(target["model"], [["id", "=", rec_id]], ["write_date"], limit=1)
+        if len(rows) != 1 or not rows[0].get("write_date"):
+            raise Blocked("Cannot read record write_date baseline before save")
+        return {"baseline": {"record_id": rec_id, "write_date": rows[0]["write_date"], "trial": s["trial"]}}
 
     def confirmed(self, s, cmd, loc):
         target = cmd["target"]
-        marker = target["marker"]
-        key = s["attempt"] + "." + cmd["id"]
-        if (s.get("baseline") != {"marker": key, "absent": True, "trial": s["trial"]}
-                or marker["value"] != key or not target.get("post") or loc.get("dialog")
-                or loc.get("model") != target["model"] or loc.get("view") != "form"
-                or not loc.get("id") or target.get("id", loc["id"]) != loc["id"]):
+        marker = target.get("marker")
+        if (not target.get("post") or loc.get("dialog") or loc.get("model") != target["model"]
+                or loc.get("view") != "form" or not loc.get("id") or target.get("id", loc["id"]) != loc["id"]):
             raise Blocked("Save not attributable to this command")
-        rows = self.matches(target)
-        if len(rows) != 1 or rows[0]["id"] != loc["id"]:
-            raise Blocked("Save marker missing or ambiguous")
-        fields = [*target["post"].items(), (marker["field"], key)]
+        if marker:
+            key = s["attempt"] + "." + cmd["id"]
+            if s.get("baseline") != {"marker": key, "absent": True, "trial": s["trial"]} or marker["value"] != key:
+                raise Blocked("Save not attributable to this command")
+            rows = self.matches(target)
+            if len(rows) != 1 or rows[0]["id"] != loc["id"]:
+                raise Blocked("Save marker missing or ambiguous")
+            fields = [*target["post"].items(), (marker["field"], key)]
+        else:
+            base = s.get("baseline") or {}
+            if (base.get("record_id") != loc["id"] or base.get("trial") != s["trial"]
+                    or not base.get("write_date")):
+                raise Blocked("Save not attributable to this command")
+            rows = self.o.rpc.search_read(target["model"], [["id", "=", loc["id"]]], ["write_date"], limit=1)
+            if len(rows) != 1 or not rows[0].get("write_date") or rows[0]["write_date"] == base["write_date"]:
+                raise Blocked("Save commit unconfirmed on existing record")
+            fields = list(target["post"].items())
         actual = {name: self.o.form.read(name) for name, _ in fields}
         if any(actual[name] != wanted for name, wanted in fields):
             raise Blocked("Save postcondition unconfirmed")
@@ -263,12 +323,22 @@ class BrowserUI:
         if cmd["op"] not in ("save", "autosave") or not s.get("baseline"):
             return None
         target = cmd["target"]
-        rows = self.matches(target)
-        if len(rows) != 1 or target.get("id", rows[0]["id"]) != rows[0]["id"]:
-            return None
         if self.o.page.locator(".o_form_button_save:visible, .o_selected_row .o_field_widget:visible").count() or self.location().get("dialog"):
             return None
-        self.o.open(target["action_xmlid"], rows[0]["id"])
+        if target.get("marker"):
+            rows = self.matches(target)
+            if len(rows) != 1 or target.get("id", rows[0]["id"]) != rows[0]["id"]:
+                return None
+            rec_id = rows[0]["id"]
+        else:
+            base = s.get("baseline") or {}
+            rec_id = target.get("id")
+            if not rec_id or base.get("record_id") != rec_id or not base.get("write_date"):
+                return None
+            rows = self.o.rpc.search_read(target["model"], [["id", "=", rec_id]], ["write_date"], limit=1)
+            if len(rows) != 1 or not rows[0].get("write_date") or rows[0]["write_date"] == base["write_date"]:
+                return None
+        self.o.open(target["action_xmlid"], rec_id)
         result = self.confirmed(s, cmd, self.location())
         if cmd.get("point"):
             result["mismatch"] = True
