@@ -27,7 +27,13 @@ from .context import case_dir, session_dir
 
 FINAL = {"PASS", "FAIL", "BLOCKED"}
 DEFAULT_VALUE = re.compile(r"(?:got\s+(?:0(?:\.0+)?|false|null|\"\"|'')|=\s*'?0(?:\.0+)?'?\s*\u2713)$", re.I)
-_stop = threading.Event()
+_stops_lock = threading.Lock()
+_stops = {}
+
+
+def _stop_event(sid):
+    with _stops_lock:
+        return _stops.setdefault(sid, threading.Event())
 
 INFRA = ("Target closed", "Target page", "browser has been closed", "Connection closed", "net::ERR", "Timeout 45000ms", "inside the asyncio loop")
 
@@ -320,22 +326,24 @@ def _dependency_run(sid, link, env_name):
 
 
 def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=sys.stdout, wait_between=0.0,
-              links=None):
+              links=None, shared_scope=""):
     """Run a browser lane in workbook order and reuse its browser while the profile stays the same."""
     sess = store.session(sid)
     default_profile = sess["data"].get("profile") or "admin"
     profile = None
     links = links or {}
+    stop_ev = _stop_event(sid)
     results, live, checker, env_info = {}, None, None, None
 
     def open_live(c):
         d = case_dir(sid, c["id"]) / "batch"
         return Live(sess["ws"], env_name, profile, d, case=c["id"], plan=plan_of(c), headless=headless,
-                    run_id=paths.run_id(), files_dir=sess["data"].get("files_dir"), compact_evidence=False)
+                    run_id=paths.run_id(), files_dir=sess["data"].get("files_dir"), compact_evidence=False,
+                    shared_scope=shared_scope)
 
     try:
         for c in group:
-            if _stop.is_set():
+            if stop_ev.is_set():
                 return results
             cid, script = c["id"], _script_for(sid, c, scripts)
             link = links.get(cid)
@@ -384,7 +392,7 @@ def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=s
                 _say(out, f"{cid}  BLOCKED  {blocked['error_class']}  {blocked['error'][:120]}")
                 continue
             for attempt in (1, 2):
-                if _stop.is_set():
+                if stop_ev.is_set():
                     return results
                 number = (store.case(sid, cid)["attempts"] or 0) + 1
                 d = case_dir(sid, cid) / ("batch" if number == 1 else f"batch{number}")
@@ -419,6 +427,9 @@ def run_group(sid, group, *, scripts=None, env_name="main", headless=True, out=s
                     res = {"verdict": "BLOCKED", "error": str(err), "steps": []}
                 except Exception as err:                               # noqa: BLE001 - a dead browser must not stop the group
                     res = {"verdict": "ERROR", "error": f"{type(err).__name__}: {err}", "steps": []}
+                res.setdefault("script_sha256", digest)
+                res.setdefault("shared_sha256", shared_digest)
+                res.setdefault("warnings", warnings)
                 if _is_infra(res) or (res.get("verdict") == "ERROR" and not res.get("steps")):
                     if live is not None:
                         live.close()
@@ -508,7 +519,7 @@ def active(sid):
 
 
 def stop(sid, reason="user"):
-    _stop.set()
+    _stop_event(sid).set()
     with _children_lock:
         procs = list(_children)
     for p in procs:
@@ -548,7 +559,10 @@ def run_session(sid, *, ids=None, scripts=None, env_name="main", headless=True, 
                 rpc = None
         gates.require_ready(sid, rpc=rpc, ids=ids)
     with run_lock(session_dir(sid) / "runner.lock"):
-        _stop.clear()
+        from ..ui import proof
+        stop_ev = _stop_event(sid)
+        stop_ev.clear()
+        shared_scope = f"{sid}:{paths.run_id()}"
         for c in store.cases(sid):
             if c["selected"] and c["status"] == "RUNNING":
                 store.update_case(sid, c["id"], status="STOPPED")
@@ -563,13 +577,17 @@ def run_session(sid, *, ids=None, scripts=None, env_name="main", headless=True, 
         _say(out, f"{len(cases)} case(s), {len(batches)} browser(s)")
         store.set_phase(sid, "RUN")
         results = {}
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            def run_lane(lane):
-                return run_group(sid, lane, scripts=scripts, env_name=env_name, headless=headless, out=out, links=links)
+        try:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                def run_lane(lane):
+                    return run_group(sid, lane, scripts=scripts, env_name=env_name, headless=headless, out=out,
+                                     links=links, shared_scope=shared_scope)
 
-            for part in pool.map(run_lane, batches):
-                results.update(part)
-        if _stop.is_set():
+                for part in pool.map(run_lane, batches):
+                    results.update(part)
+        finally:
+            proof.reset_shared(shared_scope)
+        if stop_ev.is_set():
             return results
         gaps = evidence_gaps(sid, set(results))
         if gaps:

@@ -19,6 +19,17 @@ from .context import case_dir
 BRACKET = re.compile(r"\[[^\]]+\]")
 # Labels a form could plausibly have. One that is on no part of the page is chosen, so the claim is false and still reads like the others.
 LABELS = ("承認", "印刷", "エクスポート", "削除", "複製", "アーカイブ", "Approve", "Print", "Duplicate", "Delete", "Xác nhận", "Phê duyệt", "Gửi duyệt")
+NEGATIVE = re.compile(
+    r"(?:không\s+(?:hiển\s+thị|xuất\s+hiện|có|tồn\s+tại|thấy)|bị\s+ẩn|phải\s+ẩn|vắng\s+mặt|"
+    r"\b(?:not\s+(?:visible|displayed|shown|present)|must\s+not|absent|hidden|disappear(?:s|ed)?|no\s+longer)\b|"
+    r"非表示|表示されない|表示しない|存在しない)",
+    re.I,
+)
+
+
+def is_negative_claim(text):
+    """True when the claim asserts absence/hiding; swapping its [label] for a missing label would leave it TRUE."""
+    return bool(NEGATIVE.search(str(text or "")))
 
 
 def _label(page_text, rng):
@@ -27,9 +38,10 @@ def _label(page_text, rng):
 
 
 def mutate(text, rng, page_text=""):
-    """The claim made false: its first [label] replaced by a label that is on no part of the page; a claim without one gets a new requirement."""
+    """The claim made false: its first [label] replaced by a label that is on no part of the page; a negative claim or one
+    without brackets gets a positive false requirement so it cannot stay true."""
     label = _label(page_text, rng)
-    if BRACKET.search(text):
+    if BRACKET.search(text) and not is_negative_claim(text):
         return BRACKET.sub(f"[{label}]", text, count=1)
     return f"Hiển thị mục [{label}] trên màn hình"
 
@@ -47,7 +59,7 @@ def sources(sid):
     out = []
     for c in store.cases(sid):
         j = judge.judge_of(c)
-        if c["selected"] and not j.get("control") and j.get("state") == "done" and j.get("outcome") == vd.PASS and j.get("folder"):
+        if c["selected"] and not j.get("control") and j.get("state") == "done" and j.get("outcome") == vd.PASS and j.get("folder") and j.get("claims"):
             out.append(c)
     return out
 
@@ -72,7 +84,8 @@ def create(sid, count=2, seed=None):
         pack["text"] = paths.read_json(target / "elements.json").get("text", "")
         for role in jp.ROLES:                                     # the copy's pictures, not the source's
             pack["roles"][role]["image"] = str(target / Path(pack["roles"][role]["image"]).name)
-        claim = rng.choice(pack["claims"])
+        candidates = [c for c in pack["claims"] if not is_negative_claim(c["text"])] or pack["claims"]
+        claim = rng.choice(candidates)
         claim.update(text=mutate(claim["text"], rng, pack.get("text", ""))[:600], source="")
         pack.update(raw=vd.GREEN, error="", flags=[], script=None)
         pack.pop("text", None)

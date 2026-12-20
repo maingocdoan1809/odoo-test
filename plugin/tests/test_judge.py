@@ -500,3 +500,51 @@ def test_a_judge_that_approves_the_false_claim_loses_its_approvals(tmp_path, mon
     judge.submit(sid, "C1", "author", "agent-c", _answer(sid, "C1", "author"))                 # another agent judges it again
     again = judge.submit(sid, "C1", "verifier", "agent-b", _answer(sid, "C1", "verifier"))
     assert again["outcome"] == "PASS" and store.case(sid, "C1")["result"]["judge"]["history"]
+
+
+def test_fail_evidence_is_kept_verifier_hides_caption_and_visual_quote_is_accepted(tmp_path, monkeypatch):
+    class FailShotLive(FakeLive):
+        def run(self, script):
+            png = Path(script).parent / f"{self.case}-fail.png"
+            Image.new("RGB", (4, 4)).save(png)
+            ev = [{"path": str(png), "phase": None, "caption": "FAIL: Icon Save: expected 1, got 0", "ok": False, "framed": True,
+                   "at": "auto.report.settings form"}]
+            return {"case": self.case, "verdict": "FAIL", "error": "ExpectFailed: Icon Save: expected 1, got 0",
+                    "steps": [{"n": 1, "status": "FAIL", "evidence": ev}]}
+
+    monkeypatch.setattr(batch, "Live", FailShotLive)
+    monkeypatch.setattr(batch.report, "write", lambda sid: None)
+    sid = _session(tmp_path)
+    batch.run_session(sid, scripts=str(tmp_path), out=None)
+    case = store.case(sid, "C1")
+    claims = jp.claims_for(case, case["result"])
+    assert len(claims[0]["evidence"]) == 1 and claims[0]["evidence"][0]["path"].endswith("C1-fail.png")
+    verifier = judge.render(sid, "C1", "verifier")
+    assert "C1-fail.png" in verifier and "expected 1, got 0" not in verifier and "FAIL:" not in verifier
+    author = judge.render(sid, "C1", "author")
+    assert "FAIL: Icon Save: expected 1, got 0" in author
+    shot = claims[0]["evidence"][0]["path"]
+    ans = _answer(sid, "C1", "verifier")
+    ans["claims"][1].update(evidence=shot, quote="Actual text seen in screenshot")
+    del ans["claims"][1]["refs"]
+    assert judge.submit(sid, "C1", "verifier", "agent-b", ans)["accepted"] is True
+    bad = _answer(sid, "C1", "author")
+    bad["claims"][1].update(evidence=shot, quote="x")
+    del bad["claims"][1]["refs"]
+    res = judge.submit(sid, "C1", "author", "agent-a", bad)
+    assert res["accepted"] is False and any("quote the text" in e for e in res["errors"])
+
+
+def test_mutate_turns_negative_bracket_claims_into_positive_false_requirements():
+    rng = random.Random(7)
+    page = "新規 自動レポート"
+    for text in (
+        "Nút [Approve] bị ẩn không hiển thị",
+        "Button [Delete] must not be visible",
+        "ボタン [削除] が非表示になる",
+    ):
+        assert calibrate.is_negative_claim(text)
+        mutated = calibrate.mutate(text, rng, page)
+        assert mutated.startswith("Hiển thị mục [")
+        assert "không hiển thị" not in mutated and "must not" not in mutated and "非表示" not in mutated
+

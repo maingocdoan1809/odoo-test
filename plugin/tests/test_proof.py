@@ -120,6 +120,22 @@ def test_shared_fixture_is_built_once(tmp_path):
         second.shared("x", lambda data: 1)
 
 
+def test_shared_fixture_is_isolated_by_run_scope_and_reset(tmp_path):
+    from oqa.ui import proof
+
+    a, b = _odoo(tmp_path), _odoo(tmp_path)
+    for o, scope in ((a, "run-1"), (b, "run-2")):
+        o.in_setup = True
+        o.data = MagicMock()
+        o.shared_scope = scope
+    assert a.shared("same-key", lambda data: {"v": 1}) == {"v": 1}
+    assert b.shared("same-key", lambda data: {"v": 2}) == {"v": 2}
+    proof.reset_shared("run-1")
+    assert a.shared("same-key", lambda data: {"v": 3}) == {"v": 3}
+    assert b.shared("same-key", lambda data: {"v": 99}) == {"v": 2}
+    proof.reset_shared("run-2")
+
+
 def _case(expected, points=()):
     return {"analysis": {"steps": [{"n": 1, "expected": expected, "points": list(points)}]}, "raw": {}}
 

@@ -85,9 +85,16 @@ def claims_for(case, res):
         # The approved text itself (the verified quote of the testcase or BD), not the analysis' paraphrase of it: a paraphrase such as
         # "use image7 to check the order" cannot be judged on a screen.
         texts = split_claims(oracle.get("quote")) or [t for p in step.get("points") or [] for t in split_claims(p)] or split_claims(step.get("expected"))
-        shots = [{"path": e["path"], "caption": e.get("caption", ""), "at": e.get("at", "")}
-                 for e in (steps.get(n) or {}).get("evidence") or []
-                 if e.get("ok") and e.get("framed") and e.get("phase") != "before" and e.get("path")][:6]
+        shots, seen_paths = [], set()
+        for e in (steps.get(n) or {}).get("evidence") or []:
+            path = e.get("path")
+            if not path or path in seen_paths or e.get("phase") == "before":
+                continue
+            if e.get("framed") or e.get("ok") is False:
+                seen_paths.add(path)
+                shots.append({"path": path, "caption": e.get("caption", ""), "at": e.get("at", "")})
+                if len(shots) >= 6:
+                    break
         for k, t in enumerate(texts, 1):
             claims.append({"id": f"S{n}.{k}", "step": n, "text": t[:600], "evidence": shots, "source": oracle.get("ref") or ""})
     if not claims:

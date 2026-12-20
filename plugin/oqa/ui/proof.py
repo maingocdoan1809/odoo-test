@@ -22,6 +22,16 @@ _LOCKS = {}
 _SHARED = {}
 
 
+def reset_shared(scope=None):
+    """Drop cached o.shared() fixtures for one run scope (or all scopes when scope is None)."""
+    with _GUARD:
+        if scope is None:
+            _SHARED.clear()
+        else:
+            for k in [k for k in _SHARED if k[2] == scope]:
+                _SHARED.pop(k, None)
+
+
 def forms(value):
     """The comparable spellings of a value: spaces and thousand separators removed, one entry for each item of a list."""
     if isinstance(value, (list, tuple, set, frozenset)):
@@ -139,7 +149,7 @@ class Proof:
         per-case data for what a case changes."""
         if not self.in_setup:
             raise ToolError("o.shared(...) belongs inside `with o.setup():`.")
-        slot_key = (getattr(self, "ws", ""), getattr(self, "env_name", ""), str(key))
+        slot_key = (getattr(self, "ws", ""), getattr(self, "env_name", ""), getattr(self, "shared_scope", ""), str(key))
         with _GUARD:
             slot = _SHARED.setdefault(slot_key, {"lock": threading.Lock(), "done": False, "value": None})
         with slot["lock"]:
