@@ -7,20 +7,22 @@ Design: [PLAN.md](PLAN.md). What v1 taught: [LESSONS.md](LESSONS.md).
 
 | Path | What |
 |---|---|
-| `bin/oqa`, `bin/oqa.cmd`, `bootstrap.py` | launchers: find a working Python 3.10+ (skip the Store stub), build `~/.odoo-test-v2/venv`, run `python -m oqa` |
-| `oqa/cli.py` | commands |
-| `oqa/store.py` | all state in `~/.odoo-test-v2/oqa.db` (SQLite) |
-| `oqa/workbook.py` | read cases (header synonyms EN/VI/JA, or the agent maps any layout; text always copied from cells), write results |
-| `oqa/odoo/` | JSON-RPC, sitemap (menus/actions by XML ID), view metadata and modifier evaluation |
-| `oqa/ui/` | the Odoo UI library scripts use: form, list, checks, evidence, data, PgAdmin |
-| `oqa/run/` | run a script (`case.py`), script rules (`lint.py`), regression |
-| `oqa/run/batch.py` | run many cases in one browser, step events for the dashboard, evidence check, report |
-| `oqa/analyze.py`, `oqa/flow.py`, `oqa/report.py` | analysis, orchestration, Excel |
-| `oqa/web/` | dashboard |
+| `plugin/bin/oqa`, `plugin/bin/oqa.cmd`, `plugin/bootstrap.py` | launchers: find a working Python 3.10+ (skip the Store stub), build `~/.odoo-test-v2/venv`, run `python -m oqa` |
+| `plugin/oqa/cli.py`, `cli_commands.py`, `cli_compiler.py` | CLI commands, semantic action dispatcher, JSONL recording compiler |
+| `plugin/oqa/store.py` | all state in `~/.odoo-test-v2/oqa.db` (SQLite) |
+| `plugin/oqa/workbook.py` | read cases (header synonyms EN/VI/JA, or the agent maps any layout; text always copied from cells), write results |
+| `plugin/oqa/odoo/` | JSON-RPC, sitemap (menus/actions by XML ID), view metadata and modifier evaluation |
+| `plugin/oqa/ui/` | the Odoo UI library scripts use: form, list, checks, evidence, data, PgAdmin, Hybrid `BrowserUI` |
+| `plugin/oqa/run/` | case runner (`case.py`), batch (`batch.py`), judge/verdict/calibrate, lint, preflight, repair, regression |
+| `plugin/oqa/hybrid/`, `plugin/oqa/daemon/` | Hybrid v1 declarative runner, framed journal, local browser daemon |
+| `plugin/oqa/analyze.py`, `plugin/oqa/report.py` | analysis and Excel export |
+| `plugin/oqa/web/` | standalone OQA dashboard |
+| `studio/backend/`, `studio/web/`, `studio/packaging/` | OQA Studio FastAPI backend, React/Vite web UI, MCP bridge, packaging |
+| `docs/` | Studio and Hybrid v1 design/plan/acceptance documents |
 
 ## Standard Odoo views
 
-The [script API](oqa/prompts/api.md) documents the helpers and checks used by generated scripts. Available controls follow the loaded view and the signed-in profile.
+The [script API](plugin/oqa/prompts/api.md) documents the helpers and checks used by generated scripts. Available controls follow the loaded view and the signed-in profile.
 
 | View | UI coverage |
 | --- | --- |
@@ -41,13 +43,15 @@ Use `oqa ws bd library NAME PATH --map D0036=sh.helpdesk.team` to register a sha
 
 Run tests with the v2 environment.
 
-- Windows PowerShell: `& "$env:USERPROFILE\.odoo-test-v2\venv\Scripts\python.exe" -m pytest`
-- WSL: `PYTHONPATH=. ~/.odoo-test-v2/venv/bin/python -m pytest`
+- Windows PowerShell (plugin): `$env:PYTHONPATH='plugin'; & "$env:USERPROFILE\.odoo-test-v2\venv\Scripts\python.exe" -m pytest plugin/tests`
+- Windows PowerShell (Studio backend): `$env:PYTHONPATH='plugin;studio\backend'; & "$env:USERPROFILE\.odoo-test-v2\venv\Scripts\python.exe" -m pytest studio/tests/backend`
+- Windows PowerShell (Studio frontend): `Set-Location studio\web; npm test -- --run`
+- WSL (plugin): `PYTHONPATH=plugin ~/.odoo-test-v2/venv/bin/python -m pytest plugin/tests`
 
 Use `oqa script <file> --ws <ws>` for live Odoo checks.
 
 ## Package the skill
 
-Run `python bin/package_skill.py`. Extract `temp/dist/odoo-test-skill.zip` into your CLI's skills directory. For Codex on Windows, the user-level file is `%USERPROFILE%\.agents\skills\odoo-test\SKILL.md`. Keep the entire folder with the launchers and runtime.
+Run `python plugin/bin/package_skill.py`. Extract `temp/dist/odoo-test-skill.zip` into your CLI's skills directory. For Codex on Windows, the user-level file is `%USERPROFILE%\.agents\skills\odoo-test\SKILL.md`. Keep the entire folder with the launchers and runtime.
 
 On Windows, use the AI CLI you work in (Claude, Codex or Copilot; oqa starts none itself) and make sure Python 3.10 or newer works from a new terminal. From the extracted skill folder run `.\bin\oqa.cmd doctor --fix`. The launcher creates oqa's own virtual environment and installs its Python packages and Chromium. Configure a workspace for an existing Odoo connection. Set `OQA_USE_SYSTEM_PYTHON=1` only when using a Python installation that already has the oqa dependencies.
