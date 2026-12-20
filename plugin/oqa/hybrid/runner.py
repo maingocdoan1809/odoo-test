@@ -207,10 +207,11 @@ class Runner:
             s.update(status="SENT", pending=cmd["op"] not in READ)
             emit(log, s, "dispatch")
             token = fence(s)
-            try:
-                result = self.ui.perform(s, cmd, control)
-            except Exception as exc:
-                result = {"error": type(exc).__name__}
+            dispatched = deepcopy(s)
+        try:
+            result = self.ui.perform(dispatched, cmd, control)
+        except Exception as exc:
+            result = {"error": type(exc).__name__}
         return self.accept(token, result)
 
     def accept(self, token, result):

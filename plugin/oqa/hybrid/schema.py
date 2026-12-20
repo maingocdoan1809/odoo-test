@@ -114,13 +114,19 @@ def validate(commands, expected):
                     for x in commands[:len(seen)-1])):
                 raise ValueError("Invalid draft reference")
         if op in {"save", "autosave"} and (not args.get("expect_error") or target.get("marker")):
-            marker = target.get("marker") or {}
-            if not (isinstance(marker, dict) and isinstance(marker.get("field"), str)
-                    and KEY.fullmatch(marker["field"]) and marker.get("value") == "{attempt}." + name
-                    and isinstance(target.get("post"), dict) and target["post"]
-                    and all(KEY.fullmatch(k) and isinstance(v, str) and v for k, v in target["post"].items())
-                    and target.get("action_xmlid")):
-                raise ValueError("Save needs a unique attempt.command marker, postconditions and a reopen action")
+            marker = target.get("marker")
+            existing_form = target.get("view") == "form" and bool(target.get("id") or c.get("record")) and "draft" not in target
+            post_ok = (isinstance(target.get("post"), dict) and bool(target["post"])
+                       and all(KEY.fullmatch(k) and isinstance(v, str) and v for k, v in target["post"].items())
+                       and bool(target.get("action_xmlid")))
+            if marker is not None or not existing_form:
+                marker = marker or {}
+                marker_ok = (isinstance(marker, dict) and isinstance(marker.get("field"), str)
+                             and KEY.fullmatch(marker["field"]) and marker.get("value") == "{attempt}." + name)
+                if not (marker_ok and post_ok):
+                    raise ValueError("Save needs a unique attempt.command marker, postconditions and a reopen action")
+            elif not post_ok:
+                raise ValueError("Save on an existing record needs postconditions and a reopen action")
         if op == "click" and (target.get("action") != args["name"] or target.get("type") not in ("button", "object", "action")):
             raise ValueError("Bind the technical action and button type")
         if op == "menu" and args.get("model", target["model"]) != target["model"]:

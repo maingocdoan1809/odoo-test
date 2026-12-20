@@ -306,7 +306,9 @@ class SessionWorker:
                     kind="usage" if kind == "agent.usage.updated" else "limits", payload=payload, occurred_at=utc_ms())
 
         prompt = "\n\n".join(("Use the installed odoo-test skill, constrained to the assigned stage and exposed MCP tools.",
-                ("Propose exactly one equivalent locator via propose_locator for the paused command. Do not execute actions."
+                ("Call read_observation to inspect the paused screen image, visible controls and notebook tabs, "
+                 "then propose exactly one equivalent locator via propose_locator (use 'tab:<Tab Name>' to switch "
+                 "to the notebook tab holding the field). Do not execute actions."
                  if stage == "EXECUTE" else TURN_INSTRUCTIONS[stage]), "" if conversation else skill.read_text(encoding="utf-8-sig"),
                 json.dumps({"sessionId": session["id"], "baseRevision": session["revision"], "schemaVersion": 1, **data}, ensure_ascii=False)))
         scope = self.sessions.directory(session["id"]) / (

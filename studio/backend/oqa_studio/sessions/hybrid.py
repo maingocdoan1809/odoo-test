@@ -10,7 +10,7 @@ from oqa import OqaError, store
 from oqa.daemon.platform import directory
 
 from ..agents.transport import AgentError
-from ..bridge.broker import Tool, ToolRegistry
+from ..bridge.broker import JudgeEvidence, Tool, ToolRegistry
 from ..bridge.oqa_tools import Input
 from ..evidence import _publish
 from ..persistence.repositories import utc_ms
@@ -23,6 +23,26 @@ class Proposal(Input):
 
 async def propose(worker, job, session, cancelled, result):
     proposals = []
+    observation = dict(result.get("observation") or {})
+    image_path = observation.pop("image", None)
+    allowed = (directory() / "sessions").resolve()
+    command = result["commands"][result["token"]["cursor"]]
+    reason = result["events"][-1].get("reason")
+
+    def read_observation(_):
+        lines = [f"COMMAND {command['id']} ({command['op']})  REASON {reason or '(none)'}",
+                 f"LOCATION {observation.get('location') or {}}"]
+        if tabs := observation.get("tabs"):
+            lines.append("NOTEBOOK TABS: " + ", ".join(tabs))
+        if elements := observation.get("elements"):
+            lines.append(f"VISIBLE ELEMENTS ({len(elements)}):")
+            lines.extend(elements)
+        text = "\n".join(lines)
+        if isinstance(image_path, str):
+            source = Path(image_path).resolve()
+            if source.is_relative_to(allowed) and source.suffix == ".png" and source.is_file():
+                return JudgeEvidence(text, source.read_bytes())
+        return {"text": text, "imageAvailable": False}
 
     def submit(data):
         if cancelled.is_set() or proposals:
@@ -30,10 +50,11 @@ async def propose(worker, job, session, cancelled, result):
         proposals.append({"locator": data.locator})
         return {"submitted": True}
 
-    tools = ToolRegistry("EXECUTE", {"propose_locator": Tool("Submit one UI locator", Proposal, submit)})
-    command = result["commands"][result["token"]["cursor"]]
-    data = {"command": command, "observation": result.get("observation", {}),
-            "reason": result["events"][-1].get("reason")}
+    tools = ToolRegistry("EXECUTE", {
+        "read_observation": Tool("Inspect the paused screen image, notebook tabs, and visible controls", Input, read_observation),
+        "propose_locator": Tool("Submit one UI locator (field label, button text, or 'tab:<Tab Name>')", Proposal, submit),
+    })
+    data = {"command": command, "observation": {**observation, "hasImage": bool(image_path)}, "reason": reason}
     try:
         await asyncio.wait_for(worker._turn(job, session, "EXECUTE", tools, cancelled, data), 120)
     except asyncio.TimeoutError:

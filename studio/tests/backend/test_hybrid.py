@@ -337,3 +337,42 @@ def test_two_agent_timeouts_block_command(tmp_path):
     assert state["status"] == "BLOCKED" and state["repairs"] == worker._turn.await_count == 2
     ui.perform.assert_not_called()
 
+
+def test_propose_exposes_read_observation_with_image_and_dom(tmp_path, monkeypatch):
+    import asyncio
+    from oqa_studio.sessions import hybrid
+
+    monkeypatch.setenv("OQA_DAEMON_DIR", str(tmp_path))
+    shot = tmp_path / "sessions" / "paused.png"
+    shot.parent.mkdir(parents=True, exist_ok=True)
+    shot.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+
+    captured = {}
+
+    class DummyWorker:
+        async def _turn(self, job, session, stage, tools, cancelled, data):
+            captured["data"] = data
+            captured["obs"] = tools.dispatch("tools/call", {"name": "read_observation", "arguments": {}})
+            captured["prop"] = tools.dispatch("tools/call", {"name": "propose_locator", "arguments": {"locator": "tab:Other Info"}})
+            return ""
+
+    paused = {
+        "commands": [{"id": "C2", "op": "read", "args": {"field": "client_order_ref"}}],
+        "token": {"cursor": 0, "revision": 1, "attempt": "A"},
+        "events": [{"event": "technical", "reason": "Field unavailable"}],
+        "observation": {
+            "location": {"model": "sale.order", "view": "form", "id": 91},
+            "image": str(shot),
+            "tabs": ["Order Lines", "Other Info"],
+            "elements": ["#1 input.o_input [10,20 100x24] name=name"],
+        },
+    }
+    proposal = asyncio.run(hybrid.propose(DummyWorker(), {}, {}, asyncio.Event(), paused))
+    assert proposal == {"locator": "tab:Other Info"}
+    assert "image" not in captured["data"]["observation"] and captured["data"]["observation"]["hasImage"] is True
+    content = captured["obs"]["content"]
+    assert content[0]["type"] == "text" and "NOTEBOOK TABS: Order Lines, Other Info" in content[0]["text"]
+    assert "#1 input.o_input" in content[0]["text"]
+    assert content[1]["type"] == "image" and content[1]["mimeType"] == "image/png"
+
+

@@ -101,7 +101,7 @@ def handle(live, args):
             result = report(state, log.events, args.get("after", 0))
         if state["status"] == "PAUSED":
             try:
-                result["observation"] = {"location": ui.location(), "image": ui.proof()}
+                result["observation"] = ui.observe() if hasattr(ui, "observe") else {"location": ui.location(), "image": ui.proof()}
             except Exception:
                 result["observation"] = {"unavailable": True}
         return {"ok": True, "exit_code": 0, "data": result}

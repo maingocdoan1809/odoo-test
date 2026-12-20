@@ -1007,3 +1007,133 @@ def test_two_wrong_click_targets(run, wrong):
             assert not any(e["event"] == "dispatch" for e in log.events)
         button.click.assert_not_called()
         live.o.form.save.assert_not_called()
+
+
+def test_advance_releases_journal_lock_while_perform_is_running(run):
+    entered, release = Event(), Event()
+    real_perform = run.ui.perform
+
+    def slow_perform(state, cmd, control):
+        entered.set()
+        assert release.wait(5)
+        return real_perform(state, cmd, control)
+
+    run.ui.perform = slow_perform
+    start = run.start(recipe(), "A")
+    token = fence(start)
+    result = []
+
+    def worker():
+        try:
+            result.append(("ok", run.advance(token)))
+        except Blocked as exc:
+            result.append(("blocked", str(exc)))
+
+    t = Thread(target=worker)
+    t.start()
+    assert entered.wait(2)
+    # Journal lock must NOT be held during ui.perform(), so stop() succeeds immediately.
+    with run.journal.locked() as log:
+        dispatched = fence(last(log))
+    assert dispatched["status"] == "SENT"
+    stopped = run.stop(dispatched)
+    assert stopped["status"] == "STOPPED" and stopped["pending"]
+    release.set()
+    t.join(5)
+    assert result and result[0][0] == "blocked"
+    with run.journal.locked() as log:
+        assert log.events[-1]["event"] == "late"
+        assert last(log)["status"] == "STOPPED" and last(log)["cursor"] == 0
+
+
+def test_locator_tab_switch_and_label_widget_fallback():
+    from oqa.ui.hybrid import BrowserUI
+
+    live = Mock(instance="live")
+    ui = BrowserUI(live)
+    ui.context = lambda s: None
+    ui.location = lambda: {"model": "sale.order", "view": "form", "id": 91}
+    opened_tabs = []
+    widget_sentinel = Mock(name="widget")
+
+    def open_tab(name):
+        opened_tabs.append(name)
+
+    def get_widget(field, for_read=False):
+        if "Other Info" in opened_tabs:
+            return widget_sentinel
+        raise RuntimeError("hidden on another tab")
+
+    live.o.notebook.open.side_effect = open_tab
+    live.o.form.widget.side_effect = get_widget
+    state = {"attempt": "A", "instance": "live"}
+    cmd = {"id": "Read", "op": "read", "args": {"field": "client_order_ref"},
+           "target": {"model": "sale.order", "view": "form", "id": 91}}
+    with pytest.raises(LocatorError):
+        ui.verify(state, cmd)
+    assert ui.verify(state, {**cmd, "locator": "tab:Other Info"}) is widget_sentinel
+    assert opened_tabs == ["Other Info"]
+
+    # Label fallback: when o.form.widget() fails, verified ancestor .o_field_widget is returned.
+    opened_tabs.clear()
+    label_node = live.o.page.get_by_label.return_value
+    label_node.count.return_value = 1
+    label_node.evaluate.return_value = "client_order_ref"
+    ancestor = label_node.locator.return_value
+    ancestor.count.return_value = 1
+    assert ui.verify(state, {**cmd, "locator": "Customer Reference"}) is ancestor
+
+
+def test_existing_form_save_without_marker_uses_write_date_and_reconciles(run):
+    from oqa.ui.hybrid import BrowserUI
+
+    # Draft save without marker is still rejected.
+    draft_plan = {
+        "binding": {"db": "local"},
+        "commands": [
+            {"id": "N1", "step": 1, "op": "new", "args": {}, "target": {"model": "sale.order", "view": "form"}},
+            {"id": "S1", "step": 1, "op": "save", "args": {},
+             "target": {"model": "sale.order", "view": "form", "draft": "N1", "post": {"name": "Q"}, "action_xmlid": "sale.action"}},
+            {"id": "E1", "step": 1, "op": "expect.text", "args": {"text": "Q"}, "point": "p1",
+             "target": {"model": "sale.order", "view": "form"}},
+        ],
+        "expected": {"p1": ["expect.text", {"text": "Q"}]},
+    }
+    with pytest.raises(ValueError, match="marker"):
+        validate(draft_plan["commands"], draft_plan["expected"])
+
+    # Existing record update without marker uses write_date baseline + reconcile.
+    adapter = BrowserUI(Mock(instance="live"))
+    adapter.context = lambda s: None
+    adapter.location = lambda: {"model": "sale.order", "view": "form", "id": 91}
+    adapter.proof = lambda: "proof.png"
+    adapter.o.page.locator.return_value.count.return_value = 1
+    adapter.o.form.read.return_value = "Updated"
+    write_date = ["2026-12-20 10:00:00"]
+    adapter.o.rpc.search_read.side_effect = lambda *a, **k: [{"id": 91, "write_date": write_date[0]}]
+    adapter.dispatcher.execute.side_effect = TimeoutError("lost ack")
+    run.ui = adapter
+    plan = {
+        "binding": {"db": "local"},
+        "commands": [
+            {"id": "C1", "step": 1, "op": "save", "args": {},
+             "target": {"model": "sale.order", "view": "form", "id": 91,
+                        "post": {"note": "Updated"}, "action_xmlid": "sale.action"}},
+            {"id": "C2", "step": 1, "op": "expect.field", "record": "C1",
+             "args": {"name": "note", "equals": "Updated"}, "point": "p1",
+             "target": {"model": "sale.order", "view": "form"}},
+        ],
+        "expected": {"p1": ["expect.field", {"name": "note", "equals": "Updated"}]},
+    }
+    s = run.advance(fence(run.start(plan, "A")))
+    assert s["status"] == "UNKNOWN" and s["pending"]
+    # Before commit lands (write_date unchanged), reconcile stays BLOCKED.
+    adapter.o.page.locator.return_value.count.return_value = 0
+    blocked = run.resume(fence(s))
+    assert blocked["status"] == "BLOCKED" and blocked["cursor"] == 0
+    # Once write_date advances, reconcile confirms effect=1 and advances cursor.
+    write_date[0] = "2026-12-20 10:00:05"
+    recovered = run.resume(fence(blocked))
+    assert recovered["cursor"] == 1 and not recovered["pending"]
+    assert recovered["results"][0]["result"]["effects"] == 1
+
