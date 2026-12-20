@@ -6,7 +6,7 @@
     "name": "doanmn"
   },
   "repository": "https://github.com/maingocdoan1809/odoo-test",
-  "skills": "./skills/",
+  "skills": "./plugin/skills/",
   "interface": {
     "displayName": "Odoo Test (oqa)",
     "shortDescription": "Run Odoo UI testcase workbooks with evidence",
