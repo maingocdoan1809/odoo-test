@@ -1,0 +1,14 @@
+{
+  "name": "odoo-test-marketplace",
+  "description": "Odoo QA automation plugin (oqa v2)",
+  "owner": {
+    "name": "doanmn"
+  },
+  "plugins": [
+    {
+      "name": "odoo-test",
+      "source": "./",
+      "description": "Odoo UI testcase automation plugin for Claude Code, AGY, and Codex"
+    }
+  ]
+}

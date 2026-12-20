@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "odoo-test",
-      "source": "./",
+      "source": "./plugin",
       "description": "Odoo UI testcase automation plugin for Claude Code, AGY, and Codex"
     }
   ]
