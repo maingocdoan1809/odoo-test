@@ -74,3 +74,13 @@ def test_cli_rejects_unknown_command():
     with pytest.raises(SystemExit) as error:
         main(["nope"])
     assert error.value.code == 2
+
+
+def test_init_loads_without_the_packages_the_other_commands_need():
+    """`oqa init` runs on a bare Python: it must not import openpyxl, pydantic or playwright."""
+    import subprocess
+    import sys
+    code = ("import sys\nfor name in ('openpyxl', 'pydantic', 'playwright', 'PIL'):\n    sys.modules[name] = None\n"
+            "from oqa.cli import build_parser\nbuild_parser('init')\nprint('ok')")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**__import__('os').environ, "PYTHONPATH": str(init.PLUGIN)})
+    assert done.stdout.strip() == "ok", done.stderr
