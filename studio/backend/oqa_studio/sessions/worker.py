@@ -22,6 +22,7 @@ from ..bridge.oqa_tools import build_tools, script_file
 from ..bridge.scripts import ScriptRejected, check_script
 from ..persistence.repositories import RevisionConflict, utc_ms
 from ..contracts.visibility import visible_text
+from .drafts import check_steps_split
 from .events import SessionEvents
 from .service import SessionError, Sessions
 
@@ -234,6 +235,10 @@ class SessionWorker:
         def submit(envelope: AnalysisEnvelope):
             if envelope.session_id != session["id"] or envelope.base_revision != revision or envelope.workbook_revision_id != workbook["id"]:
                 raise OqaError("Analysis envelope does not match the active workbook and revision")
+            try:
+                check_steps_split(envelope)
+            except ValueError as error:
+                raise OqaError(str(error)) from error
             try:
                 row = self.sessions.propose(envelope)
             except SessionError as error:
