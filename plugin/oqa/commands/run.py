@@ -15,6 +15,7 @@ def add_parser(sub):
     parser.add_argument("--case", help="run only this case")
     parser.add_argument("--headless", action="store_true", help="no browser window (default: a window opens so you can watch)")
     parser.add_argument("--resume", action="store_true", help="continue a paused case with the repair written to repair/CASE.patch.json")
+    parser.add_argument("--rerun", action="store_true", help="forget the result of --case (or of every case that did not PASS) and run it again")
     parser.add_argument("--stop", action="store_true", help="stop a running session after the current command")
     parser.add_argument("--no-live", action="store_true", help="do not open the live command view")
     parser.set_defaults(run=run)
@@ -36,6 +37,9 @@ def run(args):
         emit(args, {"stop": True}, [f"Stop requested for {args.session}: the case ends after its current command."])
         return 0
     (folder / "stop").unlink(missing_ok=True)
+    if args.rerun:
+        again = session_run.reset(folder, args.case)
+        print(f"Run again: {', '.join(again) or 'nothing to run again'}", flush=True)
     if not args.no_live:
         from ..dashboard.live import start_live
         print(f"Live commands: {start_live(folder)}", flush=True)

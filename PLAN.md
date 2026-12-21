@@ -39,6 +39,7 @@ Một binary `oqa`, mỗi skill ứng với một nhóm lệnh. Mọi lệnh in 
 | `run` | `oqa run SID [--case C] [--headed]` | Chạy các recipe đã duyệt |
 | | `oqa run SID --resume` | Chạy tiếp sau khi AI đã ghi bản sửa |
 | | `oqa run SID --stop` | Dừng sau lệnh đang chạy |
+| | `oqa run SID --rerun [--case C]` | Quên kết quả của case chưa PASS (hoặc case chỉ định) rồi chạy lại. Case PASS được giữ |
 | | `oqa run SID --headless`, `--no-live` | Không mở cửa sổ browser, không mở màn hình lệnh trực tiếp |
 | | `oqa session show SID` | Trạng thái từng case, bước thiếu ảnh, lỗi |
 | | `oqa report SID` | Xuất `report.xlsx` từ `result.json` và ảnh |
