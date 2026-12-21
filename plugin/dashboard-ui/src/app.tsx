@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Alert, AppBar, ButtonBase, CssBaseline, Snackbar, ThemeProvider, Tooltip, useMediaQuery } from '@mui/material';
 import MonitorHeartRounded from '@mui/icons-material/MonitorHeartRounded';
@@ -14,6 +14,7 @@ import CheckRounded from '@mui/icons-material/CheckRounded';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Router, useLocation, useRoute } from 'wouter';
 import { useHashLocation } from 'wouter/use-hash-location';
+import { useAdvance } from './advance';
 import { useAnalysis, useOverview, useSession } from './api';
 import type { Overview, Phase, SessionDetail, WorkspaceInfo } from './model';
 import { RunView } from './run';
@@ -28,6 +29,15 @@ import { ToolbarSelect } from './toolbar-select';
 import './app.css';
 
 const client=new QueryClient();
+// A screen that fails to draw must not blank the whole page: say so, and let the user reload.
+class Guard extends Component<{children:ReactNode;resetKey:string},{error:Error|null}>{
+ state={error:null as Error|null};
+ static getDerivedStateFromError(error:Error){return {error}}
+ componentDidUpdate(previous:{resetKey:string}){if(previous.resetKey!==this.props.resetKey&&this.state.error)this.setState({error:null})}
+ render(){
+  return this.state.error?<Alert severity="error" action={<ButtonBase onClick={()=>location.reload()}>Tải lại</ButtonBase>}>Màn hình này gặp lỗi khi hiển thị: {this.state.error.message}</Alert>:this.props.children;
+ }
+}
 type Step='workspace'|'analyze'|'review'|'run'|'report';
 const steps=[['workspace','Workspace',WebAssetRounded],['analyze','Analyze',ManageSearchRounded],['review','Duyệt',FactCheckRounded],
  ['run','Chạy',PlayArrowRounded],['report','Báo cáo',AssessmentRounded]] as const;
@@ -85,6 +95,7 @@ function App(){
  const agent=data?.agent??{connected:false,seen:null};
  const waiting=requests.filter(r=>r.status==='pending'||r.status==='running').length;
  const step:Step|null=sessionParams?(sessionParams.step as Step):analysisParams?'analyze':workspaceParams?'workspace':null;
+ useAdvance({overview:data,workspace,detail,step,go,notify:setNotice});
  const lastAnalysis=workspace?.analyses[0]?.id;
  const done:Step[]=useMemo(()=>{
   const out:Step[]=[];
@@ -142,7 +153,7 @@ function App(){
  return <>
   <Header step={step} workspace={workspace} workspaces={workspaces} sessionId={sid} done={done} agent={agent} waiting={waiting}
    onHome={()=>go(path.home)} onWorkspace={openWorkspace} onSession={id=>id&&workspace&&openWorkspace(workspace.name,id)} onStep={onStep}/>
-  <main className={'container '+(step==='run'?'run':'')}>{screen}</main>
+  <main className={'container '+(step==='run'?'run':'')}><Guard resetKey={location.hash}>{screen}</Guard></main>
   <Snackbar anchorOrigin={{vertical:'bottom',horizontal:'right'}} message={notice} open={Boolean(notice)} autoHideDuration={3500} onClose={()=>setNotice('')}/>
  </>;
 }
