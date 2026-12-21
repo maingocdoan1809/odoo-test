@@ -12,6 +12,7 @@ from .. import home
 # request type -> the skill that handles it
 SKILLS = {"analyze": "odoo-test:analyze", "answer": "odoo-test:analyze", "start": "odoo-test:start", "repair": "odoo-test:run"}
 AGENT_SEEN_SECONDS = 45
+BUSY_SECONDS = 600
 
 
 def folder() -> Path:
@@ -68,12 +69,14 @@ def note(request_id, text, kind="step"):
     if kind not in NOTE_KINDS:
         raise ValueError(f"A note is one of {', '.join(NOTE_KINDS)}")
     request = load(request_id)
+    home.write_json(heartbeat_file(), {"seen": time.time()})              # an agent writing notes is alive
     request["messages"].append({"at": time.time(), "text": text, "kind": kind})
     return save(request)
 
 
 def finish(request_id, ok, text="", result=None):
     request = load(request_id)
+    home.write_json(heartbeat_file(), {"seen": time.time()})
     request.update(status="done" if ok else "failed", result=result)
     request["messages"].append({"at": time.time(), "text": text or ("done" if ok else "failed"), "kind": "step"})
     return save(request)
@@ -81,6 +84,11 @@ def finish(request_id, ok, text="", result=None):
 
 def agent_seen() -> float | None:
     return (home.read_json(heartbeat_file()) or {}).get("seen")
+
+
+def agent_busy() -> bool:
+    """An agent is in the middle of a request: it is not listening now, and takes the next one when it is done."""
+    return any(r["status"] == "running" and time.time() - r["updated"] < BUSY_SECONDS for r in all_requests(30))
 
 
 def agent_connected() -> bool:

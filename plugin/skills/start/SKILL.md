@@ -12,7 +12,7 @@ Danh sách thao tác, định dạng recipe và các mẫu thao tác khó nằm 
 
 ## 0. Phiên đã có, còn case thiếu recipe
 
-Soạn recipe chỉ là bước chuẩn bị: mọi case `ready` đều phải được test. Nếu phiên đã mở mà còn case `ready` chưa có recipe (dashboard hoặc người dùng gửi `session`), không mở phiên mới: `oqa recipe check SESSION` nêu case nào chưa có recipe, soạn nốt cho các case đó rồi làm tiếp từ mục 4. Người dùng chạy các case đã duyệt trước được, còn phiên chỉ hoàn tất khi không còn case `ready` nào chưa có kết quả.
+Soạn recipe chỉ là bước chuẩn bị, không quyết định case có test được hay không: mọi case `ready` đều phải có recipe và được test. Không có case nào được bỏ qua vì "không soạn được". Thiếu thông tin chắc chắn thì vẫn viết bản tốt nhất theo hiểu biết của bạn, dựa trên analysis, Basic Design (nếu workspace có), sitemap và survey. Chỗ chưa chắc (tên nút, vị trí control) cứ viết theo suy đoán hợp lý, khi chạy hybrid sẽ tạm dừng và bạn sửa bằng patch. Nếu phiên đã mở mà còn case `ready` chưa có recipe (dashboard hoặc người dùng gửi `session`), không mở phiên mới: `oqa recipe check SESSION` nêu case nào chưa có recipe, soạn nốt cho các case đó rồi làm tiếp từ mục 4. Người dùng chạy các case đã duyệt trước được, còn phiên chỉ hoàn tất khi không còn case `ready` nào chưa có kết quả.
 
 ## 1. Mở phiên
 
@@ -34,7 +34,7 @@ Mỗi case một file `recipes/CASE.json` trong thư mục session. Mỗi step c
 
 ## 4. Kiểm tra và duyệt
 
-1. `oqa recipe check SESSION`. Lệnh kiểm tra cú pháp và thao tác, rồi mô phỏng form bằng onchange của Odoo (2-3 giây mỗi form): báo field bắt buộc chưa điền tại mỗi `save` kèm điều kiện làm nó bắt buộc, lựa chọn không tồn tại, ngày sai định dạng. Sửa hết lỗi (`FAIL`), đọc cảnh báo (`warning`). `--offline` bỏ qua mô phỏng.
+1. `oqa recipe check SESSION`. Lỗi cú pháp, thao tác ngoài danh sách, thiếu `expect.*` thì phải sửa vì engine không chạy được. Phần mô phỏng form (field bắt buộc, lựa chọn, ngày) chỉ để cải thiện recipe, không phải cổng chặn: nếu mô phỏng không kết luận được thì chạy `--offline`, ghi cảnh báo và vẫn duyệt. Lệnh kiểm tra cú pháp và thao tác, rồi mô phỏng form bằng onchange của Odoo (2-3 giây mỗi form): báo field bắt buộc chưa điền tại mỗi `save` kèm điều kiện làm nó bắt buộc, lựa chọn không tồn tại, ngày sai định dạng. Sửa hết lỗi (`FAIL`), đọc cảnh báo (`warning`). `--offline` bỏ qua mô phỏng.
 2. Mô phỏng không bắt được ràng buộc Python phía server. Đối chiếu với mục "Python constraints" của `survey`.
 3. Tóm tắt: số case, số lệnh, số lệnh có thể ghi dữ liệu (`may write`), các cảnh báo.
 4. Duyệt: `oqa recipe approve SESSION --case CASE` (lặp `--case`). Sau đó recipe đóng băng bằng digest, sửa thì phải duyệt lại.

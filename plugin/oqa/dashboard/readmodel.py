@@ -94,7 +94,7 @@ def workspace_summary(name) -> dict:
 
 
 def overview() -> dict:
-    return {"home": str(home.root()), "agent": {"connected": inbox.agent_connected(), "seen": inbox.agent_seen()},
+    return {"home": str(home.root()), "agent": {"connected": inbox.agent_connected(), "busy": inbox.agent_busy(), "seen": inbox.agent_seen()},
             "requests": inbox.all_requests(15), "workspaces": [workspace_summary(n) for n in workspace.names()]}
 
 

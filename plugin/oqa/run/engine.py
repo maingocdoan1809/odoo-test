@@ -84,7 +84,7 @@ class CaseRun:
                 self.close_step(self.commands[index - 1]["step"])
             outcome, reason = self.execute(command)
             if outcome == PAUSED:
-                self.state.update(status=PAUSED)
+                self.state.update(status=PAUSED, reason=reason)
                 self.save()
                 return self.result()
             if outcome != PASS:
@@ -126,7 +126,14 @@ class CaseRun:
                 return BLOCKED, f"{command['id']}: {result.get('message', '')}"
             if status == "unknown":
                 self.state["writes_locked"] = True
-                return BLOCKED, f"{command['id']}: effect unknown ({result.get('message', '')}). Check the record in Odoo, then run the case again"
+                reason = f"{command['id']}: effect unknown ({result.get('message', '')}). Check the record in Odoo before retrying any write."
+                request = {"case": self.case["id"], "command": command["id"], "mode": "drive", "op": command["op"],
+                           "args": command["args"], "error": reason, "testcase": self.case,
+                           "controls": self.executor.controls(),
+                           "screenshot": self.executor.snapshot(f"{self.case['id']}/repair-{command['id']}")}
+                self.journal.add("paused", **{k: v for k, v in request.items() if k not in ("testcase", "controls")})
+                self.state["paused"] = request
+                return PAUSED, reason
         if ops.is_assertion(command["op"], command["args"]) or self.state["repairs"].get(command["id"], 0) >= repair.MAX_REPAIRS:
             return BLOCKED, f"{command['id']}: {result.get('message', 'control not found')}"
         request = {"case": self.case["id"], "command": command["id"], "op": command["op"], "args": command["args"],

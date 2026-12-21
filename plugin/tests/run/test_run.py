@@ -231,19 +231,47 @@ def test_rerun_forgets_cases_that_did_not_pass_and_keeps_the_passed_ones(fake_br
     assert session_run.reset(folder) == ["TC-SO-01"] and not (folder / "results" / "TC-SO-01.json").exists()
 
 
-def test_cases_without_an_approved_recipe_are_named_not_tested_and_the_session_is_incomplete(fake_browser, two_cases, capsys):
+def test_a_case_without_a_script_pauses_for_the_ai_and_finishes_once_it_hands_in_what_it_saw(fake_browser, two_cases, capsys, tmp_path):
     folder = session.find(two_cases)
-    fake_browser(f"run-{two_cases}", {"expect": ok(actual="Đã xác nhận"), "click": ok()})
-    assert main(["run", two_cases, "--headless", "--no-live"]) == 12                                  # what ran passed, the rest is untested
+    fake_browser(f"run-{two_cases}", {"expect": ok(actual="Đã xác nhận"), "click": ok(), "snapshot": ok(data={"controls": [{"ref": "@1", "label": "Save"}]})})
+    assert main(["run", two_cases, "--headless", "--no-live"]) == 20                                  # TC-SO-01 passed, TC-SO-02 has no script
     out = capsys.readouterr().out
-    assert "NOT TESTED (1): TC-SO-02" in out and "PASS: 1" in out
-    result = home.read_json(folder / "result.json")
-    assert result["not_run"] == ["TC-SO-02"] and [c["id"] for c in result["cases"]] == ["TC-SO-01"]
+    assert "PASS: 1" in out and "Paused at TC-SO-02" in out and "--record" in out and "NOT TESTED" not in out
+    request = home.read_json(folder / "repair" / "TC-SO-02.request.json")
+    assert request["mode"] == "drive" and request["testcase"]["id"] == "TC-SO-02" and request["controls"][0]["label"] == "Save"
+    shot = request["screenshot"]
+    steps = home.read_json(folder / "analysis.json")["cases"][1]["steps"]
+    bad = tmp_path / "bad.json"
+    home.write_json(bad, {"steps": [{"n": s["n"], "status": "PASS", "actual": "", "shots": [shot]} for s in steps]})
+    assert main(["run", two_cases, "--case", "TC-SO-02", "--record", str(bad)]) == 2                  # PASS needs what the screen showed
+    capsys.readouterr()
+    good = tmp_path / "good.json"
+    home.write_json(good, {"steps": [{"n": s["n"], "status": "PASS", "actual": "Đã xác nhận", "shots": [shot]} for s in steps]})
+    assert main(["run", two_cases, "--case", "TC-SO-02", "--record", str(good)]) == 0
+    assert home.read_json(folder / "results" / "TC-SO-02.json")["status"] == "PASS" and not (folder / "repair" / "TC-SO-02.request.json").exists()
+    assert main(["run", two_cases, "--headless", "--no-live"]) == 0                                    # nothing left to drive
+    assert home.read_json(folder / "result.json")["summary"]["PASS"] == 2
 
 
-def test_naming_a_case_without_an_approved_recipe_is_still_an_error(fake_browser, two_cases, capsys):
-    assert main(["run", two_cases, "--case", "TC-SO-02", "--headless", "--no-live"]) == 2
-    assert "TC-SO-02 has no approved recipe" in capsys.readouterr().err
+def test_a_recorded_fail_is_a_fail_and_a_second_record_is_refused(fake_browser, two_cases, tmp_path):
+    folder = session.find(two_cases)
+    fake_browser(f"run-{two_cases}", {"expect": ok(actual="Đã xác nhận"), "click": ok(), "snapshot": ok(data={"controls": []})})
+    assert main(["run", two_cases, "--case", "TC-SO-02", "--headless", "--no-live"]) == 20
+    steps = home.read_json(folder / "analysis.json")["cases"][1]["steps"]
+    record = tmp_path / "record.json"
+    home.write_json(record, {"steps": [{"n": s["n"], "status": "FAIL" if i == 0 else "PASS", "actual": "Nháp"} for i, s in enumerate(steps)]})
+    assert main(["run", two_cases, "--case", "TC-SO-02", "--record", str(record)]) == 0
+    assert home.read_json(folder / "results" / "TC-SO-02.json")["status"] == "FAIL"
+    assert main(["run", two_cases, "--case", "TC-SO-02", "--record", str(record)]) == 2
+
+
+def test_a_confirmed_recipe_that_was_never_approved_runs_as_a_script(fake_browser, session_id):
+    folder = approved_session(session_id)
+    (folder / "approval.json").unlink()
+    session.confirm(folder, ["TC-SO-01"])
+    live = fake_browser(f"run-{session_id}", {"expect": ok(actual="Đã xác nhận"), "click": ok()})
+    assert main(["run", session_id, "--headless", "--no-live"]) == 0
+    assert home.read_json(folder / "approval.json")["digests"].get("TC-SO-01") and len(live.dispatcher.received) == 5
 
 
 def test_the_dashboard_calls_a_session_done_only_when_every_ready_case_has_a_result(two_cases):

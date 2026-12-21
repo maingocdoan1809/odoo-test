@@ -16,7 +16,7 @@ Dashboard là cái vỏ để thao tác với plugin: tạo workspace, tải fil
 
 ## 2. Nhận việc
 
-Lặp lại cho đến khi người dùng bảo dừng:
+Lặp lại cho đến khi người dùng bảo dừng. **Không bao giờ kết thúc lượt giữa chừng**: sau mỗi `done` hoặc `fail`, gọi `oqa dashboard next --wait 50` ngay trong cùng lượt. Khi bạn không nghe, một lần chạy test bị dừng (mục "Tạm dừng") sẽ kẹt ở "chưa có agent nhận" và case không được sửa. Trong lúc làm một yêu cầu dài, các request khác (nhất là `repair`) phải đợi, nên làm xong rồi quay lại nghe ngay.
 
 1. `oqa dashboard next --wait 50`. Không có việc thì lệnh in `{"request": null}`: chạy lại, không cần báo người dùng.
 2. Có việc thì lệnh in JSON gồm `request` (loại, tham số), `skill` và `instruction`. Làm theo `skill`, đọc đúng skill đó trước khi làm.

@@ -90,8 +90,13 @@ def test_a_request_for_the_agent_goes_pending_running_done_and_shows_when_an_age
     taken = inbox.take_next()
     assert taken["id"] == made["id"] and taken["status"] == "running" and inbox.take_next() is None
     assert dash.call("/api/overview")[1]["agent"]["connected"] is True                          # taking a request is the agent's heartbeat
+    home.write_json(inbox.heartbeat_file(), {"seen": 1})                                        # heartbeat expired while working: still busy
+    agent = dash.call("/api/overview")[1]["agent"]
+    assert agent["connected"] is False and agent["busy"] is True
     inbox.note(made["id"], "reading the workbook")
+    assert dash.call("/api/overview")[1]["agent"]["connected"] is True                          # writing a note refreshes the heartbeat
     inbox.finish(made["id"], True, "stored a-1", {"analysis": "a-1"})
+    assert dash.call("/api/overview")[1]["agent"]["busy"] is False
     done = dash.call("/api/requests/" + made["id"])[1]
     assert done["status"] == "done" and [m["text"] for m in done["messages"]][-2:] == ["reading the workbook", "stored a-1"] and done["result"] == {"analysis": "a-1"}
 

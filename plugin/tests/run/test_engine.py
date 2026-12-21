@@ -109,10 +109,11 @@ def test_after_two_repairs_a_third_failure_blocks_the_case(make):
     assert run.run()["status"] == "BLOCKED"
 
 
-def test_an_unknown_effect_blocks_and_never_sends_the_command_again(make):
+def test_an_unknown_effect_pauses_for_the_ai_and_never_sends_the_command_again(make):
     run, state = make({"c3": {"status": "unknown", "message": "timeout"}})
     result = run.run()
-    assert result["status"] == "BLOCKED" and "effect unknown" in result["reason"] and state["writes_locked"]
+    assert result["status"] == "PAUSED" and "effect unknown" in result["reason"] and state["writes_locked"]
+    assert result["paused"]["mode"] == "drive" and result["paused"]["testcase"]["id"] == run.case["id"]
     assert [c for c, _ in run.executor.asked].count("c3") == 1
 
 

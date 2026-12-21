@@ -14,7 +14,7 @@ export type RequestInfo={
  id:string;type:'analyze'|'answer'|'start'|'repair';skill:string;params:Record<string,string>;status:'pending'|'running'|'done'|'failed';
  created:number;updated:number;messages:{at:number;text:string;kind?:'step'|'thought'}[];result:unknown;
 };
-export type Overview={home:string;agent:{connected:boolean;seen:number|null};requests:RequestInfo[];workspaces:WorkspaceInfo[]};
+export type Overview={home:string;agent:{connected:boolean;busy:boolean;seen:number|null};requests:RequestInfo[];workspaces:WorkspaceInfo[]};
 
 export type Source={ref:string;quote:string};
 export type StepDef={n:number;action:string;expected:string;action_source:Source;expected_source?:Source|null};
