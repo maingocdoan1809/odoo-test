@@ -331,7 +331,7 @@ def test_many2one_can_match_the_rendered_company_and_contact_across_a_separator(
     form = Form(o)
     form._confirm_choice = MagicMock()
     form._pick(widget, "partner_id", "Company B, Alex")
-    form._confirm_choice.assert_called_once_with("partner_id", "Company B Alex")
+    form._confirm_choice.assert_called_once_with("partner_id", "Company B Alex", widget)
     assert o.page.locator.return_value.filter.call_args.kwargs["has_text"].match("Company B  Alex")
 
 

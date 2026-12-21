@@ -48,7 +48,7 @@ class Choices:
                 choice = real[0]
             if choice is not None:
                 self._click_option(choice)
-                self._confirm_choice(name, choice)
+                self._confirm_choice(name, choice, w)
                 return
             if len(real) > 1 and time.time() > end - 1:
                 inp.press("Escape")
@@ -59,13 +59,15 @@ class Choices:
             never_created(self, name, value)
         raise ToolError(f"{name}: no choice matches {value!r} (offered: {real[:8]}).", o.diagnose())
 
-    def _confirm_choice(self, name, choice):
+    def _confirm_choice(self, name, choice, widget):
         end = time.time() + FIND_S
         got, wanted = "", norm(choice.replace(",", " "))
         while time.time() < end:
             self.o.settle(1)
+            if not widget.is_visible():
+                return
             try:
-                got = norm(self.read(name, self.widget(name, for_read=True)))
+                got = norm(self.read(name, widget))
             except ToolError:
                 return                                       # the field disappeared after the onchange: nothing to compare
             actual = norm(got.replace(",", " "))
@@ -92,7 +94,7 @@ class Choices:
             if not opts:
                 raise ToolError(f"{name}: the form offers no option.", o.diagnose())
             sel.first.select_option(value=opts[0][0])
-            self._confirm_choice(name, opts[0][1])
+            self._confirm_choice(name, opts[0][1], w)
             return opts[0][1]
         radio = w.locator("input[type=radio]")
         if radio.count():
@@ -107,7 +109,7 @@ class Choices:
             real = self._options()
             if real:
                 self._click_option(real[0])
-                self._confirm_choice(name, real[0])
+                self._confirm_choice(name, real[0], w)
                 return real[0]
             o.page.wait_for_timeout(150)
         inp.press("Escape")

@@ -106,26 +106,29 @@ class Form(Choices, SpecialFields):
 
     def set(self, **values):
         for name, value in values.items():
-            self._set_one(name, value)
-            self.o.settle()
-            self._shadow("after_set", name, value)
+            self.set_field(name, value)
+
+    def set_field(self, name, value, *, widget=None):
+        self._set_one(name, value, widget=widget)
+        self.o.settle()
+        self._shadow("after_set", name, value)
 
     def _shadow(self, method, *args, **kwargs):
         shadow = getattr(self.o, "shadow", None)
         if shadow is not None and self.row is None:
             getattr(shadow, method)(*args, **kwargs)
 
-    def _set_one(self, name, value):
+    def _set_one(self, name, value, *, widget=None):
         o = self.o
         if not isinstance(value, (list, tuple)):
             try:
-                current = norm(self.read(name, self.widget(name, for_read=True)))
+                current = norm(self.read(name, widget if widget is not None else self.widget(name, for_read=True)))
                 wanted = norm(o.data.format_date(value) if type(value) is dt.date and hasattr(o, "data") else value)
                 if wanted and current == wanted:
                     return
             except ToolError:
                 pass
-        w = self.widget(name)
+        w = self.widget(name) if widget is None else widget
         ftype = self._type(name)
         cls = w.get_attribute("class") or ""
         relation = ftype == "many2one" or "o_field_many2one" in cls

@@ -17,6 +17,7 @@ PYTHON_URL = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/python-{PYTHON
 PACKAGES = (
     "fastapi>=0.135,<1", "uvicorn[standard]>=0.34,<1", "pydantic>=2.11,<3",
     "python-multipart>=0.0.22,<1", "openpyxl>=3.1,<4", "Pillow>=10,<13", "playwright>=1.50,<2",
+    "claude-agent-sdk==0.2.200", "openai-codex==0.179.0", "agent-client-protocol==1.1.0",
 )
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "tests", ".pytest_cache", "temp")
 STARTUP = '@echo off\r\n"%~dp0runtime\\python.exe" "%~dp0studio\\packaging\\provision_plugin.py" --open %*\r\n'

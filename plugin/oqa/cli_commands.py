@@ -165,8 +165,14 @@ class Dispatcher:
             status["recording"] = False
         return status
 
-    def _invoke(self, name, args):
+    def _invoke(self, name, args, field_control=None):
         path, positional, keyword = call_for(name, args)
+        if field_control is not None:
+            if name == "expect.field":
+                return self.o.expect_field(*positional, **keyword, widget=field_control)
+            if name == "set":
+                field, value = next(iter(keyword.items()))
+                return self.o.form.set_field(field, value, widget=field_control)
         if name == "menu" and "model" in keyword:
             self.o.menu(*positional)
             if self.o.where().get("model") != keyword["model"]:
@@ -201,7 +207,7 @@ class Dispatcher:
                 return method(*positional, **keyword)
         return method(*positional, **keyword)
 
-    def execute(self, request):
+    def execute(self, request, *, field_control=None):
         from playwright.sync_api import Error as BrowserError
         from .ui.snapshot import StaleRef
 
@@ -239,7 +245,7 @@ class Dispatcher:
                         run = partial(self.snapshot.click, ref)
                     else:
                         call_for(name, arguments)
-                        run = partial(self._invoke, name, arguments)
+                        run = partial(self._invoke, name, arguments, field_control)
                     event = self._recording.prepare(name, recorded, args.get("_record")) if self._recording else None
                     wrote = write_command(command, args)
                     if name.startswith("expect.") or (name == "save" and arguments.get("expect_error")):

@@ -10,6 +10,7 @@ from oqa.daemon.server import Owner, validate as request
 from oqa.hybrid import validate
 from oqa.hybrid.journal import Journal, Blocked
 from oqa.hybrid.runner import Runner, LocatorError, last, fence
+from tests.test_form_browser import page, odoo
 
 
 def recipe():
@@ -1046,6 +1047,56 @@ def test_advance_releases_journal_lock_while_perform_is_running(run):
         assert last(log)["status"] == "STOPPED" and last(log)["cursor"] == 0
 
 
+def test_cli_stop_during_daemon_dispatch(monkeypatch, tmp_path):
+    from oqa.hybrid import cli
+    from oqa.hybrid.service import digest, journal
+
+    monkeypatch.setenv("OQA_DAEMON_DIR", str(tmp_path))
+    plan = recipe()
+    plan["binding"].update(uid=4, company=1, ws="w", profile="p", env="main")
+    approval = digest(plan)
+    ui = UI()
+    runner = Runner(journal(plan["binding"]), ui)
+    original = ui.perform
+    entered, release = Event(), Event()
+
+    def slow_perform(*args):
+        entered.set()
+        assert release.wait(5)
+        return original(*args)
+
+    ui.perform = slow_perform
+    browsers = Mock()
+
+    def handle(row):
+        try:
+            action = row["args"]["action"]
+            result = getattr(runner, action)(row["args"]["token"])
+            return {"ok": True, "data": result}
+        except Blocked as exc:
+            return {"ok": False, "message": str(exc)}
+
+    browsers.handle.side_effect = handle
+    owner = Owner(browsers, ttl=1)
+    owner_thread = Thread(target=owner.run, daemon=True)
+    owner_thread.start()
+    monkeypatch.setattr(cli, "execute", lambda row: owner.submit(request(row)))
+    start = runner.start(plan, "A")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        advance = pool.submit(cli.control, plan, approval, "advance", token=fence(start), single=True)
+        try:
+            assert entered.wait(2)
+            current = cli.control(plan, approval, "events", token=fence(start))
+            assert current["status"] == "SENT"
+            stop = pool.submit(cli.control, plan, approval, "stop", token=fence(start))
+            stopped = stop.result(timeout=1)
+            assert stopped["status"] == "STOPPED" and stopped["pending"]
+        finally:
+            release.set()
+        assert advance.result(timeout=2)["status"] == "STOPPED"
+    owner_thread.join(2)
+
+
 def test_locator_tab_switch_and_label_widget_fallback():
     from oqa.ui.hybrid import BrowserUI
 
@@ -1056,8 +1107,8 @@ def test_locator_tab_switch_and_label_widget_fallback():
     opened_tabs = []
     widget_sentinel = Mock(name="widget")
 
-    def open_tab(name):
-        opened_tabs.append(name)
+    def open_tab(*, label):
+        opened_tabs.append(label)
 
     def get_widget(field, for_read=False):
         if "Other Info" in opened_tabs:
@@ -1081,10 +1132,103 @@ def test_locator_tab_switch_and_label_widget_fallback():
     label_node.evaluate.return_value = "client_order_ref"
     ancestor = label_node.locator.return_value
     ancestor.count.return_value = 1
+    ancestor.is_visible.return_value = True
     assert ui.verify(state, {**cmd, "locator": "Customer Reference"}) is ancestor
 
 
-def test_existing_form_save_without_marker_uses_write_date_and_reconciles(run):
+def test_tab_locator_opens_real_notebook(page, tmp_path):
+    from types import SimpleNamespace
+    from oqa.ui.hybrid import BrowserUI
+
+    page.set_content("""<div class="o_form_view"><div class="o_notebook">
+      <button role="tab" aria-selected="false"
+        onclick="this.setAttribute('aria-selected', 'true'); document.querySelector('#panel').hidden = false">
+        Other Info
+      </button>
+      <div id="panel" hidden>
+        <div class="o_field_widget" name="client_order_ref"><input value="PO-1"></div>
+      </div>
+    </div></div>""")
+    o = odoo(page, tmp_path, None)
+    ui = BrowserUI(SimpleNamespace(instance="live", o=o, dispatcher=None))
+    ui.context = lambda s: None
+    ui.location = lambda: {"model": "sale.order", "view": "form", "id": 91}
+    state = {"attempt": "A", "instance": "live"}
+    cmd = {"id": "C1", "op": "read", "args": {"field": "client_order_ref"},
+           "target": ui.location(), "locator": "tab:Other Info"}
+    assert ui.perform(state, cmd, ui.verify(state, cmd))["value"] == "PO-1"
+    assert page.get_by_role("tab").get_attribute("aria-selected") == "true"
+
+
+@pytest.mark.parametrize("op", ["read", "set", "expect.field"])
+def test_label_locator_uses_selected_widget_on_real_dom(page, tmp_path, op):
+    from types import SimpleNamespace
+    from oqa.cli_commands import Dispatcher
+    from oqa.ui.hybrid import BrowserUI
+
+    page.set_content("""<div class="o_form_view">
+      <div class="o_field_widget o_field_char" name="client_order_ref"><input value="Other"></div>
+      <div class="o_field_widget o_field_char" name="client_order_ref">
+        <label>Customer Reference <input value="Selected"></label>
+      </div>
+    </div>""")
+    o = odoo(page, tmp_path, None)
+    o.current = None
+    o.shadow = None
+    ui = BrowserUI(SimpleNamespace(instance="live", o=o, dispatcher=Dispatcher(o, None)))
+    ui.context = lambda s: None
+    ui.location = lambda: {"model": "sale.order", "view": "form", "id": 91}
+    args = {"read": {"field": "client_order_ref"}, "set": {"values": {"client_order_ref": "Changed"}},
+            "expect.field": {"name": "client_order_ref", "equals": "Selected"}}[op]
+    cmd = {"id": "C1", "op": op, "args": args, "target": ui.location(), "locator": "Customer Reference"}
+    if op == "expect.field":
+        cmd["point"] = "p1"
+    state = {"attempt": "A", "instance": "live"}
+    result = ui.perform(state, cmd, ui.verify(state, cmd))
+    if op == "read":
+        assert result["value"] == "Selected"
+    elif op == "set":
+        assert page.get_by_label("Customer Reference").input_value() == "Changed"
+        assert page.locator("input").first.input_value() == "Other"
+    else:
+        assert result["actual"] == "Selected" and not result["mismatch"]
+
+
+def test_label_locator_sets_selected_relation_on_real_dom(page, tmp_path):
+    from types import SimpleNamespace
+    from oqa.cli_commands import Dispatcher
+    from oqa.ui.hybrid import BrowserUI
+
+    page.set_content("""<div class="o_form_view">
+      <div class="o_field_widget o_field_many2one" name="partner_id">
+        <input value="Other">
+      </div>
+      <div class="o_field_widget o_field_many2one" name="partner_id">
+        <label>Customer <input value="Selected"></label>
+        <ul class="o-autocomplete--dropdown-menu">
+          <li class="o-autocomplete--dropdown-item"
+              onclick="this.closest('.o_field_widget').querySelector('input').value = this.innerText; this.remove()">
+            Updated Company
+          </li>
+        </ul>
+      </div>
+    </div>""")
+    o = odoo(page, tmp_path, None)
+    o.current = None
+    o.shadow = None
+    ui = BrowserUI(SimpleNamespace(instance="live", o=o, dispatcher=Dispatcher(o, None)))
+    ui.context = lambda s: None
+    ui.location = lambda: {"model": "sale.order", "view": "form", "id": 91}
+    cmd = {"id": "C1", "op": "set", "args": {"values": {"partner_id": "Updated Company"}},
+           "target": ui.location(), "locator": "Customer"}
+    state = {"attempt": "A", "instance": "live"}
+    assert "error" not in ui.perform(state, cmd, ui.verify(state, cmd))
+    assert page.get_by_label("Customer").input_value() == "Updated Company"
+    assert page.locator("input").first.input_value() == "Other"
+
+
+@pytest.mark.parametrize("legacy_baseline", [False, True])
+def test_markerless_save_does_not_reconcile_unrelated_write(run, legacy_baseline):
     from oqa.ui.hybrid import BrowserUI
 
     # Draft save without marker is still rejected.
@@ -1102,7 +1246,6 @@ def test_existing_form_save_without_marker_uses_write_date_and_reconciles(run):
     with pytest.raises(ValueError, match="marker"):
         validate(draft_plan["commands"], draft_plan["expected"])
 
-    # Existing record update without marker uses write_date baseline + reconcile.
     adapter = BrowserUI(Mock(instance="live"))
     adapter.context = lambda s: None
     adapter.location = lambda: {"model": "sale.order", "view": "form", "id": 91}
@@ -1127,13 +1270,66 @@ def test_existing_form_save_without_marker_uses_write_date_and_reconciles(run):
     }
     s = run.advance(fence(run.start(plan, "A")))
     assert s["status"] == "UNKNOWN" and s["pending"]
-    # Before commit lands (write_date unchanged), reconcile stays BLOCKED.
+    if legacy_baseline:
+        # An attempt journaled by the old runner still carries this baseline.
+        s["baseline"] = {"record_id": 91, "trial": s["trial"], "write_date": write_date[0]}
+        with run.journal.locked() as log:
+            log.add({"event": "inspect", "state": s})
     adapter.o.page.locator.return_value.count.return_value = 0
     blocked = run.resume(fence(s))
     assert blocked["status"] == "BLOCKED" and blocked["cursor"] == 0
-    # Once write_date advances, reconcile confirms effect=1 and advances cursor.
+    # An unrelated write changes the timestamp. The asserted field already matched before dispatch.
     write_date[0] = "2026-12-20 10:00:05"
     recovered = run.resume(fence(blocked))
-    assert recovered["cursor"] == 1 and not recovered["pending"]
-    assert recovered["results"][0]["result"]["effects"] == 1
+    assert recovered["status"] == "BLOCKED" and recovered["cursor"] == 0 and recovered["pending"]
+    adapter.o.open.assert_not_called()
+
+
+@pytest.mark.parametrize("save_result", [{"result": [{"id": 91}]}, {"result": [{"id": 92}]}, {"error": {"code": 200}}])
+def test_markerless_save_requires_its_own_acknowledgement(page, tmp_path, run, save_result):
+    from types import SimpleNamespace
+    from oqa.cli_commands import Dispatcher
+    from oqa.ui.hybrid import BrowserUI
+
+    html = """<div class="o_form_view">
+        <div class="o_field_widget" name="client_order_ref"><input value="PO-1"></div>
+        <button class="o_form_button_save" onclick="save(this)">Save</button>
+    </div><script>
+      async function save(button) {
+        await fetch('/web/dataset/call_kw/sale.order/web_save', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({params: {model: 'sale.order', method: 'web_save',
+            args: [[91], {client_order_ref: 'PO-1'}]}})
+        });
+        button.remove();
+      }
+    </script>"""
+    requests = []
+
+    def respond(route):
+        if route.request.method == "POST":
+            requests.append(route.request.post_data_json)
+            route.fulfill(json=save_result)
+        else:
+            route.fulfill(content_type="text/html", body=html)
+
+    page.route("http://odoo.test/**", respond)
+    page.goto("http://odoo.test/")
+    o = odoo(page, tmp_path, None)
+    o.current = None
+    o.shadow = None
+    ui = BrowserUI(SimpleNamespace(instance="live", o=o, dispatcher=Dispatcher(o, None)))
+    ui.context = lambda s: None
+    ui.location = lambda: {"model": "sale.order", "view": "form", "id": 91}
+    run.ui = ui
+    plan = recipe()
+    plan["commands"][0]["target"] = {**ui.location(), "post": {"client_order_ref": "PO-1"},
+                                    "action_xmlid": "sale.action"}
+    result = run.advance(fence(run.start(plan, "A")))
+    assert len(requests) == 1
+    if save_result.get("result") == [{"id": 91}]:
+        assert result["status"] == "READY" and result["cursor"] == 1
+        assert result["results"][0]["result"]["effects"] == 1
+    else:
+        assert result["status"] == "UNKNOWN" and result["cursor"] == 0
 

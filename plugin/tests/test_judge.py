@@ -243,13 +243,14 @@ def test_the_stamp_of_the_other_role_is_not_accepted(tmp_path, monkeypatch):
     assert res["accepted"] is False and any("stamp" in e for e in res["errors"])
 
 
-def test_a_quote_of_visible_text_and_an_evidence_picture_are_accepted(tmp_path, monkeypatch):
+@pytest.mark.parametrize("quote", ["Breadcrumb", "0"])
+def test_a_quote_of_visible_text_and_an_evidence_picture_are_accepted(tmp_path, monkeypatch, quote):
     sid = _run(tmp_path, monkeypatch, "PASS")
     case = store.case(sid, "C1")
     shot = jp.claims_for(case, case["result"])[0]["evidence"][0]["path"]
     a = _answer(sid, "C1", "author")
     a["claims"][0].update(quote="自動レポート")
-    a["claims"][1].update(refs=None, evidence=shot, quote="Breadcrumb")
+    a["claims"][1].update(refs=None, evidence=shot, quote=quote)
     del a["claims"][1]["refs"]
     assert judge.submit(sid, "C1", "author", "agent-a", a)["accepted"] is True
 
@@ -432,13 +433,14 @@ def _judged_pass(tmp_path, monkeypatch):
 def test_mutate_makes_a_claim_that_is_on_no_page():
     rng = random.Random(1)
     page = "新規 自動レポート 承認 印刷 Approve Print"
-    a = calibrate.mutate("Từ trái sang phải: nút [新規]; breadcrumb [自動レポート]", rng, page)
-    label = a.split("[")[1].split("]")[0]
-    assert "[新規]" not in a and "[自動レポート]" in a and label in calibrate.LABELS and jp.norm(label) not in jp.norm(page)
-    b = calibrate.mutate("Không có icon", rng, page)
-    assert b.startswith("Hiển thị mục [") and "Không có icon" not in b
+    claim = {"text": "Từ trái sang phải: nút [新規]; breadcrumb [自動レポート]", "evidence": [{"path": "earlier.png"}]}
+    calibrate.mutate(claim, rng, page)
+    label = claim["text"].split("[")[1].split("]")[0]
+    assert label in calibrate.LABELS and jp.norm(label) not in jp.norm(page)
+    assert claim["evidence"] == []
     every = " ".join(calibrate.LABELS)
-    assert "[ZQ" in calibrate.mutate("nút [新規]", rng, every)         # no plausible label is free: an impossible one
+    calibrate.mutate(claim, rng, every)
+    assert "[ZQ" in claim["text"]
 
 
 def test_a_control_does_not_look_like_one():
@@ -529,22 +531,16 @@ def test_fail_evidence_is_kept_verifier_hides_caption_and_visual_quote_is_accept
     del ans["claims"][1]["refs"]
     assert judge.submit(sid, "C1", "verifier", "agent-b", ans)["accepted"] is True
     bad = _answer(sid, "C1", "author")
-    bad["claims"][1].update(evidence=shot, quote="x")
+    bad["claims"][1].update(evidence=shot, quote=" ")
     del bad["claims"][1]["refs"]
     res = judge.submit(sid, "C1", "author", "agent-a", bad)
     assert res["accepted"] is False and any("quote the text" in e for e in res["errors"])
 
 
-def test_mutate_turns_negative_bracket_claims_into_positive_false_requirements():
-    rng = random.Random(7)
-    page = "新規 自動レポート"
-    for text in (
-        "Nút [Approve] bị ẩn không hiển thị",
-        "Button [Delete] must not be visible",
-        "ボタン [削除] が非表示になる",
-    ):
-        assert calibrate.is_negative_claim(text)
-        mutated = calibrate.mutate(text, rng, page)
-        assert mutated.startswith("Hiển thị mục [")
-        assert "không hiển thị" not in mutated and "must not" not in mutated and "非表示" not in mutated
+@pytest.mark.parametrize("text", ["No [Send for Approval] button is visible", "[Send for Approval] is invisible",
+                                  "Nút [Approve] bị ẩn không hiển thị", "ボタン [削除] が非表示になる"])
+def test_calibration_control_for_absent_label_is_positive(text):
+    claim = {"text": text}
+    calibrate.mutate(claim, random.Random(0), "")
+    assert claim["text"].startswith("Hiển thị mục [")
 

@@ -93,7 +93,7 @@ def test_select_menu_scopes_first_choice_to_the_field_owning_the_portalled_menu(
     option.inner_text.return_value = "Normal"
     assert form._select_menu_choice(widget, "priority") == "Normal"
     assert 'data-id="42"' in o.visible.call_args.args[0]
-    form._confirm_choice.assert_called_once_with("priority", "Normal")
+    form._confirm_choice.assert_called_once_with("priority", "Normal", widget)
 
 
 def test_select_menu_translates_selection_key_to_the_visible_label():
@@ -110,7 +110,7 @@ def test_select_menu_translates_selection_key_to_the_visible_label():
 
     assert form._select_menu_choice(widget, "impact", "low") == "Low impact"
     owner.locator.return_value.fill.assert_not_called()
-    form._confirm_choice.assert_called_once_with("impact", "Low impact")
+    form._confirm_choice.assert_called_once_with("impact", "Low impact", widget)
 
 
 def test_primitive_controls_click_the_title_in_the_active_dialog_and_reject_ambiguity():

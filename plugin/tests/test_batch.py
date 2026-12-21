@@ -209,3 +209,29 @@ def test_stop_is_scoped_per_session(tmp_path):
     assert batch._stop_event(sid_a).is_set() is True
     assert batch._stop_event(sid_b).is_set() is False
 
+
+def test_stop_does_not_kill_another_sessions_replay(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from oqa import runner
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    sid_a = _session(tmp_path / "a", ["C1"])
+    sid_b = _session(tmp_path / "b", ["C1"])
+    process = Mock()
+    monkeypatch.setattr(runner, "_launch_case", lambda *a, **k: process)
+    kill = Mock()
+    monkeypatch.setattr(runner.paths, "kill_tree", kill)
+    kills_after_first_stop = []
+
+    def communicate(timeout):
+        batch.stop(sid_a)
+        kills_after_first_stop.append(kill.call_count)
+        batch.stop(sid_b)
+        return "", ""
+
+    process.communicate.side_effect = communicate
+    runner._run_subprocess(store.session(sid_b), store.case(sid_b, "C1"), "script", tmp_path, "run")
+    assert kills_after_first_stop == [0]
+    kill.assert_called_once_with(process)
+

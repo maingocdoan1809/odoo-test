@@ -190,7 +190,7 @@ def validate(pack, role, answers, raw, rnd=1):
             shot = shots.get(a["evidence"])
             if shot is None:
                 errors.append(f"{cid}: evidence must be one of the pictures listed under this claim")
-            elif len(quote) < 2:
+            elif not quote:
                 errors.append(f"{cid}: quote the text you read in that picture")
             continue
         refs = refs_ok(a.get("refs"), cid)

@@ -267,7 +267,7 @@ def test_form_set_feeds_the_shadow_after_the_screen_settled(monkeypatch):
     events = []
     o = SimpleNamespace(settle=lambda: events.append("settle"), shadow=SimpleNamespace(after_set=lambda n, v: events.append((n, v))))
     form = Form(o)
-    monkeypatch.setattr(form, "_set_one", lambda name, value: events.append(("typed", name)))
+    monkeypatch.setattr(form, "_set_one", lambda name, value, **kw: events.append(("typed", name)))
     form.set(kind="service")
     assert events == [("typed", "kind"), "settle", ("kind", "service")]
     form.row = object()                                                  # a table row: not followed

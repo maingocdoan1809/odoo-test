@@ -16,34 +16,24 @@ from . import judge_pack as jp
 from . import verdict as vd
 from .context import case_dir
 
-BRACKET = re.compile(r"\[[^\]]+\]")
 # Labels a form could plausibly have. One that is on no part of the page is chosen, so the claim is false and still reads like the others.
 LABELS = ("承認", "印刷", "エクスポート", "削除", "複製", "アーカイブ", "Approve", "Print", "Duplicate", "Delete", "Xác nhận", "Phê duyệt", "Gửi duyệt")
-NEGATIVE = re.compile(
-    r"(?:không\s+(?:hiển\s+thị|xuất\s+hiện|có|tồn\s+tại|thấy)|bị\s+ẩn|phải\s+ẩn|vắng\s+mặt|"
-    r"\b(?:not\s+(?:visible|displayed|shown|present)|must\s+not|absent|hidden|disappear(?:s|ed)?|no\s+longer)\b|"
-    r"非表示|表示されない|表示しない|存在しない)",
-    re.I,
-)
-
-
-def is_negative_claim(text):
-    """True when the claim asserts absence/hiding; swapping its [label] for a missing label would leave it TRUE."""
-    return bool(NEGATIVE.search(str(text or "")))
 
 
 def _label(page_text, rng):
-    free = [x for x in LABELS if jp.norm(x) not in jp.norm(page_text)]
-    return rng.choice(free) if free else "ZQ" + "".join(rng.choice(jp.ALPHABET) for _ in range(4))
+    page_text = jp.norm(page_text)
+    free = [x for x in LABELS if jp.norm(x) not in page_text]
+    if free:
+        return rng.choice(free)
+    while True:
+        label = "ZQ" + "".join(rng.choice(jp.ALPHABET) for _ in range(4))
+        if jp.norm(label) not in page_text:
+            return label
 
 
-def mutate(text, rng, page_text=""):
-    """The claim made false: its first [label] replaced by a label that is on no part of the page; a negative claim or one
-    without brackets gets a positive false requirement so it cannot stay true."""
-    label = _label(page_text, rng)
-    if BRACKET.search(text) and not is_negative_claim(text):
-        return BRACKET.sub(f"[{label}]", text, count=1)
-    return f"Hiển thị mục [{label}] trên màn hình"
+def mutate(claim, rng, page_text):
+    """Replace a claim with a positive requirement about the captured final screen."""
+    claim.update(text=f"Hiển thị mục [{_label(page_text, rng)}] trên màn hình cuối", source="", evidence=[])
 
 
 def _fake_id(source, taken, rng):
@@ -81,14 +71,14 @@ def create(sid, count=2, seed=None):
         target = case_dir(sid, cid) / "judge" / "a1"                # where a real case keeps its first pack
         shutil.copytree(folder, target)
         pack = paths.read_json(target / "pack.json")
-        pack["text"] = paths.read_json(target / "elements.json").get("text", "")
+        page = paths.read_json(target / "elements.json")
+        page_text = " ".join([page.get("text", ""), *(f"{e.get('text', '')} {e.get('label', '')}"
+                                                    for e in page.get("elements", []))])
         for role in jp.ROLES:                                     # the copy's pictures, not the source's
             pack["roles"][role]["image"] = str(target / Path(pack["roles"][role]["image"]).name)
-        candidates = [c for c in pack["claims"] if not is_negative_claim(c["text"])] or pack["claims"]
-        claim = rng.choice(candidates)
-        claim.update(text=mutate(claim["text"], rng, pack.get("text", ""))[:600], source="")
+        claim = rng.choice(pack["claims"])
+        mutate(claim, rng, page_text)
         pack.update(raw=vd.GREEN, error="", flags=[], script=None)
-        pack.pop("text", None)
         paths.write_json(target / "pack.json", pack)
         raw = {**(src["raw"] or {}), "id": cid, "key": cid}
         store.add_cases(sid, [raw])
