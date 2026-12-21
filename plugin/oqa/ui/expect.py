@@ -13,6 +13,8 @@ FIND_S = 3.0
 VIEWS = {"form": ".o_form_view", "records": RECORD_VIEWS, "import_screen": IMPORT_READY, "import": IMPORT_PREVIEW, "calendar_popover": CALENDAR_POPOVER}
 VIEWS.update({mode: f".o_{mode}_view{TOP_LEVEL}" for mode in ("list", "kanban", "calendar", "graph", "pivot", "activity", "hierarchy")})
 
+PAGE_VIEWS = {"form", "records", "list", "kanban", "calendar", "graph", "pivot", "activity", "hierarchy"}
+
 
 class Expects(ViewChecks):
     def expect_menu(self, path, *, visible=True):
@@ -409,7 +411,8 @@ class Expects(ViewChecks):
             raise ToolError(f"Unknown view {view!r}. Use one of {', '.join(VIEWS)}.")
         sel = VIEWS[view] if view else self._button_selector(button) if button else f".o_field_widget[name='{field}']"
         what = view or button or field
-        found = self.visible(sel, self.scope())
+        # A view stays on screen behind a dialog (a validation error, a confirm), so look for it on the page, not inside the dialog.
+        found = self.visible(sel, self.page if view in PAGE_VIEWS else self.scope())
         if not found:
             if field and self.visible(VIEWS["records"], self.scope(), timeout=0):
                 raise ToolError(f"{field!r} checks a form widget on a records view. Use expect_visible(view='records') to check the view.", self.diagnose())

@@ -418,12 +418,21 @@ def test_stat_widget_reads_its_value_without_the_caption():
 
 def test_expect_visible_checks_records_without_a_form_field():
     o = Expects()
-    o.scope, o.visible, o._check, o.diagnose = MagicMock(), MagicMock(), MagicMock(), MagicMock(return_value={})
+    o.scope, o.page, o.visible, o._check, o.diagnose = MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(return_value={})
     o.visible.side_effect = [[], [MagicMock()], [MagicMock()]]
     with pytest.raises(ToolError, match="form widget on a records view"):
         o.expect_visible(field="name")
     o.expect_visible(view="records")
     assert o._check.call_args.args[:2] == ("visible", "'records' visible ✓")
+def test_expect_visible_finds_a_view_behind_a_dialog():
+    o = Expects()
+    o.scope, o.page, o.visible, o._check, o._button_selector = MagicMock(), MagicMock(), MagicMock(return_value=[MagicMock()]), MagicMock(), MagicMock(return_value="button")
+    o.expect_visible(view="form")
+    assert o.visible.call_args.args[1] is o.page
+    o.expect_visible(button="Save")
+    assert o.visible.call_args.args[1] is o.scope.return_value
+
+
 def test_missing_dialog_field_does_not_use_the_parent_form_metadata():
     o = MagicMock()
     dialog = o.scope.return_value
