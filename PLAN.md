@@ -66,8 +66,8 @@ Hai pha, vì AI không nên tự tạo script cho từng file.
 ### 3.4 start
 
 1. `oqa start NAME --analysis ID`: kiểm tra workspace và analysis cùng tồn tại, copy analysis sang `sessions/<sid>/analysis.json` (đóng băng), tạo `session.json`, in `session_id`.
-2. AI soạn recipe cho từng case `ready`, dựa trên analysis, sitemap và metadata. Mỗi case một file `recipes/<case>.json`. Màn hình chưa biết thì khảo sát bằng `oqa inspect` (chỉ đọc).
-3. `oqa recipe check`: loại ID trùng, biến chưa định nghĩa, sai kiểu, thao tác ngoài danh sách cho phép, kỳ vọng không có lệnh kiểm tra UI, selector CSS hay sleep.
+2. AI soạn recipe cho từng case `ready`, dựa trên analysis, sitemap và metadata. Mỗi case một file `recipes/<case>.json`. Màn hình chưa biết thì khảo sát bằng `oqa inspect` (chỉ đọc, thêm cùng bước 5 vì cần browser).
+3. `oqa recipe check`: loại ID trùng, tham chiếu `{"ref":…}` tới đầu ra chưa có, sai kiểu tham số, thao tác ngoài danh sách cho phép (không có sleep), tên field/nút không phải tên kỹ thuật (chặn selector CSS), mỗi bước có kỳ vọng phải có đúng một lệnh kiểm tra UI trong `expected`, mỗi lệnh kiểm tra phải nằm trong `expected`. Case `needs_info` không có recipe.
 4. Người dùng xem tóm tắt (số case, số lệnh, lệnh ghi dữ liệu) rồi `oqa recipe approve`. Hệ thống ghi `approval.json` chứa digest sha256 của từng recipe.
 
 ### 3.5 run
@@ -78,7 +78,7 @@ Theo cơ chế Hybrid hiện có (R1–R4 ở `studio-hybrid:docs/OQA-HYBRID-PLA
 2. Mở một browser cho mỗi nhóm case cùng workspace, môi trường, profile, ngôn ngữ. Case đổi cài đặt toàn cục chạy riêng, tuần tự.
 3. Với từng lệnh: ghi ý định vào journal (fsync) → thực hiện một thao tác UI → ghi kết quả, đầu ra và cursor mới trong cùng giao dịch. Mỗi lệnh `shot` lưu ảnh vào `evidence/<case>/`.
 4. Lỗi kỹ thuật (không tìm thấy control, timeout đọc): thử lại một lần. Vẫn lỗi thì case sang PAUSED, ghi `repair/<case>.request.json` (script liên quan, lỗi, snapshot màn hình, ảnh), lệnh thoát với code 20. Agent ghi `repair/<case>.patch.json`, chạy `oqa run SID --resume`. Chỉ được sửa cách định vị hoặc thao tác tương đương ở lệnh chưa chạy. Cấm sửa kỳ vọng, dữ liệu, thêm lệnh ghi. Tối đa hai lần sửa mỗi lệnh.
-5. Lệnh ghi mà không rõ kết quả (timeout, mất kết nối): khóa mọi lệnh ghi của case, đối soát bằng UI rồi mới tiếp. Không lặp lại Save để chụp ảnh.
+5. Lệnh có thể ghi mà không rõ kết quả (timeout, mất kết nối): case sang BLOCKED, khóa mọi lệnh ghi, không tự gửi lại. Người dùng xem trên Odoo rồi chạy lại case. Tự đối soát bằng marker và postcondition như thiết kế cũ để sau 3.0. Không lặp lại Save để chụp ảnh.
 6. Kết quả theo từng điểm kỳ vọng: PASS cần actual đọc từ UI khớp expected từ testcase. Sai nghiệp vụ có bằng chứng là FAIL. Thiếu proof hoặc lỗi công cụ là BLOCKED.
 7. Ghi `result.json` (từng case, từng bước, expected, actual, ảnh) và in tóm tắt.
 
@@ -159,19 +159,18 @@ Output: `session_id: s-20261221-9f3c` (kèm số case ready/needs_info).
 
 Recipe AI soạn (`recipes/TC-SO-01.json`, rút gọn):
 ```json
-{"case":"TC-SO-01","binding":{"ws":"rtd","env":"main","profile":"admin"},
+{"format":"oqa.recipe/1","case":"TC-SO-01",
  "commands":[
   {"id":"c1","step":1,"op":"menu","args":{"path":"Bán hàng > Báo giá"}},
-  {"id":"c2","step":2,"op":"new","args":{}},
-  {"id":"c3","step":2,"op":"set","args":{"values":{"partner_id":"Azure Interior"}}},
-  {"id":"c4","step":3,"op":"click","args":{"name":"action_confirm"}},
-  {"id":"c5","step":3,"op":"expect.field","args":{"name":"state","equals":"Đã xác nhận"}},
-  {"id":"c6","step":3,"op":"shot","args":{"caption":"Báo giá đã xác nhận"}}],
- "expected":[{"step":3,"ref":"TC!E5:E9","check":"c5"}]}
+  {"id":"c2","step":1,"op":"expect.text","args":{"text":"Báo giá"}},
+  {"id":"c3","step":3,"op":"click","args":{"name":"action_confirm"}},
+  {"id":"c4","step":3,"op":"expect.field","args":{"name":"state","equals":"Đã xác nhận"}},
+  {"id":"c5","step":3,"op":"shot","args":{"caption":"Báo giá đã xác nhận"}}],
+ "expected":[{"step":1,"check":"c2"},{"step":3,"check":"c4"}]}
 ```
 Sau `oqa recipe check` và `oqa recipe approve`:
 ```
-OK  TC-SO-01  6 lệnh, 1 lệnh ghi (c2..c4), digest 7be1…
+OK    TC-SO-01  5 lệnh, 2 lệnh có thể ghi dữ liệu, digest 7be1…
 ```
 `.odoo-test` thêm `workspaces/rtd/sessions/s-20261221-9f3c/{session.json,analysis.json,recipes/,approval.json}`.
 
@@ -179,17 +178,17 @@ OK  TC-SO-01  6 lệnh, 1 lệnh ghi (c2..c4), digest 7be1…
 
 Output:
 ```
-TC-SO-01  PASS   6/6 lệnh   3 ảnh
+TC-SO-01  PASS   5/5 lệnh   1 ảnh
 Tổng: 1 PASS, 0 FAIL, 0 BLOCKED
 ```
 Trường hợp lỗi kỹ thuật ở c4: thoát code 20 và in
 ```
-TC-SO-01  PAUSED tại c4: không thấy nút "action_confirm". Yêu cầu sửa: repair/TC-SO-01.request.json
+TC-SO-01  PAUSED tại c3: không thấy nút "action_confirm". Yêu cầu sửa: repair/TC-SO-01.request.json
 ```
 `.odoo-test` thêm:
 ```
 sessions/<sid>/journal/TC-SO-01.log         append-only, fsync từng sự kiện
-sessions/<sid>/evidence/TC-SO-01/c6.png
+sessions/<sid>/evidence/TC-SO-01/c5.png
 sessions/<sid>/result.json
 sessions/<sid>/report.xlsx
 sessions/<sid>/repair/TC-SO-01.request.json (chỉ khi tạm dừng)
@@ -198,7 +197,7 @@ sessions/<sid>/repair/TC-SO-01.request.json (chỉ khi tạm dừng)
 ```json
 {"session":"s-20261221-9f3c","cases":[{"id":"TC-SO-01","status":"PASS",
  "steps":[{"n":3,"expected":"Trạng thái là Đã xác nhận","actual":"Đã xác nhận",
-           "shot":"evidence/TC-SO-01/c6.png","status":"PASS"}]}]}
+           "shot":"evidence/TC-SO-01/c5.png","status":"PASS"}]}]}
 ```
 
 ## 5. Tổ chức code

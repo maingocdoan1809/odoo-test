@@ -1,0 +1,90 @@
+"""The UI operations a recipe may use, and the arguments each accepts. Anything else is rejected before a browser opens."""
+import re
+
+# op -> (required arguments, optional arguments)
+OPS = {
+    "open": (("action",), ("record",)),
+    "menu": (("path",), ("model",)),
+    "switch": (("mode",), ()),
+    "back": ((), ("label",)),
+    "search": (("field", "value"), ("label", "open_unique")),
+    "where": (("field", "operator", "value"), ()),
+    "filter": (("label",), ("enabled", "option")),
+    "group": (("label",), ("enabled", "option")),
+    "clear": ((), ()),
+    "row.open": (("text",), ()),
+    "row.select": (("text",), ("selected",)),
+    "new": ((), ()),
+    "set": (("values",), ()),
+    "save": ((), ("expect_error",)),
+    "discard": ((), ()),
+    "line.set": (("field", "values"), ("row",)),
+    "line.add": (("field",), ("values", "control")),
+    "line.remove": (("field",), ("row", "record")),
+    "tab": ((), ("name", "label", "notebook")),
+    "click": ((), ("name", "label", "confirm")),
+    "action-menu": (("label",), ("confirm",)),
+    "dialog.confirm": ((), ("accepted",)),
+    "dialog.choose": (("text",), ()),
+    "dialog.click": (("label",), ("section",)),
+    "read": (("field",), ()),
+    "expect.count": (("n",), ("current_page",)),
+    "expect.rows": ((), ("contains", "absent")),
+    "expect.field": (("name",), ("equals", "contains", "matches", "empty")),
+    "expect.text": (("text",), ()),
+    "expect.absent": ((), ("button", "text", "field")),
+    "expect.visible": ((), ("button", "field", "view")),
+    "shot": (("caption",), ()),
+}
+NO_WRITE = {"read", "shot", "tab", "search", "where", "filter", "group", "clear"}
+BOOLEAN = {"enabled", "selected", "open_unique", "current_page", "expect_error", "empty", "confirm", "accepted"}
+ONE_OF = {"expect.field": {"equals", "contains", "matches", "empty"}, "expect.visible": {"button", "field", "view"},
+          "expect.absent": {"button", "field", "text"}}
+IDENT = re.compile(r"[a-zA-Z][a-zA-Z_0-9.]*\Z")
+FIELD = re.compile(r"[a-zA-Z][a-zA-Z_0-9]*\Z")
+TECHNICAL = ("name", "field", "model", "button")
+
+
+def is_assertion(op, args):
+    return op.startswith("expect.") or (op == "save" and bool(args.get("expect_error")))
+
+
+def may_write(op, args):
+    """Whether a command can change data: everything except reads, pictures and assertions. Navigation counts, because leaving a form can autosave it."""
+    return op not in NO_WRITE and not op.startswith("expect.") and not (op == "save" and args.get("expect_error"))
+
+
+def check_args(op, args):
+    """Raise ValueError with what is wrong with the arguments of `op`."""
+    if op not in OPS:
+        raise ValueError(f"unknown operation {op!r}")
+    required, optional = OPS[op]
+    if not isinstance(args, dict):
+        raise ValueError("args must be an object")
+    unknown, missing = sorted(args.keys() - {*required, *optional}), [k for k in required if k not in args]
+    if unknown or missing:
+        raise ValueError(f"{op}: unknown arguments {unknown}, missing arguments {missing}")
+    for key in BOOLEAN & args.keys():
+        if type(args[key]) is not bool:
+            raise ValueError(f"{op}: {key} must be true or false")
+    for key in TECHNICAL:
+        if key in args and (not isinstance(args[key], str) or not IDENT.fullmatch(args[key])):
+            raise ValueError(f"{op}: {key} must be a technical name such as partner_id, not a label or selector")
+    if op == "open" and ("." not in args["action"] or not IDENT.fullmatch(args["action"])):
+        raise ValueError("open needs an Odoo action XML ID such as sale.action_quotations")
+    if op in {"click", "tab"} and bool(args.get("name")) == bool(args.get("label")):
+        raise ValueError(f"{op} needs exactly one of name or label")
+    if op in ONE_OF and len(ONE_OF[op] & args.keys()) != 1:
+        raise ValueError(f"{op} needs exactly one of {', '.join(sorted(ONE_OF[op]))}")
+    if op == "expect.count" and (type(args["n"]) is not int or args["n"] < 0):
+        raise ValueError("expect.count: n must be a whole number, 0 or more")
+    if op == "expect.rows" and not (args.get("contains") or args.get("absent")):
+        raise ValueError("expect.rows needs a contains or absent list of texts")
+    if "values" in args:
+        values = args["values"]
+        if not isinstance(values, dict) or not values or any(not FIELD.fullmatch(k) for k in values):
+            raise ValueError(f"{op}: values must be an object of technical field names")
+        if op in {"set", "line.set"} and len(values) != 1:
+            raise ValueError(f"{op}: one field per command, so a failure points at one field")
+        if any(not isinstance(v, (str, int, float, bool)) and not (isinstance(v, dict) and set(v) == {"ref"}) for v in values.values()):
+            raise ValueError(f"{op}: field values must be text, numbers, true/false or {{\"ref\": command id}}")

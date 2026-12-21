@@ -1,0 +1,73 @@
+"""oqa start NAME --analysis ID, and oqa recipe check | approve SID."""
+import time
+
+from .. import home, session
+from ..errors import OqaError
+from ..output import emit
+from ..recipe import check
+
+
+def add_parser(sub):
+    start = sub.add_parser("start", help="open a test session from a stored analysis")
+    start.add_argument("workspace")
+    start.add_argument("--analysis", required=True)
+    start.add_argument("--env", default="main")
+    start.add_argument("--profile", default="admin")
+    start.set_defaults(run=run_start)
+
+    group = sub.add_parser("recipe", help="check and approve the recipes of a session").add_subparsers(dest="action", required=True)
+    for name, handler in (("check", run_check), ("approve", run_approve)):
+        parser = group.add_parser(name)
+        parser.add_argument("session")
+        parser.add_argument("--case")
+        parser.set_defaults(run=handler)
+
+
+def run_start(args):
+    folder = session.create(args.workspace, args.analysis, args.env, args.profile)
+    analysis = home.read_json(folder / "analysis.json")
+    ready = [c["id"] for c in analysis["cases"] if c["verdict"] == "ready"]
+    waiting = [c["id"] for c in analysis["cases"] if c["verdict"] == "needs_info"]
+    emit(args, {"session": folder.name, "recipes_dir": str(folder / "recipes"), "ready": ready, "needs_info": waiting},
+         [f"session: {folder.name}", f"recipes go in: {folder / 'recipes'} (one file per case, named CASE.json)",
+          f"ready ({len(ready)}): {', '.join(ready) or 'none'}", f"need info, no recipe ({len(waiting)}): {', '.join(waiting) or 'none'}",
+          f"then: oqa recipe check {folder.name}"])
+
+
+def load_recipes(sid, only=None):
+    """[(case, recipe or None, [problems])] for the ready cases of a session."""
+    folder, _, analysis = session.load(sid)
+    rows = []
+    for case in analysis["cases"]:
+        if case["verdict"] != "ready" or (only and case["id"] != only):
+            continue
+        recipe = home.read_json(folder / "recipes" / f"{case['id']}.json")
+        rows.append((case, recipe, check.problems(recipe, case) if recipe else [f"no recipe file recipes/{case['id']}.json"]))
+    if only and not rows:
+        raise OqaError(f"Case {only} is not a ready case of session {sid}.")
+    return rows
+
+
+def run_check(args):
+    rows = load_recipes(args.session, args.case)
+    report = [{"case": c["id"], "ok": not p, "problems": p, **(check.summary(r) if r and not p else {})} for c, r, p in rows]
+    lines = []
+    for item in report:
+        lines.append(f"{'OK  ' if item['ok'] else 'FAIL'}  {item['case']}" +
+                     (f"  {item['commands']} commands, {item['may_write']} may write, digest {item['digest'][:8]}" if item["ok"] else ""))
+        lines += [f"        {p}" for p in item["problems"]]
+    emit(args, report, lines)
+    return 0 if all(i["ok"] for i in report) else 2
+
+
+def run_approve(args):
+    rows = load_recipes(args.session, args.case)
+    bad = [c["id"] for c, _, p in rows if p]
+    if bad:
+        raise OqaError(f"Not approved. Fix these first (oqa recipe check {args.session}): {', '.join(bad)}")
+    folder = session.find(args.session)
+    approval = home.read_json(folder / "approval.json", {"digests": {}})
+    approval["digests"].update({c["id"]: check.digest(r) for c, r, _ in rows})
+    approval["approved_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    home.write_json(folder / "approval.json", approval)
+    emit(args, approval, [f"Approved {len(rows)} case(s). Recipes are now frozen: any change needs a new approval."])
