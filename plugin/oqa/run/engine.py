@@ -1,0 +1,134 @@
+"""Run the commands of one approved recipe through an executor, keeping the journal and a state that survives a pause.
+
+Executor contract: `perform(command) -> {"status", "actual", "value", "message"}` where status is
+  ok        the command did what it should
+  mismatch  an assertion saw something else (`actual` holds what the screen shows)
+  refused   Odoo refused the action with an error dialog (`message` holds its text)
+  locator   a control could not be found before anything was done: safe to retry or repair
+  unknown   something went wrong after the action started: the effect is not known
+`snapshot(name)` saves a picture and returns its path; `controls()` lists what is visible.
+
+The state (cursor, outputs, steps, patches) is saved after every command. A paused case resumes from it in a new process.
+"""
+from ..recipe import ops
+from . import repair
+from .journal import Journal
+
+RUNNING, PAUSED, PASS, FAIL, BLOCKED, STOPPED = "RUNNING", "PAUSED", "PASS", "FAIL", "BLOCKED", "STOPPED"
+
+
+def new_state():
+    return {"status": RUNNING, "reason": "", "cursor": 0, "outputs": {}, "steps": {}, "patches": {},
+            "repairs": {}, "writes_locked": False, "paused": None}
+
+
+def resolve(value, outputs):
+    if isinstance(value, dict):
+        return outputs[value["ref"]] if set(value) == {"ref"} else {k: resolve(v, outputs) for k, v in value.items()}
+    return value
+
+
+class CaseRun:
+    def __init__(self, case, recipe, executor, journal: Journal, state, save, stopped=lambda: False):
+        self.case, self.recipe, self.executor, self.journal = case, recipe, executor, journal
+        self.state, self.save, self.stopped = state, save, stopped
+        self.commands = recipe["commands"]
+        self.checks = {e["check"]: e["step"] for e in recipe["expected"]}
+        self.analysis_steps = {s["n"]: s for s in case["steps"]}
+
+    def step(self, n):
+        return self.state["steps"].setdefault(str(n), {
+            "n": n, "action": self.analysis_steps[n]["action"], "expected": self.analysis_steps[n]["expected"],
+            "actual": None, "status": "NOT_RUN", "shots": [], "commands": []})
+
+    def command(self, index):
+        base = self.commands[index]
+        args = self.state["patches"].get(base["id"], base.get("args", {}))
+        return {**base, "args": args}
+
+    def resume(self, patch):
+        """Apply the repair the agent wrote for the paused command. Raises ValueError when it is not allowed."""
+        paused = self.state["paused"]
+        if not paused:
+            raise ValueError("this case is not waiting for a repair")
+        command = next(c for c in map(self.command, range(len(self.commands))) if c["id"] == paused["command"])
+        new_args = repair.validate(command, patch)
+        self.journal.add("patch", case=self.case["id"], command=command["id"], before=command["args"], after=new_args)
+        self.state["patches"][command["id"]] = new_args
+        self.state["repairs"][command["id"]] = self.state["repairs"].get(command["id"], 0) + 1
+        self.state.update(paused=None, status=RUNNING)
+        self.save()
+
+    def finish(self, status, reason=""):
+        self.state.update(status=status, reason=reason)
+        self.journal.add("case-end", case=self.case["id"], status=status, reason=reason)
+        self.save()
+        return self.result()
+
+    def result(self):
+        for item in self.recipe["expected"]:
+            self.step(item["step"])
+        return {"id": self.case["id"], "title": self.case["title"], "status": self.state["status"], "reason": self.state["reason"],
+                "steps": [self.state["steps"][k] for k in sorted(self.state["steps"], key=int)], "paused": self.state["paused"]}
+
+    def run(self) -> dict:
+        if self.state["status"] != RUNNING:
+            return self.result()
+        while self.state["cursor"] < len(self.commands):
+            if self.stopped():
+                return self.finish(STOPPED, "stopped by the user")
+            index = self.state["cursor"]
+            command = self.command(index)
+            if index and self.commands[index - 1]["step"] != command["step"]:
+                self.close_step(self.commands[index - 1]["step"])
+            outcome, reason = self.execute(command)
+            if outcome == PAUSED:
+                self.state.update(status=PAUSED)
+                self.save()
+                return self.result()
+            if outcome != PASS:
+                self.close_step(command["step"], failed=True)
+                return self.finish(outcome, reason)
+            self.state["cursor"] += 1
+            self.save()
+        self.close_step(self.commands[-1]["step"])
+        return self.finish(PASS)
+
+    def close_step(self, n, failed=False):
+        step = self.step(n)
+        if step["status"] == "NOT_RUN":
+            step["status"] = "FAIL" if failed else ("PASS" if step["expected"] else "DONE")
+        step["shots"].append(self.executor.snapshot(f"{self.case['id']}/step-{n}-{len(step['shots']) + 1}"))
+
+    def execute(self, command):
+        """Run one command. Returns (PASS|FAIL|BLOCKED|PAUSED, reason). A locator problem is retried once, then paused for a repair."""
+        write = ops.may_write(command["op"], command["args"])
+        if write and self.state["writes_locked"]:
+            return BLOCKED, "writes are locked after a command whose effect is unknown"
+        for attempt in (1, 2):
+            self.journal.add("intent", case=self.case["id"], command=command["id"], op=command["op"], attempt=attempt)
+            result = self.executor.perform({**command, "args": resolve(command["args"], self.state["outputs"])})
+            self.journal.add("result", case=self.case["id"], command=command["id"], status=result["status"], message=result.get("message", ""))
+            step = self.step(command["step"])
+            step["commands"].append({"id": command["id"], "op": command["op"], "status": result["status"]})
+            status = result["status"]
+            if status == "ok":
+                if command["op"] == "read":
+                    self.state["outputs"][command["id"]] = result["value"]
+                if command["id"] in self.checks:
+                    step.update(actual=result.get("actual"), status="PASS")
+                return PASS, ""
+            if status in ("mismatch", "refused"):
+                step.update(actual=result.get("actual") if status == "mismatch" else result.get("message"), status="FAIL")
+                return FAIL, result.get("message") or f"{command['id']}: the screen does not show the expected result"
+            if status == "unknown":
+                self.state["writes_locked"] = True
+                return BLOCKED, f"{command['id']}: effect unknown ({result.get('message', '')}). Check the record in Odoo, then run the case again"
+        if ops.is_assertion(command["op"], command["args"]) or self.state["repairs"].get(command["id"], 0) >= repair.MAX_REPAIRS:
+            return BLOCKED, f"{command['id']}: {result.get('message', 'control not found')}"
+        request = {"case": self.case["id"], "command": command["id"], "op": command["op"], "args": command["args"],
+                   "error": result.get("message", ""), "controls": self.executor.controls(),
+                   "screenshot": self.executor.snapshot(f"{self.case['id']}/repair-{command['id']}")}
+        self.journal.add("paused", **request)
+        self.state["paused"] = request
+        return PAUSED, request["error"]
