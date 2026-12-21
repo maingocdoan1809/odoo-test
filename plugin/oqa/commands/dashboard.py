@@ -11,16 +11,17 @@ import json
 import sys
 import time
 
-from .. import session
+from .. import home, session
 from ..dashboard import app, inbox
 from ..errors import OqaError
 from .output import emit
 
 INSTRUCTIONS = {
-    "analyze": "Run /odoo-test:analyze on {file} for workspace {workspace} (the file is already on disk). When it is stored: oqa dashboard done {id} --message \"<id of the analysis, counts>\".",
+    "bd": "Run /odoo-test:bd for workspace {workspace}. Check oqa bd status --ws {workspace}, process new, changed and pending sheets. Check every Ref. Report pages, exclusions and open questions with oqa dashboard done {id}.",
+    "analyze": "Run /odoo-test:analyze on {file} for workspace {workspace} (the file is already on disk). After the first case and every 5 cases publish all completed cases: oqa analyze progress DRAFT --ws {workspace} --total N. After final submit: oqa dashboard done {id} --result '{{\"analysis\": \"<analysis id>\"}}'.",
     "answer": "The user sent feedback on analysis {analysis} (workspace {workspace}): {answers} answer(s) and {skipped} skipped case(s). Read it all: oqa analyze answers {analysis} --ws {workspace}. Analyse again in one pass. A skipped case gets verdict skip with skip_reason \"Người dùng bỏ qua\". A case whose questions are all answered can become ready: put what the answers say into its steps, precondition and data (quotes still come from the workbook cells). Questions left unanswered stay needs_info. Then oqa analyze submit with the same id, and: oqa dashboard done {id} --result '{{\"analysis\": \"{analysis}\"}}'.",
-    "start": "Run /odoo-test:start for workspace {workspace} with analysis {analysis}. If the request has a session, it is an existing one: write recipes only for its ready cases that have none (oqa recipe check SESSION names them), do not start a new session. Every confirmed case gets a recipe, none is skipped for being hard to write: write your best version from the analysis, the Basic Design and the sitemap, and let the hybrid run repair what is wrong. If params.confirmed is true the user confirmed these testcases on the dashboard: after oqa recipe check passes, approve the recipes yourself (oqa recipe approve SESSION --case ...), the confirmation is their go-ahead. Write the recipes, check them, then ask the user to approve on the dashboard (do not approve for them). Then: oqa dashboard done {id}.",
-    "repair": "Session {session} paused at case {case}, command {command}. Follow the Paused section of /odoo-test:run: read repair/CASE.request.json. If it has mode drive the case has no script: drive it yourself and record it as the section \"Case chưa có script\" says, then oqa dashboard done {id}. Otherwise write the patch (locating arguments only), then oqa dashboard done {id}; the user presses Continue on the dashboard.",
+    "start": "Run /odoo-test:start for {workspace}, analysis {analysis}. Use the existing session and only params.cases when supplied. For each case first save the reliable opening and data entry commands with handoff=true, then extend to a full recipe where possible. Check each case separately. For confirmed cases approve valid scripts yourself; if unconfirmed ask before approval. Leave unsupported cases to AI drive and report why. Do not block the other cases. Then: oqa dashboard done {id}.",
+    "repair": "Session {session}, case {case}, command {command}. Follow /odoo-test:run. Read repair/CASE.request.json. For mode drive use the same browser, continue from the current screen without repeating executed actions, record the remaining steps with --record, then oqa dashboard done {id} (continues automatically). Otherwise write a locator patch only, then oqa dashboard done {id} and let the user press Continue.",
 }
 
 
@@ -104,7 +105,25 @@ def run_note(args):
 
 def run_done(args):
     result = json.loads(args.result) if args.result else None
+    request = inbox.load(args.request)
+    if not request:
+        raise OqaError(f"No dashboard request {args.request}")
+    params = request["params"]
+    if request["type"] == "bd":
+        from ..testcase import bd_store
+        files = bd_store.status(params["workspace"])
+        pending = [row["path"] for row in files if row["state"] != "parsed"]
+        if not files or pending:
+            raise OqaError("Basic Design is not complete. Check oqa bd status before finishing: " + ", ".join(pending or ["no Excel workbooks"]))
+    driving = request["type"] == "repair" and params.get("mode") == "drive"
+    if driving:
+        folder = session.find(params["session"])
+        state = home.read_json(folder / "run-state" / (params["case"] + ".json")) or {}
+        if request["status"] != "running" or not state.get("driven") or state.get("status") not in ("PASS", "FAIL", "BLOCKED"):
+            raise OqaError("Record the AI-controlled case with --record before finishing its active request.")
     inbox.finish(args.request, True, args.message, result)
+    if driving and not (folder / "stop").exists():
+        app.continue_after_drive(params)
     emit(args, {"request": args.request}, [f"{args.request} done."])
 
 

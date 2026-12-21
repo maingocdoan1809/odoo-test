@@ -15,6 +15,11 @@ const post=<T,>(path:string,body:unknown={},headers:Record<string,string>={})=>
  call<T>(path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
 
 export const useOverview=()=>useQuery({queryKey:['overview'],queryFn:()=>call<Overview>('overview'),refetchInterval:2000,retry:false});
+type Design={pages:{path:string;screen:string;source:string;sheet:string;model:string}[];pending:{path:string;state:string;pending:string[]}[]};
+export const useDesign=(workspace:string,version?:number)=>useQuery({queryKey:['bd',workspace,version],
+ queryFn:()=>call<Design>('workspaces/'+workspace+'/bd'),retry:false});
+export const useDesignPage=(workspace:string,page:string,version?:number)=>useQuery({queryKey:['page',workspace,page,version],enabled:!!page,
+ queryFn:()=>call<{text:string;refs:Record<string,string>}>('workspaces/'+workspace+'/bd?page='+encodeURIComponent(page)),retry:false});
 export const useSession=(id:string|undefined,fast:boolean)=>useQuery({queryKey:['session',id],enabled:Boolean(id),
  queryFn:()=>call<SessionDetail>('sessions/'+id),refetchInterval:fast?1000:3000,retry:false});
 export const useAnalysis=(workspace:string|undefined,id:string|undefined)=>useQuery({queryKey:['analysis',workspace,id],enabled:Boolean(workspace&&id),
@@ -25,6 +30,9 @@ export const liveUrl=(session:string,tick:number)=>'api/sessions/'+session+'/liv
 export const reportUrl=(session:string)=>'api/sessions/'+session+'/report.xlsx';
 
 export const actions={
+ analyzeDesign:(workspace:string,path:string,file?:File)=>file?
+  call('workspaces/'+workspace+'/bd',{method:'POST',headers:{'X-Filename':encodeURIComponent(file.name)},body:file}):
+  post('workspaces/'+workspace+'/bd',{path}),
  createWorkspace:(body:{name:string;url:string;db:string;login:string;password:string})=>post<{workspace:string;odooVersion:number}>('workspaces',body),
  checkWorkspace:(name:string)=>post<{checks:{name:string;ok:boolean;detail:string}[]}>('workspaces/'+name+'/check'),
  buildSitemap:(name:string)=>post<{actions:number;builtAt:string}>('workspaces/'+name+'/sitemap'),

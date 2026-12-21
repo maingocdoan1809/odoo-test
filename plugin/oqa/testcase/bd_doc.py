@@ -101,10 +101,12 @@ def problems(text, book, meta_expected=None) -> list[str]:
         found.append("front matter: sha256 is not the one of the workbook that was read")
     if meta.get("sheet") and meta["sheet"] not in {s["name"] for s in book["sheets"]}:
         found.append(f"front matter: sheet {meta['sheet']!r} does not exist")
-    found.extend((meta_expected or {}) and [f"front matter: {k} must be {v!r}" for k, v in meta_expected.items() if meta.get(k) != v])
+    found.extend(f"front matter: {k} must be {v!r}" for k, v in (meta_expected or {}).items() if meta.get(k) != v)
     parts = sections(body)
-    if "#" not in parts:
+    if not (parts.get("#") or [""])[0]:
         found.append("missing the title line: `# <screen name>`")
+    if sum(line.startswith("## ") for line in body.splitlines()) != len([h for h in parts if h != "#"]):
+        found.append("duplicate section heading")
     order = [h for h in parts if h != "#"]
     if order != list(SECTIONS):
         found.append(f"sections must be, in this order: {', '.join(SECTIONS)}. Found: {', '.join(order) or 'none'}")
@@ -128,11 +130,16 @@ def _check_section(heading, shape, lines, sheet, cells):
     elif isinstance(shape, tuple):
         columns, rows = table(lines)
         if not columns:
-            if " ".join(content).strip().lower() not in NONE_TEXT:
+            if not content or " ".join(content).strip().lower() not in NONE_TEXT:
                 found.append(f"{heading}: write the table `| {' | '.join(shape)} |` or the words `Không có.`")
             return found
         if tuple(columns) != shape:
             return [f"{heading}: columns must be {' | '.join(shape)}. Found: {' | '.join(columns)}"]
+        if not rows or not all(line.strip().startswith("|") and line.strip().endswith("|") for line in content):
+            found.append(f"{heading}: write complete table rows or Không có.")
+        separator = split_row(content[1])
+        if len(separator) != len(shape) or not all(re.fullmatch(r":?-+:?", cell) for cell in separator):
+            found.append(f"{heading}: missing table separator")
         for number, row in enumerate(rows, 1):
             where = f"{heading} row {number}"
             if len(row) != len(shape):
@@ -145,7 +152,7 @@ def _check_section(heading, shape, lines, sheet, cells):
             _check_refs(found, where, row[-1], cells)
     else:
         items = bullets(lines)
-        if not items and " ".join(content).strip().lower() not in NONE_TEXT:
+        if not content or (len(items) != len(content) and " ".join(content).strip().lower() not in NONE_TEXT):
             found.append(f"{heading}: write bullet lines `- <text> (Ref: Sheet!B5)` or the words `Không có.`")
         for number, item in enumerate(items, 1):
             match = REF_AT_END.search(item)
@@ -154,6 +161,22 @@ def _check_section(heading, shape, lines, sheet, cells):
             else:
                 _check_refs(found, f"{heading} item {number}", match.group(1), cells)
     return found
+
+
+def references(text):
+    """All workbook references actually used in the reviewed page, in document order."""
+    _, body = split_front_matter(text)
+    parts = sections(body)
+    refs = []
+    for heading, shape in SECTIONS.items():
+        lines = parts.get(heading, [])
+        if isinstance(shape, tuple):
+            for row in table(lines)[1]:
+                refs.extend(refs_in(row[-1]))
+        elif shape is None:
+            for item in bullets(lines):
+                refs.extend(refs_in(REF_AT_END.search(item).group(1)))
+    return list(dict.fromkeys(refs))
 
 
 def summary(text) -> dict:

@@ -16,7 +16,7 @@ from ..browser import client
 from ..errors import OqaError
 from ..run import report as report_file
 from ..run import session_run
-from ..testcase import store
+from ..testcase import bd_store, reader, store
 from . import inbox, jobs, readmodel
 from .server import open_url
 
@@ -47,7 +47,24 @@ def on_job_exit(job):
         return
     detail = readmodel.session_detail(sid)
     paused = detail["run"]["paused"] or {}
-    inbox.create("repair", {"session": sid, "workspace": detail["workspace"], "case": paused.get("case"), "command": paused.get("command")})
+    params = {"session": sid, "workspace": detail["workspace"], "case": paused.get("case"), "command": paused.get("command")}
+    if paused.get("mode") == "drive":
+        params.update(mode="drive", headless="--headless" in job["argv"], single="--case" in job["argv"])
+    inbox.create("repair", params)
+
+
+def continue_after_drive(params):
+    """Return control to the server that owns the run, including its job tracking and next AI request."""
+    sid = home.valid_name(params["session"])
+    body = {"headless": params.get("headless", False)}
+    if params.get("single"):
+        body["case"] = params["case"]
+    request = urllib.request.Request(url(f"api/sessions/{sid}/run"), data=json.dumps(body).encode(), headers={"X-OQA": "1"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as reply:
+            return json.load(reply)
+    except (OSError, ValueError) as error:
+        raise OqaError(f"Result saved. Could not continue the dashboard run: {error}. Run: oqa run {sid}") from error
 
 
 def safe_name(name) -> str:
@@ -126,6 +143,12 @@ class Handler(BaseHTTPRequestHandler):
             return {"app": "oqa-dashboard", "pid": os.getpid()}
         if route == ["overview"]:
             return readmodel.overview()
+        if route[:1] == ["workspaces"] and len(route) == 3 and route[2] == "bd":
+            from ..testcase import bd_context
+            workspace.load(route[1])
+            if query.get("page"):
+                return bd_store.show(route[1], query["page"][0])
+            return bd_context.context(route[1])
         if route[:1] == ["analyses"] and len(route) == 3:
             return readmodel.analysis_detail(route[1], route[2])
         if route[:1] == ["jobs"] and len(route) == 2:
@@ -192,7 +215,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def open_session(self, ws, analysis_id):
         """The session of an analysis (made now when there is none). Fast and mechanical: the agent is not needed to open one."""
-        existing = next((s for s in readmodel.session_dirs(ws) if (home.read_json(s / "session.json") or {}).get("analysis") == analysis_id), None)
+        current = store.load(ws, analysis_id)
+        existing = readmodel.matching_session(ws, current)
         folder = existing or session.create(ws, analysis_id)
         return {"session": folder.name, "created": existing is None}
 
@@ -216,9 +240,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def answer_questions(self, ws, analysis_id, body):
         """Keep the user's answers and the cases to skip with the analysis, and ask the agent to analyse again with all of them at once."""
+        store.load(ws, analysis_id)
+        previous = store.skipped(ws, analysis_id)
         rows = store.save_answers(ws, analysis_id, body.get("answers") or [])
         left_out = store.save_skipped(ws, analysis_id, body.get("skipped") or [])
-        if not rows and not left_out:
+        if not rows and not left_out and not previous:
             raise OqaError("Nothing to send: answer a question or skip a case first.")
         return inbox.create("answer", {"workspace": ws, "analysis": analysis_id, "answers": len(rows), "skipped": len(left_out)})
 
@@ -227,6 +253,30 @@ class Handler(BaseHTTPRequestHandler):
         return {"workspace": data["name"], "odooVersion": data["odoo_version"]}
 
     def workspace_action(self, name, action):
+        if action == "bd":
+            workspace.load(name)
+            if self.headers.get("X-Filename"):
+                filename = safe_name(unquote(self.headers["X-Filename"]))
+                if Path(filename).suffix.lower() not in bd_store.EXCEL:
+                    raise OqaError("Only .xlsx and .xlsm files can be analysed.")
+                uploads = bd_store.folder(name) / "uploads"
+                uploads.mkdir(exist_ok=True)
+                target = uploads / filename
+                pending = uploads / (home.new_id("~$") + target.suffix)
+                try:
+                    pending.write_bytes(self.body())
+                    reader.read(pending)
+                    pending.replace(target)
+                finally:
+                    pending.unlink(missing_ok=True)
+                bd_store.register(name, uploads)
+            else:
+                path = self.json_body().get("path", "").strip()
+                if path:
+                    bd_store.register(name, path)
+            if not bd_store.roots(name):
+                raise OqaError("Register a Basic Design file or folder first.")
+            return inbox.create("bd", {"workspace": name})
         if action == "check":
             return {"checks": workspace.check(name)}
         if action == "sitemap":

@@ -16,6 +16,7 @@ export function Empty({title,text,command,onCopy}:{title:string;text:string;comm
 }
 // [while it works, when it is done, when it failed]
 const titles:Record<RequestInfo['type'],[string,string,string]>={
+ bd:['Đang phân tích Basic Design','Đã phân tích Basic Design','Chưa phân tích được Basic Design'],
  analyze:['Đang phân tích testcase','Đã phân tích xong','Không phân tích được'],
  answer:['Đang phân tích lại theo câu trả lời','Đã phân tích lại','Không phân tích lại được'],
  start:['Đang soạn recipe','Đã soạn recipe xong','Không soạn được recipe'],
@@ -34,6 +35,7 @@ function useNow(active:boolean){
 // Work an agent is doing for the page: a loading bar, the steps it reports, and the thoughts it shares as it goes.
 // The agent is the Claude, Codex or agy session that ran /odoo-test:dashboard; it writes these lines with `oqa dashboard note`.
 export function AgentWork({request,agent,children,compact}:{request:RequestInfo;agent:boolean;children?:ReactNode;compact?:boolean}){
+ const labels=request.params.mode==='drive'?['AI đang điều khiển','AI đã ghi kết quả','AI chưa hoàn thành case']:titles[request.type];
  const active=request.status==='pending'||request.status==='running';
  const now=useNow(active);
  const feed=useRef<HTMLDivElement>(null);
@@ -49,7 +51,7 @@ export function AgentWork({request,agent,children,compact}:{request:RequestInfo;
   const note=request.status==='pending'&&!agent?'Gọi /odoo-test:dashboard trong Claude, Codex hoặc agy để agent nhận việc.':request.status==='failed'?request.messages.at(-1)?.text:last;
   return <Paper elevation={0} className={'agent-compact '+request.status} aria-live="polite" aria-busy={active}>
    <span className="work-icon">{Icon?<Icon/>:<CircularProgress size={16} thickness={6}/>}</span>
-   <strong>{titles[request.type][request.status==='done'?1:request.status==='failed'?2:0]}</strong>
+   <strong>{labels[request.status==='done'?1:request.status==='failed'?2:0]}</strong>
    <small>{status} · {clock(seconds)}</small>
    {note&&<span className="agent-compact-note" title={note}>{note}</span>}
   </Paper>;
@@ -57,7 +59,7 @@ export function AgentWork({request,agent,children,compact}:{request:RequestInfo;
  return <Paper elevation={0} className={'product-card agent-work '+request.status} aria-live="polite" aria-busy={active}>
   <div className="work-head">
    <span className="work-icon">{Icon?<Icon/>:<CircularProgress size={26} thickness={5}/>}</span>
-   <div><h3>{titles[request.type][request.status==='done'?1:request.status==='failed'?2:0]}</h3><small>{status} · {clock(seconds)}</small></div>
+   <div><h3>{labels[request.status==='done'?1:request.status==='failed'?2:0]}</h3><small>{status} · {clock(seconds)}</small></div>
   </div>
   {active&&<LinearProgress className="work-bar"/>}
   {request.status==='pending'&&!agent&&<Alert severity="warning">Chưa có agent. Trong Claude, Codex hoặc agy, gọi <code>/odoo-test:dashboard</code> để agent nhận việc từ trang này.</Alert>}
@@ -80,7 +82,7 @@ export function AgentWork({request,agent,children,compact}:{request:RequestInfo;
 
 // The cases of a session that are ready but have no approved recipe are not tested yet: this asks the agent to write them.
 export function MissingRecipes({detail,agent,onAsk,asked}:{detail:SessionDetail;agent:boolean;onAsk:()=>void;asked?:RequestInfo}){
- const left=detail.unapproved.length;
+ const left=detail.cases.filter(c=>detail.unapproved.includes(c.id)&&!c.changed&&(!c.recipe||c.problems.length>0)).length;
  const working=asked&&(asked.status==='pending'||asked.status==='running');
  if(working)return <AgentWork request={asked} agent={agent}/>;
  if(!left)return null;

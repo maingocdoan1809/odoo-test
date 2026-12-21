@@ -11,7 +11,7 @@ from ..run.engine import BLOCKED as CASE_BLOCKED, FAIL, PAUSED as CASE_PAUSED, P
 
 
 def add_parser(sub):
-    parser = sub.add_parser("run", help="run the approved recipes of a session")
+    parser = sub.add_parser("run", help="run the selected cases, handing unfinished steps to the AI")
     parser.add_argument("session")
     parser.add_argument("--case", help="run only this case")
     parser.add_argument("--headless", action="store_true", help="no browser window (default: a window opens so you can watch)")
@@ -41,7 +41,7 @@ def record(args, folder, analysis):
     data = home.read_json(Path(args.record))
     result = drive.record(folder, case, data)
     emit(args, result, [f"{case['id']}: {result['status']}" + (f" ({result['reason']})" if result["reason"] else ""),
-                        f"Next: oqa run {args.session} (the next case without a script, or the end of the session)"])
+                        f"Dashboard agent: finish the request with oqa dashboard done ID. Manual run: continue with oqa run {args.session}."])
     return 0
 
 
@@ -87,7 +87,7 @@ def run(args):
         request = f"Request: {folder / 'repair' / (paused['case'] + '.request.json')}"
         if paused.get("mode") == "drive":
             lines += [f"Paused at {paused['case']}: {paused['error']}", request,
-                      f"Drive it with oqa browser --name run-{args.session}, then: oqa run {args.session} --case {paused['case']} --record FILE"]
+                      f"Inspect with oqa browser snapshot --name run-{args.session}, then: oqa run {args.session} --case {paused['case']} --record FILE"]
         else:
             lines += [f"Paused at {paused['case']} {paused['command']}: {paused['error']}", request,
                       f"Write {{\"args\": {{...}}}} to {folder / 'repair' / (paused['case'] + '.patch.json')}, then: oqa run {args.session} --resume"]

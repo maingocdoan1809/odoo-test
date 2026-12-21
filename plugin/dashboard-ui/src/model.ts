@@ -5,13 +5,13 @@ export const labels:Record<Status,string>={idle:'Chờ',live:'Đang chạy',ok:'
 
 export type Counts={PASS:number;FAIL:number;BLOCKED:number;STOPPED:number};
 export type SessionInfo={id:string;workspace:string;source:string;analysis:string;created:number;phase:Phase;mode:'live'|'done'|'passed'|'ready';counts:Counts};
-export type AnalysisInfo={id:string;file:string;created:number;analysed:boolean;cases:number;ready:number;needsInfo:number};
+export type AnalysisInfo={id:string;file:string;created:number;analysed:boolean;total:number|null;cases:number;ready:number;needsInfo:number};
 export type WorkspaceInfo={
  name:string;url:string;db:string;login:string;lang:string;envs:string[];profiles:string[];sourceDir:string;bdRoots:string[];
  sitemap:{builtAt:string;actions:number}|null;sessions:SessionInfo[];analyses:AnalysisInfo[];
 };
 export type RequestInfo={
- id:string;type:'analyze'|'answer'|'start'|'repair';skill:string;params:Record<string,string>;status:'pending'|'running'|'done'|'failed';
+ id:string;type:'bd'|'analyze'|'answer'|'start'|'repair';skill:string;params:Record<string,string>;status:'pending'|'running'|'done'|'failed';
  created:number;updated:number;messages:{at:number;text:string;kind?:'step'|'thought'}[];result:unknown;
 };
 export type Overview={home:string;agent:{connected:boolean;busy:boolean;seen:number|null};requests:RequestInfo[];workspaces:WorkspaceInfo[]};
@@ -19,14 +19,15 @@ export type Overview={home:string;agent:{connected:boolean;busy:boolean;seen:num
 export type Source={ref:string;quote:string};
 export type StepDef={n:number;action:string;expected:string;action_source:Source;expected_source?:Source|null};
 export type Question={ref:string;quote:string;text:string};
-export type AnalysisCase={id:string;title:string;sheet:string;verdict:'ready'|'needs_info'|'skip';role:string;precondition:string;data:string;steps:StepDef[];questions:Question[];skip_reason:string};
+type DesignReference=Source&{screen:string;step:number|null;source:string;conflict:string;resolution:string};
+export type AnalysisCase={bd_note?:string;bd_refs?:DesignReference[];id:string;title:string;sheet:string;verdict:'ready'|'needs_info'|'skip';role:string;precondition:string;data:string;steps:StepDef[];questions:Question[];skip_reason:string};
 export type Answer={case:string;question:string;ref:string;answer:string;at:number};
-export type AnalysisDetail={id:string;workspace:string;analysed:boolean;answers:Answer[];skipped:string[];analysis:{source:{file:string};cases:AnalysisCase[]}|null;sheets:{name:string;hidden:boolean;cells:number}[]};
+export type AnalysisDetail={currentSession:string|null;id:string;workspace:string;analysed:boolean;total:number|null;answers:Answer[];skipped:string[];analysis:{source:{file:string};cases:AnalysisCase[]}|null;sheets:{name:string;hidden:boolean;cells:number}[]};
 
-export type RecipeCase=AnalysisCase&{index:number;recipe:boolean;commands:number;writes:number;problems:string[];approved:boolean;changed:boolean};
+export type RecipeCase=AnalysisCase&{handoff?:boolean;index:number;recipe:boolean;commands:number;writes:number;problems:string[];approved:boolean;changed:boolean};
 export type Logged={case:string;step:number;command:string;op:string;input:unknown;at:number;running:boolean;ok?:boolean;message?:string|null;data?:unknown;actual?:unknown;ms?:number;evidence?:string[]};
 export type StepResult={n:number;action:string;expected:string;actual:string|null;status:'PASS'|'FAIL'|'DONE'|'NOT_RUN';shots:string[];commands:{id:string;op:string;status:string}[]};
-export type PausedInfo={case:string;command:string;op:string;args:unknown;error:string;controls:{ref?:string;name?:string;label?:string}[];screenshot:string};
+export type PausedInfo={mode?:'drive';remaining?:number[];case:string;command:string;op:string;args:unknown;error:string;controls:{ref?:string;name?:string;label?:string}[];screenshot:string};
 export type CaseResult={id:string;status:'PASS'|'FAIL'|'BLOCKED'|'STOPPED'|'RUNNING'|'PAUSED';reason:string;steps:StepResult[];paused:PausedInfo|null};
 export type RunBlock={total:number;done:number;elapsed:number;startedAt:number|null;current:{case:string;step:number;command:string;op:string;input:unknown}|null;paused:PausedInfo|null;job:{id:string;status:string}|null};
 export type SessionDetail={
@@ -38,6 +39,7 @@ export type Job={id:string;label:string;status:'running'|'done'|'failed';exit:nu
 // A case's state as the screens draw it.
 export function caseStatus(detail:SessionDetail,id:string):Status{
  const result=detail.results[id];
+ if(detail.phase==='running'&&detail.run.current?.case===id)return 'live';
  const verdict=detail.cases.find(c=>c.id===id)?.verdict;
  if(!result)return verdict==='needs_info'?'info':'idle';
  return ({PASS:'ok',FAIL:'fail',BLOCKED:'block',STOPPED:'block',RUNNING:'live',PAUSED:'pause'} as const)[result.status];

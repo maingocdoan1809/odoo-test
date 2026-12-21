@@ -44,11 +44,11 @@ def save_answers(ws, analysis_id, given) -> list[dict]:
     """Keep the answers (a later answer to the same question replaces the earlier one). Returns all of them."""
     import time
 
-    kept = {(a["case"], a["question"]): a for a in answers(ws, analysis_id)}
+    kept = {(a["case"], a.get("ref", ""), a["question"]): a for a in answers(ws, analysis_id)}
     for item in given:
         if not str(item.get("answer", "")).strip():
             continue
-        kept[(item["case"], item["question"])] = {"case": item["case"], "question": item["question"], "ref": item.get("ref", ""),
+        kept[(item["case"], item.get("ref", ""), item["question"])] = {"case": item["case"], "question": item["question"], "ref": item.get("ref", ""),
                                                   "answer": str(item["answer"]).strip(), "at": time.time()}
     rows = sorted(kept.values(), key=lambda a: (a["case"], a["question"]))
     home.write_json(existing(ws, analysis_id) / "answers.json", rows)

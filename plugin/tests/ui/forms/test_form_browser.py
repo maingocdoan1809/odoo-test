@@ -221,6 +221,51 @@ def test_a_locked_customer_the_testcase_wants_edited_is_a_fail_and_an_unset_cond
     odoo(page, tmp_path, {"input_fields": {1: ["client_order_ref"]}}).form.widget("client_order_ref")      # editable: fine
 
 
+def test_button_lookup_batches_labels_on_long_lists(page, tmp_path, monkeypatch):
+    from oqa.ui.controls import button_context, matching_buttons
+    o = Odoo(page, SaleRpc(), evidence_dir=tmp_path)
+    page.set_content("<button>Other</button>" * 250 +
+                     '<button aria-label="Kanban View" title="Change View">Dạng   thẻ</button>')
+    page.evaluate("""() => {
+        const controller = {action: {id: 5, res_model: 'sale.order'}, view: {type: 'list'}};
+        window.odoo = {__WOWL_DEBUG__: {root: {env: {services: {action: {currentController: controller}}}}}};
+    }""")
+    reads = []
+    get_attribute = playwright.Locator.get_attribute
+
+    def counted(self, name, **kwargs):
+        reads.append(name)
+        return get_attribute(self, name, **kwargs)
+
+    monkeypatch.setattr(playwright.Locator, "get_attribute", counted)
+    context = button_context(o, "click", {"label": "Kanban View button"}, {"label": "Kanban View"})
+    assert context["label"] == "Dạng thẻ" and context["aria"] == "Kanban View"
+    assert len(reads) < 10
+    for label in ("change VIEW", " DẠNG thẻ "):
+        assert len(matching_buttons(o, page, label=label, timeout=0)) == 1
+
+
+def test_button_context_requires_missing_original_and_unique_enabled_replacement(page, tmp_path):
+    from oqa.ui.controls import button_context
+    o = Odoo(page, SaleRpc(), evidence_dir=tmp_path)
+    page.evaluate("""() => {
+        const controller = {action: {id: 5, res_model: 'sale.order'}, view: {type: 'form'}};
+        window.odoo = {__WOWL_DEBUG__: {root: {env: {services: {action: {currentController: controller}}}}}};
+    }""")
+    before, after = {"label": "Confrim order"}, {"name": "action_confirm"}
+    button = '<button name="action_confirm">Confirm</button>'
+    page.set_content(button)
+    context = button_context(o, "click", before, after)
+    assert context["model"] == "sale.order" and context["label"] == "Confirm"
+    for html in (button + button, button + "<button>Confrim order</button>", button.replace("<button ", "<button disabled ")):
+        page.set_content(html)
+        assert button_context(o, "click", before, after) is None
+    page.set_content(button + '<div class="modal"><div class="modal-content"><h2 class="modal-title">Invoice</h2>'
+                     '<div class="modal-footer">' + button + '</div></div></div>')
+    dialog = button_context(o, "dialog.click", {**before, "section": "footer"}, {"section": "footer", "label": "Confirm"})
+    assert dialog["dialog"] == "Invoice" and dialog != context
+
+
 def test_the_confirm_button_is_absent_from_a_confirmed_order_and_the_testcase_requires_it(page, tmp_path):
     o = odoo(page, tmp_path, {"required_buttons": {1: ["action_confirm"]}})
     with pytest.raises(ProductDefect, match="Button 'action_confirm'") as caught:

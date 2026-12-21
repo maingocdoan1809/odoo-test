@@ -8,7 +8,7 @@ from oqa.ui.activity import Activity
 from oqa.ui.chatter import Chatter
 from oqa.ui.controls import click_target
 from oqa.ui.dialog import Dialog
-from oqa.ui.errors import ToolError
+from oqa.ui.errors import Blocked, ToolError
 from oqa.ui.js import KANBAN_CARDS
 from oqa.ui.listview import ListView
 from oqa.ui.lines import Lines
@@ -266,6 +266,25 @@ def test_embedded_pager_uses_the_named_widget_instead_of_the_main_form():
     o.visible.assert_called_with(".o_x2m_control_panel .o_pager", widget, timeout=0)
     o.list._move_page.assert_called_once_with(pager, "next")
     o.list._read_page.assert_called_once_with(pager, True)
+
+
+@pytest.mark.parametrize("model,expected", [("sale.report", Blocked), ("mail.message", ToolError)])
+def test_failed_view_distinguishes_odoo_errors_from_missing_controls(model, expected):
+    o = MagicMock()
+    o.rpc.url = "http://localhost:8069"
+    o.page.url = o.rpc.url + "/odoo/discuss"
+    o._action_url.return_value = "/odoo/action-42"
+    response = MagicMock(url=f"{o.rpc.url}/web/dataset/call_kw/{model}/formatted_read_group")
+    response.json.return_value = {"error": {"data": {"message": "time zone not recognized"}}}
+
+    def failed_view():
+        o.page.on.call_args.args[1](response)
+        raise ToolError("screen did not open")
+
+    o._wait_view.side_effect = failed_view
+    with pytest.raises(expected, match="time zone not recognized" if expected is Blocked else "screen did not open"):
+        open_window_action(o, "sale.action_order_report_all", {"id": 42, "res_model": "sale.report"}, None)
+    o.page.remove_listener.assert_called_once_with("response", o.page.on.call_args.args[1])
 
 
 @pytest.mark.parametrize("redirect_twice", [False, True])

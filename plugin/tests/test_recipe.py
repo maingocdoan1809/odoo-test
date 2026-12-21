@@ -35,12 +35,39 @@ def test_start_needs_a_stored_analysis(ready_home, odoo, capsys):
 def test_a_good_recipe_passes_with_its_counts(session_id, capsys):
     write_recipe(session_id, GOOD)
     code, report = run_check(session_id, capsys)
-    assert code == 0 and report["ok"] and report["commands"] == 5 and report["may_write"] == 2
+    assert code == 0 and report["ok"] and report["commands"] == 8 and report["may_write"] == 4
 
 
 def test_a_missing_recipe_file_is_reported(session_id, capsys):
     code, report = run_check(session_id, capsys)
     assert code == 2 and "no recipe file" in report["problems"][0]
+
+
+def test_start_seeds_a_checked_opening_only_for_a_known_screen(started, session_id):
+    from oqa.odoo import sitemap
+    row = {"menu": "Bán hàng/Báo giá", "xmlid": "sale.action_quotations"}
+    home.write_json(sitemap.file("rtd", "main", "admin"), {"actions": [row]})
+    folder = session.create("rtd", started[0])
+    script = home.read_json(folder / "recipes/TC-SO-01.json")
+    assert script["handoff"] and script["commands"][0]["args"] == {"action": row["xmlid"]}
+    assert main(["recipe", "approve", folder.name, "--offline"]) == 0
+    home.write_json(sitemap.file("rtd", "main", "admin"), {"actions": [row, {**row, "xmlid": "sale.other"}]})
+    assert not (session.create("rtd", started[0]) / "recipes/TC-SO-01.json").exists()
+
+
+def test_handoff_cannot_jump_past_an_unchecked_expectation(session_id):
+    case = session.load(session_id)[2]["cases"][0]
+    recipe = {**GOOD, "commands": [GOOD["commands"][0], GOOD["commands"][2]], "expected": [], "handoff": True}
+    assert any("step 1: expected" in p for p in check.problems(recipe, case))
+    assert check.problems({**GOOD, "handoff": "true"}, case)
+
+
+def test_entry_action_only_seeds_a_screen_in_the_selected_profiles_sitemap(session_id):
+    from oqa.recipe.prepare import opening
+    case = session.load(session_id)[2]["cases"][0]
+    case["entry_action"] = "sale.action_quotations"
+    assert opening(case, [{"xmlid": "sale.other"}]) is None
+    assert opening(case, [{"xmlid": case["entry_action"]}])["commands"][0]["op"] == "open"
 
 
 def mutate(change):
@@ -51,12 +78,12 @@ def mutate(change):
 
 BAD = {
     "unknown op": (lambda r: r["commands"][0].update(op="teleport"), "unknown operation"),
-    "css selector as a field name": (lambda r: r["commands"][2]["args"].update(name="#btn .confirm"), "technical name"),
+    "css selector as a field name": (lambda r: r["commands"][5]["args"].update(name="#btn .confirm"), "technical name"),
     "two fields in one set": (lambda r: r["commands"].insert(1, {"id": "s1", "step": 1, "op": "set", "args": {"values": {"a": 1, "b": 2}}}), "one field per command"),
     "ref to an unknown output": (lambda r: r["commands"].insert(1, {"id": "s1", "step": 1, "op": "set", "args": {"values": {"name": {"ref": "nope"}}}}), "earlier read command"),
     "assertion not listed": (lambda r: r.update(expected=[{"step": 3, "check": "c4"}]), "not listed in expected"),
     "step without an assertion": (lambda r: r.update(expected=[{"step": 1, "check": "c2"}]), "step 3: expected result"),
-    "step number outside the case": (lambda r: r["commands"][0].update(step=2), "must be a step number of the case"),
+    "step number outside the case": (lambda r: r["commands"][0].update(step=4), "must be a step number of the case"),
     "duplicate id": (lambda r: r["commands"][1].update(id="c1"), "unique"),
     "unknown key": (lambda r: r["commands"][0].update(sleep=3), "keys must be"),
     "check of another step": (lambda r: r.update(expected=[{"step": 1, "check": "c4"}, {"step": 3, "check": "c2"}]), "same step"),

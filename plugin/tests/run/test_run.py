@@ -128,12 +128,12 @@ def test_a_session_runs_to_pass_and_leaves_results_pictures_and_a_command_log(fa
     result = home.read_json(folder / "result.json")
     assert result["summary"]["PASS"] == 1
     case = home.read_json(folder / "results" / "TC-SO-01.json")
-    assert [(s["n"], s["status"]) for s in case["steps"]] == [(1, "PASS"), (3, "PASS")]
-    assert case["steps"][1]["actual"] == "Đã xác nhận" and (folder / case["steps"][1]["shots"][0]).is_file()
+    assert [(s["n"], s["status"]) for s in case["steps"]] == [(1, "PASS"), (2, "PASS"), (3, "PASS")]
+    assert case["steps"][2]["actual"] == "Đã xác nhận" and (folder / case["steps"][2]["shots"][0]).is_file()
     log = [json.loads(line) for line in (folder / "browser" / "commands.jsonl").read_text().splitlines()]
     assert [e["input"] for e in log if e["event"] == "command"][:1] == [{"path": "Bán hàng > Báo giá"}]
     assert {e["case"] for e in log} == {"TC-SO-01"} and [e["command"] for e in log if e["event"] == "command"][:2] == ["c1", "c2"]
-    assert len(live.dispatcher.received) == 5
+    assert len(live.dispatcher.received) == 8
 
 
 def test_a_changed_recipe_is_not_run(fake_browser, session_id, capsys):
@@ -164,6 +164,52 @@ def test_a_missing_control_pauses_with_a_request_and_resumes_after_a_repair(fake
     assert main(["run", session_id, "--headless", "--no-live", "--resume"]) == 0
     assert home.read_json(folder / "results" / "TC-SO-01.json")["status"] == "PASS"
     assert any(r["args"] == {"label": "Confirm"} for r in live.dispatcher.received)
+
+
+@pytest.mark.parametrize("split_run,first_passes", [(False, True), (True, True), (False, False), (True, False)])
+def test_only_passed_cases_share_button_corrections(fake_browser, two_cases, monkeypatch, split_run, first_passes):
+    from copy import deepcopy
+    from oqa.ui import controls
+    folder = session.find(two_cases)
+    missing = envelope(2, "TOOL_GAP", "TOOL", "Button 'Confrim order' is not visible here.")
+    script = {**SCRIPT, "click": lambda r: envelope(0) if r["args"] == {"label": "Confirm"} else missing}
+    if not first_passes:
+        script["expect"] = lambda r: envelope(1, actual="Draft") if r["args"].get("equals") == "Confirmed" else envelope(0)
+    live = fake_browser(f"run-{two_cases}", script)
+    live.o = object()
+    monkeypatch.setattr(controls, "button_context", lambda *args: {"model": "sale.order", "view": "form", "action": "sale.orders"})
+    for i in (1, 2):
+        recipe = deepcopy(GOOD)
+        recipe["case"] = f"TC-SO-0{i}"
+        if i == 1:
+            next(c for c in recipe["commands"] if c["id"] == "c4")["args"]["equals"] = "Confirmed"
+        button = next(c for c in recipe["commands"] if c["op"] == "click")
+        button.update(id=f"button{i}", args={"label": "Confrim order" if i == 1 else "  CONFRIM   order "})
+        home.write_json(folder / "recipes" / f"TC-SO-0{i}.json", recipe)
+    assert main(["recipe", "approve", two_cases, "--offline"]) == 0
+    frozen = (folder / "approval.json").read_bytes()
+    run = ["run", two_cases, "--headless", "--no-live"]
+    assert main(run) == 20
+    home.write_json(folder / "repair/TC-SO-01.patch.json", {"args": {"label": "Confirm"}})
+    code = main(run + ["--resume"] + (["--case", "TC-SO-01"] if split_run else []))
+    if split_run:
+        assert code == (0 if first_passes else 10)
+        live = fake_browser(f"run-{two_cases}", script)
+        live.o = object()
+        code = main(run + ["--case", "TC-SO-02"])
+    assert (folder / "approval.json").read_bytes() == frozen
+    assert home.read_json(folder / "recipes/TC-SO-02.json") == recipe
+    if not first_passes:
+        assert code == 20 and home.read_json(folder / "results/TC-SO-01.json")["status"] == "FAIL"
+        assert home.read_json(folder / "repair/TC-SO-02.request.json")["args"]["label"] == "  CONFRIM   order "
+        client.call(f"run-{two_cases}", "close")
+        return
+    assert code == 0
+    clicks = [r["args"] for r in live.dispatcher.received if r["command"] == "click"]
+    assert clicks == ([{"label": "Confirm"}] if split_run else [{"label": "Confrim order"}] * 2 + [{"label": "Confirm"}] * 2)
+    assert home.read_json(folder / "results/TC-SO-02.json")["status"] == "PASS"
+    reuse = [event for event in home.Journal(folder / "journal.jsonl").events() if event["event"] == "patch-reused"]
+    assert [(e["case"], e["source"], e["command"]) for e in reuse] == [("TC-SO-02", "TC-SO-01", "button2")]
 
 
 def test_the_live_view_shows_cases_and_pairs_inputs_with_outputs(fake_browser, session_id, capsys):
@@ -204,7 +250,7 @@ def test_the_report_has_a_summary_and_a_sheet_per_case_with_the_picture(fake_bro
     assert book.sheetnames == ["Summary", "TC-SO-01"]
     sheet = book["TC-SO-01"]
     assert [c.value for c in sheet[2]] == ["Step", "Action", "Expected", "Actual", "Status", "Screenshot"]
-    assert (sheet["A3"].value, sheet["E3"].value, sheet["D4"].value) == (1, "PASS", "Đã xác nhận") and len(sheet._images) == 2
+    assert (sheet["A3"].value, sheet["E3"].value, sheet["D5"].value) == (1, "PASS", "Đã xác nhận") and len(sheet._images) == 3
     assert daemon_live
     capsys.readouterr()
     assert main(["session", "show", session_id]) == 0
@@ -271,7 +317,7 @@ def test_a_confirmed_recipe_that_was_never_approved_runs_as_a_script(fake_browse
     session.confirm(folder, ["TC-SO-01"])
     live = fake_browser(f"run-{session_id}", {"expect": ok(actual="Đã xác nhận"), "click": ok()})
     assert main(["run", session_id, "--headless", "--no-live"]) == 0
-    assert home.read_json(folder / "approval.json")["digests"].get("TC-SO-01") and len(live.dispatcher.received) == 5
+    assert home.read_json(folder / "approval.json")["digests"].get("TC-SO-01") and len(live.dispatcher.received) == 8
 
 
 def test_the_dashboard_calls_a_session_done_only_when_every_ready_case_has_a_result(two_cases):
@@ -280,6 +326,61 @@ def test_the_dashboard_calls_a_session_done_only_when_every_ready_case_has_a_res
     home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PASS", "cursor": 4, "steps": {}, "paused": None})
     home.write_json(folder / "results" / "TC-SO-01.json", {"id": "TC-SO-01", "status": "PASS", "reason": "", "steps": [], "paused": None})
     detail = readmodel.session_detail(two_cases)
-    assert detail["phase"] == "ready" and detail["approved"] is True and detail["unapproved"] == ["TC-SO-02"] and detail["runnable"] == ["TC-SO-01"]
+    assert detail["phase"] == "ready" and detail["approved"] is True and detail["unapproved"] == ["TC-SO-02"]
+    assert detail["runnable"] == ["TC-SO-01", "TC-SO-02"]
     home.write_json(folder / "run-state" / "TC-SO-02.json", {"status": "PASS", "cursor": 4, "steps": {}, "paused": None})
     assert readmodel.session_detail(two_cases)["phase"] == "done"
+
+
+def test_handoff_keeps_the_scripted_checks_and_never_repeats_input(fake_browser, session_id, tmp_path):
+    folder = session.find(session_id)
+    session.confirm(folder, ["TC-SO-01"])
+    partial = {**GOOD, "handoff": True, "expected": GOOD["expected"][:1],
+               "commands": GOOD["commands"][:2] + [{"id": "fill", "step": 2, "op": "set", "args": {"values": {"name": "AUTO_TEST_1"}}}]}
+    home.write_json(folder / "recipes/TC-SO-01.json", partial)
+    assert main(["recipe", "check", session_id, "--offline"]) == 0
+    live = fake_browser(f"run-{session_id}", {"expect": ok(actual="Quotations"), "snapshot": ok(data={"controls": []})})
+    run = ["run", session_id, "--headless", "--no-live"]
+    assert main(run) == 20
+    request = home.read_json(folder / "repair/TC-SO-01.request.json")
+    assert request["mode"] == "drive" and request["remaining"] == [2, 3]
+    assert request["executed"][-1]["id"] == "fill" and request["completed"][0]["actual"] == "Quotations"
+    assert main([*run, "--resume"]) == 20
+    record = tmp_path / "record.json"
+    home.write_json(record, {"steps": [{"n": n, "actual": "overwrite", "status": "PASS"} for n in (1, 2, 3)]})
+    assert main(["run", session_id, "--case", "TC-SO-01", "--record", str(record)]) == 2
+    home.write_json(record, {"steps": [{"n": 2, "actual": "Draft", "status": "PASS"}, {"n": 3, "actual": "Draft", "status": "FAIL", "shots": [request["screenshot"]]}]})
+    assert main(["run", session_id, "--case", "TC-SO-01", "--record", str(record)]) == 0
+    assert main(run) == 10
+    assert [r["command"] for r in live.dispatcher.received].count("set") == 1
+    result = home.read_json(folder / "result.json")["cases"][0]
+    assert [(s["status"], s["actual"]) for s in result["steps"]] == [("PASS", "Quotations"), ("PASS", "Draft"), ("FAIL", "Draft")]
+    assert result["steps"][1]["commands"][0]["id"] == "fill"
+
+
+def test_invalid_unapproved_script_goes_to_drive(fake_browser, session_id):
+    from oqa.dashboard import readmodel
+    folder = session.find(session_id)
+    session.confirm(folder, ["TC-SO-01"])
+    home.write_json(folder / "recipes/TC-SO-01.json", {"format": "oqa.recipe/1", "case": "TC-SO-01"})
+    detail = readmodel.session_detail(session_id)
+    assert detail["runnable"] == ["TC-SO-01"] and detail["cases"][0]["problems"]
+    fake_browser(f"run-{session_id}", {"snapshot": ok(data={"controls": []})})
+    assert main(["run", session_id, "--headless", "--no-live"]) == 20
+    assert readmodel.session_detail(session_id)["run"]["paused"]["mode"] == "drive"
+    client.call(f"run-{session_id}", "close")
+
+
+def test_ai_first_case_finishes_before_next_script_starts(fake_browser, two_cases, tmp_path):
+    folder, _, analysis = session.load(two_cases)
+    analysis["cases"].reverse()
+    home.write_json(folder / "analysis.json", analysis)
+    live = fake_browser(f"run-{two_cases}", {"snapshot": ok(data={"controls": []}), "expect": ok(actual="OK")})
+    run = ["run", two_cases, "--headless", "--no-live"]
+    assert main(run) == 20
+    assert [r["command"] for r in live.dispatcher.received] == ["snapshot"]
+    record = tmp_path / "steps.json"
+    home.write_json(record, {"steps": [{"n": n, "actual": "OK", "status": "PASS"} for n in (1, 2, 3)]})
+    assert main(["run", two_cases, "--case", "TC-SO-02", "--record", str(record)]) == 0
+    assert main(run) == 0
+    assert [c["id"] for c in home.read_json(folder / "result.json")["cases"]] == ["TC-SO-02", "TC-SO-01"]

@@ -11,24 +11,30 @@ type Go=(to:string)=>void;
 export function useAdvance({overview,workspace,detail,step,go,notify}:{
  overview?:Overview;workspace?:WorkspaceInfo;detail?:SessionDetail;step:string|null;go:Go;notify:(text:string)=>void;
 }){
- const requests=useRef<Map<string,RequestInfo['status']>|null>(null);
+ const requests=useRef<Map<string,RequestInfo>|null>(null);
  const session=useRef<{id:string;phase:string;approved:boolean}|null>(null);
 
  // A request that was pending or running and is now done leads to the page of what it made.
  useEffect(()=>{
   if(!overview)return;
   const before=requests.current;
-  requests.current=new Map(overview.requests.map(r=>[r.id,r.status]));
+  requests.current=new Map(overview.requests.map(r=>[r.id,r]));
   if(!before)return;                                        // the first load only records the starting point
   for(const request of overview.requests){
-   const was=before.get(request.id);
+   const previous=before.get(request.id);
+   const was=previous?.status;
+   if(step==='workspace'&&workspace?.name===request.params.workspace&&request.type==='analyze'
+      &&request.status==='running'&&request.params.analysis&&!previous?.params.analysis){
+    go('/w/'+workspace.name+'/a/'+request.params.analysis);
+    return;
+   }
    if(was===undefined||!(was==='pending'||was==='running')||request.status!=='done')continue;
    const owner=overview.workspaces.find(w=>w.name===request.params.workspace);
    if(!owner||(workspace&&workspace.name!==owner.name))continue;
    const result=(request.result??{}) as {analysis?:string;session?:string};
    if(request.type==='analyze'){
-    const id=result.analysis??owner.analyses.find(a=>a.created*1000>=request.created*1000-1000&&a.analysed)?.id;
-    if(id){notify('Đã phân tích xong. Chuyển sang bước Analyze.');go('/w/'+owner.name+'/a/'+id)}
+    const id=result.analysis??request.params.analysis??owner.analyses.find(a=>a.created*1000>=request.created*1000-1000&&a.analysed)?.id;
+    if(id&&step==='workspace'){notify('Đã phân tích xong. Chuyển sang bước Analyze.');go('/w/'+owner.name+'/a/'+id)}
    }else if(request.type==='answer'){
     const id=request.params.analysis;
     if(id&&!location.hash.includes('/a/'+id)){notify('Đã phân tích lại theo câu trả lời. Chuyển sang bước Analyze.');go('/w/'+owner.name+'/a/'+id)}
@@ -43,7 +49,7 @@ export function useAdvance({overview,workspace,detail,step,go,notify}:{
     else{notify('Đã soạn recipe xong. Chuyển sang bước Xác nhận.');go('/w/'+owner.name+'/s/'+id+'/review')}
    }
   }
- },[overview,workspace,go,notify]);
+ },[overview,workspace,step,go,notify]);
 
  // A session that was approved, or that finished running, while it is on screen.
  useEffect(()=>{

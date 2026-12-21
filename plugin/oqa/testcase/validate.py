@@ -37,9 +37,28 @@ class Cells:
 
     def text(self, ref):
         box = _box(ref)
-        if not box or box[0] not in self.sheets:
+        if not box or box[0] not in self.sheets or None in box[1]:
             return None
         return "\n".join(text for sheet, other, text in self.entries if sheet == box[0] and _overlap(box[1], other))
+
+    def missing_lines(self, sources):
+        """Check numbered lists in a single source cell, including references inside a merged cell."""
+        groups = {}
+        for source in sources:
+            box = _box(source.ref)
+            if not box or None in box[1]:
+                continue
+            matches = [entry for entry in self.entries if entry[0] == box[0] and _overlap(box[1], entry[1])]
+            if len(matches) == 1:
+                groups.setdefault(matches[0], []).append(source)
+        for (_, _, text), refs in groups.items():
+            markers = list(NUMBERED.finditer(text))
+            if len(markers) < 2:
+                continue
+            parts = [text[m.start():markers[i+1].start() if i+1 < len(markers) else None] for i, m in enumerate(markers)]
+            for line in parts:
+                if not any(squash(src.quote) and squash(src.quote) in squash(line) for src in refs):
+                    yield f"{refs[0].ref}: missing numbered line {squash(line)[:90]!r}"
 
 
 def _check_source(problems, where, source, cells):
@@ -48,7 +67,7 @@ def _check_source(problems, where, source, cells):
         problems.append(f"{where}: ref {source.ref!r} is not a cell or range of an existing sheet (write Sheet!D5 or Sheet!D5:D9)")
     elif not text:
         problems.append(f"{where}: ref {source.ref!r} points at empty cells")
-    elif squash(source.quote) not in squash(text):
+    elif not squash(source.quote) or squash(source.quote) not in squash(text):
         problems.append(f"{where}: quote not found in {source.ref}. Copy the words exactly as in the cell: {squash(source.quote)[:60]!r}")
 
 
@@ -96,6 +115,12 @@ def _case_problems(case, cells):
         _check_source(problems, f"{label} question", question, cells)
     if case.verdict == "ready" and not any(step.expected for step in case.steps):
         problems.append(f"{label}: ready needs at least one step with an expected result")
+    if case.verdict == "ready" and case.questions:
+        problems.append(f"{label}: unresolved questions require needs_info")
+    if case.verdict == "ready":
+        for key in ("action_source", "expected_source"):
+            sources = [getattr(s, key) for s in case.steps if getattr(s, key)]
+            problems.extend(f"{label} {key}: {issue}" for issue in cells.missing_lines(sources))
     if case.verdict == "needs_info" and not case.questions:
         problems.append(f"{label}: needs_info needs at least one question")
     if case.verdict == "skip" and not case.skip_reason:

@@ -61,6 +61,9 @@ def started(ready_home, odoo, tmp_path, capsys):
                                {"n": 1, "action": "Mở menu Bán hàng > Báo giá", "expected": "Danh sách báo giá hiển thị",
                                 "action_source": {"ref": "TC!D5:D9", "quote": "1. Mở Bán hàng > Báo giá"},
                                 "expected_source": {"ref": "TC!E6", "quote": "1. Danh sách báo giá hiện"}},
+                               {"n": 2, "action": "Tạo báo giá mới, chọn khách hàng", "expected": "Form mở ở Nháp",
+                                "action_source": {"ref": "TC!D6", "quote": "2. Tạo báo giá mới, chọn KH"},
+                                "expected_source": {"ref": "TC!E6", "quote": "2. Form mở ở Nháp"}},
                                {"n": 3, "action": "Nhấn Xác nhận", "expected": "Trạng thái là Đã xác nhận",
                                 "action_source": {"ref": "TC!D5", "quote": "3. Xác nhận"},
                                 "expected_source": {"ref": "TC!E5:E9", "quote": "3. Trạng thái Đã xác nhận"}}]}]}

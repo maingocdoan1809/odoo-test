@@ -30,9 +30,11 @@ def run_start(args):
     analysis = home.read_json(folder / "analysis.json")
     ready = [c["id"] for c in analysis["cases"] if c["verdict"] == "ready"]
     waiting = [c["id"] for c in analysis["cases"] if c["verdict"] == "needs_info"]
-    emit(args, {"session": folder.name, "recipes_dir": str(folder / "recipes"), "ready": ready, "needs_info": waiting},
+    seeded = sorted(p.stem for p in (folder / "recipes").glob("*.json"))
+    emit(args, {"session": folder.name, "recipes_dir": str(folder / "recipes"), "ready": ready, "needs_info": waiting, "seeded": seeded},
          [f"session: {folder.name}", f"recipes go in: {folder / 'recipes'} (one file per case, named CASE.json)",
           f"ready ({len(ready)}): {', '.join(ready) or 'none'}", f"need info, no recipe ({len(waiting)}): {', '.join(waiting) or 'none'}",
+          f"opening command prepared ({len(seeded)}): {', '.join(seeded) or 'none'}. Extend these scripts or let AI continue.",
           f"then: oqa recipe check {folder.name}"])
 
 
@@ -81,7 +83,8 @@ def run_check(args):
     for item in report:
         lines.append(f"{'OK  ' if item['ok'] else 'FAIL'}  {item['case']}" +
                      (f"  {item['commands']} commands, {item['may_write']} may write, digest {item['digest'][:8]}" if item["ok"] else "") +
-                     (f"  ({item['forms_simulated']} form(s) simulated)" if item["forms_simulated"] else ""))
+                     (f"  ({item['forms_simulated']} form(s) simulated)" if item["forms_simulated"] else "") +
+                     ("  -> AI continues on the same screen" if item.get("handoff") else ""))
         lines += [f"        {p}" for p in item["problems"]] + [f"        warning: {w}" for w in item["warnings"]]
     lines += [note] if note else []
     emit(args, report, lines)

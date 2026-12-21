@@ -10,13 +10,6 @@ from ..errors import OqaError
 from .engine import BLOCKED, FAIL, PASS, PAUSED, new_state
 
 STEP_STATUS = (PASS, FAIL, BLOCKED)
-REASON = "no approved script: the AI drives this case"
-
-
-def ask(case, executor, why=REASON):
-    """The pause request of a case the AI has to drive."""
-    return {"case": case["id"], "command": "drive", "mode": "drive", "error": why, "testcase": case,
-            "controls": executor.controls(), "screenshot": executor.snapshot(f"{case['id']}/drive-start")}
 
 
 def waiting(case, request):
@@ -35,6 +28,8 @@ def validate(case, data):
     if not isinstance(data, dict) or not isinstance(data.get("steps"), list):
         raise OqaError('A record is {"steps": [{"n": 1, "status": "PASS", "actual": "<read from the screen>", "shots": ["evidence/..."]}], "reason": ""}')
     given = {s.get("n"): s for s in data["steps"] if isinstance(s, dict)}
+    if len(given) != len(data["steps"]) or set(given) - {step["n"] for step in case["steps"]}:
+        raise OqaError("Record only the remaining steps, once each. Completed script results cannot be replaced.")
     problems, rows = [], []
     for step in case["steps"]:
         item = given.get(step["n"])
@@ -59,16 +54,25 @@ def record(folder, case, data):
     state = home.read_json(state_path)
     if state and state["status"] in (PASS, FAIL, BLOCKED):
         raise OqaError(f"{case['id']} already has a result ({state['status']}). To test it again: oqa run SESSION --case {case['id']} --rerun")
-    rows = validate(case, data)
+    request = (state or {}).get("paused") or {}
+    if request.get("mode") != "drive":
+        raise OqaError("This case is not waiting for AI control.")
+    remaining = request.get("remaining", [s["n"] for s in case["steps"]])
+    rows = validate({**case, "steps": [s for s in case["steps"] if s["n"] in remaining]}, data)
+    for row in rows:
+        previous = state["steps"].get(str(row["n"]), {})
+        row["commands"] = previous.get("commands", [])
+        row["shots"] = previous.get("shots", []) + row["shots"]
     for row in rows:
         for shot in row["shots"]:
             if not (folder / shot).is_file():
                 raise OqaError(f"step {row['n']}: picture {shot!r} is not in the session folder. Take it with: oqa browser shot --name run-SESSION")
+    rows = request.get("completed", []) + rows
     statuses = {r["status"] for r in rows}
     status = FAIL if FAIL in statuses else BLOCKED if BLOCKED in statuses else PASS
-    first = next((r for r in rows if r["status"] != PASS), None)
+    first = next((r for r in rows if r["status"] == status), None)
     reason = "" if status == PASS else str(data.get("reason") or (first and f"step {first['n']}: {first['actual'] or 'not tested'}") or "")
-    state = {**new_state(), "status": status, "reason": reason, "paused": None, "driven": True,
+    state = {**state, "status": status, "reason": reason, "paused": None, "driven": True,
              "steps": {str(r["n"]): r for r in rows}}
     home.write_json(state_path, state)
     result = result_of(case, state)

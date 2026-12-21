@@ -3,7 +3,7 @@ import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from ..odoo.meta import action_view_modes
-from .errors import ToolError, norm
+from .errors import Blocked, ToolError, norm
 
 DEBUG = ".o_debug_manager"
 COMPANY = ".o_switch_company_menu button"
@@ -18,6 +18,41 @@ def active_record_id(url):
     return int(match.group(1)) if match else None
 
 
+def _load_action(o, url, xmlid):
+    """A failed Odoo view RPC can leave only Discuss on screen. A locator repair cannot fix that."""
+    from playwright.sync_api import Error as BrowserError
+
+    target = urlsplit(url)
+    responses = []
+
+    def collect(response):
+        parsed = urlsplit(response.url)
+        if (parsed.netloc == target.netloc and o.model
+                and parsed.path.startswith(f"/web/dataset/call_kw/{o.model}/")):
+            responses.append(response)
+
+    o.page.on("response", collect)
+    try:
+        o.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        o._wait_view()
+    except ToolError as failure:
+        for response in reversed(responses):
+            try:
+                body = response.json()
+            except (BrowserError, ValueError):
+                continue
+            error = body.get("error") if isinstance(body, dict) else None
+            if not isinstance(error, dict):
+                continue
+            data = error.get("data")
+            message = (data.get("message") if isinstance(data, dict) else None) or error.get("message")
+            if message:
+                raise Blocked(f"Odoo could not open {xmlid}: {norm(message)[:300]}") from failure
+        raise
+    finally:
+        o.page.remove_listener("response", collect)
+
+
 def open_window_action(o, xmlid, action, record):
     """Open an XML-ID action and recover once from Odoo's Discuss fallback."""
     target = urlsplit(o.rpc.url + o._action_url(action["id"], record))
@@ -30,8 +65,7 @@ def open_window_action(o, xmlid, action, record):
     for _ in range(2):
         o.model, o.action_xmlid = action.get("res_model"), xmlid
         o.action_view_modes, o.default_view = modes, initial_view
-        o.page.goto(url, wait_until="domcontentloaded", timeout=30000)
-        o._wait_view()
+        _load_action(o, url, xmlid)
         path = urlsplit(o.page.url).path.rstrip("/")
         if action.get("type") != "ir.actions.act_window" or path not in {"/odoo/discuss", "/web/discuss"}:
             return

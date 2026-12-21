@@ -96,12 +96,9 @@ def run_sitemap(args):
 
 
 def run_bd_add(args):
-    data = workspace.load(args.name)
+    from ..testcase import bd_store
     folder = Path(args.path).expanduser().resolve()
-    if not folder.exists():
-        raise OqaError(f"{folder} does not exist.")
-    roots = data["bd_roots"] if str(folder) in data["bd_roots"] else [*data["bd_roots"], str(folder)]
-    home.write_json(workspace.path(args.name), {**data, "bd_roots": roots})
+    roots = bd_store.register(args.name, folder)
     emit(args, {"bd_roots": roots}, [f"Basic Design registered for {args.name}: {folder}"])
 
 

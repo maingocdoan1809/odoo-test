@@ -10,7 +10,7 @@ from ..odoo import meta
 from . import vocab
 from . import js
 from .diagnostics import expression_values, hidden_button_reason  # noqa: F401
-from .controls import Controls, click_target, matches_label
+from .controls import Controls, click_target, matching_buttons, matching_labels
 from .dialog import Dialog
 from .errors import Blocked, ExpectFailed, ToolError, _num, norm  # noqa: F401 - re-exported
 from .expect import Expects, FIND_S
@@ -220,7 +220,7 @@ class Odoo(FormMemory, Expects, Proof):
         modal = self.page.locator(".modal:visible:not(.o_inactive_modal) .modal-content")
         return modal.last if modal.count() else self.page
 
-    def visible(self, selector, root=None, timeout=FIND_S):
+    def visible(self, selector, root=None, timeout=FIND_S, *, matching_label=None):
         from playwright.sync_api import TimeoutError as BrowserTimeout
 
         root = root or self.scope()
@@ -230,7 +230,7 @@ class Odoo(FormMemory, Expects, Proof):
                 loc.first.wait_for(state="visible", timeout=timeout * 1000)
             except BrowserTimeout:
                 return []
-        return loc.all()
+        return loc.all() if matching_label is None else matching_labels(loc, matching_label)
 
     def _phase_shot(self, rec, phase):
         """The picture before a step starts, and the one after it ends (the last outlined check picture, else a plain one).
@@ -462,14 +462,7 @@ class Odoo(FormMemory, Expects, Proof):
         `name` also accepts the action XML ID shown by the sitemap for an `type="action"` button.
         confirm=True accepts the confirmation dialog that follows, False cancels it."""
         root = self.scope()
-        if name:
-            found = self.visible(self._button_selector(name, tabs=True), root)
-        else:
-            found = [b for b in self.visible("button, a.btn, .dropdown-item, [role=tab]", root)
-                     if matches_label(b, norm(label).casefold())]
-            if not found:       # a plain link acts as a button too (the "Add a line" link of an x2many list)
-                found = [b for b in self.visible("a[role=button], .o_field_x2many_list_row_add > a, .o_form_button_create", root)
-                         if matches_label(b, norm(label).casefold())]
+        found = matching_buttons(self, root, name=name, label=label)
         if not found:
             if label and norm(label).casefold() in {"import", "import records", "nhập", "nhập bản ghi", "インポート"}:
                 self.list.open_import()

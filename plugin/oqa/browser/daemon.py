@@ -31,6 +31,9 @@ def serve(live, out: Path, name):
         if method == "close":
             state["stop"] = True
             return {"closed": name}
+        if method == "button_context":
+            from ..ui.controls import button_context
+            return button_context(live.o, params["op"], params["before"], params["after"])
         if method == "capture":
             target = out / "evidence" / f"{params['name']}.png"
             target.parent.mkdir(parents=True, exist_ok=True)

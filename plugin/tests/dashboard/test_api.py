@@ -101,6 +101,32 @@ def test_a_request_for_the_agent_goes_pending_running_done_and_shows_when_an_age
     assert done["status"] == "done" and [m["text"] for m in done["messages"]][-2:] == ["reading the workbook", "stored a-1"] and done["result"] == {"analysis": "a-1"}
 
 
+def test_design_upload_and_folder_use_the_workspace_queue(dash, started, tmp_path, capsys):
+    from tests.testcase.test_bd import draft, workbook
+    from oqa.cli import main
+    from oqa.testcase import bd_store
+    route = "/api/workspaces/rtd/bd"
+    assert dash.post(route, {})[0] == 400
+    assert dash.post(route, {"path": str(tmp_path / "missing")})[0] == 400
+    headers = {"X-Filename": "design.xlsx"}
+    payload = workbook(tmp_path / "design.xlsx").read_bytes()
+    assert dash.post(route, headers=headers, raw=payload)[0] == 200
+    assert dash.post(route, headers=headers, raw=b"broken")[0] == 400
+    assert bd_store.status("rtd")[0]["state"] == "new"
+    assert dash.call(route)[1]["pending"][0]["source"] == "design.xlsx"
+    assert main(["dashboard", "next"]) == 0
+    reply = json.loads(capsys.readouterr().out)
+    assert reply["skill"] == "odoo-test:bd" and "oqa bd status --ws rtd" in reply["instruction"]
+    done = ["dashboard", "done", reply["request"]["id"]]
+    assert main(done) == 2
+    read = bd_store.read("rtd", bd_store.status("rtd")[0]["path"])
+    bd_store.submit("rtd", draft(read))
+    assert main(done) == 2
+    bd_store.skip("rtd", read["key"], "History", "Change log")
+    assert main(done) == 0
+    assert dash.post(route, {"path": str(tmp_path)})[1]["params"]["workspace"] == "rtd"
+
+
 def test_the_agent_commands_print_a_skill_instruction_per_request(ready_home, capsys):
     from oqa.cli import main
     inbox.create("repair", {"session": "s-1", "case": "TC-1", "command": "c3"})
@@ -125,7 +151,7 @@ def test_a_session_reads_as_ready_paused_then_done_with_progress_and_the_log_of_
     detail = dash.call("/api/sessions/" + session_id)[1]
     assert (detail["phase"], detail["approved"]) == ("ready", False)
     case = detail["cases"][0]
-    assert (case["recipe"], case["commands"], case["writes"], case["approved"]) == (True, 5, 2, False)
+    assert (case["recipe"], case["commands"], case["writes"], case["approved"]) == (True, 8, 4, False)
     logged(folder, {"event": "command", "case": "TC-SO-01", "command": "c1", "step": 1, "op": "menu", "input": {"path": "Bán hàng"}},
            {"event": "output", "case": "TC-SO-01", "command": "c1", "ok": True, "ms": 1200, "message": None, "data": None, "actual": None},
            {"event": "command", "case": "TC-SO-01", "command": "c2", "step": 1, "op": "expect.text", "input": {"text": "Báo giá", "op": "text"}})
@@ -134,14 +160,14 @@ def test_a_session_reads_as_ready_paused_then_done_with_progress_and_the_log_of_
     log = detail["stepLog"]["TC-SO-01"]["1"]
     assert [e["command"] for e in log] == ["c1", "c2"] and log[0]["ms"] == 1200 and log[0]["running"] is False
     assert log[1]["running"] is True and log[1]["input"] == {"text": "Báo giá"}                  # the internal `op` key is not shown
-    assert detail["run"]["done"] == 1 and detail["run"]["total"] == 5
+    assert detail["run"]["done"] == 1 and detail["run"]["total"] == 8
     home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PAUSED", "cursor": 2, "steps": {}, "paused": {"case": "TC-SO-01", "command": "c3"}})
     detail = dash.call("/api/sessions/" + session_id)[1]
     assert detail["phase"] == "paused" and detail["run"]["paused"]["command"] == "c3"
     home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PASS", "cursor": 4, "steps": {}, "paused": None})
     home.write_json(folder / "results" / "TC-SO-01.json", {"id": "TC-SO-01", "status": "PASS", "reason": "", "steps": [], "paused": None})
     detail = dash.call("/api/sessions/" + session_id)[1]
-    assert detail["phase"] == "done" and detail["run"]["done"] == 5 and detail["results"]["TC-SO-01"]["status"] == "PASS"
+    assert detail["phase"] == "done" and detail["run"]["done"] == 8 and detail["results"]["TC-SO-01"]["status"] == "PASS"
 
 
 def test_pictures_are_served_only_from_inside_the_session_and_the_report_is_made_on_demand(dash, session_id, tmp_path):
@@ -224,6 +250,50 @@ def test_a_session_is_opened_from_an_analysis_without_the_agent_and_only_once(da
     status, again = dash.post(f"/api/analyses/rtd/{analysis_id}/session")
     assert status == 200 and again == {"session": session_id, "created": False}
     assert dash.post("/api/analyses/rtd/a-none/session")[0] == 400
+
+
+def test_new_analysis_does_not_reuse_old_recipes(dash, started, session_id):
+    from oqa.testcase import store
+    aid = started[0]
+    data = store.load("rtd", aid)
+    data["cases"][0]["data"] = "updated customer"
+    home.write_json(store.existing("rtd", aid) / "analysis.json", data)
+    assert readmodel.analysis_detail("rtd", aid)["currentSession"] is None
+    status, response = dash.post(f"/api/analyses/rtd/{aid}/session")
+    assert status == 200 and response["created"] and response["session"] != session_id
+    assert readmodel.analysis_detail("rtd", aid)["currentSession"] == response["session"]
+
+
+def test_answers_with_the_same_question_keep_their_references(dash, started, session_id):
+    from oqa.testcase import store
+    aid = started[0]
+    rows = [{"case": "TC-SO-01", "question": "Which customer?", "ref": ref, "answer": value}
+            for ref, value in [("TC!B5", "first"), ("TC!B6", "second")]]
+    assert dash.post(f"/api/analyses/rtd/{aid}/answers", {"answers": rows})[0] == 200
+    assert [a["answer"] for a in store.answers("rtd", aid)] == ["first", "second"]
+
+
+def test_dashboard_continues_once_after_agent_records_drive(dash, session_id, monkeypatch, tmp_path):
+    from oqa.cli import main
+    from oqa.run import drive
+    folder, _, analysis = session.load(session_id)
+    case = analysis["cases"][0]
+    request = {"case": case["id"], "command": "drive", "mode": "drive", "error": "no script"}
+    home.write_json(folder / "run-state/TC-SO-01.json", drive.waiting(case, request)[0])
+    app.on_job_exit({"argv": ["run", session_id, "--headless"], "exit": 20, "session": session_id})
+    task = inbox.take_next()
+    assert task["params"]["mode"] == "drive"
+    done = ["dashboard", "done", task["id"]]
+    assert main(done) == 2
+    record = tmp_path / "steps.json"
+    home.write_json(record, {"steps": [{"n": s["n"], "status": "PASS", "actual": "OK"} for s in case["steps"]]})
+    assert main(["run", session_id, "--case", case["id"], "--record", str(record)]) == 0
+    monkeypatch.setattr(app, "PORT", int(dash.base.split(":")[-1]))
+    runs = []
+    monkeypatch.setattr(jobs, "run", lambda argv, *a, **kw: runs.append(argv) or {"id": "job"})
+    assert main(done) == 0
+    assert main(done) == 2
+    assert runs == [["run", session_id, "--no-live", "--headless"]]
 
 
 def test_confirming_testcases_asks_the_agent_only_for_the_ones_not_prepared_and_narrows_the_scope(dash, two_cases):
