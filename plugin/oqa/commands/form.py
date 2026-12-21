@@ -28,6 +28,13 @@ def add_parser(sub):
     plan.add_argument("--edit-line", dest="steps", action=Step, metavar="TABLE:ROW:COLUMN=VALUE,...")
     plan.set_defaults(run=run_plan)
 
+    required = group.add_parser("required", help="the fields the form requires: always, and under which condition, after the given values")
+    for flag, kw in (("xmlid", {}), ("--ws", {"required": True}), ("--env", {"default": "main"}), ("--profile", {"default": "admin"})):
+        required.add_argument(flag, **kw)
+    required.add_argument("--record", type=int)
+    required.add_argument("--set", dest="steps", action=Step, metavar="FIELD=VALUE")
+    required.set_defaults(run=run_required)
+
 
 def columns(text):
     pairs = [item.partition("=") for item in text.split(",") if item.strip()]
@@ -53,11 +60,36 @@ def form_step(option, text):
 
 
 def run_plan(args):
+    print(json.dumps(planned(args), ensure_ascii=False, indent=2))
+
+
+def planned(args):
     rpc = workspace.rpc(args.ws, args.env, args.profile)
     shown = sitemap.screen(rpc, args.ws, args.profile, args.xmlid, env=args.env)
     view = (shown.get("views") or {}).get("form")
     if not view:
         raise OqaError(f"{args.xmlid} has no form view for this profile.")
-    steps = [form_step(option, text) for option, text in args.steps or []]
-    print(json.dumps(formplan.plan(rpc, shown["model"], view, steps, record_id=args.record,
-                                    context=None if args.record else action_defaults(rpc, args.xmlid)), ensure_ascii=False, indent=2))
+    steps = [form_step(option, text) for option, text in getattr(args, "steps", None) or []]
+    return formplan.plan(rpc, shown["model"], view, steps, record_id=args.record,
+                         context=None if args.record else action_defaults(rpc, args.xmlid))
+
+
+def run_required(args):
+    """Required fields in three groups: always, only under a condition, and what is still missing for the values given."""
+    result = planned(args)
+    rows = result["requirements"]
+    always = [r for r in rows if r["always"]]
+    conditional = [r for r in rows if not r["always"]]
+    if getattr(args, "json", False):
+        print(json.dumps({"model": result["model"], "always": always, "conditional": conditional,
+                          "missing_now": result["required_missing"]}, ensure_ascii=False, indent=2))
+        return
+    print(f"{result['model']}: {len(always)} always required, {len(conditional)} required under a condition")
+    print("\nAlways required:")
+    print("\n".join(f"  {r['field']:<32} {r['label']}" for r in always) or "  none")
+    print("\nRequired when (state shown for the values on the form now):")
+    for r in conditional:
+        state = "REQUIRED now" if r["required_now"] else "not required now"
+        print(f"  {r['field']:<32} {state:<17} {'empty' if r['empty'] else 'filled':<7} {'[hidden] ' if r['hidden_now'] else ''}if {r['expression']}")
+    print("\nStill missing before save:", ", ".join(m["field"] for m in result["required_missing"]) or "nothing")
+    print("\nServer-side rules (Python constraints, for example Incident needs a classification) are not in the view: see oqa survey ACTION --ws WORKSPACE.")

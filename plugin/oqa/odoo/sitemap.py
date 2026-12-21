@@ -31,7 +31,7 @@ def build(odoo, ws, env, profile):
 
 
 
-SCREEN_SCHEMA = 8
+SCREEN_SCHEMA = 10
 
 
 def load(ws, env, profile):

@@ -6,7 +6,7 @@ from . import home
 from .errors import OqaError
 
 DEFAULT = {"envs": {"main": {"url": "", "db": ""}}, "profiles": {"admin": {"login": "admin"}},
-           "test_prefix": "AUTO_TEST_", "lang": "vi", "bd_roots": []}
+           "test_prefix": "AUTO_TEST_", "lang": "vi", "bd_roots": [], "source_dir": ""}
 
 
 def path(name):

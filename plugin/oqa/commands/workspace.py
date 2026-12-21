@@ -33,6 +33,11 @@ def add_parser(sub):
     sitemap.add_argument("--profile", default="admin")
     sitemap.set_defaults(run=run_sitemap)
 
+    source = group.add_parser("source", help="register the Odoo source folder scanned for Python constraints")
+    source.add_argument("name")
+    source.add_argument("path")
+    source.set_defaults(run=run_source)
+
     bd = group.add_parser("bd", help="register Basic Design folders used as context").add_subparsers(dest="bd_action", required=True)
     add = bd.add_parser("add")
     add.add_argument("name")
@@ -101,3 +106,12 @@ def run_bd_add(args):
     roots = data["bd_roots"] if str(folder) in data["bd_roots"] else [*data["bd_roots"], str(folder)]
     home.write_json(workspace.path(args.name), {**data, "bd_roots": roots})
     emit(args, {"bd_roots": roots}, [f"Basic Design registered for {args.name}: {folder}"])
+
+
+def run_source(args):
+    data = workspace.load(args.name)
+    folder = Path(args.path).expanduser().resolve()
+    if not folder.is_dir():
+        raise OqaError(f"{folder} is not a folder.")
+    home.write_json(workspace.path(args.name), {**data, "source_dir": str(folder)})
+    emit(args, {"source_dir": str(folder)}, [f"Odoo source of {args.name}: {folder}"])
