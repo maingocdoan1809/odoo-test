@@ -19,7 +19,7 @@ def add_parser(sub):
     for name, handler in (("check", run_check), ("approve", run_approve)):
         parser = group.add_parser(name)
         parser.add_argument("session")
-        parser.add_argument("--case")
+        parser.add_argument("--case", action="append", help="only this case (repeat for several)")
         parser.set_defaults(run=handler)
     for name in ("check", "approve"):
         group.choices[name].add_argument("--offline", action="store_true", help="skip the form simulation (it needs Odoo and takes 2-3 s per form)")
@@ -40,13 +40,15 @@ def load_recipes(sid, only=None):
     """[(case, recipe or None, [problems])] for the ready cases of a session."""
     folder, _, analysis = session.load(sid)
     rows = []
+    only = [only] if isinstance(only, str) else only
     for case in analysis["cases"]:
-        if case["verdict"] != "ready" or (only and case["id"] != only):
+        if case["verdict"] != "ready" or (only and case["id"] not in only):
             continue
         recipe = home.read_json(folder / "recipes" / f"{case['id']}.json")
         rows.append((case, recipe, check.problems(recipe, case) if recipe else [f"no recipe file recipes/{case['id']}.json"]))
-    if only and not rows:
-        raise OqaError(f"Case {only} is not a ready case of session {sid}.")
+    missing = [c for c in (only or []) if c not in [case["id"] for case, _, _ in rows]]
+    if missing:
+        raise OqaError(f"Not a ready case of session {sid}: {', '.join(missing)}.")
     return rows
 
 

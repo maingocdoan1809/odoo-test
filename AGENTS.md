@@ -10,7 +10,7 @@ Thiết kế, danh sách command và ví dụ input/output nằm ở [PLAN.md](P
 
 Nhận file Excel testcase (định dạng không cố định), chạy từng case trên Odoo có sẵn, ghi PASS/FAIL/BLOCKED theo kết quả nhìn thấy trên màn hình, kèm ảnh từng bước.
 
-Người dùng đi qua 5 skill, mỗi skill ứng với một nhóm lệnh `oqa`:
+Người dùng đi qua 5 skill, mỗi skill ứng với một nhóm lệnh `oqa`, hoặc làm tất cả trên dashboard (`odoo-test:dashboard`):
 
 | Skill | Lệnh `oqa` | Việc |
 |---|---|---|
@@ -18,6 +18,7 @@ Người dùng đi qua 5 skill, mỗi skill ứng với một nhóm lệnh `oqa`
 | `odoo-test:create-workspace` | `oqa workspace create` | Tạo workspace (URL, DB, login). Hai mode: `ask`, `dashboard` |
 | `odoo-test:analyze` | `oqa analyze` | Đọc cả file Excel, viết lại thành `analysis.json` có cấu trúc cố định |
 | `odoo-test:start <workspace>` | `oqa start` | Mở phiên test từ một analysis, soạn và duyệt recipe |
+| `odoo-test:dashboard` | `oqa dashboard`, `oqa dashboard next/note/done/fail` | Mở dashboard web ở cổng 8787, nhận việc cần AI từ các nút trên trang (phân tích, soạn recipe, sửa lệnh) |
 | `odoo-test:run <session_id>` | `oqa run`, `oqa report`, `oqa dashboard` | Chạy các recipe đã duyệt bằng cơ chế Hybrid, xuất báo cáo Excel, xem kết quả và ảnh |
 
 ## 2. Quy trình test
@@ -59,13 +60,23 @@ plugin/
     recipe/      thao tác cho phép, kiểm tra recipe, digest
     run/         engine, repair, executor, session_run, report.xlsx
     browser/     daemon giữ browser, client, dispatch thao tác
-    dashboard/   web loopback: form tạo workspace, màn hình lệnh trực tiếp
+    dashboard/   máy chủ cổng 8787 (app.py), đọc dữ liệu (readmodel.py), job và hàng đợi cho agent (jobs.py, inbox.py), web/index.html đã build
     odoo/        rpc, sitemap, meta, formsim (chỉ đọc)
     ui/          thư viện thao tác Odoo (port từ bản cũ, 57 file)
   tests/         test của oqa; tests/ui/ là test của lớp ui và odoo
 ```
 
 Module nhỏ, mỗi module một trách nhiệm. Chi tiết ở PLAN.md.
+
+## Dashboard
+
+Máy chủ Python (`plugin/oqa/dashboard/`) phục vụ một file `web/index.html` đã build và một API JSON trên `127.0.0.1:8787`. Nút nào không cần AI thì máy chủ gọi thẳng CLI `oqa` (chạy, dừng, duyệt, báo cáo). Nút cần AI ghi một yêu cầu vào `~/.odoo-test/requests/`, agent của phiên Claude, Codex hoặc agy lấy bằng `oqa dashboard next` rồi chạy skill tương ứng.
+
+Mã nguồn giao diện: `plugin/dashboard-ui/` (React 18, TypeScript, MUI, Vite). Sửa giao diện xong phải build và commit cả `plugin/oqa/dashboard/web/index.html`, vì plugin cài từ git không có bước build.
+
+- Dev: `cd plugin/dashboard-ui && npm ci && npm run dev` (proxy `/api` tới `oqa dashboard` đang chạy).
+- Build: `npm run build` (kiểm tra kiểu rồi ghi `../oqa/dashboard/web/index.html`).
+- Cổng đổi bằng `ODOO_TEST_DASHBOARD_PORT` (dùng trong test). Mặc định 8787 cố định.
 
 ## 5. Develop, build, release
 

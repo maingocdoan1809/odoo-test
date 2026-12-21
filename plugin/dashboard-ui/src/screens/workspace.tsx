@@ -1,0 +1,137 @@
+import { useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { Alert, ButtonBase, Paper, TextField } from '@mui/material';
+import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
+import DnsRounded from '@mui/icons-material/DnsRounded';
+import FactCheckRounded from '@mui/icons-material/FactCheckRounded';
+import UploadFileRounded from '@mui/icons-material/UploadFileRounded';
+import { actions, useRefresh } from '../api';
+import { dateTime, labels, type RequestInfo, type Status, type WorkspaceInfo } from '../model';
+import { Control, Disc, Next, State } from '../ui';
+import { Heading, RequestNote } from './shared';
+import { sessionState } from './home';
+
+type Check={name:string;ok:boolean;detail:string};
+const message=(error:unknown)=>error instanceof Error?error.message:String(error);
+
+// Create a workspace: log in (the server refuses a wrong password and writes nothing), then read the sitemap.
+export function NewWorkspace({onBack,onOpen}:{onBack:()=>void;onOpen:(name:string)=>void}){
+ const [step,setStep]=useState(-1);
+ const [error,setError]=useState('');
+ const refresh=useRefresh();
+ const rows=['Kết nối và đăng nhập','Lưu workspace','Đọc sitemap'];
+ const submit=async(event:FormEvent<HTMLFormElement>)=>{
+  event.preventDefault();
+  const form=new FormData(event.currentTarget);
+  const read=(key:string)=>String(form.get(key)??'').trim();
+  const name=read('name');
+  setError('');
+  setStep(0);
+  try{
+   await actions.createWorkspace({name,url:read('url'),db:read('db'),login:read('login'),password:String(form.get('password')??'')});
+   setStep(2);
+   await actions.buildSitemap(name).catch(()=>undefined);   // the workspace exists; a failed sitemap can be rebuilt from its page
+   setStep(3);
+   await refresh();
+   onOpen(name);
+  }catch(failure){setError(message(failure));setStep(-1)}
+ };
+ const busy=step>=0;
+ return <>
+  <Heading title="Tạo workspace" sub="Odoo có sẵn của bạn. Mật khẩu chỉ gửi tới máy này, không đi qua chat."/>
+  <div className="product-grid">
+   <Paper elevation={0} className="product-card connection-card">
+    <div className="product-card-top"><h2>Kết nối Odoo</h2><DnsRounded className="mi"/></div>
+    <form className="connection-form" onSubmit={submit}>
+     <TextField name="name" label="Tên workspace" placeholder="rtd" variant="filled" required disabled={busy} slotProps={{htmlInput:{pattern:'[A-Za-z0-9][A-Za-z0-9._-]*'}}}/>
+     <TextField name="url" label="URL" type="url" placeholder="http://localhost:8069" variant="filled" required disabled={busy}/>
+     <TextField name="db" label="Database" variant="filled" required disabled={busy}/>
+     <TextField name="login" label="Login" variant="filled" required disabled={busy}/>
+     <TextField name="password" label="Mật khẩu" type="password" autoComplete="new-password" variant="filled" required disabled={busy}/>
+     {error&&<Alert severity="error">{error}</Alert>}
+     <div className="toolbar"><Control tone="filled" type="submit" disabled={busy}>Tạo và kiểm tra</Control><Control onClick={onBack}>Quay lại</Control></div>
+    </form>
+   </Paper>
+   <Paper elevation={0} className="product-card readiness-card" aria-live="polite">
+    <div className="product-card-top"><h2>Kiểm tra kết nối</h2><FactCheckRounded className="mi"/></div>
+    {rows.map((label,i)=>{
+     const kind:Status=!busy?'idle':i<(step>=2?step+1:step)?'ok':i===step||(step>=2&&i===2)?'live':'idle';
+     return <div className="verification-row" key={label}><Disc kind={kind}/><span>{label}</span><small>{labels[kind]}</small></div>;
+    })}
+   </Paper>
+  </div>
+ </>;
+}
+function UploadCard({workspace,agent,request}:{workspace:WorkspaceInfo;agent:boolean;request?:RequestInfo}){
+ const [drag,setDrag]=useState(false);
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState('');
+ const input=useRef<HTMLInputElement>(null);
+ const refresh=useRefresh();
+ const send=async(file?:File)=>{
+  if(!file)return;
+  setBusy(true);setError('');
+  try{
+   const saved=await actions.upload(file);
+   await actions.request('analyze',{workspace:workspace.name,file:saved.path,name:saved.name});
+   await refresh();
+  }catch(failure){setError(message(failure))}finally{setBusy(false)}
+ };
+ const drop=(event:DragEvent)=>{event.preventDefault();setDrag(false);void send(event.dataTransfer.files[0])};
+ return <Paper elevation={0} className="product-card upload-card">
+  <div className="product-card-top"><h2>Phân tích testcase</h2><UploadFileRounded className="mi"/></div>
+  <div className={'dropzone'+(drag?' over':'')} onDragOver={event=>{event.preventDefault();setDrag(true)}} onDragLeave={()=>setDrag(false)} onDrop={drop}>
+   <UploadFileRounded className="mi"/><p>Kéo file Excel vào đây, hoặc</p>
+   <Control tone="tonal" disabled={busy} onClick={()=>input.current?.click()}>{busy?'Đang tải lên':'Chọn file .xlsx'}</Control>
+   <input ref={input} type="file" accept=".xlsx,.xlsm" hidden onChange={event=>{void send(event.target.files?.[0]);event.target.value=''}}/>
+  </div>
+  {error&&<Alert severity="error">{error}</Alert>}
+  {request&&<RequestNote request={request} agent={agent}/>}
+  <small>File được lưu trong ~/.odoo-test/uploads. Agent đọc cả file rồi viết analysis theo skill /odoo-test:analyze.</small>
+ </Paper>;
+}
+export function WorkspaceView({workspace,requests,agent,onCopy,onSession,onAnalysis}:{
+ workspace:WorkspaceInfo;requests:RequestInfo[];agent:boolean;onCopy:(command:string)=>void;onSession:(id:string)=>void;onAnalysis:(id:string)=>void;
+}){
+ const [checks,setChecks]=useState<Check[]|null>(null);
+ const [busy,setBusy]=useState('');
+ const [error,setError]=useState('');
+ const refresh=useRefresh();
+ const run=async(label:string,work:()=>Promise<void>)=>{
+  setBusy(label);setError('');
+  try{await work();await refresh()}catch(failure){setError(message(failure))}finally{setBusy('')}
+ };
+ const lastAnalyze=requests.find(r=>r.type==='analyze'&&r.params.workspace===workspace.name);
+ const rows:[string,string][]=[['URL',workspace.url],['Database',workspace.db],['Login',workspace.login],
+  ['Sitemap',workspace.sitemap?workspace.sitemap.actions+' action · '+workspace.sitemap.builtAt:'chưa dựng'],['Source Odoo',workspace.sourceDir||'chưa đăng ký']];
+ return <>
+  <Heading title={workspace.name} sub="Cấu hình workspace, phân tích testcase và lịch sử kiểm thử."
+   action={<Control tone="filled" disabled={busy!==''} onClick={()=>run('check',async()=>setChecks((await actions.checkWorkspace(workspace.name)).checks))}>{busy==='check'?'Đang kiểm tra':'Kiểm tra kết nối'}</Control>}/>
+  {error&&<Alert severity="error" sx={{mb:2}}>{error}</Alert>}
+  <div className="product-grid">
+   <Paper elevation={0} className="product-card connection-card">
+    <div className="product-card-top"><h2>Thông tin kết nối</h2><DnsRounded className="mi"/></div>
+    <dl className="connection-values">{rows.map(([label,value])=><div key={label}><dt>{label}</dt><dd><code>{value}</code></dd></div>)}</dl>
+    <div className="toolbar"><Control tone="tonal" disabled={busy!==''} onClick={()=>run('sitemap',async()=>{await actions.buildSitemap(workspace.name)})}>{busy==='sitemap'?'Đang dựng sitemap':'Dựng lại sitemap'}</Control></div>
+   </Paper>
+   <Paper elevation={0} className="product-card readiness-card">
+    <div className="product-card-top"><h2>Kiểm tra kết nối</h2><FactCheckRounded className="mi"/></div>
+    {checks?checks.map(check=><div className="verification-row" key={check.name}><Disc kind={check.ok?'ok':'fail'}/><span>{check.name}</span><small>{check.detail}</small></div>)
+     :<p className="muted">Bấm "Kiểm tra kết nối" để đăng nhập từng môi trường và profile.</p>}
+   </Paper>
+  </div>
+  <UploadCard workspace={workspace} agent={agent} request={lastAnalyze}/>
+  <Paper elevation={0} className="product-card session-card">
+   <div className="product-card-top"><h2>Phân tích đã lưu</h2><small>{workspace.analyses.length} file</small></div>
+   {workspace.analyses.length?workspace.analyses.map(a=><ButtonBase className="workspace-session-row" key={a.id} onClick={()=>onAnalysis(a.id)}>
+    <code>{a.id}</code><span>{a.file}</span><small>{a.analysed?a.ready+' sẵn sàng · '+a.needsInfo+' cần thông tin':'chưa có analysis'}</small><ChevronRightRounded className="mi"/>
+   </ButtonBase>):<p className="muted">Chưa có file nào được phân tích.</p>}
+  </Paper>
+  <Paper elevation={0} className="product-card session-card">
+   <div className="product-card-top"><h2>Phiên kiểm thử</h2><small>{workspace.sessions.length} phiên</small></div>
+   {workspace.sessions.length?workspace.sessions.map(s=><ButtonBase className="workspace-session-row" key={s.id} onClick={()=>onSession(s.id)}>
+    <code>{s.id}</code><span>{s.source}</span><small>{dateTime(s.created)}</small><State kind={sessionState(s)}/>
+   </ButtonBase>):<p className="muted">Workspace này chưa có session.</p>}
+  </Paper>
+  <Next text="Kiểm tra lại cấu hình workspace." command={'oqa workspace check '+workspace.name} onCopy={onCopy}/>
+ </>;
+}

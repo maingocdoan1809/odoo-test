@@ -19,9 +19,9 @@ Chưa biết mode thì hỏi người dùng chọn `ask` hay `dashboard`.
 
 ## Mode dashboard
 
-1. Chạy `oqa workspace create NAME --mode dashboard` ở nền (có thể bỏ NAME, form có ô tên). Lệnh in một URL `http://127.0.0.1:...?token=...` và mở trình duyệt.
-2. Bảo người dùng điền form (URL, database, login, mật khẩu). Form tự tắt sau khi tạo xong.
-3. Form chỉ nghe ở 127.0.0.1 và dùng token một lần.
+1. Chạy `oqa workspace create --mode dashboard`. Lệnh bật dashboard (cổng 8787) nếu chưa chạy, mở trang tạo workspace trong trình duyệt rồi thoát ngay.
+2. Bảo người dùng điền form trên trang (tên, URL, database, login, mật khẩu). Trang kiểm tra đăng nhập, lưu workspace, dựng sitemap, rồi tự chuyển sang trang workspace.
+3. Form chỉ nghe ở 127.0.0.1, mật khẩu chỉ gửi tới máy này. Khi người dùng báo xong thì `oqa workspace list` để lấy tên.
 
 ## Sau khi tạo
 
