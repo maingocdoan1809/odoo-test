@@ -223,7 +223,8 @@ def test_a_partial_run_says_what_is_not_tested_and_offers_to_write_the_missing_r
     assert page.get_by_text("Phiên đã hoàn tất").count() == 0
     page.get_by_text("1 case chưa có script.").wait_for()
     page.get_by_role("button", name="Chuẩn bị script cho các case còn lại").click()
-    page.get_by_role("heading", name="Đang soạn recipe").wait_for()
+    page.get_by_text("1 case chưa có script.").wait_for(state="hidden")                                 # the run screen does not show the agent card
+    assert page.get_by_role("heading", name="Đang soạn recipe").count() == 0
     request = inbox.all_requests()[0]
     assert (request["type"], request["params"]["session"]) == ("start", two_cases)                      # the same session, not a new one
     page.goto(page.base + f"/w/rtd/s/{two_cases}/report")

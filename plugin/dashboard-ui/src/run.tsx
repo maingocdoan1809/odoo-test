@@ -120,7 +120,7 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
    <div className="run-metrics"><NumberTile kind="ok" value={count.ok}/><NumberTile kind="fail" value={count.fail}/>
     <NumberTile kind="block" value={count.block}/><NumberTile kind="idle" label="Chưa xong" value={count.idle}/></div>
   </Paper></div>
-  <MissingRecipes detail={detail} agent={agent} asked={startRequest} onAsk={askRecipes}/>
+  {!(startRequest&&(startRequest.status==='pending'||startRequest.status==='running'))&&<MissingRecipes detail={detail} agent={agent} onAsk={askRecipes}/>}
   {selected?<div className="run-board">
    <Paper component="aside" elevation={0} className="run-rail" aria-label="Danh sách case">
     <div className="rail-heading"><h2>Danh sách case</h2><small>{scope.length} case</small></div>
