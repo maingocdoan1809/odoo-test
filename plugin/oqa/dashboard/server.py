@@ -2,9 +2,22 @@
 import secrets
 import threading
 import time
+import platform
+import subprocess
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+
+
+def open_url(url):
+    """Open `url` in the user's browser. Under WSL that is the Windows browser, which Python's webbrowser cannot reach."""
+    if "microsoft" in platform.release().lower():
+        try:
+            subprocess.run(["explorer.exe", url], capture_output=True, timeout=10)
+            return
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    webbrowser.open(url)
 
 
 class Page:
@@ -62,7 +75,7 @@ def serve(make_page, open_browser=True, announce=print, stop_after_post=False, i
     page.url = url
     announce(url)
     if open_browser:
-        webbrowser.open(url)
+        open_url(url)
     if idle_seconds:
         def watchdog():
             while time.time() - seen["last"] < idle_seconds:
