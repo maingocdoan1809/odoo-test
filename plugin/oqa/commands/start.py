@@ -21,6 +21,8 @@ def add_parser(sub):
         parser.add_argument("session")
         parser.add_argument("--case")
         parser.set_defaults(run=handler)
+    for name in ("check", "approve"):
+        group.choices[name].add_argument("--offline", action="store_true", help="skip the form simulation (it needs Odoo and takes 2-3 s per form)")
 
 
 def run_start(args):
@@ -48,26 +50,52 @@ def load_recipes(sid, only=None):
     return rows
 
 
+def simulate_all(args, rows):
+    """{case id: (errors, warnings, forms)} for the cases whose static check passed, or ({}, note) when Odoo cannot be reached."""
+    from .. import workspace
+    from . import simulate
+
+    wanted = [(c, r) for c, r, p in rows if r and not p]
+    if args.offline or not wanted:
+        return {}, "form simulation skipped (--offline)" if args.offline else ""
+    _, meta, _ = session.load(args.session)
+    try:
+        rpc = workspace.rpc(meta["workspace"], meta["env"], meta["profile"])
+    except OqaError as error:
+        return {}, f"form simulation skipped: {error}"
+    return {c["id"]: simulate.replay(rpc, meta["workspace"], meta["env"], meta["profile"], r["commands"]) for c, r in wanted}, ""
+
+
 def run_check(args):
     rows = load_recipes(args.session, args.case)
-    report = [{"case": c["id"], "ok": not p, "problems": p, **(check.summary(r) if r and not p else {})} for c, r, p in rows]
+    simulated, note = simulate_all(args, rows)
+    report = []
+    for case, recipe, found in rows:
+        errors, warnings, forms = simulated.get(case["id"], ([], [], 0))
+        problems = found + errors
+        report.append({"case": case["id"], "ok": not problems, "problems": problems, "warnings": warnings, "forms_simulated": forms,
+                       **(check.summary(recipe) if recipe and not found else {})})
     lines = []
     for item in report:
         lines.append(f"{'OK  ' if item['ok'] else 'FAIL'}  {item['case']}" +
-                     (f"  {item['commands']} commands, {item['may_write']} may write, digest {item['digest'][:8]}" if item["ok"] else ""))
-        lines += [f"        {p}" for p in item["problems"]]
+                     (f"  {item['commands']} commands, {item['may_write']} may write, digest {item['digest'][:8]}" if item["ok"] else "") +
+                     (f"  ({item['forms_simulated']} form(s) simulated)" if item["forms_simulated"] else ""))
+        lines += [f"        {p}" for p in item["problems"]] + [f"        warning: {w}" for w in item["warnings"]]
+    lines += [note] if note else []
     emit(args, report, lines)
     return 0 if all(i["ok"] for i in report) else 2
 
 
 def run_approve(args):
     rows = load_recipes(args.session, args.case)
-    bad = [c["id"] for c, _, p in rows if p]
+    simulated, note = simulate_all(args, rows)
+    bad = {c["id"]: p + simulated.get(c["id"], ([], [], 0))[0] for c, _, p in rows}
+    bad = {case: problems for case, problems in bad.items() if problems}
     if bad:
-        raise OqaError(f"Not approved. Fix these first (oqa recipe check {args.session}): {', '.join(bad)}")
+        raise OqaError(f"Not approved. Fix these first (oqa recipe check {args.session}): " + "; ".join(f"{c}: {p[0]}" for c, p in bad.items()))
     folder = session.find(args.session)
     approval = home.read_json(folder / "approval.json", {"digests": {}})
     approval["digests"].update({c["id"]: check.digest(r) for c, r, _ in rows})
     approval["approved_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
     home.write_json(folder / "approval.json", approval)
-    emit(args, approval, [f"Approved {len(rows)} case(s). Recipes are now frozen: any change needs a new approval."])
+    emit(args, approval, [f"Approved {len(rows)} case(s). Recipes are now frozen: any change needs a new approval."] + ([note] if note else []))

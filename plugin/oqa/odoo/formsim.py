@@ -11,10 +11,14 @@ What Form leaves out and this adds: the domain of a many2one is evaluated and th
 Nothing is written: `onchange`, `web_read`, `read`, `name_search` and `search_count` are read calls. Every result is a finding
 (a warning for the human), never an exception: the run and its verdict do not depend on the simulation.
 """
+import datetime as dt
+import re
+
 from . import meta
 from .formlines import LineSet
 from .formrow import _fold, fill_row, finding, same_display
 
+_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?$")
 LISTS = ("one2many", "many2many")
 NUMBERS = ("integer", "float", "monetary")
 
@@ -193,12 +197,45 @@ class FormSim:
             return True, key if key is not None else value
         if kind == "boolean":
             return True, bool(value)
+        if kind in ("date", "datetime") and isinstance(value, str):
+            iso = self._iso(kind, value)
+            if iso is None:
+                out.append(finding("bad_date", name, f"{value!r} is not a {kind} in the user's format ({self._formats()[0]}"
+                                   f"{' ' + self._formats()[1] if kind == 'datetime' else ''})."))
+                return False, None
+            return True, iso
         if kind in NUMBERS and isinstance(value, str):
             try:
                 return True, float(value.replace(",", ""))
             except ValueError:
                 return False, None
         return True, value.isoformat() if hasattr(value, "isoformat") else value
+
+    def _formats(self):
+        """The user's (date, time) display formats from res.lang; the en_US ones when Odoo does not say."""
+        if not hasattr(self, "_lang_formats"):
+            lang = (getattr(self.rpc, "user_context", None) or {}).get("lang") or "en_US"
+            try:
+                row = (self.rpc.call("res.lang", "search_read", [[["code", "=", lang]]], {"fields": ["date_format", "time_format"], "limit": 1}) or [{}])[0]
+            except Exception:
+                row = {}
+            self._lang_formats = (row.get("date_format") or "%m/%d/%Y", row.get("time_format") or "%H:%M:%S")
+        return self._lang_formats
+
+    def _iso(self, kind, text):
+        """A date or datetime typed the way the user's language shows it, as the ISO text Odoo's onchange takes. None when it does not parse."""
+        date_format, time_format = self._formats()
+        text = text.strip()
+        if _ISO.match(text):
+            return text
+        patterns = [date_format] if kind == "date" else [f"{date_format} {time_format}", f"{date_format} %H:%M", date_format]
+        for pattern in patterns:
+            try:
+                parsed = dt.datetime.strptime(text, pattern)
+            except ValueError:
+                continue
+            return parsed.strftime("%Y-%m-%d") if kind == "date" else parsed.strftime("%Y-%m-%d %H:%M:%S")
+        return None
 
     def _outside_domain(self, info, name, value, scope, domain):
         """The name matches one record only when the field's domain is left out: the choices the screen offers cannot show it."""
