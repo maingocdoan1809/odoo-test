@@ -17,10 +17,10 @@ from oqa.run import prompts
 from .agents.accounts import config_from_row
 from .agents.adapters import ADAPTERS, Turn
 from .agents.transport import terminate
-from .api.schemas import NewCommandRevision
+from .contracts import NewCommandRevision
 from .bridge.scripts import check_script
 from .persistence.repositories import utc_ms
-from .sessions.events import visible_text
+from .contracts.visibility import visible_text
 
 
 _KEY = re.compile(r"\w[\w.-]{0,95}\Z", re.ASCII)

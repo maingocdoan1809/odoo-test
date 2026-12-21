@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from ..daemon import execute
+from ..runtime.client import execute
 from .service import digest, journal, report
 from .journal import Blocked
 from .runner import Runner

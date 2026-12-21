@@ -1,28 +1,15 @@
 import asyncio
 from collections.abc import AsyncIterator
 import json
-import re
 
 from pydantic import TypeAdapter
 
-from ..api.events import SessionEvent
+from ..contracts.events import SessionEvent
 from ..persistence.repositories import Repositories, utc_ms
+from ..contracts.visibility import visible_payload as visible_payload, visible_text as visible_text
 
 
 EVENT_SOA = TypeAdapter(SessionEvent)
-_SECRET = re.compile(r"(?i)(\b(?:token|password|api[_ -]?key|authorization)\b[\"']?\s*[:=]\s*|\bBearer\s+)[^\s,;\"']+")
-
-
-def visible_text(text: str) -> str:
-    return _SECRET.sub(r"\1[redacted]", text)[:32_000]
-
-
-def visible_payload(value):
-    if isinstance(value, dict):
-        return {key: visible_payload(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [visible_payload(item) for item in value]
-    return visible_text(value) if isinstance(value, str) else value
 
 
 class SessionEvents:

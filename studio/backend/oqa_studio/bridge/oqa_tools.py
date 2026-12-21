@@ -11,8 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from oqa import OqaError
 from oqa.run import prompts
 
-from ..api.schemas import AnalysisEnvelope
-from ..sessions.events import visible_text
+from ..contracts import AnalysisEnvelope
+from ..contracts.visibility import visible_text
 from .broker import JudgeEvidence, Tool, ToolRegistry
 from .scripts import check_script
 

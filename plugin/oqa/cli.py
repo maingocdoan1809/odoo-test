@@ -213,9 +213,7 @@ def cmd_inspect(a):
         if a.url:
             o.page.goto(a.url if a.url.startswith("http") else o.page.url.split("/odoo")[0].split("/web")[0] + a.url, wait_until="domcontentloaded")
             o._wait_view()
-        for step in a.do or []:
-            op, _, name = step.partition("=")
-            o.free("ui", why="inspect: reach the part of the screen to read", op=op, name=name)
+        o.reach_for_inspection(a.do or [])
         print(dom.render(dom.snapshot(o, within=a.within, selector=a.selector, html=a.html, limit=a.limit)))
     finally:
         live.close()

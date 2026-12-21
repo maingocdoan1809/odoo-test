@@ -9,13 +9,10 @@ import urllib.error
 import urllib.request
 
 from .. import OqaError
+from . import RpcError as RpcError
 
 READ_METHODS = {"search_read", "search_count", "read", "read_group", "fields_get", "name_search", "get_views", "check_access_rights",
                 "search", "default_get", "onchange", "web_read"}
-
-
-class RpcError(OqaError):
-    pass
 
 
 def _json_value(value):

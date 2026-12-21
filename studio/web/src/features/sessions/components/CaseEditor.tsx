@@ -1,5 +1,4 @@
-import type { Models } from "../../../shared/api/types";
-import type { Action } from "../hooks/useSession";
+import type { Models, SessionAction } from "../../../shared/api/types";
 import { Modal } from "../../../shared/components";
 type Case = Models["CaseView"];
 import { CodeDiffViewer } from "../../../shared/components";
@@ -17,7 +16,7 @@ export function CaseEditor({
   sessionId: string;
   item?: Case;
   revision: number;
-  act: Action;
+  act: SessionAction;
   close: () => void;
   error: string;
 }) {

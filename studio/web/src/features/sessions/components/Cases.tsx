@@ -2,16 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { ConfirmButton } from "../../../shared/components/ConfirmButton";
 import { CaseRow } from "./CaseRow";
-import type { Models, SessionEvent } from "../../../shared/api/types";
+import type { Models, SessionEvent, SessionAction } from "../../../shared/api/types";
 import { Tabs, VerdictBadge } from "../../../shared/components";
 import { useSessionQuery } from "../../../app/routes";
-import type { Action } from "../hooks/useSession";
 type Case = Models["CaseView"];
 import { CaseStepList } from "./CaseStepList";
 import { fields } from "./caseFields";
 import { CaseEditor } from "./CaseEditor";
 import { TriageModal } from "./TriageModal";
-import { text } from "../../../shared/api/snapshot";
+import { text } from "../../../shared/session/snapshot";
 import { HybridPanel } from "./HybridPanel";
 
 function isTypingTarget(target: EventTarget | null) {
@@ -35,7 +34,7 @@ export function Cases({
 }: {
   session: Models["SessionDetail"];
   events: SessionEvent[];
-  act: Action;
+  act: SessionAction;
   error: string;
 }) {
   const { caseId, filter, update } = useSessionQuery();

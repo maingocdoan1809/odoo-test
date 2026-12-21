@@ -13,6 +13,7 @@ from pathlib import Path
 from .. import OqaError, paths, workspace
 from ..odoo import sitemap
 from ..odoo.rpc import Odoo as Rpc
+from ..runtime.chromium import HEADLESS_ARGS as HEADLESS_ARGS, launch as launch
 from ..ui.errors import Blocked, FileNeeded, ProductDefect
 from ..ui.location import describe
 from .taxonomy import classify
@@ -20,32 +21,6 @@ from .script_units import units
 
 VERDICT = {"ExpectFailed": "FAIL", "Blocked": "BLOCKED", "SettingMissing": "BLOCKED", "FixtureNeeded": "NEEDS_SETUP",
            "FileNeeded": "NEEDS_SETUP", "ProductDefect": "FAIL"}
-
-
-HEADLESS_ARGS = [
-    "--disable-gpu",
-    "--disable-extensions",
-    "--mute-audio",
-    "--no-first-run",
-    "--disable-background-networking",
-    "--disable-component-update",
-    "--disable-sync",
-    "--metrics-recording-only",
-]
-
-
-def launch(pw, headless=True, *, with_channel=False):
-    """Chromium from Playwright; without it (proxy, offline) the Edge or Chrome already installed."""
-    errors = []
-    args = list(HEADLESS_ARGS) if headless else ["--start-maximized"]
-    for channel in (None, "msedge", "chrome"):
-        options = {"headless": headless, "args": args, **({"channel": channel} if channel else {})}
-        try:
-            browser = pw.chromium.launch(**options)
-            return (browser, channel or "chromium") if with_channel else browser
-        except Exception as e:
-            errors.append(f"{channel or 'chromium'}: {str(e).splitlines()[0]}")
-    raise OqaError("No browser could start: " + " | ".join(errors) + ". Run: oqa doctor --fix")
 
 
 def fit_window(page):
@@ -132,11 +107,10 @@ class Live:
                     pass
         self.o = Odoo(self.page, self.rpc, evidence_dir=self.out / "evidence", case=case,
                       under_test=self.plan.get("under_test", []), setup_allowed=self.plan.get("setup_allowed"),
-                      sitemap_screens=self.screens, plan=self.plan)
-        self.o.compact_evidence = self._compact
+                      sitemap_screens=self.screens, plan=self.plan, compact_evidence=self._compact,
+                      step_progress=self.step_progress)
         self.o.profile, self.o.ws, self.o.env_name, self.o.pgadmin_config = self.profile, self.ws, self.env_name, pgadmin_config(self._ws_data, self.env_name)
         self.o.shared_scope = getattr(self, "_shared_scope", "")
-        self.o.step_progress = self.step_progress
         fixtures = self._fixtures
         self.data = Data(self.o, prefix=self._ws_data.get("test_prefix", "AUTO_TEST_"), case=case, run_id=self._run_id, files_dir=self._files_dir,
                          work_dir=self.out, fixture_run=self._fixture_run, fixtures=FixtureCache(fixtures, self.rpc) if fixtures else None)
@@ -153,8 +127,7 @@ class Live:
     def _run(self, script):
         script = str(script)
         source = Path(script).read_text(encoding="utf-8-sig")
-        from ..ui.fixtures import stable_labels
-        self.data.stable = stable_labels(source)
+        self.data.prepare_script(source)
         self.runs += 1
         result = {"case": self.case, "script": script, "env": self.env_name, "profile": self.profile, "verdict": "ERROR", "error": "",
                   "run": self.runs, "run_id": self.data.run_id}
@@ -168,7 +141,7 @@ class Live:
                 self.o.pgadmin.preflight()
             for n, stmts in parts:
                 exec(compile_unit(stmts, script), self.ns)
-            missing = [n for n in self.plan.get("steps", []) if n not in [s["n"] for s in self.o.log["steps"]]]
+            missing = self.o.missing_steps(self.plan.get("steps", []))
             if missing:
                 result.update(verdict="ERROR", error=f"The script skipped approved step(s) {missing}.")
             else:
@@ -180,7 +153,7 @@ class Live:
             if isinstance(err, ProductDefect):
                 result["product_proof"] = err.proof
             if isinstance(err, Blocked) and err.dependency:
-                step = next((s["n"] for s in reversed(self.o.log["steps"]) if s["status"] == "BLOCKED"), self.plan.get("pgadmin_step"))
+                step = self.o.blocked_step(self.plan.get("pgadmin_step"))
                 result.update(dependency=err.dependency, blocked_step=step)
             fallback = (getattr(err, "diagnosis", None) or {}).get("fallback") if isinstance(getattr(err, "diagnosis", None), dict) else None
             if fallback or getattr(err, "_oqa_gap", False):
@@ -191,11 +164,7 @@ class Live:
                     result["error"] += f" (script line {tb[-1].lineno}: {tb[-1].line})"
                 result["diagnosis"] = getattr(err, "diagnosis", None) or self.o.diagnose()
         result["error_class"] = classify(result)
-        steps = [{k: v for k, v in s.items() if k != "started"} for s in self.o.log["steps"]]
-        result.update(steps=steps, commands=commands, rpc_writes=self.o.log["rpc_writes"], write_notes=self.o.log.get("write_notes", []), free=self.o.log.get("free", []), findings=self.o.log.get("findings", []),
-                      oracle=self.o.log.get("oracle", []), shared=self.o.log.get("shared", []), exclusive=self.o.log.get("exclusive", []),
-                      created={m: len(ids) for m, ids in self.data._created.items() if ids}, observed=sorted(set(self.o.log["observed"]))[:200],
-                      run_keys=list(self.data._keys.values()), seconds=round(time.time() - t0, 1),
+        result.update(self.o.run_evidence(), **self.data.run_data(), commands=commands, seconds=round(time.time() - t0, 1),
                       total_seconds=round(time.time() - self.started, 1))
         paths.write_json(self.out / "result.json", result)
         return result

@@ -15,6 +15,7 @@ from .. import OqaError, paths, store
 from . import judge_pack as jp
 from . import verdict as vd
 from .context import case_dir
+from .judge_state import enabled, judge_of
 
 # Labels a form could plausibly have. One that is on no part of the page is chosen, so the claim is false and still reads like the others.
 LABELS = ("承認", "印刷", "エクスポート", "削除", "複製", "アーカイブ", "Approve", "Print", "Duplicate", "Delete", "Xác nhận", "Phê duyệt", "Gửi duyệt")
@@ -45,10 +46,9 @@ def _fake_id(source, taken, rng):
 
 
 def sources(sid):
-    from . import judge
     out = []
     for c in store.cases(sid):
-        j = judge.judge_of(c)
+        j = judge_of(c)
         if c["selected"] and not j.get("control") and j.get("state") == "done" and j.get("outcome") == vd.PASS and j.get("folder") and j.get("claims"):
             out.append(c)
     return out
@@ -56,8 +56,7 @@ def sources(sid):
 
 def create(sid, count=2, seed=None):
     """Make `count` controls from cases judged PASS. Returns [{"control": id, "source": id}]."""
-    from . import judge
-    if not judge.enabled(sid):
+    if not enabled(sid):
         raise OqaError("This session was not started with judges.")
     rng = random.Random(seed)
     pool = sources(sid)
@@ -65,7 +64,7 @@ def create(sid, count=2, seed=None):
         raise OqaError("No case was judged PASS yet: there is nothing to build a control from.")
     made = []
     for src in rng.sample(pool, min(count, len(pool))):
-        j = judge.judge_of(src)
+        j = judge_of(src)
         folder = Path(j["folder"])
         cid = _fake_id(src["id"], {c["id"] for c in store.cases(sid)}, rng)
         target = case_dir(sid, cid) / "judge" / "a1"                # where a real case keeps its first pack
@@ -93,8 +92,7 @@ def create(sid, count=2, seed=None):
 
 
 def controls(sid):
-    from . import judge
-    return [c for c in store.cases(sid) if judge.judge_of(c).get("control")]
+    return [c for c in store.cases(sid) if judge_of(c).get("control")]
 
 
 def settle(sid, cid, result, rnd):
@@ -118,10 +116,9 @@ def settle(sid, cid, result, rnd):
 
 def reopen(sid, agents):
     """Every PASS that one of `agents` approved goes back to the judges; those agents may not answer it again."""
-    from . import judge
     done = []
     for c in store.cases(sid):
-        j = judge.judge_of(c)
+        j = judge_of(c)
         if not c["selected"] or j.get("control") or j.get("state") != "done" or j.get("outcome") != vd.PASS or not j.get("rounds"):
             continue
         used = {a["agent"] for a in (j["answers"].get(str(j["rounds"])) or {}).values()}
@@ -140,10 +137,9 @@ def reopen(sid, agents):
 
 def report(sid):
     """Counts of the controls and what each judge said: {controls, caught, missed, undecided, waiting, agents}."""
-    from . import judge
     out = {"controls": 0, "caught": 0, "missed": 0, "undecided": 0, "waiting": 0, "agents": {}}
     for c in controls(sid):
-        j = judge.judge_of(c)
+        j = judge_of(c)
         out["controls"] += 1
         if j["state"] == "pending":
             out["waiting"] += 1

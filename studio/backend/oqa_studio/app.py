@@ -16,14 +16,14 @@ from .agents.transport import AgentError, discover_installed_clis
 from .api import account_routes, command_routes, session_routes, workspace_routes
 from .api.contract import create_app
 from .api.local import protect_local, serve_web
-from .api.schemas import ErrorResponse
+from .contracts import ErrorResponse
 from .bridge.scripts import ScriptRejected
 from .commands import Commands
 from .oqa_gateway import OqaGateway
 from .persistence.database import Database
 from .persistence.repositories import Repositories, RevisionConflict
 from .recorder import Recorder
-from .sessions.events import visible_text
+from .contracts.visibility import visible_text
 from .sessions.service import SessionError, Sessions
 from .sessions.worker import SessionWorker
 from .settings import Settings

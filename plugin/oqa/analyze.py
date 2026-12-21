@@ -169,7 +169,7 @@ def _ctx(sid):
 
 def build_prompt(ctx, batch):
     from .bd import slice as bd_slice
-    from .run import retrieval
+    from .bd import retrieval
 
     fields = ("title", "role", "precondition", "steps", "expected", "data")
     cases_text = "\n\n".join("\n".join([f"### {c['id']}", *(f"{key.title()}: {c['raw'][key]}" for key in fields if c["raw"].get(key))]) for c in batch)

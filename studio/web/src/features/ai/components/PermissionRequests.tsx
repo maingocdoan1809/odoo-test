@@ -1,6 +1,5 @@
-import type { SessionSnapshot } from "../../../shared/api/snapshot";
-import type { SessionEvent } from "../../../shared/api/types";
-import type { Action } from "../../sessions/hooks/useSession";
+import type { SessionSnapshot } from "../../../shared/session/snapshot";
+import type { SessionEvent, SessionAction } from "../../../shared/api/types";
 export function PermissionRequests({
   session,
   events,
@@ -8,7 +7,7 @@ export function PermissionRequests({
 }: {
   session: SessionSnapshot;
   events: SessionEvent[];
-  act: Action;
+  act: SessionAction;
 }) {
   const pending = new Map<string, { requestId: string; name: string }>();
   for (const p of session.pendingPermissions ?? []) {

@@ -85,3 +85,16 @@ def _cleanup_children():
 
 
 atexit.register(_cleanup_children)
+
+
+def approved_plan(sid, cid, ws, env, profile):
+    from . import analyze
+    analyze.require_confirmed(sid)
+    session = store.session(sid)
+    case = store.case(sid, cid)
+    cfg = session["data"]
+    if not case or not case["selected"] or session["ws"] != ws or cfg.get("env", "main") != env:
+        raise ValueError("Case is not selected for this workspace and environment")
+    if ((case["analysis"] or {}).get("profile") or cfg.get("profile") or "admin") != profile:
+        raise ValueError("Approved profile differs")
+    return cfg["confirmed"], plan_of(case)

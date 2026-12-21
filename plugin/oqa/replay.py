@@ -1,4 +1,5 @@
 import json
+from queue import Queue
 import re
 from contextlib import contextmanager
 from pathlib import Path
@@ -6,16 +7,17 @@ from threading import Lock, Thread
 
 from . import OqaError, analyze, paths, store
 from .run import lint
-from .run.batch import FINAL
+from .run.verdict import FINAL
 from .run.commands import command_counts
 from .run.context import case_dir
-from .runner import plan_of
+from .runner import _run_subprocess, plan_of
 
 
 _lock = Lock()
 _worker_queue = None
 _worker = None
 _manual = set()
+_replay_queue = Queue()
 
 
 def start(tasks, run):
@@ -38,6 +40,11 @@ def idle_session(sid):
         if any(session == sid for session, _ in _manual):
             raise OqaError("Chờ replay hoàn tất trước khi chạy lại phiên hoặc testcase.")
         yield
+
+
+def request_manual(sid, cid):
+    """Queue a visible replay with fresh data for a passing testcase."""
+    return request(sid, cid, _replay_queue, _run_subprocess)
 
 
 def request(sid, cid, tasks, run):

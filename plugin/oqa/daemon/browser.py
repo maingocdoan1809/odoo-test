@@ -4,26 +4,13 @@ from contextvars import Context
 from types import SimpleNamespace
 from uuid import uuid4
 
-from . import error
-from .platform import directory
+from ..runner import approved_plan as approved_plan
+from ..runtime.client import error
+from ..runtime.platform import directory
 
 
 def success(**data):
     return {"ok": True, "exit_code": 0, "data": data}
-
-
-def approved_plan(sid, cid, ws, env, profile):
-    from .. import analyze, store
-    from ..runner import plan_of
-    analyze.require_confirmed(sid)
-    session = store.session(sid)
-    case = store.case(sid, cid)
-    cfg = session["data"]
-    if not case or not case["selected"] or session["ws"] != ws or cfg.get("env", "main") != env:
-        raise ValueError("Case is not selected for this workspace and environment")
-    if ((case["analysis"] or {}).get("profile") or cfg.get("profile") or "admin") != profile:
-        raise ValueError("Approved profile differs")
-    return cfg["confirmed"], plan_of(case)
 
 
 class Browsers:
@@ -50,7 +37,8 @@ class Browsers:
     def create(self, name, args, local):
         from playwright.sync_api import sync_playwright
         from .. import workspace
-        from ..run.case import launch, Rpc
+        from ..odoo.rpc import Odoo as Rpc
+        from ..runtime.chromium import launch
         from ..ui import vocab
         from ..ui.session import Odoo, VIEWPORT
         from ..ui.data import Data
@@ -114,7 +102,7 @@ class Browsers:
 
     @staticmethod
     def dispatch(live, request):
-        from ..cli_commands import Dispatcher
+        from ..command_dispatch import Dispatcher
         from ..ui import vocab
         from ..odoo import meta
         vocab.configure(live.vocab)
@@ -126,7 +114,7 @@ class Browsers:
             live.dispatcher = Dispatcher(live.o, live.data)
         if request["command"] == "hybrid":
             from ..hybrid.service import handle
-            return handle(live, request["args"])
+            return handle(live, request["args"], check_approval=approved_plan)
         return live.dispatcher.execute(request)
 
     def handle(self, request):

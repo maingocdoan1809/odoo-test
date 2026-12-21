@@ -6,7 +6,7 @@ import { Select, Tabs } from "./components";
 import { ColorModeProvider } from "../app/theme";
 import { SidebarNav } from "../app/layouts/SidebarNav";
 import { request } from "./api/httpClient";
-import { subscribe } from "./api/useSessionStream";
+import { subscribe } from "./session/useSessionStream";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();

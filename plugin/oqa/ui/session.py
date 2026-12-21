@@ -33,7 +33,8 @@ class Odoo(FormMemory, Expects, Proof):
     shadow = None                                       # the form simulation, set by __init__
     compact_evidence = False
 
-    def __init__(self, page, rpc, *, evidence_dir, case="", under_test=(), setup_allowed=None, sitemap_screens=None, plan=None):
+    def __init__(self, page, rpc, *, evidence_dir, case="", under_test=(), setup_allowed=None, sitemap_screens=None,
+                 plan=None, compact_evidence=False, step_progress=None):
         self.page, self.rpc = page, rpc
         self.intent = Intent(plan)                      # what the approved testcase requires on screen, per step
         self.shadow = Shadow(self)                      # Odoo's Form replayed beside the run: warnings only
@@ -45,6 +46,7 @@ class Odoo(FormMemory, Expects, Proof):
         self.screens = sitemap_screens or {}           # xmlid -> parsed screen (meta.screen)
         self.log = {"steps": [], "rpc_writes": [], "observed": []}
         self.current = None
+        self.compact_evidence = compact_evidence
         self.in_setup = False
         self.model = None                              # model of the screen on display
         self.action_xmlid = None
@@ -56,7 +58,7 @@ class Odoo(FormMemory, Expects, Proof):
         from .widgets import Form
         self.form, self.list = Form(self), ListView(self)
         self.notebook = Notebook(self)
-        self.step_progress = None
+        self.step_progress = step_progress
         self.dialog, self.control = Dialog(self), Controls(self)
         self.free = Free(self)
         from .inspect import Inspect
@@ -100,6 +102,26 @@ class Odoo(FormMemory, Expects, Proof):
         if self.step_progress is not None:
             with suppress(OSError):
                 self.step_progress({k: v for k, v in record.items() if k not in {"started", "diagnosis"}})
+
+    def missing_steps(self, approved):
+        recorded = {step["n"] for step in self.log["steps"]}
+        return [number for number in approved if number not in recorded]
+
+    def blocked_step(self, default=None):
+        return next((step["n"] for step in reversed(self.log["steps"]) if step["status"] == "BLOCKED"), default)
+
+    def run_evidence(self):
+        evidence = {key: self.log.get(key, []) for key in
+                    ("rpc_writes", "write_notes", "free", "findings", "oracle", "shared", "exclusive")}
+        evidence["steps"] = [{key: value for key, value in step.items() if key != "started"}
+                             for step in self.log["steps"]]
+        evidence["observed"] = sorted(set(self.log["observed"]))[:200]
+        return evidence
+
+    def reach_for_inspection(self, actions):
+        for action in actions:
+            op, _, name = action.partition("=")
+            self.free("ui", why="inspect: reach the part of the screen to read", op=op, name=name)
 
     @contextmanager
     def step(self, n, title=""):

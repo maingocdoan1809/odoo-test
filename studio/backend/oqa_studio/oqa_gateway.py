@@ -18,7 +18,7 @@ from oqa.odoo import formplan, sitemap
 from oqa.run import batch, envcheck, gates, lint, readiness
 from oqa.ui.shadow import action_defaults
 
-from .api.schemas import OqaAnalysis
+from .contracts import OqaAnalysis
 from .oqa_locator import locate_oqa_root
 
 

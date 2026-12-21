@@ -261,7 +261,9 @@ def test_failed_only_before_runner_selection(tmp_path, monkeypatch, empty):
     sessions.directory.return_value = tmp_path
     sessions.confirm_approval.return_value = {"id":"approval","snapshot":{"workspaceRef":"rtd",
         "cases":[{"caseId":c["id"]} for c in cases]}}
-    sessions.attempts.create.return_value = {"id":"attempt"}
+    attempts = Mock()
+    attempts.create.return_value = {"id":"attempt"}
+    sessions.repos.entity.side_effect = lambda name: attempts if name == "run_attempt" else Mock()
     scripts = tmp_path / "scripts-approval"
     scripts.mkdir()
     for c in cases:
@@ -277,7 +279,7 @@ def test_failed_only_before_runner_selection(tmp_path, monkeypatch, empty):
     job = dict(kind="rerun", session_id="web", id="job", payload={"approvalId":"approval","failedOnly":True})
     asyncio.run(worker._execute_job(job, asyncio.Event()))
     if empty:
-        assert not hybrid_runner.called and not gateway.rerun.called and not sessions.attempts.create.called
+        assert not hybrid_runner.called and not gateway.rerun.called and not attempts.create.called
     else:
         assert set(hybrid_runner.call_args.args[4]) == {"HFAIL","HBLOCKED"}
         assert gateway.rerun.call_args.kwargs["ids"] == {"PFAIL","PBLOCKED"}

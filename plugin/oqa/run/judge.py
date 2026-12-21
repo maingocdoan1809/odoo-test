@@ -16,6 +16,7 @@ from . import calibrate
 from . import judge_pack as jp
 from . import verdict as vd
 from .context import case_dir
+from .judge_state import enabled as enabled, judge_of as judge_of, mode as mode
 
 HOLDS = ("yes", "no", "unclear")
 BLOCK = ("confirmed", "refuted", "unclear")
@@ -23,25 +24,8 @@ MIN_WHY = 8
 UNDETERMINED = "UNDETERMINED"
 
 
-def mode(sid):
-    sess = store.session(sid)
-    data = (sess or {}).get("data") or {}
-    explicit = data.get("judge_mode")
-    if explicit in ("selective", "all", "off"):
-        return explicit
-    return "all" if data.get("judge") else "off"
-
-
-def enabled(sid):
-    return mode(sid) != "off"
-
-
 def needs_judge(policy, verdict, flags):
     return policy == "all" or (policy == "selective" and (verdict in {"FAIL", "BLOCKED"} or bool(flags)))
-
-
-def judge_of(case):
-    return (case.get("result") or {}).get("judge") or {}
 
 
 def folder_for(sid, cid, attempt):

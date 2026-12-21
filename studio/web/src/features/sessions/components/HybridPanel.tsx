@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { artifactUrl, request } from "../../../shared/api/httpClient";
-import type { Models, SessionEvent } from "../../../shared/api/types";
+import type { Models, SessionEvent, SessionAction } from "../../../shared/api/types";
 import { ConfirmButton } from "../../../shared/components/ConfirmButton";
-import type { Action } from "../hooks/useSession";
 
 type CommandEvent = Extract<SessionEvent, { kind: "oqa.hybrid.command" }>;
 type Props = {
   session: Models["SessionDetail"];
   item: Models["CaseView"];
   events: SessionEvent[];
-  act: Action;
+  act: SessionAction;
 };
 
 function json(value: unknown) {

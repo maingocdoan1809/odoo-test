@@ -3,7 +3,7 @@ import json
 import re
 from urllib.error import URLError
 
-from .rpc import RpcError
+from . import RpcError
 
 _HASH = re.compile(r'"load_menus"\s*:\s*"([\w-]+)"')
 

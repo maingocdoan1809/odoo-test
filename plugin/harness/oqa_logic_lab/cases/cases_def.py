@@ -1,5 +1,5 @@
 """The 20 lab testcases: text for the workbook, the verdict a correct oqa must reach, and the plan
-(what the approved analysis would say per step). One row per case; the script is `<ID>.py` next to this file."""
+(what the approved analysis would say per step). One row per case; the script is `<ID>.py` under the applicable scenario directory."""
 
 FAIL, SCRIPT, PASS = "FAIL (view_proof)", "BLOCKED (script)", "PASS"
 

@@ -5,13 +5,8 @@ import {
   useResource,
   mutate,
 } from "../../../shared/api/useResource";
-import { useSessionStream } from "../../../shared/api/useSessionStream";
-import type { Models, SessionEvent } from "../../../shared/api/types";
-export type Action = (
-  endpoint: string,
-  body?: unknown,
-  method?: string,
-) => Promise<boolean>;
+import { useSessionStream } from "../../../shared/session/useSessionStream";
+import type { Models, SessionAction, SessionEvent } from "../../../shared/api/types";
 export function useSession(id: string) {
   const path = "/sessions/" + encodeURIComponent(id);
   const { data, error, reload } = useResource<Models["SessionDetail"]>(
@@ -95,7 +90,7 @@ export function useSession(id: string) {
     epoch,
     after,
   );
-  const act: Action = (endpoint, body, method) =>
+  const act: SessionAction = (endpoint, body, method) =>
     action.run(async () => {
       await mutate(
         path + endpoint,
