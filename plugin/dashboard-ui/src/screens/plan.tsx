@@ -5,7 +5,7 @@ import FactCheckRounded from '@mui/icons-material/FactCheckRounded';
 import { actions, useRefresh } from '../api';
 import type { AnalysisCase, AnalysisDetail, RequestInfo, SessionInfo, WorkspaceInfo } from '../model';
 import { Control, Next, NumberTile, State } from '../ui';
-import { Empty, Heading, RequestNote } from './shared';
+import { AgentWork, Empty, Heading } from './shared';
 
 const filters=[['all','Tất cả'],['ready','Sẵn sàng'],['info','Cần thông tin']] as const;
 type Props={workspace:WorkspaceInfo;detail:AnalysisDetail|undefined;requests:RequestInfo[];agent:boolean;onCopy:(command:string)=>void;onSession:(id:string)=>void};
@@ -18,7 +18,7 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession}:P
  if(!detail)return <Empty title="Phân tích testcase" text="Đang đọc phân tích." command="oqa analyze show" onCopy={onCopy}/>;
  if(!analysis)return <><Heading title="Phân tích testcase" sub={<code>{detail.id}</code>}/>
   <Paper elevation={0} className="product-card"><h2>Chưa có analysis</h2><p className="muted">File đã được đọc ({detail.sheets.map(s=>s.name).join(', ')}) nhưng agent chưa gửi analysis.</p>
-   {requests.filter(r=>r.type==='analyze').slice(0,1).map(r=><RequestNote key={r.id} request={r} agent={agent}/>)}</Paper>
+   {requests.filter(r=>r.type==='analyze').slice(0,1).map(r=><AgentWork key={r.id} request={r} agent={agent}/>)}</Paper>
   <Next text="Agent viết analysis rồi gửi lên." command={'oqa analyze submit DRAFT --ws '+workspace.name} onCopy={onCopy}/></>;
  const cases=analysis.cases;
  const ready=cases.filter(c=>c.verdict==='ready'),info=cases.filter(c=>c.verdict==='needs_info'),skipped=cases.filter(c=>c.verdict==='skip');
@@ -34,7 +34,7 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession}:P
  return <>
   <Heading title="Phân tích testcase" sub={<><code>{analysis.source.file}</code> · {new Set(cases.map(c=>c.sheet)).size} sheet · {cases.length} case</>} action={action}/>
   {error&&<Alert severity="error" sx={{mb:2}}>{error}</Alert>}
-  {asked&&<RequestNote request={asked} agent={agent}/>}
+  {asked&&<AgentWork request={asked} agent={agent}/>}
   <div className="product-grid plan-grid">
    <Paper elevation={0} className="product-card plan-list">
     <div className="product-card-top"><h2>Case theo sheet</h2><small>{shown.length} case</small></div>

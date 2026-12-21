@@ -49,13 +49,13 @@ def test_uploading_a_workbook_asks_the_agent_and_the_page_shows_when_an_agent_an
     page.goto(page.base + "/w/rtd")
     page.get_by_text("Chưa có agent").first.wait_for()
     page.set_input_files("input[type=file]", str(sample(tmp_path / "ban-hang.xlsx")))
-    page.get_by_text("Chưa có agent. Trong Claude, Codex hoặc agy").wait_for()
+    page.get_by_text("gọi /odoo-test:dashboard để agent nhận việc").wait_for()
     request = inbox.all_requests()[0]
     assert (request["type"], request["params"]["workspace"], request["params"]["name"]) == ("analyze", "rtd", "ban-hang.xlsx")
     assert request["params"]["file"].endswith("ban-hang.xlsx") and (home.root() / "uploads").is_dir()
     inbox.take_next()                                                                                  # an agent takes the request
     page.get_by_text("Agent sẵn sàng").first.wait_for()
-    page.get_by_text("Agent đang phân tích testcase.").wait_for()
+    page.get_by_text("Agent đang làm việc").wait_for()
 
 
 def test_an_analysis_a_session_and_a_finished_run_are_readable_on_their_pages(page, started, session_id, tmp_path):
@@ -76,3 +76,41 @@ def test_an_analysis_a_session_and_a_finished_run_are_readable_on_their_pages(pa
     page.goto(page.base + f"/w/rtd/s/{session_id}/report")
     page.get_by_text("Tỷ lệ đạt 0%").wait_for()
     assert page.get_by_role("link").filter(has_text="Tải report.xlsx").get_attribute("href").endswith("report.xlsx")
+
+
+def test_while_the_agent_analyses_the_input_is_hidden_and_its_steps_and_thoughts_show_live(page, odoo, tmp_path):
+    from oqa import workspace
+    workspace.create("rtd", odoo.url, "demo", "admin", "secret")
+    page.goto(page.base + "/w/rtd")
+    page.get_by_text("Kéo file Excel vào đây").wait_for()
+    page.set_input_files("input[type=file]", str(sample(tmp_path / "ban-hang.xlsx")))
+    page.get_by_role("heading", name="Đang phân tích testcase").wait_for()
+    assert page.get_by_text("Kéo file Excel vào đây").count() == 0                                   # the input is gone while work runs
+    assert page.get_by_role("progressbar").count() >= 1
+    request = inbox.take_next()
+    inbox.note(request["id"], "Đọc sheet TC (1 case)")
+    inbox.note(request["id"], "E5:E7 gộp ô, ba dòng đánh số nên là ba bước", kind="thought")
+    page.get_by_text("Đọc sheet TC (1 case)").wait_for()
+    page.get_by_text("E5:E7 gộp ô, ba dòng đánh số nên là ba bước").wait_for()
+    page.get_by_text("Suy nghĩ của agent").wait_for()
+    inbox.note(request["id"], "Gửi analysis")
+    inbox.finish(request["id"], True, "Đã lưu 1 case", {"analysis": "a-1"})
+    page.get_by_role("heading", name="Đã phân tích xong").wait_for()
+    page.get_by_role("button", name="Xem phân tích").wait_for()
+    assert page.get_by_text("Kéo file Excel vào đây").count() == 0
+    page.get_by_role("button", name="Phân tích file khác").click()
+    page.get_by_text("Kéo file Excel vào đây").wait_for()                                           # a finished request no longer blocks the next upload
+
+
+def test_a_failed_analysis_shows_the_reason_and_lets_the_user_try_again(page, odoo, tmp_path):
+    from oqa import workspace
+    workspace.create("rtd", odoo.url, "demo", "admin", "secret")
+    page.goto(page.base + "/w/rtd")
+    page.set_input_files("input[type=file]", str(sample(tmp_path / "ban-hang.xlsx")))
+    page.get_by_role("heading", name="Đang phân tích testcase").wait_for()                            # the request exists now
+    inbox.finish(inbox.take_next()["id"], False, "File không có sheet nào đọc được")
+    page.get_by_role("heading", name="Không phân tích được").wait_for()
+    page.get_by_text("Thất bại").first.wait_for()
+    page.get_by_text("File không có sheet nào đọc được").wait_for()
+    page.get_by_role("button", name="Phân tích file khác").click()
+    page.get_by_text("Kéo file Excel vào đây").wait_for()

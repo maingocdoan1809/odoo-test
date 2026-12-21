@@ -5,7 +5,7 @@ import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded';
 import { actions, useJob, useRefresh } from '../api';
 import type { RecipeCase, RequestInfo, SessionDetail } from '../model';
 import { Control, Next, NumberTile, State } from '../ui';
-import { Empty, Heading, RequestNote } from './shared';
+import { AgentWork, Empty, Heading } from './shared';
 
 const filters=[['all','Tất cả'],['selected','Đã chọn'],['writes','Có lệnh ghi'],['problems','Có lỗi']] as const;
 type Props={detail:SessionDetail;requests:RequestInfo[];agent:boolean;onRun:()=>void;onCopy:(command:string)=>void;onNotice:(text:string)=>void};
@@ -32,7 +32,7 @@ export function ReviewView({detail,requests,agent,onRun,onCopy,onNotice}:Props){
   <Heading title="Duyệt recipe" sub={<><code>{detail.source}</code> · {ready.length} case sẵn sàng</>}
    action={detail.approved?<Control tone="filled" startIcon={<PlayArrowRounded/>} onClick={onRun}>Sang màn Chạy</Control>:
     <Control tone="filled" startIcon={<FactCheckRounded/>} disabled={!chosen.length||running||chosen.some(c=>c.problems.length>0)} onClick={()=>go('approve')}>Duyệt recipe</Control>}/>
-  {asked&&!withRecipe.length&&<RequestNote request={asked} agent={agent}/>}
+  {asked&&!withRecipe.length&&<AgentWork request={asked} agent={agent}/>}
   <div className="product-grid plan-grid">
    <Paper elevation={0} className="product-card plan-list">
     <div className="product-card-top"><h2>Danh sách recipe</h2><small>{shown.length} case</small></div>
