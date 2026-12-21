@@ -1,0 +1,98 @@
+# Tham chiếu recipe
+
+Một recipe là danh sách lệnh UI của một case. `oqa recipe check` loại mọi thao tác hoặc tham số ngoài danh sách dưới đây.
+Thử từng lệnh trước bằng `oqa browser do OP --args '{...}'`: tên thao tác và tham số y hệt, dán nguyên vào recipe được.
+
+## Định dạng
+
+```json
+{
+  "format": "oqa.recipe/1",
+  "case": "TC-TICKET-01",
+  "commands": [
+    {"id": "c1", "step": 1, "op": "open", "args": {"action": "nev_helpdesk.sh_helpdesk_ticket_action"}},
+    {"id": "c2", "step": 1, "op": "expect.text", "args": {"text": "Tickets"}},
+    {"id": "c3", "step": 2, "op": "new", "args": {}},
+    {"id": "c4", "step": 2, "op": "set", "args": {"values": {"case_record_type_id": "01_Helpdesk"}}},
+    {"id": "c5", "step": 2, "op": "expect.visible", "args": {"field": "subject"}},
+    {"id": "c6", "step": 3, "op": "set", "args": {"values": {"subject": "AUTO_TEST_Ticket"}}},
+    {"id": "c7", "step": 3, "op": "save", "args": {}},
+    {"id": "c8", "step": 3, "op": "read", "args": {"field": "case_number"}},
+    {"id": "c9", "step": 3, "op": "expect.field", "args": {"name": "case_number", "matches": "^INC\\d+$"}}
+  ],
+  "expected": [
+    {"step": 1, "check": "c2"},
+    {"step": 2, "check": "c5"},
+    {"step": 3, "check": "c9"}
+  ]
+}
+```
+
+- `id` duy nhất trong case. `step` là số `n` của một step trong analysis, tăng dần.
+- Mỗi lệnh `expect.*` (và `save` với `expect_error`) phải nằm trong `expected` đúng một lần, cùng step. Mỗi step có kết quả mong đợi trong analysis phải có ít nhất một mục `expected`. Một step có thể có nhiều lệnh kiểm tra.
+- Giá trị đọc ở lệnh trước dùng lại bằng `{"ref": "c8"}` (chỉ ref tới lệnh `read` đứng trước).
+- Không CSS, id kỹ thuật, số action, sleep. Dữ liệu tạo ra có tiền tố `AUTO_TEST_`.
+
+## Thao tác
+
+Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướng cũng tính, vì rời form chưa lưu có thể tự lưu). Lệnh ghi mà không rõ kết quả thì case BLOCKED, không gửi lại.
+
+| Thao tác | Bắt buộc | Tùy chọn | Ghi |
+|---|---|---|---|
+| `open` | `action` | `record` | có thể ghi |
+| `menu` | `path` | `model` | có thể ghi |
+| `switch` | `mode` | - | có thể ghi |
+| `back` | - | `label` | có thể ghi |
+| `search` | `field`, `value` | `label`, `open_unique` | chỉ đọc |
+| `where` | `field`, `operator`, `value` | - | chỉ đọc |
+| `filter` | `label` | `enabled`, `option` | chỉ đọc |
+| `group` | `label` | `enabled`, `option` | chỉ đọc |
+| `clear` | - | - | chỉ đọc |
+| `row.open` | `text` | - | có thể ghi |
+| `row.select` | `text` | `selected` | có thể ghi |
+| `new` | - | - | có thể ghi |
+| `set` | `values` | - | có thể ghi |
+| `save` | - | `expect_error` | có thể ghi |
+| `discard` | - | - | có thể ghi |
+| `line.set` | `field`, `values` | `row` | có thể ghi |
+| `line.add` | `field` | `values`, `control` | có thể ghi |
+| `line.remove` | `field` | `row`, `record` | có thể ghi |
+| `tab` | - | `name`, `label`, `notebook` | chỉ đọc |
+| `click` | - | `name`, `label`, `confirm` | có thể ghi |
+| `action-menu` | `label` | `confirm` | có thể ghi |
+| `dialog.confirm` | - | `accepted` | có thể ghi |
+| `dialog.choose` | `text` | - | có thể ghi |
+| `dialog.choose_many` | `texts` | - | có thể ghi |
+| `upload` | `name`, `file` | - | có thể ghi |
+| `chatter.note` | `text` | - | có thể ghi |
+| `expect.chatter` | `text` | `search`, `note`, `visible` | chỉ đọc |
+| `dialog.click` | `label` | `section` | có thể ghi |
+| `read` | `field` | - | chỉ đọc |
+| `expect.count` | `n` | `current_page` | chỉ đọc |
+| `expect.rows` | - | `contains`, `absent` | chỉ đọc |
+| `expect.field` | `name` | `equals`, `contains`, `matches`, `empty` | chỉ đọc |
+| `expect.text` | `text` | - | chỉ đọc |
+| `expect.absent` | - | `button`, `text`, `field` | chỉ đọc |
+| `expect.visible` | - | `button`, `field`, `view` | chỉ đọc |
+| `shot` | `caption` | - | chỉ đọc |
+
+## Giá trị khi điền (`set`, `line.set`)
+
+- Một field mỗi lệnh `set`, để lỗi chỉ ra đúng field.
+- `name` của field, nút phải là **tên kỹ thuật** (`partner_id`, `action_confirm`), không phải nhãn.
+- Selection: nhãn hiển thị (`Medium`) hoặc khóa. Many2one: tên hiển thị khớp đúng một bản ghi. Lỗi in ra danh sách lựa chọn hợp lệ.
+- Date và datetime theo định dạng hiển thị của user: `12/28/2026`, `12/21/2026 14:00`.
+- Field chỉ hiện sau khi điền field khác (ví dụ chọn loại bản ghi xong mới hiện các field còn lại): điền field điều khiển trước. `oqa form required` cho biết thứ tự.
+
+## Mẫu thao tác đã chạy trên Odoo thật (Odoo 19)
+
+- **Danh sách con many2many** (Relate Issues, Releases...): `line.add {"field": F}` mở hộp chọn bản ghi, rồi `row.select {"text": "<mã>"}` và `dialog.click {"label": "Select", "section": "footer"}`. Hoặc `dialog.choose_many {"texts": ["<mã 1>", "<mã 2>"]}`.
+- **Danh sách con one2many có hộp tạo** (Ticket Comment): `line.add {"field": F}` mở form, `set` các field của hộp, `dialog.click {"label": "Save & Close", "section": "footer"}`. Sau đó lưu form gốc.
+- **Nút "Add new" của một danh sách con** (tạo bản ghi liên quan, tên nút trùng giữa các bảng): chưa có thao tác riêng. `line.add` có tham số `control` chọn nút theo nhãn, nhưng mình chưa kiểm chứng với "Add new" trên Odoo thật. Thử bằng `oqa browser do` trước. Trong khi khám phá dùng `oqa browser controls --field F` để lấy ref và `click {"ref": ...}`; ref chỉ sống trong một snapshot nên không dùng trong recipe.
+- **Hộp thoại lỗi** (Invalid Operation sau `click` hoặc `save`): lệnh vẫn báo ok vì lỗi là kết quả cần kiểm tra. Kiểm bằng `expect.text`, rồi `dialog.click {"label": "Close", "section": "footer"}`.
+- **Nút luồng duyệt** (Submit, Approve): `click {"name": "<tên nút>"}`, hộp thoại comment: `set {"values": {"comment": "..."}}` rồi `click {"name": "action_send"}`.
+- **Archive**: `action-menu {"label": "Archive", "confirm": true}`. Tìm bản ghi đã archive: `filter {"label": "Archived"}`.
+- **Tìm nhiều field**: nhiều lệnh `search`, mỗi lệnh một facet. Field selection và many2one chọn đúng lựa chọn. Search không tạo bộ lọc nào thì lệnh báo lỗi.
+- **Chatter**: `chatter.note {"text": "..."}` (ghi chú nội bộ), kiểm bằng `expect.chatter {"text": "..."}`.
+- **Tệp đính kèm**: `upload {"name": "attachment_ids", "file": "<đường dẫn tuyệt đối>"}`.
+- **Tab ẩn**: `tab {"name": "<tên tab>"}`. Danh sách con trong tab đóng được mở tự động khi thao tác.

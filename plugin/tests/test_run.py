@@ -217,3 +217,15 @@ def test_every_command_output_carries_how_long_it_took(fake_browser):
     output = [json.loads(line) for line in (client.directory("t") / "commands.jsonl").read_text().splitlines()][-1]
     assert output["event"] == "output" and isinstance(output["ms"], int) and output["ms"] >= 0
     client.call("t", "close")
+
+
+def test_rerun_forgets_cases_that_did_not_pass_and_keeps_the_passed_ones(fake_browser, session_id, capsys):
+    folder = approved_session(session_id)
+    fake_browser(f"run-{session_id}", {"expect": ok(actual="Đã xác nhận"), "click": ok()})
+    assert main(["run", session_id, "--headless", "--no-live"]) == 0
+    state = home.read_json(folder / "run-state" / "TC-SO-01.json")
+    assert main(["run", session_id, "--headless", "--no-live", "--rerun"]) == 0
+    assert "nothing to run again" in capsys.readouterr().out                                # a PASS is kept
+    home.write_json(folder / "run-state" / "TC-SO-01.json", {**state, "status": "BLOCKED"})
+    from oqa.run import session_run
+    assert session_run.reset(folder) == ["TC-SO-01"] and not (folder / "results" / "TC-SO-01.json").exists()

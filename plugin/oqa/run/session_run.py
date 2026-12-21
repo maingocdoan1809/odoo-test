@@ -43,6 +43,18 @@ def take_patch(folder, case_id):
     return patch
 
 
+def reset(folder, case_id=None):
+    """Forget the results of finished cases so they run again: the named case, or every case that did not PASS. Returns the case ids."""
+    cleared = []
+    for path in sorted((folder / "run-state").glob("*.json")):
+        state = home.read_json(path) or {}
+        if (case_id and path.stem == case_id) or (not case_id and state.get("status") in ("FAIL", "BLOCKED", "STOPPED")):
+            for target in (path, folder / "results" / path.name, folder / "repair" / f"{path.stem}.request.json"):
+                target.unlink(missing_ok=True)
+            cleared.append(path.stem)
+    return cleared
+
+
 def run(sid, folder, meta, analysis, only=None, headed=False, resume=False, report=print):
     """Run every case that has no final result yet. Returns {case_id: result}. Stops at the first paused case."""
     cases = approved(folder, analysis, only)
