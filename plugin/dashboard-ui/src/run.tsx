@@ -16,6 +16,7 @@ import TerminalRounded from '@mui/icons-material/TerminalRounded';
 import CheckRounded from '@mui/icons-material/CheckRounded';
 import { actions, evidenceUrl, useJob } from './api';
 import { caseStatus, clock, commandLine, duration, labels, outputLine, stepStatus, totals, type Logged, type RecipeCase, type SessionDetail, type Status, type WorkspaceInfo } from './model';
+import { AgentWork } from './screens/shared';
 import { Control, Disc, Evidence, Gallery, Next, NumberTile, State, symbols, type Photo, type Shot } from './ui';
 
 type ViewProps={detail:SessionDetail;workspace:WorkspaceInfo;agent:boolean;onNavigate:(step:string)=>void;onCopy:(command:string)=>void;onNotice:(text:string)=>void};
@@ -122,7 +123,7 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
    </Paper>
    <RunCase key={selected.id} detail={detail} c={selected} showCurrent={current!==null&&current!==selected.id} onCurrent={()=>setCase(null)} onPhoto={setPhoto}/>
   </div>:<p className="panel section">Chưa có case sẵn sàng. Quay lại Analyze và Duyệt.</p>}
-  {detail.requests.filter(r=>r.type==='repair').slice(0,1).map(r=><RepairNote key={r.id} request={r} agent={agent}/>)}
+  {detail.requests.filter(r=>r.type==='repair').slice(0,1).map(r=><AgentWork key={r.id} request={r} agent={agent}/>)}
   {detail.run.paused&&<PausedPanel paused={detail.run.paused}/>}
   <Next text={kind==='live'?'Xem kết quả sau khi phiên hoàn tất.':kind==='pause'?'Tiếp tục từ lệnh đang dừng.':kind==='ok'?'Mở báo cáo kết quả.':'Chạy các case đã duyệt.'}
    command={'oqa '+(kind==='ok'||kind==='live'?'report '+detail.id:'run '+detail.id+(kind==='pause'?' --resume':''))} onCopy={onCopy}/>
@@ -130,13 +131,6 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
  </>;
 }
 const liveEntry=(current:NonNullable<SessionDetail['run']['current']>):Logged=>({...current,case:current.case,at:0,running:true});
-function RepairNote({request,agent}:{request:SessionDetail['requests'][number];agent:boolean}){
- const waiting=request.status==='pending';
- return <Alert className="repair-note" severity={request.status==='failed'?'error':waiting?'warning':'info'}>
-  Yêu cầu sửa {request.status==='pending'?(agent?'đang chờ agent nhận':'chưa có agent: gọi /odoo-test:dashboard trong Claude, Codex hoặc agy'):request.status==='running'?'đang được agent xử lý':request.status==='done'?'đã xong, bấm Tiếp tục':'thất bại'}.
-  {request.messages.length>0&&<small> {request.messages[request.messages.length-1].text}</small>}
- </Alert>;
-}
 function PausedPanel({paused}:{paused:NonNullable<SessionDetail['run']['paused']>}){
  return <Paper elevation={0} className="product-card paused-card"><div className="product-card-top"><h2>Tạm dừng ở {paused.case} · {paused.command}</h2><State kind="pause"/></div>
   <p>{paused.error}</p><code className="quote muted">{commandLine(paused.op,paused.args)}</code>

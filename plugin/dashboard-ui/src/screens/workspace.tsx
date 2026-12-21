@@ -7,7 +7,7 @@ import UploadFileRounded from '@mui/icons-material/UploadFileRounded';
 import { actions, useRefresh } from '../api';
 import { dateTime, labels, type RequestInfo, type Status, type WorkspaceInfo } from '../model';
 import { Control, Disc, Next, State } from '../ui';
-import { Heading, RequestNote } from './shared';
+import { AgentWork, Heading } from './shared';
 import { sessionState } from './home';
 
 type Check={name:string;ok:boolean;detail:string};
@@ -61,12 +61,15 @@ export function NewWorkspace({onBack,onOpen}:{onBack:()=>void;onOpen:(name:strin
   </div>
  </>;
 }
-function UploadCard({workspace,agent,request}:{workspace:WorkspaceInfo;agent:boolean;request?:RequestInfo}){
+function UploadCard({workspace,agent,request,onAnalysis}:{workspace:WorkspaceInfo;agent:boolean;request?:RequestInfo;onAnalysis:(id:string)=>void}){
  const [drag,setDrag]=useState(false);
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
+ const [dismissed,setDismissed]=useState<string[]>([]);
  const input=useRef<HTMLInputElement>(null);
  const refresh=useRefresh();
+ const active=request&&(request.status==='pending'||request.status==='running');
+ const shown=request&&(active||!dismissed.includes(request.id))?request:undefined;
  const send=async(file?:File)=>{
   if(!file)return;
   setBusy(true);setError('');
@@ -77,6 +80,12 @@ function UploadCard({workspace,agent,request}:{workspace:WorkspaceInfo;agent:boo
   }catch(failure){setError(message(failure))}finally{setBusy(false)}
  };
  const drop=(event:DragEvent)=>{event.preventDefault();setDrag(false);void send(event.dataTransfer.files[0])};
+ const analysis=typeof (request?.result as {analysis?:string}|null)?.analysis==='string'?(request!.result as {analysis:string}).analysis:undefined;
+ // While the agent works the page shows only that work: no input to distract from it.
+ if(shown)return <AgentWork request={shown} agent={agent}>
+  {analysis&&<Control tone="filled" onClick={()=>onAnalysis(analysis)}>Xem phân tích</Control>}
+  <Control tone="tonal" onClick={()=>setDismissed([...dismissed,shown.id])}>Phân tích file khác</Control>
+ </AgentWork>;
  return <Paper elevation={0} className="product-card upload-card">
   <div className="product-card-top"><h2>Phân tích testcase</h2><UploadFileRounded className="mi"/></div>
   <div className={'dropzone'+(drag?' over':'')} onDragOver={event=>{event.preventDefault();setDrag(true)}} onDragLeave={()=>setDrag(false)} onDrop={drop}>
@@ -85,7 +94,6 @@ function UploadCard({workspace,agent,request}:{workspace:WorkspaceInfo;agent:boo
    <input ref={input} type="file" accept=".xlsx,.xlsm" hidden onChange={event=>{void send(event.target.files?.[0]);event.target.value=''}}/>
   </div>
   {error&&<Alert severity="error">{error}</Alert>}
-  {request&&<RequestNote request={request} agent={agent}/>}
   <small>File được lưu trong ~/.odoo-test/uploads. Agent đọc cả file rồi viết analysis theo skill /odoo-test:analyze.</small>
  </Paper>;
 }
@@ -119,7 +127,7 @@ export function WorkspaceView({workspace,requests,agent,onCopy,onSession,onAnaly
      :<p className="muted">Bấm "Kiểm tra kết nối" để đăng nhập từng môi trường và profile.</p>}
    </Paper>
   </div>
-  <UploadCard workspace={workspace} agent={agent} request={lastAnalyze}/>
+  <UploadCard workspace={workspace} agent={agent} request={lastAnalyze} onAnalysis={onAnalysis}/>
   <Paper elevation={0} className="product-card session-card">
    <div className="product-card-top"><h2>Phân tích đã lưu</h2><small>{workspace.analyses.length} file</small></div>
    {workspace.analyses.length?workspace.analyses.map(a=><ButtonBase className="workspace-session-row" key={a.id} onClick={()=>onAnalysis(a.id)}>

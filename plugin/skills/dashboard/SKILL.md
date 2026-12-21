@@ -20,8 +20,10 @@ Lặp lại cho đến khi người dùng bảo dừng:
 
 1. `oqa dashboard next --wait 50`. Không có việc thì lệnh in `{"request": null}`: chạy lại, không cần báo người dùng.
 2. Có việc thì lệnh in JSON gồm `request` (loại, tham số), `skill` và `instruction`. Làm theo `skill`, đọc đúng skill đó trước khi làm.
-3. Báo tiến độ để người dùng thấy trên trang: `oqa dashboard note ID --message "..."`.
-4. Xong: `oqa dashboard done ID --message "<kết quả ngắn>"`. Không làm được: `oqa dashboard fail ID --message "<lý do>"`. Luôn kết thúc yêu cầu, đừng để nó treo ở "đang làm".
+3. **Cho người dùng thấy bạn đang làm gì.** Trang ẩn ô nhập và hiện thanh loading cùng hai luồng bạn ghi:
+   - Bước: `oqa dashboard note ID --message "Đọc sheet TC (14 case)"`. Một dòng cho mỗi mốc lớn (đọc file, đối chiếu sitemap, viết analysis, gửi analysis).
+   - Suy nghĩ: `oqa dashboard note ID --kind thought --message "E5:E7 gộp ô, 3 dòng đánh số nên là 3 bước"`. Một câu ngắn về điều bạn nhận ra hoặc quyết định, ngôn ngữ của người dùng. Ghi khi có điều đáng nói, không ghi cho đủ, khoảng 3 đến 8 dòng cho một yêu cầu. Không dán dữ liệu nhạy cảm (mật khẩu, token) vào ghi chú.
+4. Xong: `oqa dashboard done ID --message "<kết quả ngắn>" --result '{"analysis": "<id>"}'`. Với `analyze` thì `--result` có `analysis` để trang hiện nút "Xem phân tích"; với `start` thì `{"session": "<id>"}`. Không làm được: `oqa dashboard fail ID --message "<lý do>"`. Luôn kết thúc yêu cầu, đừng để nó treo ở "đang làm".
 
 ## 3. Từng loại yêu cầu
 

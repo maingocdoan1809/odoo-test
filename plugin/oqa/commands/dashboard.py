@@ -39,6 +39,8 @@ def add_parser(sub):
         step = group.add_parser(name, help=f"report on a request: {name}")
         step.add_argument("request")
         step.add_argument("--message", default="" if name != "note" else None, required=name == "note")
+        if name == "note":
+            step.add_argument("--kind", choices=inbox.NOTE_KINDS, default="step", help="step: what you are doing. thought: what you noticed or decided")
         if name == "done":
             step.add_argument("--result", help="JSON the dashboard keeps with the request")
         step.set_defaults(run=handler)
@@ -95,7 +97,7 @@ class _Missing(dict):
 
 
 def run_note(args):
-    inbox.note(args.request, args.message)
+    inbox.note(args.request, args.message, args.kind)
     emit(args, {"request": args.request}, [f"Noted on {args.request}."])
 
 

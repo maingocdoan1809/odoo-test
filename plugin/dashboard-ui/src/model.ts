@@ -12,7 +12,7 @@ export type WorkspaceInfo={
 };
 export type RequestInfo={
  id:string;type:'analyze'|'start'|'repair';skill:string;params:Record<string,string>;status:'pending'|'running'|'done'|'failed';
- created:number;updated:number;messages:{at:number;text:string}[];result:unknown;
+ created:number;updated:number;messages:{at:number;text:string;kind?:'step'|'thought'}[];result:unknown;
 };
 export type Overview={home:string;agent:{connected:boolean;seen:number|null};requests:RequestInfo[];workspaces:WorkspaceInfo[]};
 

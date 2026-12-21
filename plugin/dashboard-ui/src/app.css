@@ -721,3 +721,23 @@ button,select{touch-action:manipulation}
 .run-overview .run-metrics .run-stat{background:color-mix(in srgb,var(--console-fg) 9%,transparent);color:var(--console-fg)}
 .run-overview .run-metrics .run-stat b{color:var(--console-fg)}
 .run-overview .run-metrics .run-stat>span:nth-child(2){color:var(--console-muted)}
+
+/* ---- the agent's work on the page: loading bar, steps and thoughts ---- */
+.agent-work{display:grid;gap:14px;border:1px solid color-mix(in srgb,var(--primary) 30%,transparent)}
+.agent-work.done{border-color:color-mix(in srgb,var(--green) 40%,transparent)}.agent-work.failed{border-color:color-mix(in srgb,var(--red) 45%,transparent)}
+.work-head{display:flex;align-items:center;gap:14px}.work-head h3{font-size:18px;letter-spacing:-.02em}
+.work-icon{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:var(--active);color:var(--primary)}
+.agent-work.done .work-icon{background:var(--green-soft);color:var(--green)}.agent-work.failed .work-icon{background:var(--red-soft);color:var(--red)}
+.work-bar{border-radius:99px;height:6px}
+.work-steps{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.work-steps li{display:grid;grid-template-columns:18px 1fr auto;align-items:center;gap:10px;padding:6px 10px;border-radius:10px;background:var(--surface)}
+.work-steps li.current{background:var(--active);font-weight:700}.work-steps li.done{color:var(--muted)}.work-steps small{font-variant-numeric:tabular-nums}
+.thought-block{display:grid;gap:6px}.thought-title{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--soft)}
+.thought-feed{max-height:220px;overflow:auto;padding:12px 14px;border-radius:14px;background:var(--surface);display:grid;gap:8px;align-content:start}
+.thought-line{margin:0;font-style:italic;color:var(--muted);animation:thought-in .35s ease both;white-space:pre-wrap}
+.thought-line.typing{display:flex;gap:4px;height:18px;align-items:center}
+.thought-line.typing span{width:6px;height:6px;border-radius:50%;background:var(--soft);animation:typing 1.1s infinite ease-in-out}
+.thought-line.typing span:nth-child(2){animation-delay:.15s}.thought-line.typing span:nth-child(3){animation-delay:.3s}
+.work-actions{display:flex;gap:8px;flex-wrap:wrap}
+@keyframes thought-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes typing{0%,80%,100%{opacity:.25;transform:scale(.8)}40%{opacity:1;transform:scale(1)}}

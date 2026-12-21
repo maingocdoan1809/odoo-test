@@ -56,20 +56,26 @@ def take_next() -> dict | None:
         return None
     request = pending[0]
     request["status"] = "running"
-    request["messages"].append({"at": time.time(), "text": f"{request['skill']} started"})
+    request["messages"].append({"at": time.time(), "text": f"{request['skill']} started", "kind": "step"})
     return save(request)
 
 
-def note(request_id, text):
+NOTE_KINDS = ("step", "thought")
+
+
+def note(request_id, text, kind="step"):
+    """A line the agent shows on the page: a `step` (what it is doing) or a `thought` (what it noticed or decided)."""
+    if kind not in NOTE_KINDS:
+        raise ValueError(f"A note is one of {', '.join(NOTE_KINDS)}")
     request = load(request_id)
-    request["messages"].append({"at": time.time(), "text": text})
+    request["messages"].append({"at": time.time(), "text": text, "kind": kind})
     return save(request)
 
 
 def finish(request_id, ok, text="", result=None):
     request = load(request_id)
     request.update(status="done" if ok else "failed", result=result)
-    request["messages"].append({"at": time.time(), "text": text or ("done" if ok else "failed")})
+    request["messages"].append({"at": time.time(), "text": text or ("done" if ok else "failed"), "kind": "step"})
     return save(request)
 
 
