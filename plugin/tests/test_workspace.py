@@ -1,16 +1,10 @@
 import io
 import json
-import threading
-import urllib.error
-import urllib.parse
-import urllib.request
 
 import pytest
 
 from oqa import home, workspace
 from oqa.cli import main
-from oqa.dashboard.server import serve
-from oqa.dashboard.workspace_form import WorkspaceForm
 from oqa.errors import OqaError
 
 
@@ -63,26 +57,11 @@ def test_not_initialised_says_run_init(capsys):
     assert "oqa init" in capsys.readouterr().err
 
 
-def post(url, form):
-    request = urllib.request.Request(url, urllib.parse.urlencode(form).encode())
-    return urllib.request.urlopen(request, timeout=10)
-
-
-def test_dashboard_form_creates_the_workspace_and_stops(ready_home, odoo):
-    urls = []
-    thread = threading.Thread(target=lambda: urls.append(serve(
-        lambda token: WorkspaceForm(token), open_browser=False, announce=urls.append, stop_after_post=True)))
-    thread.start()
-    while not urls:
-        thread.join(0.05)
-    url = urls[0]
-    with pytest.raises(urllib.error.HTTPError) as forbidden:
-        urllib.request.urlopen(url.split("?")[0] + "?token=nope", timeout=10)
-    assert forbidden.value.code == 403
-    assert b"Create workspace" in urllib.request.urlopen(url, timeout=10).read()
-    with pytest.raises(urllib.error.HTTPError) as wrong:
-        post(url, {"name": "rtd", "url": odoo.url, "db": "demo", "login": "admin", "password": "bad"})
-    assert wrong.value.code == 400 and b"refused" in wrong.value.read()
-    assert b"created" in post(url, {"name": "rtd", "url": odoo.url, "db": "demo", "login": "admin", "password": "secret"}).read()
-    thread.join(10)
-    assert not thread.is_alive() and workspace.names() == ["rtd"]
+def test_dashboard_mode_opens_the_dashboard_on_the_create_page_and_returns(ready_home, monkeypatch, capsys):
+    opened = []
+    monkeypatch.setattr("oqa.dashboard.app.ensure_running", lambda page=None, wait=15: opened.append(page) or "http://127.0.0.1:8787/")
+    assert main(["workspace", "create", "--mode", "dashboard"]) == 0
+    out = capsys.readouterr().out
+    assert opened == ["#/new"] and "http://127.0.0.1:8787/#/new" in out and "oqa workspace check" in out
+    assert main(["workspace", "create", "--mode", "dashboard", "--no-browser"]) == 0
+    assert opened[-1] is None                                                                          # --no-browser prints the URL only

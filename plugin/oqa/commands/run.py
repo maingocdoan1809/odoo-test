@@ -41,8 +41,10 @@ def run(args):
         again = session_run.reset(folder, args.case)
         print(f"Run again: {', '.join(again) or 'nothing to run again'}", flush=True)
     if not args.no_live:
-        from ..dashboard.live import start_live
-        print(f"Live commands: {start_live(folder)}", flush=True)
+        from ..dashboard import app
+
+        page = "#/w/" + meta["workspace"] + "/s/" + args.session + "/run"
+        print(f"Live commands: {app.ensure_running(page)}{page}", flush=True)
     started = time.time()
     results = session_run.run(args.session, folder, meta, analysis, args.case, headed=not args.headless,
                               resume=args.resume, report=lambda line: print(line, flush=True))

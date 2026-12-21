@@ -1,0 +1,45 @@
+// The server's JSON API (plugin/oqa/dashboard/app.py): one fetch helper, polling hooks and the actions the buttons call.
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { AnalysisDetail, Job, Overview, RequestInfo, SessionDetail } from './model';
+
+export class ApiError extends Error {}
+
+async function call<T>(path:string,init?:RequestInit):Promise<T>{
+ const write=init?.method==='POST';
+ const response=await fetch('api/'+path,{...init,headers:{...(write?{'X-OQA':'1'}:{}),...init?.headers}});
+ const body=await response.json().catch(()=>({error:response.statusText}));
+ if(!response.ok)throw new ApiError(body.error??response.statusText);
+ return body as T;
+}
+const post=<T,>(path:string,body:unknown={},headers:Record<string,string>={})=>
+ call<T>(path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+
+export const useOverview=()=>useQuery({queryKey:['overview'],queryFn:()=>call<Overview>('overview'),refetchInterval:2000,retry:false});
+export const useSession=(id:string|undefined,fast:boolean)=>useQuery({queryKey:['session',id],enabled:Boolean(id),
+ queryFn:()=>call<SessionDetail>('sessions/'+id),refetchInterval:fast?1000:3000,retry:false});
+export const useAnalysis=(workspace:string|undefined,id:string|undefined)=>useQuery({queryKey:['analysis',workspace,id],enabled:Boolean(workspace&&id),
+ queryFn:()=>call<AnalysisDetail>('analyses/'+workspace+'/'+id),refetchInterval:3000,retry:false});
+
+export const evidenceUrl=(session:string,path:string)=>'api/sessions/'+session+'/file?path='+encodeURIComponent(path);
+export const liveUrl=(session:string,tick:number)=>'api/sessions/'+session+'/live.png?t='+tick;
+export const reportUrl=(session:string)=>'api/sessions/'+session+'/report.xlsx';
+
+export const actions={
+ createWorkspace:(body:{name:string;url:string;db:string;login:string;password:string})=>post<{workspace:string;odooVersion:number}>('workspaces',body),
+ checkWorkspace:(name:string)=>post<{checks:{name:string;ok:boolean;detail:string}[]}>('workspaces/'+name+'/check'),
+ buildSitemap:(name:string)=>post<{actions:number;builtAt:string}>('workspaces/'+name+'/sitemap'),
+ upload:(file:File)=>call<{path:string;name:string;size:number}>('uploads',{method:'POST',headers:{'X-Filename':encodeURIComponent(file.name)},body:file}),
+ request:(type:RequestInfo['type'],params:Record<string,string>)=>post<RequestInfo>('requests',{type,params}),
+ session:(id:string,action:'approve'|'check'|'run'|'resume'|'rerun'|'stop'|'report',body:Record<string,unknown>={})=>post<Job>('sessions/'+id+'/'+action,body),
+ job:(id:string)=>call<Job>('jobs/'+id),
+};
+// Run an action, then refresh what the screens show.
+export function useRefresh(){
+ const client=useQueryClient();
+ return ()=>client.invalidateQueries();
+}
+
+// Follow a job the server started (recipe check/approve, run) until it ends.
+export function useJob(id:string|undefined){
+ return useQuery({queryKey:['job',id],enabled:Boolean(id),queryFn:()=>actions.job(id!),refetchInterval:q=>q.state.data?.status==='running'?1000:false});
+}

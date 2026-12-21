@@ -1,0 +1,40 @@
+---
+name: dashboard
+description: Mở dashboard web của plugin (cổng cố định 8787) và nhận việc từ các nút trên đó - phân tích testcase, soạn recipe, sửa lệnh bị dừng. Người dùng thao tác trên trang, agent làm phần cần AI.
+---
+
+# /odoo-test:dashboard
+
+Dashboard là cái vỏ để thao tác với plugin: tạo workspace, tải file Excel, xem phân tích, duyệt recipe, chạy test và xem từng lệnh với ảnh trực tiếp. Phần cần AI thì trang gửi một yêu cầu vào hàng đợi và bạn, agent trong phiên này, làm nốt bằng skill tương ứng.
+
+## 1. Mở
+
+1. Chạy `oqa dashboard`. Lệnh bật máy chủ ở nền nếu chưa chạy rồi mở trình duyệt. Địa chỉ là `http://127.0.0.1:8787` (đổi cổng bằng biến `ODOO_TEST_DASHBOARD_PORT` chỉ khi người dùng yêu cầu).
+2. Cổng 8787 đang bị chương trình khác dùng: lệnh báo lỗi rõ. Nói với người dùng chương trình nào đang chiếm (`ss -ltnp` hoặc `netstat`), không tắt hộ.
+3. Chưa chạy `oqa init` thì dừng và gợi ý `/odoo-test:init`.
+4. Nói với người dùng: thao tác trên trang. Giữ phiên này mở để bạn nhận việc. Góc phải trang hiện "Agent sẵn sàng" khi bạn đang nghe.
+
+## 2. Nhận việc
+
+Lặp lại cho đến khi người dùng bảo dừng:
+
+1. `oqa dashboard next --wait 50`. Không có việc thì lệnh in `{"request": null}`: chạy lại, không cần báo người dùng.
+2. Có việc thì lệnh in JSON gồm `request` (loại, tham số), `skill` và `instruction`. Làm theo `skill`, đọc đúng skill đó trước khi làm.
+3. Báo tiến độ để người dùng thấy trên trang: `oqa dashboard note ID --message "..."`.
+4. Xong: `oqa dashboard done ID --message "<kết quả ngắn>"`. Không làm được: `oqa dashboard fail ID --message "<lý do>"`. Luôn kết thúc yêu cầu, đừng để nó treo ở "đang làm".
+
+## 3. Từng loại yêu cầu
+
+| Loại | Skill | Việc |
+|---|---|---|
+| `analyze` | `/odoo-test:analyze` | `params.file` là file đã tải lên máy này, `params.workspace` là workspace. Chạy analyze trên file đó. Kết quả: id analysis, số case sẵn sàng, cần thông tin, bị loại. |
+| `start` | `/odoo-test:start` | `params.workspace`, `params.analysis`. Mở phiên, khảo sát, soạn recipe, `recipe check`. **Không tự duyệt**: người dùng duyệt trên trang ở bước Duyệt. Kết quả: id phiên, số recipe, cảnh báo. |
+| `repair` | `/odoo-test:run`, mục "Tạm dừng" | `params.session`, `params.case`, `params.command`. Đọc `repair/CASE.request.json`, viết patch chỉ đổi tham số định vị. Người dùng bấm Tiếp tục trên trang, đừng tự chạy `--resume`. |
+
+## 4. Việc trang tự làm, không cần agent
+
+Tạo workspace, kiểm tra kết nối, dựng sitemap, kiểm tra và duyệt recipe, chạy, dừng, tiếp tục, chạy lại, xuất báo cáo. Trang gọi thẳng các lệnh `oqa` tương ứng. Chỉ khi một lần chạy dừng để sửa thì trang mới nhờ agent.
+
+## 5. Kiểm tra
+
+`oqa dashboard status` cho biết trang có chạy không, có agent đang nghe không, có bao nhiêu việc chờ. Dữ liệu nằm trong `~/.odoo-test`: `requests/` là hàng đợi, `uploads/` là file đã tải lên.

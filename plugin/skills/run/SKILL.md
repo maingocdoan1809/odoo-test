@@ -12,6 +12,8 @@ argument-hint: "<session_id> [--case CASE] [--resume | --rerun | --stop]"
 
 `oqa run SESSION`. Mặc định mở cửa sổ Chromium phóng to vừa màn hình để người dùng xem, và mở một tab màn hình lệnh trực tiếp (từng lệnh với input, output, thời gian, ảnh). `--headless` tắt cửa sổ, `--no-live` tắt tab xem. Lệnh có thể chạy lâu, chạy ở nền nếu cần.
 
+Trên dashboard (`/odoo-test:dashboard`) nút Chạy test làm đúng việc này, kèm ảnh trực tiếp và từng lệnh theo từng bước.
+
 Mã thoát: 0 tất cả PASS, 10 có case FAIL, 11 có case BLOCKED hoặc bị dừng, 20 tạm dừng chờ sửa.
 
 ## Tạm dừng (mã 20)

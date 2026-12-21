@@ -288,3 +288,15 @@ Mỗi bước kết thúc bằng test xanh và `deslop-please --lang python` s�
 - Các thao tác trong recipe (`recipe/calls.py`) ánh xạ sang `o.*` của lớp này qua `browser/dispatch.py`.
 - Còn nợ: `ui/` 57 file ở một thư mục, cần tách thành gói con (ghi ở `deslop.allow`).
 - Chưa chạy trên Odoo thật ở v3. Test hiện chạy trên DOM giả hình Odoo 17 và Odoo giả qua HTTP.
+
+## 9. Dashboard (`odoo-test:dashboard`)
+
+Một cái vỏ web để thao tác với plugin: người dùng mở Claude, Codex hoặc agy, gọi `/odoo-test:dashboard`, rồi làm mọi việc trên trang.
+
+- **Giao diện**: lấy từ bản mẫu của bạn (`OQA-Dashboard-Source.zip`): giữ nguyên CSS, theme MUI, các component (header, hero, danh sách case, bước kiểm thử, bằng chứng). Thay lớp dữ liệu mô phỏng bằng API thật và thêm các màn còn thiếu. Nguồn ở `plugin/dashboard-ui/`, build ra một file HTML.
+- **Dữ liệu**: máy chủ chỉ đọc `~/.odoo-test` (workspace, analysis, session, recipe, kết quả, `browser/commands.jsonl`, ảnh).
+- **Việc không cần AI** do máy chủ gọi CLI: tạo workspace (mật khẩu gõ trên trang, đi thẳng tới máy chủ, không qua chat), kiểm tra kết nối, dựng sitemap, tải file Excel, `recipe check/approve`, `run`, `--stop`, `--resume`, `--rerun`, `report`.
+- **Việc cần AI** vào hàng đợi (`requests/`): `analyze` (file đã tải lên), `start` (soạn recipe), `repair` (tạo tự động khi một lần chạy dừng mã 20). Agent lấy bằng `oqa dashboard next --wait`, báo tiến độ bằng `note`, kết thúc bằng `done` hoặc `fail`. Trang hiện "Agent sẵn sàng" khi có agent lấy việc trong 45 giây gần nhất.
+- **Lúc chạy**: từng bước có log lệnh (input, output, thời gian). Bước đang chạy hiện lệnh mới nhất. Ảnh bằng chứng cập nhật trực tiếp mỗi giây (chụp màn hình browser đang mở), bấm phóng to thì ra toàn màn hình.
+- **Bảo mật**: chỉ nghe 127.0.0.1, kiểm tra Host (chống DNS rebinding), mọi lệnh ghi cần header `X-OQA` và Origin của trang. Ảnh chỉ phục vụ từ thư mục session.
+- **Quyết định của người dùng không đổi**: duyệt recipe vẫn do người dùng bấm, agent không tự duyệt.

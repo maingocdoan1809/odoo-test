@@ -8,7 +8,7 @@ from oqa.cli import build_parser
 from oqa.recipe import ops
 
 SKILLS = Path(__file__).resolve().parents[1] / "skills"
-EXPECTED = {"init", "create-workspace", "analyze", "start", "run"}
+EXPECTED = {"init", "create-workspace", "analyze", "start", "run", "dashboard"}
 COMMAND = re.compile(r"`oqa ((?:--json )?[a-z][a-z-]*(?: [a-z][a-z-]*)?)")
 
 
@@ -18,9 +18,8 @@ def commands():
     parser = build_parser()
     for name, sub in parser._subparsers._group_actions[0].choices.items():
         inner = [a for a in sub._actions if a.__class__.__name__ == "_SubParsersAction"]
-        if inner:
-            found |= {(name, action) for action in inner[0].choices}
-        else:
+        found |= {(name, action) for action in inner[0].choices} if inner else set()
+        if not inner or not inner[0].required:                              # `oqa dashboard` alone is a command too
             found.add((name,))
     return found
 

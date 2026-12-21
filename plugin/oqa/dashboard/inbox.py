@@ -1,0 +1,82 @@
+"""The queue between the dashboard and the agent.
+
+A button that needs the AI (analyse a workbook, write recipes, repair a paused case) writes a request file; the agent of the user's
+Claude, Codex or agy session takes it with `oqa dashboard next`, runs the matching skill, and answers with `done` or `fail`.
+Buttons that need no AI (create a workspace, run, stop, report) never go through here.
+"""
+import time
+from pathlib import Path
+
+from .. import home
+
+# request type -> the skill that handles it
+SKILLS = {"analyze": "odoo-test:analyze", "start": "odoo-test:start", "repair": "odoo-test:run"}
+AGENT_SEEN_SECONDS = 45
+
+
+def folder() -> Path:
+    path = home.require() / "requests"
+    path.mkdir(exist_ok=True)
+    return path
+
+
+def heartbeat_file() -> Path:
+    return home.require() / "agent.json"
+
+
+def create(kind, params) -> dict:
+    if kind not in SKILLS:
+        raise ValueError(f"Unknown request {kind!r}. Requests: {', '.join(SKILLS)}")
+    request = {"id": home.new_id("r-"), "type": kind, "skill": SKILLS[kind], "params": params, "status": "pending",
+               "created": time.time(), "updated": time.time(), "messages": [], "result": None}
+    home.write_json(folder() / f"{request['id']}.json", request)
+    return request
+
+
+def load(request_id) -> dict | None:
+    return home.read_json(folder() / f"{home.valid_name(request_id)}.json")
+
+
+def save(request):
+    request["updated"] = time.time()
+    home.write_json(folder() / f"{request['id']}.json", request)
+    return request
+
+
+def all_requests(limit=30) -> list[dict]:
+    rows = [home.read_json(p) for p in folder().glob("r-*.json")]
+    return sorted((r for r in rows if r), key=lambda r: r["created"], reverse=True)[:limit]
+
+
+def take_next() -> dict | None:
+    """The oldest pending request, marked running. Also records that an agent is listening."""
+    home.write_json(heartbeat_file(), {"seen": time.time()})
+    pending = sorted((r for r in all_requests(200) if r["status"] == "pending"), key=lambda r: r["created"])
+    if not pending:
+        return None
+    request = pending[0]
+    request["status"] = "running"
+    request["messages"].append({"at": time.time(), "text": f"{request['skill']} started"})
+    return save(request)
+
+
+def note(request_id, text):
+    request = load(request_id)
+    request["messages"].append({"at": time.time(), "text": text})
+    return save(request)
+
+
+def finish(request_id, ok, text="", result=None):
+    request = load(request_id)
+    request.update(status="done" if ok else "failed", result=result)
+    request["messages"].append({"at": time.time(), "text": text or ("done" if ok else "failed")})
+    return save(request)
+
+
+def agent_seen() -> float | None:
+    return (home.read_json(heartbeat_file()) or {}).get("seen")
+
+
+def agent_connected() -> bool:
+    seen = agent_seen()
+    return bool(seen) and time.time() - seen < AGENT_SEEN_SECONDS

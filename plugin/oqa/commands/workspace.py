@@ -64,15 +64,12 @@ def run_create(args):
 
 
 def create_with_form(args):
-    from ..dashboard.server import serve
-    from ..dashboard.workspace_form import WorkspaceForm
+    """Dashboard mode: open the dashboard on the create-workspace page. The password is typed there and never reaches the chat."""
+    from ..dashboard import app
 
-    page = serve(lambda token: WorkspaceForm(token, args.name or ""), open_browser=not args.no_browser,
-                 announce=lambda url: print(f"Fill in the form: {url}", file=sys.stderr), stop_after_post=True)
-    if not page.created:
-        raise OqaError("The form was closed before a workspace was created.")
-    emit(args, {"workspace": page.created["name"], "odoo_version": page.created["odoo_version"]},
-         [f"Workspace {page.created['name']} created. Login OK, Odoo {page.created['odoo_version']}."])
+    address = app.ensure_running(None if args.no_browser else "#/new")
+    emit(args, {"url": address + "#/new"}, [f"Fill in the workspace form: {address}#/new",
+                                            "When it says the workspace is created, check it: oqa workspace check NAME"])
 
 
 def run_list(args):
