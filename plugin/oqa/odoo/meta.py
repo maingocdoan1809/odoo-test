@@ -223,6 +223,12 @@ def _all(a, b):
     return a if a == b else f"({a}) and ({b})"
 
 
+# Attributes of the root element that change what a user can do in the view (calendar and kanban ones included).
+VIEW_ATTRS = ("create", "edit", "delete", "duplicate", "can_open", "date_start", "date_stop", "date_delay", "color", "mode", "scales", "all_day",
+              "quick_create", "event_open_popup", "default_group_by", "group_create", "group_edit", "group_delete", "records_draggable",
+              "default_order", "type", "disable_linking")
+
+
 def parse_arch(arch, fields_info=None, view_type="form", *, related_fields=None):
     """{fields: [{name, label, type, required, readonly, invisible, widget, relation, selection}], buttons: [...], filters: [...]}"""
     fields_info = fields_info or {}
@@ -302,7 +308,7 @@ def parse_arch(arch, fields_info=None, view_type="form", *, related_fields=None)
                 walk(child, parents + [el])
 
     walk(root, [])
-    attrs = {k: root.get(k) for k in ("create", "edit", "delete", "duplicate", "can_open") if root.get(k) is not None}
+    attrs = {k: root.get(k) for k in VIEW_ATTRS if root.get(k) is not None}
     return {"type": view_type, "fields": fields, "buttons": buttons, "filters": filters, "notebooks": layout.notebooks,
             **({"attrs": attrs} if attrs else {}),
             **({"main_fields": layout.main_fields} if view_type == "form" else {})}
@@ -372,7 +378,7 @@ def screen(odoo, action_xmlid, *, include_model_fields_on_error=False):
         return {"xmlid": action_xmlid, "name": action.get("name"), "model": None, "views": {}}
     modes = action_view_modes(action) or ["list", "form"]
     default_view = modes[0]
-    wanted = [m for m in ("list", "form", "kanban") if m in modes] + ["search"]
+    wanted = [m for m in ("list", "form", "kanban", "calendar", "pivot", "graph", "activity") if m in modes] + ["search"]
     own = {("list" if t == "tree" else t): vid for vid, t in (action.get("views") or [])}     # the action's own views, not the model default
     if action.get("search_view_id"):
         own["search"] = action["search_view_id"][0] if isinstance(action["search_view_id"], list) else action["search_view_id"]

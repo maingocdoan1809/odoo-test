@@ -366,3 +366,13 @@ def test_a_name_the_domain_does_not_offer_is_reported_not_dropped_in_silence():
     found = s.set("partner_id", "Azure")
     assert codes(found) == ["not_selectable"] and "partner_id" in s.unresolved and "Azure" in found[0]["message"]
     assert codes(s.set("partner_id", "Nobody")) == []                  # a name that exists nowhere: nothing to say
+
+
+
+def test_x2many_commands_in_the_first_onchange_answer_become_rows_not_a_crash():
+    """Odoo answers the opening onchange with commands ([[6, 0, ids]], [[0, 0, vals]]) for x2many fields it fills by default."""
+    from tests.ui.forms.test_form_lines import VIEW as ORDER_VIEW, OrderRpc
+    form = FormSim(OrderRpc(), "sale.order", ORDER_VIEW)
+    rows = form._plain("order_line", [[0, "virtual_1", {}], [4, 7, False]], current=None)
+    assert isinstance(rows, LineSet) and set(rows.ids()) == {"virtual_1", 7}
+    assert set(form._plain("order_line", [[6, 0, [3, 4]]], current=None).ids()) == {3, 4}

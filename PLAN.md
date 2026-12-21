@@ -21,6 +21,9 @@ Một binary `oqa`, mỗi skill ứng với một nhóm lệnh. Mọi lệnh in 
 | | `oqa workspace list`, `oqa workspace check NAME` | Liệt kê, thử đăng nhập và đọc version Odoo |
 | | `oqa workspace sitemap NAME [--env E --profile P]` | Dựng sitemap menu/action/model mà profile thấy |
 | | `oqa sitemap find TEXT --ws NAME`, `oqa sitemap screen XMLID --ws NAME [--fields a,b]` | Tìm action, mô tả field, nút và modifier của màn hình (chỉ đọc) |
+| | `oqa survey XMLID --ws NAME [--source DIR]` | **Khảo sát trước khi điền dữ liệu**: mọi loại view của action (form, list, search, kanban, calendar, pivot, graph, activity), nút, tab, bộ lọc, thuộc tính hành vi (calendar `date_start`, kanban `quick_create`...), field bắt buộc luôn luôn và có điều kiện, ràng buộc Python trong source. Lưu `surveys/XMLID.json` |
+| | `oqa form required XMLID --ws NAME [--set f=v]` | Field bắt buộc ba nhóm: luôn luôn, theo điều kiện (kèm biểu thức và trạng thái với giá trị đang nhập), còn thiếu trước khi lưu |
+| | `oqa workspace source NAME PATH` | Đăng ký thư mục source Odoo để quét ràng buộc Python |
 | | `oqa form plan XMLID --ws NAME --set f=v [--add-line t:c=v] [--edit-line t:i:c=v]` | Chạy thử form bằng onchange thật của Odoo, không lưu gì |
 | | `oqa workspace bd add NAME PATH` | Đăng ký thư mục BD làm context cho analyze |
 | `analyze` | `oqa analyze read FILE.xlsx --ws NAME` | Đọc cả file, in từng sheet với ô gộp đã giải. Không đoán, không viết lại |
@@ -73,9 +76,10 @@ Hai pha, vì AI không nên tự tạo script cho từng file.
 ### 3.4 start
 
 1. `oqa start NAME --analysis ID`: kiểm tra workspace và analysis cùng tồn tại, copy analysis sang `sessions/<sid>/analysis.json` (đóng băng), tạo `session.json`, in `session_id`.
-2. AI soạn recipe cho từng case `ready`, dựa trên analysis, sitemap và metadata. Mỗi case một file `recipes/<case>.json`. Màn hình chưa biết thì khảo sát bằng `oqa inspect` (chỉ đọc, thêm cùng bước 5 vì cần browser).
-3. `oqa recipe check`: loại ID trùng, tham chiếu `{"ref":…}` tới đầu ra chưa có, sai kiểu tham số, thao tác ngoài danh sách cho phép (không có sleep), tên field/nút không phải tên kỹ thuật (chặn selector CSS), mỗi bước có kỳ vọng phải có đúng một lệnh kiểm tra UI trong `expected`, mỗi lệnh kiểm tra phải nằm trong `expected`. Case `needs_info` không có recipe.
-4. Người dùng xem tóm tắt (số case, số lệnh, lệnh ghi dữ liệu) rồi `oqa recipe approve`. Hệ thống ghi `approval.json` chứa digest sha256 của từng recipe.
+2. **Khảo sát trước.** Với mỗi action mà case đi qua, AI chạy `oqa survey ACTION` (và `oqa form required ACTION --set ...` cho các nhánh điều kiện). Nhờ đó recipe điền đủ field bắt buộc, kể cả bắt buộc có điều kiện và ràng buộc Python, thay vì thử lưu rồi đọc lỗi. Khi chạy thử trên astralink_local, source v19 cho thấy `check_case_type` (Incident cần Major/Minor Incident Classification) và `check_approval_process_error_check_error_048` (Submit cần Temporary Solution); lần đầu mình phát hiện chúng chỉ sau khi Odoo từ chối lưu.
+3. AI soạn recipe cho từng case `ready`, dựa trên analysis, sitemap, kết quả khảo sát và metadata. Mỗi case một file `recipes/<case>.json`. Màn hình chưa biết thì khảo sát bằng `oqa inspect` (chỉ đọc, thêm cùng bước 5 vì cần browser).
+4. `oqa recipe check`: loại ID trùng, tham chiếu `{"ref":…}` tới đầu ra chưa có, sai kiểu tham số, thao tác ngoài danh sách cho phép (không có sleep), tên field/nút không phải tên kỹ thuật (chặn selector CSS), mỗi bước có kỳ vọng phải có đúng một lệnh kiểm tra UI trong `expected`, mỗi lệnh kiểm tra phải nằm trong `expected`. Case `needs_info` không có recipe.
+5. Người dùng xem tóm tắt (số case, số lệnh, lệnh ghi dữ liệu) rồi `oqa recipe approve`. Hệ thống ghi `approval.json` chứa digest sha256 của từng recipe.
 
 ### 3.4b browser (khảo sát Odoo)
 

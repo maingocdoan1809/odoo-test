@@ -82,8 +82,11 @@ class FormSim:
             return value or False
         if kind in LISTS and not scope:
             value = value or []
-            if isinstance(current, LineSet) and all(isinstance(c, (list, tuple)) for c in value):      # commands (none: nothing changed)
-                current.apply(value, lambda key, v: self._plain(key, v, name))
+            if value and all(isinstance(c, (list, tuple)) for c in value):          # x2many commands, not rows
+                target = current if isinstance(current, LineSet) else LineSet(many2many=kind == "many2many")
+                target.apply(value, lambda key, v: self._plain(key, v, name))
+                return target
+            if isinstance(current, LineSet) and not value:
                 return current
             return LineSet([({**row, **{k: self._plain(k, v, name) for k, v in row.items() if k != "id"}} if isinstance(row, dict) else row)
                             for row in value], many2many=kind == "many2many")
