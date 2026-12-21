@@ -79,7 +79,7 @@ Release (cài từ git, không trỏ vào thư mục local):
    - agy: `agy plugin install https://github.com/maingocdoan1809/odoo-test/tree/v3`.
 4. Máy mới: `claude plugin marketplace add maingocdoan1809/odoo-test#v3` rồi `claude plugin install odoo-test@odoo-test-marketplace`. Codex: `codex plugin marketplace add maingocdoan1809/odoo-test --ref v3` rồi `codex plugin add odoo-test@odoo-test-marketplace`.
 
-Lint: chạy `deslop-please --lang python plugin` từ gốc repo và sửa hết lỗi trước khi commit. Các lint: module-cycle, tangle, field-leak, shallow-module, wide-directory, long-file, time-in-test. Nợ cũ ghi vào file allow bằng `--update-allow`, lỗi mới vẫn fail. Trên WSL gọi `/mnt/c/Users/doanmn/.local/bin/deslop-please.exe`.
+Lint: chạy `deslop-please --lang python` từ gốc repo (cần `pyproject.toml` ở gốc) và sửa hết lỗi trước khi commit. Các lint: module-cycle, tangle, field-leak, shallow-module, wide-directory, long-file, time-in-test. Nợ cũ ghi vào file allow bằng `--update-allow`, lỗi mới vẫn fail. Trên WSL gọi `/mnt/c/Users/doanmn/.local/bin/deslop-please.exe`.
 
 ## 6. Quy tắc
 
