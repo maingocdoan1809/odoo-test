@@ -1,4 +1,5 @@
 """Validate and apply changes to testcase drafts without accessing storage."""
+import re
 from collections.abc import Mapping
 import json
 
@@ -48,6 +49,19 @@ def payload_update(previous: dict, changes: Mapping) -> dict:
         validate_recipe(result["hybrid_recipe"], result.get("analysis"))
     return result
 
+_NUMBERED = re.compile(r"^\s*\d+\s*[.)]\s", re.M)
+
+
+def check_steps_split(envelope: AnalysisEnvelope) -> None:
+    """A step holds one action. A cell with several numbered lines must become several steps, or the check lands on the wrong one."""
+    for item in envelope.cases:
+        for step in item.analysis.steps:
+            if len(_NUMBERED.findall(step.action)) > 1:
+                raise ValueError(
+                    f"{item.analysis.id} step {step.n}: action holds {len(_NUMBERED.findall(step.action))} numbered lines. "
+                    "Submit one step per numbered line, with its own n, and put each expected result on the step it belongs to.")
+
+
 def proposal_operations(envelope: AnalysisEnvelope, existing: dict) -> list[tuple]:
     operations = []
     seen = set()
@@ -56,8 +70,11 @@ def proposal_operations(envelope: AnalysisEnvelope, existing: dict) -> list[tupl
         if cid not in existing or cid in seen:
             raise SessionError("INVALID_ANALYSIS", "AI phải phân tích các case đã đọc theo mã testcase gốc.")
         seen.add(cid)
-        operations.append((cid, "update", {"analysis": item.analysis.model_dump(mode="json", exclude_none=True),
-                                           "templates": [t.model_dump(mode="json", by_alias=True) for t in item.templates]}))
+        changes = {"analysis": item.analysis.model_dump(mode="json", exclude_none=True),
+                   "templates": [t.model_dump(mode="json", by_alias=True) for t in item.templates]}
+        if not str(existing[cid].get("title") or "").strip():       # the workbook has no title: the AI names the case, a title from the file is kept
+            changes["title"] = item.title
+        operations.append((cid, "update", changes))
     for patch in envelope.patches:
         cid, op = patch.get("caseId"), patch.get("op")
         values = patch.get("values", {})

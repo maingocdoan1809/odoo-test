@@ -21,6 +21,10 @@ Người viết testcase hay gộp ô cho gọn. Ô gộp áp dụng cho mọi d
 - Một testcase có thể trải nhiều dòng. Một dòng cũng có thể chứa nhiều testcase gộp lại. Nếu số thứ tự bước quay về 1 giữa chừng, kiểm tra xem đó có phải testcase mới không.
 - Khi trỏ vào ô nằm trong khối gộp, dùng cả khối (`D5:D9`) hoặc một ô bất kỳ trong khối. Studio lấy đúng chữ của khối.
 
+- Một ô có thể chứa nhiều dòng đánh số (`1. ... 2. ... 3. ...`). Đó là nhiều bước, không phải một bước. Khi `submit_analysis`, mỗi dòng đánh số là một step riêng với `n` riêng. Studio từ chối step có `action` chứa từ 2 dòng đánh số trở lên.
+- Kết quả mong đợi gắn vào step nó thuộc về. Dòng gạch đầu dòng con ("- Layout", "- Items") là phạm vi của dòng cha ngay trên nó, không phải điểm kiểm tra riêng. Giữ chúng cùng dòng cha, và nói rõ trong `expected` kiểm tra điều gì.
+- `oracle.quote` chỉ trích đúng đoạn làm căn cứ cho step đó, không dán cả khối ô.
+
 ## 3. Chỉ ra vị trí, không chép chữ
 
 Gọi `read_layout` với một mảng, mỗi phần tử là một testcase: `id`, `sheet`, `title`, `precondition`, `steps`, `expected`, `role`, `data`, `result_cell`. Mỗi phần là danh sách ô hoặc khoảng ô. Chữ do Studio chép từ ô, không do bạn gõ lại, để trích dẫn làm căn cứ luôn đúng từng chữ.
@@ -37,6 +41,14 @@ Mỗi case có:
 - `steps`: mỗi bước có `n`, `action`, `expected` và `oracle` gồm `source` là `testcase`, `ref` là ô, `quote` là chữ nguyên văn trong ô đó. Không diễn đạt lại `quote`.
 - `verdict`: `ready` khi đủ để chạy. `needs_info` khi còn điều cần người xác nhận. `skip` khi không phải testcase hoặc không kiểm tra được trên giao diện.
 - `questions`: mỗi câu hỏi kèm `ref` và `quote` chỉ đúng chỗ gây nghi ngờ.
+
+## 4b. Bổ sung phần thiếu
+
+File thường thiếu một vài phần. Bạn bổ sung được phần nào thì bổ sung, từ chính nội dung testcase.
+
+- Không có tiêu đề: viết `title` ngắn (một dòng, dưới 80 ký tự) nói testcase kiểm tra việc gì, dựa vào bước và kết quả mong đợi. Có tiêu đề trong file thì Studio giữ tiêu đề đó, `title` của bạn không ghi đè.
+- Thiếu vai trò, dữ liệu mẫu, tiền đề mà không suy ra được từ nội dung: không bịa. Ghi vào `questions`.
+- Không thêm bước hay điểm xác nhận mà file không có. Bổ sung chỉ áp dụng cho phần mô tả, không áp dụng cho `quote` và `expected`.
 
 ## 5. Kiểm tra ý nghĩa
 

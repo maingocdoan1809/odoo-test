@@ -79,8 +79,7 @@ def detail_fields(summary: SessionSummary, drafts: list[dict], gateway: OqaGatew
         state = native.get(case_id, {})
         result = None if state.get("status") == "RUNNING" else state.get("result")
         case = {key: value for key, value in draft["payload"].items() if key in CaseView.model_fields}
-        if "title" in case:
-            case["title"] = display_title(case["title"])
+        case["title"] = display_title(case.get("title")) or case_id        # a workbook without a title cell still needs a name
         cases.append(CaseView.model_validate(case | {
             "case_id": case_id, "revision": draft["revision"], "status": state.get("status"),
             "verdict": state.get("verdict"),
