@@ -28,6 +28,9 @@ export function useAdvance({overview,workspace,detail,step,go,notify}:{
    if(request.type==='analyze'){
     const id=result.analysis??owner.analyses.find(a=>a.created*1000>=request.created*1000-1000&&a.analysed)?.id;
     if(id){notify('Đã phân tích xong. Chuyển sang bước Analyze.');go('/w/'+owner.name+'/a/'+id)}
+   }else if(request.type==='answer'){
+    const id=request.params.analysis;
+    if(id&&!location.hash.includes('/a/'+id)){notify('Đã phân tích lại theo câu trả lời. Chuyển sang bước Analyze.');go('/w/'+owner.name+'/a/'+id)}
    }else if(request.type==='start'){
     const id=result.session??owner.sessions.find(s=>s.analysis===request.params.analysis)?.id;
     if(id){notify('Đã soạn recipe xong. Chuyển sang bước Duyệt.');go('/w/'+owner.name+'/s/'+id+'/review')}

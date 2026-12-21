@@ -161,3 +161,52 @@ def test_opening_the_page_on_old_results_does_not_jump_anywhere(page, started, r
     page.goto(page.base + "/w/rtd")
     page.wait_for_timeout(3500)
     assert current(page) == "#/w/rtd"
+
+
+@pytest.fixture
+def open_question(started, session_id, tmp_path):
+    """The sample analysis with its only case waiting for an answer."""
+    import json
+    from oqa.cli import main
+    analysis_id, analysis = started
+    analysis["cases"][0].update(verdict="needs_info", questions=[{"ref": "TC!B5", "quote": "TC-SO-01", "text": "Dữ liệu mẫu là gì?"}])
+    draft = tmp_path / "again.json"
+    draft.write_text(json.dumps(analysis, ensure_ascii=False), encoding="utf-8")
+    assert main(["analyze", "submit", str(draft), "--ws", "rtd"]) == 0
+    return analysis_id
+
+
+def test_skipping_a_case_only_saves_state_and_one_button_sends_skips_and_answers_together(page, open_question):
+    from oqa.testcase import store
+    page.goto(page.base + f"/w/rtd/a/{open_question}")
+    box = page.get_by_label("Trả lời TC-SO-01: Dữ liệu mẫu là gì?")
+    box.wait_for()
+    send = page.get_by_role("button", name="Gửi yêu cầu cho AI")
+    assert send.is_disabled()                                                                            # nothing decided yet
+    box.fill("Khách hàng Azure Interior")
+    send.wait_for()
+    page.get_by_role("button", name="Gửi yêu cầu cho AI (0 bỏ qua · 1 trả lời)").wait_for()
+    page.get_by_text("TC-SO-01").first.click()                                                           # open the case row
+    page.get_by_role("button", name="Bỏ qua TC-SO-01").click()
+    page.get_by_text("Sẽ bỏ qua").wait_for()
+    assert store.skipped("rtd", open_question) == [] and inbox.all_requests() == []                      # a click saves no request, only the page state
+    assert page.get_by_label("Trả lời TC-SO-01: Dữ liệu mẫu là gì?").count() == 0                         # a skipped case needs no answer
+    page.get_by_role("button", name="Không bỏ qua TC-SO-01").click()
+    box = page.get_by_label("Trả lời TC-SO-01: Dữ liệu mẫu là gì?")
+    box.wait_for()
+    assert box.input_value() == "Khách hàng Azure Interior"                                              # the draft survived
+    page.get_by_role("button", name="Gửi yêu cầu cho AI (0 bỏ qua · 1 trả lời)").click()
+    page.get_by_role("heading", name="Đang phân tích lại theo câu trả lời").wait_for()
+    request = inbox.all_requests()[0]
+    assert (request["type"], request["params"]["answers"], request["params"]["skipped"]) == ("answer", 1, 0)
+    assert store.answers("rtd", open_question)[0]["answer"] == "Khách hàng Azure Interior"
+
+
+def test_skipped_cases_go_to_the_agent_with_the_send_button(page, open_question):
+    from oqa.testcase import store
+    page.goto(page.base + f"/w/rtd/a/{open_question}")
+    page.get_by_text("TC-SO-01").first.click()
+    page.get_by_role("button", name="Bỏ qua TC-SO-01").click()
+    page.get_by_role("button", name="Gửi yêu cầu cho AI (1 bỏ qua · 0 trả lời)").click()
+    page.get_by_role("heading", name="Đang phân tích lại theo câu trả lời").wait_for()
+    assert store.skipped("rtd", open_question) == ["TC-SO-01"] and inbox.all_requests()[0]["params"]["skipped"] == 1

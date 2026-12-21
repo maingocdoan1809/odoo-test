@@ -16,6 +16,7 @@ from ..browser import client
 from ..errors import OqaError
 from ..run import report as report_file
 from ..run import session_run
+from ..testcase import store
 from . import inbox, jobs, readmodel
 from .server import open_url
 
@@ -176,6 +177,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.create_workspace(self.json_body())
         if route[:1] == ["workspaces"] and len(route) == 3:
             return self.workspace_action(route[1], route[2])
+        if route[:1] == ["analyses"] and len(route) == 4 and route[3] == "answers":
+            return self.answer_questions(route[1], route[2], self.json_body())
         if route == ["uploads"]:
             return self.upload(unquote(self.headers.get("X-Filename", "upload.xlsx")), self.body())
         if route == ["requests"]:
@@ -184,6 +187,14 @@ class Handler(BaseHTTPRequestHandler):
         if route[:1] == ["sessions"] and len(route) == 3:
             return self.session_action(route[1], route[2], self.json_body())
         return self.fail("Not found", 404)
+
+    def answer_questions(self, ws, analysis_id, body):
+        """Keep the user's answers and the cases to skip with the analysis, and ask the agent to analyse again with all of them at once."""
+        rows = store.save_answers(ws, analysis_id, body.get("answers") or [])
+        left_out = store.save_skipped(ws, analysis_id, body.get("skipped") or [])
+        if not rows and not left_out:
+            raise OqaError("Nothing to send: answer a question or skip a case first.")
+        return inbox.create("answer", {"workspace": ws, "analysis": analysis_id, "answers": len(rows), "skipped": len(left_out)})
 
     def create_workspace(self, body):
         data = workspace.create(body["name"], body["url"], body["db"], body["login"], body["password"])

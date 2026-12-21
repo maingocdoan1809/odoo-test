@@ -180,3 +180,35 @@ def test_a_run_that_pauses_asks_the_agent_for_a_repair(session_id, ready_home):
     assert len(repairs) == 1 and repairs[0]["params"]["case"] == "TC-SO-01" and repairs[0]["params"]["command"] == "c3"
     app.on_job_exit({"argv": ["run", session_id], "exit": 0, "session": session_id})
     assert len([r for r in inbox.all_requests() if r["type"] == "repair"]) == 1
+
+
+def test_feedback_keeps_answers_and_skipped_cases_with_the_analysis_and_asks_the_agent_once(dash, started, session_id):
+    from oqa.testcase import store
+    analysis_id, _ = started
+    assert dash.post(f"/api/analyses/rtd/{analysis_id}/answers", {"answers": [], "skipped": []})[0] == 400            # nothing to send
+    body = {"answers": [{"case": "TC-SO-01", "question": "Dữ liệu mẫu là gì?", "ref": "TC!B5", "answer": "  Khách Azure Interior  "},
+                        {"case": "TC-SO-01", "question": "Bỏ trống", "ref": "TC!B5", "answer": "   "}],
+            "skipped": ["TC-SO-02", "TC-SO-02", "TC-SO-03"]}
+    status, request = dash.post(f"/api/analyses/rtd/{analysis_id}/answers", body)
+    assert status == 200 and (request["type"], request["skill"]) == ("answer", "odoo-test:analyze")
+    assert request["params"] == {"workspace": "rtd", "analysis": analysis_id, "answers": 1, "skipped": 2}           # one request for everything
+    assert [a["answer"] for a in store.answers("rtd", analysis_id)] == ["Khách Azure Interior"] and store.skipped("rtd", analysis_id) == ["TC-SO-02", "TC-SO-03"]
+    detail = dash.call(f"/api/analyses/rtd/{analysis_id}")[1]
+    assert detail["skipped"] == ["TC-SO-02", "TC-SO-03"] and detail["answers"][0]["case"] == "TC-SO-01"
+    assert len([r for r in inbox.all_requests() if r["type"] == "answer"]) == 1
+
+
+def test_the_agent_reads_the_feedback_in_one_command_and_gets_the_instruction(ready_home, started, session_id, capsys):
+    from oqa.cli import main
+    from oqa.testcase import store
+    analysis_id, _ = started
+    store.save_answers("rtd", analysis_id, [{"case": "TC-SO-01", "question": "Q?", "answer": "A"}])
+    store.save_skipped("rtd", analysis_id, ["TC-SO-09"])
+    assert main(["--json", "analyze", "answers", analysis_id, "--ws", "rtd"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["skipped"] == ["TC-SO-09"] and data["answers"][0]["answer"] == "A"
+    inbox.create("answer", {"workspace": "rtd", "analysis": analysis_id, "answers": 1, "skipped": 1})
+    assert main(["dashboard", "next"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["skill"] == "odoo-test:analyze" and analysis_id in out["instruction"] and "Người dùng bỏ qua" in out["instruction"]
+    assert f'oqa analyze answers {analysis_id} --ws rtd' in out["instruction"] and '"analysis"' in out["instruction"]
