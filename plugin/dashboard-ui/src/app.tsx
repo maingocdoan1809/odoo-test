@@ -53,7 +53,7 @@ const path={
 type HeaderProps={step:Step|null;workspace?:WorkspaceInfo;workspaces:WorkspaceInfo[];sessionId?:string;done:Step[];agent:Overview['agent'];waiting:number;
  onHome:()=>void;onWorkspace:(value:string)=>void;onSession:(value:string)=>void;onStep:(step:Step)=>void};
 function Header({step,workspace,workspaces,sessionId,done,agent,waiting,onHome,onWorkspace,onSession,onStep}:HeaderProps){
- const conn=agent.connected?'Agent sẵn sàng':'Chưa có agent';
+ const conn=agent.connected?'Agent sẵn sàng':agent.busy?'Agent đang bận':'Chưa có agent';
  return <AppBar component="header" position="sticky" color="transparent" elevation={0} className="header">
   <div className="app-toolbar"><div className="top"><div className="cluster">
    <ButtonBase className="brand" onClick={onHome} aria-label="oqa, trang chủ"><span className="brand-icon"><MonitorHeartRounded className="mi"/></span>oqa</ButtonBase>
@@ -92,7 +92,7 @@ function App(){
  const [notice,setNotice]=useState('');
  const go=useCallback((to:string)=>{navigate(to);window.scrollTo(0,0)},[navigate]);
  const requests=data?.requests??[];
- const agent=data?.agent??{connected:false,seen:null};
+ const agent=data?.agent??{connected:false,busy:false,seen:null};
  const waiting=requests.filter(r=>r.status==='pending'||r.status==='running').length;
  const step:Step|null=sessionParams?(sessionParams.step as Step):analysisParams?'analyze':workspaceParams?'workspace':null;
  useAdvance({overview:data,workspace,detail,step,go,notify:setNotice});
@@ -141,14 +141,14 @@ function App(){
  else if(isHome||(!isNew&&!wsName))screen=<Home workspaces={workspaces} onCreate={()=>go(path.new)} onOpen={openWorkspace}/>;
  else if(isNew)screen=<NewWorkspace onBack={()=>go(path.home)} onOpen={name=>go(path.workspace(name))}/>;
  else if(!workspace)screen=<Empty title="Workspace" text={'Không có workspace '+wsName+'.'} command="oqa workspace list" onCopy={copy}/>;
- else if(analysisParams)screen=<AnalyzeView workspace={workspace} detail={analysis} requests={requests} agent={agent.connected} onCopy={copy} onSession={id=>openWorkspace(workspace.name,id)}/>;
+ else if(analysisParams)screen=<AnalyzeView workspace={workspace} detail={analysis} requests={requests} agent={agent.connected||agent.busy} onCopy={copy} onSession={id=>openWorkspace(workspace.name,id)}/>;
  else if(sessionParams){
   const view:SessionDetail|undefined=detail;
   if(!view)screen=<p className="panel">Đang tải phiên {sessionParams.sid}.</p>;
-  else if(sessionParams.step==='review')screen=<ReviewView detail={view} requests={requests} agent={agent.connected} onRun={()=>go(path.session(workspace.name,view.id,'run'))} onCopy={copy} onNotice={setNotice}/>;
+  else if(sessionParams.step==='review')screen=<ReviewView detail={view} requests={requests} agent={agent.connected||agent.busy} onRun={()=>go(path.session(workspace.name,view.id,'run'))} onCopy={copy} onNotice={setNotice}/>;
   else if(sessionParams.step==='report')screen=<Report detail={view} onRun={()=>go(path.session(workspace.name,view.id,'run'))} onCopy={copy} onNotice={setNotice}/>;
-  else screen=<RunView detail={view} workspace={workspace} agent={agent.connected} onNavigate={s=>go(path.session(workspace.name,view.id,s))} onCopy={copy} onNotice={setNotice}/>;
- }else screen=<WorkspaceView workspace={workspace} requests={requests} agent={agent.connected} onCopy={copy}
+  else screen=<RunView detail={view} workspace={workspace} agent={agent.connected||agent.busy} onNavigate={s=>go(path.session(workspace.name,view.id,s))} onCopy={copy} onNotice={setNotice}/>;
+ }else screen=<WorkspaceView workspace={workspace} requests={requests} agent={agent.connected||agent.busy} onCopy={copy}
   onSession={id=>openWorkspace(workspace.name,id)} onAnalysis={id=>go(path.analysis(workspace.name,id))}/>;
  return <>
   <Header step={step} workspace={workspace} workspaces={workspaces} sessionId={sid} done={done} agent={agent} waiting={waiting}

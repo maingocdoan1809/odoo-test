@@ -1,12 +1,12 @@
 ---
 name: run
-description: Chạy các recipe đã duyệt của một session trên Odoo thật, mở browser và màn hình lệnh trực tiếp, xử lý tạm dừng để sửa, báo kết quả và xuất report.xlsx.
+description: Chạy các case của một session (có recipe thì chạy hybrid, chưa có thì AI tự điều khiển browser) trên Odoo thật, mở browser và màn hình lệnh trực tiếp, xử lý tạm dừng để sửa, báo kết quả và xuất report.xlsx.
 argument-hint: "<session_id> [--case CASE] [--resume | --rerun | --stop]"
 ---
 
 # /odoo-test:run
 
-Đầu vào: id session (`oqa session show SESSION` để xem tình trạng). Recipe phải đã `oqa recipe approve`. Recipe đổi sau khi duyệt thì lệnh từ chối chạy.
+Đầu vào: id session (`oqa session show SESSION` để xem tình trạng). Recipe chỉ là script chuẩn bị sẵn, không bắt buộc. Case có recipe đã duyệt (hoặc đã được người dùng xác nhận trên dashboard) chạy hybrid. Case chưa có recipe thì AI tự điều khiển, xem mục "Case chưa có script". Recipe đổi sau khi duyệt thì case đó bị từ chối chạy.
 
 ## Chạy
 
@@ -14,9 +14,17 @@ argument-hint: "<session_id> [--case CASE] [--resume | --rerun | --stop]"
 
 Trên dashboard (`/odoo-test:dashboard`) nút Chạy test làm đúng việc này, kèm ảnh trực tiếp và từng lệnh theo từng bước.
 
-Mã thoát: 0 tất cả PASS, 10 có case FAIL, 11 có case BLOCKED hoặc bị dừng, 12 các case đã chạy đều PASS nhưng còn case `ready` chưa có recipe được duyệt (chưa test), 20 tạm dừng chờ sửa.
+Mã thoát: 0 tất cả PASS, 10 có case FAIL, 11 có case BLOCKED hoặc bị dừng, 12 các case đã chạy đều PASS nhưng còn case bị từ chối vì recipe đổi sau khi duyệt, 20 tạm dừng (chờ sửa lệnh hoặc chờ AI điều khiển case chưa có script).
 
-`oqa run` chỉ chạy các case đã duyệt và liệt kê case còn lại ở dòng `NOT TESTED`. Đây chưa phải kết thúc: báo cho người dùng còn bao nhiêu case chưa test và cần soạn tiếp recipe cho chúng (`/odoo-test:start`). Chỉ gọi là xong khi không còn case nào chưa có kết quả.
+## Case chưa có script (AI tự điều khiển)
+
+Case `ready` nào không có recipe đã duyệt không bị bỏ qua: `oqa run` chạy hết các case có script, rồi dừng ở case đầu tiên chưa có (mã 20, `repair/CASE.request.json` có `mode: drive`, kèm testcase, control đang hiện và ảnh). Bạn tự điều khiển case đó:
+
+1. Đọc `testcase` trong request, kèm context workspace (`oqa survey`, `oqa sitemap find`, Basic Design nếu có). Browser của phiên là `--name run-SESSION`.
+2. Làm từng step bằng `oqa browser do OP --args '{...}' --name run-SESSION` (cùng thao tác như recipe), xem màn hình bằng `oqa browser snapshot`. Mỗi step chụp một ảnh: `oqa browser shot --name run-SESSION`, lấy đường dẫn ảnh trong thư mục session.
+3. Giá trị thực đọc từ màn hình, kỳ vọng lấy nguyên từ testcase, không sửa. Lệnh ghi dùng giá trị có tiền tố `AUTO_TEST_`. Không tự gửi lại lệnh ghi khi không rõ kết quả: ghi step đó `BLOCKED`.
+4. Ghi file JSON `{"steps": [{"n": 1, "status": "PASS|FAIL|BLOCKED", "actual": "<đọc từ màn hình>", "shots": ["evidence/..."]}], "reason": ""}` đủ mọi step của case, rồi `oqa run SESSION --case CASE --record FILE`.
+5. `oqa run SESSION` để sang case tiếp theo chưa có script, hoặc kết thúc phiên.
 
 ## Tạm dừng (mã 20)
 

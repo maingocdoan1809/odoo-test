@@ -1,11 +1,12 @@
-"""oqa run SESSION: run the approved recipes. Exit 0 all PASS, 10 a FAIL, 11 BLOCKED or stopped, 12 all that ran passed but some ready cases are not tested, 20 paused for a repair."""
+"""oqa run SESSION: run the cases. A case with a script runs it (hybrid), a case without one pauses for the AI to drive it. Exit 0 all PASS, 10 a FAIL, 11 BLOCKED or stopped, 12 all that ran passed but some ready cases are not tested, 20 paused for a repair."""
 import time
+from pathlib import Path
 
 from .. import home, session
 from ..browser import client
 from ..errors import BLOCKED, FAILED, INCOMPLETE, PAUSED, OqaError
 from .output import emit
-from ..run import session_run
+from ..run import drive, session_run
 from ..run.engine import BLOCKED as CASE_BLOCKED, FAIL, PAUSED as CASE_PAUSED, PASS, STOPPED
 
 
@@ -16,6 +17,7 @@ def add_parser(sub):
     parser.add_argument("--headless", action="store_true", help="no browser window (default: a window opens so you can watch)")
     parser.add_argument("--resume", action="store_true", help="continue a paused case with the repair written to repair/CASE.patch.json")
     parser.add_argument("--rerun", action="store_true", help="forget the result of --case (or of every case that did not PASS) and run it again")
+    parser.add_argument("--record", metavar="FILE", help="hand in what the AI saw while driving --case itself (a case without a script)")
     parser.add_argument("--stop", action="store_true", help="stop a running session after the current command")
     parser.add_argument("--no-live", action="store_true", help="do not open the live command view")
     parser.set_defaults(run=run)
@@ -32,12 +34,25 @@ def exit_code(results, left_out=()):
     return INCOMPLETE if left_out else 0
 
 
+def record(args, folder, analysis):
+    case = next((c for c in analysis["cases"] if c["id"] == args.case), None)
+    if not case:
+        raise OqaError("--record needs --case CASE, a case of this session")
+    data = home.read_json(Path(args.record))
+    result = drive.record(folder, case, data)
+    emit(args, result, [f"{case['id']}: {result['status']}" + (f" ({result['reason']})" if result["reason"] else ""),
+                        f"Next: oqa run {args.session} (the next case without a script, or the end of the session)"])
+    return 0
+
+
 def run(args):
     folder, meta, analysis = session.load(args.session)
     if args.stop:
         (folder / "stop").write_text("stop", encoding="utf-8")
         emit(args, {"stop": True}, [f"Stop requested for {args.session}: the case ends after its current command."])
         return 0
+    if args.record:
+        return record(args, folder, analysis)
     (folder / "stop").unlink(missing_ok=True)
     if args.rerun:
         again = session_run.reset(folder, args.case)
@@ -69,8 +84,12 @@ def run(args):
         lines.append(f"NOT TESTED ({len(left_out)}): {', '.join(sorted(left_out))}. Their recipes are not approved yet: the session is incomplete.")
     if code == PAUSED:
         paused = next(r for r in results.values() if r["status"] == CASE_PAUSED)["paused"]
-        lines += [f"Paused at {paused['case']} {paused['command']}: {paused['error']}",
-                  f"Request: {folder / 'repair' / (paused['case'] + '.request.json')}",
-                  f"Write {{\"args\": {{...}}}} to {folder / 'repair' / (paused['case'] + '.patch.json')}, then: oqa run {args.session} --resume"]
+        request = f"Request: {folder / 'repair' / (paused['case'] + '.request.json')}"
+        if paused.get("mode") == "drive":
+            lines += [f"Paused at {paused['case']}: {paused['error']}", request,
+                      f"Drive it with oqa browser --name run-{args.session}, then: oqa run {args.session} --case {paused['case']} --record FILE"]
+        else:
+            lines += [f"Paused at {paused['case']} {paused['command']}: {paused['error']}", request,
+                      f"Write {{\"args\": {{...}}}} to {folder / 'repair' / (paused['case'] + '.patch.json')}, then: oqa run {args.session} --resume"]
     emit(args, {"session": args.session, "summary": summary, "exit": code}, lines)
     return code

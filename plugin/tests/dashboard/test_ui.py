@@ -149,7 +149,7 @@ def test_confirming_testcases_prepares_them_then_the_page_goes_to_run_and_a_fini
     page.wait_for_function("hash => location.hash === hash", arg=f"#/w/rtd/s/{session_id}/run")
     folder = session.find(session_id)
     home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PAUSED", "cursor": 2, "steps": {}, "paused": {"case": "TC-SO-01", "command": "c3"}})
-    page.get_by_text("Phiên đã tạm dừng").wait_for()
+    page.get_by_text("Tạm dừng ở TC-SO-01 · c3").wait_for()
     home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PASS", "cursor": 4, "steps": {}, "paused": None})
     home.write_json(folder / "results" / "TC-SO-01.json", {"id": "TC-SO-01", "status": "PASS", "reason": "", "steps": [], "paused": None})
     page.wait_for_function("hash => location.hash === hash", arg=f"#/w/rtd/s/{session_id}/report")
@@ -221,8 +221,8 @@ def test_a_partial_run_says_what_is_not_tested_and_offers_to_write_the_missing_r
     page.goto(page.base + f"/w/rtd/s/{two_cases}/run")
     page.get_by_text("Đã chạy 1/2 case, còn 1 chưa test").wait_for()                                   # not "Phiên đã hoàn tất"
     assert page.get_by_text("Phiên đã hoàn tất").count() == 0
-    page.get_by_text("1 case chưa được chuẩn bị, nên chưa test được.").wait_for()
-    page.get_by_role("button", name="Chuẩn bị các case còn lại").click()
+    page.get_by_text("1 case chưa có script.").wait_for()
+    page.get_by_role("button", name="Chuẩn bị script cho các case còn lại").click()
     page.get_by_role("heading", name="Đang soạn recipe").wait_for()
     request = inbox.all_requests()[0]
     assert (request["type"], request["params"]["session"]) == ("start", two_cases)                      # the same session, not a new one

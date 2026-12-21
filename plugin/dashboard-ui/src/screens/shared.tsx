@@ -33,7 +33,7 @@ function useNow(active:boolean){
 }
 // Work an agent is doing for the page: a loading bar, the steps it reports, and the thoughts it shares as it goes.
 // The agent is the Claude, Codex or agy session that ran /odoo-test:dashboard; it writes these lines with `oqa dashboard note`.
-export function AgentWork({request,agent,children}:{request:RequestInfo;agent:boolean;children?:ReactNode}){
+export function AgentWork({request,agent,children,compact}:{request:RequestInfo;agent:boolean;children?:ReactNode;compact?:boolean}){
  const active=request.status==='pending'||request.status==='running';
  const now=useNow(active);
  const feed=useRef<HTMLDivElement>(null);
@@ -44,6 +44,16 @@ export function AgentWork({request,agent,children}:{request:RequestInfo;agent:bo
  const seconds=Math.max(0,Math.floor(((active?now:request.updated*1000)-request.created*1000)/1000));
  const status=request.status==='pending'?(agent?'Đang chờ agent nhận việc':'Chưa có agent'):request.status==='running'?'Agent đang làm việc':request.status==='done'?'Hoàn tất':'Thất bại';
  const Icon=request.status==='done'?CheckCircleRounded:request.status==='failed'?ErrorRounded:null;
+ if(compact){
+  const last=thoughts.at(-1)?.text??logged.at(-1)?.text;
+  const note=request.status==='pending'&&!agent?'Gọi /odoo-test:dashboard trong Claude, Codex hoặc agy để agent nhận việc.':request.status==='failed'?request.messages.at(-1)?.text:last;
+  return <Paper elevation={0} className={'agent-compact '+request.status} aria-live="polite" aria-busy={active}>
+   <span className="work-icon">{Icon?<Icon/>:<CircularProgress size={16} thickness={6}/>}</span>
+   <strong>{titles[request.type][request.status==='done'?1:request.status==='failed'?2:0]}</strong>
+   <small>{status} · {clock(seconds)}</small>
+   {note&&<span className="agent-compact-note" title={note}>{note}</span>}
+  </Paper>;
+ }
  return <Paper elevation={0} className={'product-card agent-work '+request.status} aria-live="polite" aria-busy={active}>
   <div className="work-head">
    <span className="work-icon">{Icon?<Icon/>:<CircularProgress size={26} thickness={5}/>}</span>
@@ -74,7 +84,7 @@ export function MissingRecipes({detail,agent,onAsk,asked}:{detail:SessionDetail;
  const working=asked&&(asked.status==='pending'||asked.status==='running');
  if(working)return <AgentWork request={asked} agent={agent}/>;
  if(!left)return null;
- return <Alert className="missing-recipes" severity="warning" action={<Control tone="tonal" onClick={onAsk}>Chuẩn bị các case còn lại</Control>}>
-  <strong>{left} case chưa được chuẩn bị, nên chưa test được.</strong> Chuẩn bị chỉ là bước đầu: các case này vẫn phải chạy.
+ return <Alert className="missing-recipes" severity="warning" action={<Control tone="tonal" onClick={onAsk}>Chuẩn bị script cho các case còn lại</Control>}>
+  <strong>{left} case chưa có script.</strong> Vẫn chạy được: khi chạy, AI tự điều khiển các case này. Chuẩn bị trước để chạy ổn định hơn.
  </Alert>;
 }
