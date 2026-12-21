@@ -245,7 +245,7 @@ Cái lấy từ code cũ có chọn lọc: bộ đọc ô gộp (`workbook.py`),
 7. Skill (5 file `SKILL.md`), thử qua Claude, rồi Codex và agy.
 8. Release 3.0.0.
 
-Mỗi bước kết thúc bằng test xanh và `deslop-please --lang python plugin` sạch trên Windows, rồi commit riêng.
+Mỗi bước kết thúc bằng test xanh và `deslop-please --lang python` sạch trên Windows, rồi commit riêng.
 
 ## 7. Quyết định đã chốt
 
