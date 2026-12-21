@@ -136,8 +136,6 @@ export function WorkspaceView({workspace,requests,agent,onCopy,onSession,onAnaly
       <code>{a.id}</code><span>{a.file}</span><small>{a.analysed?a.ready+' sẵn sàng · '+a.needsInfo+' cần thông tin':'chưa có analysis'}</small><ChevronRightRounded className="mi"/>
      </ButtonBase>):<p className="muted">Chưa có file nào được phân tích.</p>}
     </Paper>
-   </div>
-   <div className="workspace-col" aria-label="Phiên kiểm thử">
     <Paper elevation={0} className="product-card session-card">
      <div className="product-card-top"><h2>Phiên kiểm thử</h2><small>{workspace.sessions.length} phiên</small></div>
      {workspace.sessions.length?workspace.sessions.map(s=><ButtonBase className="workspace-session-row" key={s.id} onClick={()=>onSession(s.id)}>
