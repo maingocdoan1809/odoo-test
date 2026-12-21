@@ -209,3 +209,11 @@ def test_the_report_has_a_summary_and_a_sheet_per_case_with_the_picture(fake_bro
     capsys.readouterr()
     assert main(["session", "show", session_id]) == 0
     assert "TC-SO-01" in capsys.readouterr().out
+
+
+def test_every_command_output_carries_how_long_it_took(fake_browser):
+    fake_browser("t", {"menu": ok()})
+    client.call("t", "do", {"command": "menu", "args": {"path": "Sales"}, "op": "menu", "meta": {"case": "", "command": "c1"}})
+    output = [json.loads(line) for line in (client.directory("t") / "commands.jsonl").read_text().splitlines()][-1]
+    assert output["event"] == "output" and isinstance(output["ms"], int) and output["ms"] >= 0
+    client.call("t", "close")

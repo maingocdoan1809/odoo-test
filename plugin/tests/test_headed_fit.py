@@ -44,3 +44,17 @@ def test_headed_browsers_start_maximised_and_headless_ones_do_not(monkeypatch):
     chromium.launch(pw, headless=False)
     chromium.launch(pw, headless=True)
     assert seen[0]["args"] == ["--start-maximized"] and "--start-maximized" not in seen[1].get("args", [])
+
+
+def test_maximize_asks_the_window_not_the_viewport():
+    sent = []
+
+    class Session:
+        def send(self, method, params=None):
+            sent.append((method, params))
+            return {"windowId": 7}
+
+    page = SimpleNamespace(context=SimpleNamespace(new_cdp_session=lambda page: Session()), wait_for_timeout=lambda ms: None)
+    chromium.maximize(page)
+    assert sent == [("Browser.getWindowForTarget", None), ("Browser.setWindowBounds", {"windowId": 7, "bounds": {"windowState": "maximized"}})]
+    chromium.maximize(SimpleNamespace(context=SimpleNamespace(new_cdp_session=lambda page: (_ for _ in ()).throw(RuntimeError("x")))))   # never breaks a run

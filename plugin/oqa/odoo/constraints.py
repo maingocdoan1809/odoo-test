@@ -3,6 +3,7 @@
 These are the server-side rules the view does not show (for example: a ticket of type Incident needs a classification).
 """
 import ast
+import warnings
 from pathlib import Path
 
 
@@ -17,7 +18,9 @@ def scan(source_dir, models=None):
         if any(part.startswith(".") or part == "__pycache__" for part in py.parts):
             continue
         try:
-            tree = ast.parse(py.read_text(encoding="utf-8-sig", errors="replace"))
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)         # Odoo addons have old-style escapes: not our noise to print
+                tree = ast.parse(py.read_text(encoding="utf-8-sig", errors="replace"))
         except (OSError, SyntaxError):
             continue
         for node in tree.body:
