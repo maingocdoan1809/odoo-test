@@ -53,7 +53,7 @@ Hai pha, vì AI không nên tự tạo script cho từng file.
 
 1. `oqa analyze read`: bộ đọc ô gộp in mỗi sheet thành lưới có tọa độ. Ô gộp được tách rõ: ô `D5:D9` có chữ, các ô con trỏ về khối gốc. Sao chép file vào `analyses/<id>/source.xlsx`.
 2. AI đọc toàn bộ đầu ra, cộng với context của workspace (sitemap, BD, tên model/field thật). AI viết `analysis.json`: tách case, tách bước (mỗi dòng đánh số là một bước), gắn kết quả mong đợi đúng bước, viết lại câu viết tắt hoặc ngầm hiểu cho rõ, đổi tên màn hình thành menu/model thật của Odoo.
-3. `oqa analyze submit` kiểm tra: schema cố định, mỗi `quote` có trong `cells.json` đúng từng chữ, mỗi `ref` tồn tại, không bước nào chứa hai dòng đánh số. Sai thì trả lỗi cụ thể để AI sửa và gửi lại.
+3. `oqa analyze submit` kiểm tra: schema cố định, mỗi `quote` có trong ô mà `ref` trỏ tới (so sánh sau khi gộp khoảng trắng, ref nằm trong ô gộp vẫn đúng), mỗi `expected` có `expected_source`, mỗi `ref` tồn tại, không bước nào chứa hai dòng đánh số. Sai thì trả lỗi cụ thể để AI sửa và gửi lại.
 4. Chỗ không suy ra được (thiếu vai trò, dữ liệu mẫu, tiền đề) thì AI ghi vào `questions`, `verdict` là `needs_info`. Không bịa.
 
 ### 3.3 create-workspace
@@ -127,7 +127,7 @@ workspaces/rtd/workspace.json
 
 ### Bước 3: `oqa analyze read ban-hang.xlsx --ws rtd`
 
-Output: `analyses/20261221-a1/cells.json`, in ra màn hình:
+Output: `analyses/a-20261221-130501-3f2a/cells.json`, in ra màn hình:
 ```
 sheet TC
   D5:D9 [merged, text từ D5]  "1. Mở Bán hàng > Báo giá\n2. Tạo báo giá mới, chọn KH\n3. Xác nhận"
@@ -136,22 +136,24 @@ sheet TC
 ```
 Sau khi AI viết `analysis.json` và `oqa analyze submit` thành công:
 ```json
-{"schema":"oqa.analysis/1","id":"20261221-a1","workspace":"rtd",
+{"format":"oqa.analysis/1","id":"a-20261221-130501-3f2a","workspace":"rtd",
  "source":{"file":"ban-hang.xlsx","sha256":"…"},
  "cases":[{"id":"TC-SO-01","title":"Xác nhận báo giá","sheet":"TC","verdict":"ready",
   "role":"Nhân viên bán hàng","precondition":"Có khách hàng Azure Interior",
   "steps":[
    {"n":1,"action":"Mở menu Bán hàng > Báo giá","expected":"Danh sách báo giá hiển thị",
-    "ref":"TC!D5:D9","quote":"1. Mở Bán hàng > Báo giá"},
+    "action_source":{"ref":"TC!D5:D9","quote":"1. Mở Bán hàng > Báo giá"},
+    "expected_source":{"ref":"TC!E5:E9","quote":"1. Danh sách báo giá hiện"}},
    {"n":3,"action":"Nhấn Xác nhận","expected":"Trạng thái là Đã xác nhận",
-    "ref":"TC!E5:E9","quote":"3. Trạng thái Đã xác nhận"}],
+    "action_source":{"ref":"TC!D5:D9","quote":"3. Xác nhận"},
+    "expected_source":{"ref":"TC!E5:E9","quote":"3. Trạng thái Đã xác nhận"}}],
   "questions":[]}]}
 ```
-`.odoo-test` thêm `workspaces/rtd/analyses/20261221-a1/{source.xlsx,cells.json,analysis.json}`.
+`.odoo-test` thêm `workspaces/rtd/analyses/a-20261221-130501-3f2a/{source.xlsx,cells.json,analysis.json}`.
 
 Lỗi mẫu của `submit`: `TC-SO-01 bước 1: action chứa 3 dòng đánh số, tách thành 3 bước.`
 
-### Bước 4: `oqa start rtd --analysis 20261221-a1`
+### Bước 4: `oqa start rtd --analysis a-20261221-130501-3f2a`
 
 Output: `session_id: s-20261221-9f3c` (kèm số case ready/needs_info).
 
