@@ -1,6 +1,6 @@
 {
   "name": "odoo-test",
-  "version": "2.8.0",
-  "description": "Odoo UI testcase automation: batch runs of many cases in one browser, live step events on the dashboard, multi-language evidence.",
+  "version": "3.0.0-dev",
+  "description": "Run Odoo UI testcases from Excel workbooks with screenshot evidence.",
   "author": "doanmn"
 }

@@ -1,9 +1,0 @@
-{
-  "name": "odoo-test",
-  "version": "2.8.0",
-  "description": "Odoo UI testcase automation: batch runs of many cases in one browser, live step events on the dashboard, multi-language evidence.",
-  "author": {
-    "name": "doanmn"
-  },
-  "repository": "https://github.com/maingocdoan1809/odoo-test"
-}

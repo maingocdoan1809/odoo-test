@@ -1,0 +1,256 @@
+# odoo-test v3: kế hoạch
+
+Trạng thái: bản nháp để duyệt, chưa có code. Code cũ để tham khảo ở branch `studio-hybrid` (`git show studio-hybrid:plugin/oqa/<file>`).
+
+## 1. Mục tiêu và phạm vi
+
+Một plugin cho Claude Code, Codex và Antigravity. Người dùng đưa file Excel testcase, plugin chạy trên Odoo có sẵn và trả kết quả kèm ảnh. Mọi thứ xoay quanh CLI `oqa`. Skill chỉ nói cho agent biết gọi `oqa` lệnh nào, theo thứ tự nào.
+
+Bỏ hẳn: Studio (backend, web, packaging), sqlite `oqa.db`, knowledge, judge, regress. Giữ lại ý tưởng: Hybrid (recipe, journal, repair), bộ đọc ô gộp, sitemap/metadata Odoo, ảnh bằng chứng.
+
+Dashboard v3 là một web server cục bộ nhỏ, không phụ thuộc framework nặng, làm hai việc: form tạo workspace (mục 3.3, vì mật khẩu không nên đi qua khung chat) và trang xem kết quả, ảnh bằng chứng của session (mục 3.6). Nó chỉ đọc file trong `~/.odoo-test`, không điều khiển phiên chạy.
+
+## 2. Command và chức năng
+
+Một binary `oqa`, mỗi skill ứng với một nhóm lệnh. Mọi lệnh in JSON ra stdout khi có `--json`, mặc định in chữ cho người đọc. Exit code: 0 xong, 2 lỗi dùng sai, 3 thiếu điều kiện (ví dụ chưa init), 10 có case FAIL, 11 có case BLOCKED, 20 tạm dừng chờ AI sửa.
+
+| Skill | Lệnh | Chức năng |
+|---|---|---|
+| `init` | `oqa init [--fix]` | Kiểm tra và tạo `~/.odoo-test`, venv, browser, thêm `oqa` vào PATH. Có rồi thì chỉ báo |
+| `create-workspace` | `oqa workspace create NAME --mode ask\|dashboard` | Tạo workspace |
+| | `oqa workspace list`, `oqa workspace check NAME` | Liệt kê, thử đăng nhập và đọc version Odoo |
+| | `oqa workspace sitemap NAME` | Dựng sitemap menu/action/model của workspace |
+| | `oqa workspace bd add NAME PATH` | Đăng ký thư mục BD làm context cho analyze |
+| `analyze` | `oqa analyze read FILE.xlsx --ws NAME` | Đọc cả file, in từng sheet với ô gộp đã giải. Không đoán, không viết lại |
+| | `oqa analyze submit ANALYSIS.json --ws NAME` | Kiểm tra JSON AI viết và lưu thành một analysis |
+| | `oqa analyze show ID --ws NAME` | In analysis đã lưu |
+| `start` | `oqa start NAME --analysis ID` | Tạo session, đóng băng analysis, in `session_id` |
+| | `oqa recipe check SID [--case C]` | Kiểm tra recipe AI soạn (kiểu, tham chiếu, thao tác cho phép) |
+| | `oqa recipe approve SID` | Người dùng duyệt, ghi digest. Sau bước này recipe không đổi |
+| `run` | `oqa run SID [--case C] [--headed]` | Chạy các recipe đã duyệt |
+| | `oqa run SID --resume` | Chạy tiếp sau khi AI đã ghi bản sửa |
+| | `oqa run SID --stop` | Dừng, đối soát lệnh đang chạy |
+| | `oqa session show SID` | Trạng thái từng case, bước thiếu ảnh, lỗi |
+| | `oqa report SID` | Xuất `report.xlsx` từ `result.json` và ảnh |
+| | `oqa dashboard [--ws NAME] [--session SID]` | Mở trang xem kết quả và ảnh trong browser |
+
+Tên đầy đủ khớp bảng này. Không thêm lệnh ngoài bảng khi chưa sửa PLAN.md.
+
+## 3. Flow từng command
+
+### 3.1 init
+
+1. Xác định `~/.odoo-test` (hoặc `$ODOO_TEST_HOME`). Chưa có thì tạo, có rồi thì báo "đã có".
+2. Tìm Python 3.10+. Không có thì dừng, hướng dẫn người dùng cài, không tự cài.
+3. Tạo `venv/` nếu chưa có, cài dependency (`playwright`, `openpyxl`, `pydantic`). Có rồi thì so version, thiếu mới cài.
+4. Cài browser Chromium cho Playwright nếu chưa có.
+5. Ghi launcher vào `bin/` và thêm `bin/` vào PATH người dùng (Windows: biến môi trường User, Linux: dòng trong `~/.profile`). Mở terminal mới mới có hiệu lực, lệnh báo rõ điều này.
+6. In bảng OK/FAIL từng mục. `--fix` sửa mục sửa được.
+
+### 3.2 analyze
+
+Hai pha, vì AI không nên tự tạo script cho từng file.
+
+1. `oqa analyze read`: bộ đọc ô gộp in mỗi sheet thành lưới có tọa độ. Ô gộp được tách rõ: ô `D5:D9` có chữ, các ô con trỏ về khối gốc. Sao chép file vào `analyses/<id>/source.xlsx`.
+2. AI đọc toàn bộ đầu ra, cộng với context của workspace (sitemap, BD, tên model/field thật). AI viết `analysis.json`: tách case, tách bước (mỗi dòng đánh số là một bước), gắn kết quả mong đợi đúng bước, viết lại câu viết tắt hoặc ngầm hiểu cho rõ, đổi tên màn hình thành menu/model thật của Odoo.
+3. `oqa analyze submit` kiểm tra: schema cố định, mỗi `quote` có trong `cells.json` đúng từng chữ, mỗi `ref` tồn tại, không bước nào chứa hai dòng đánh số. Sai thì trả lỗi cụ thể để AI sửa và gửi lại.
+4. Chỗ không suy ra được (thiếu vai trò, dữ liệu mẫu, tiền đề) thì AI ghi vào `questions`, `verdict` là `needs_info`. Không bịa.
+
+### 3.3 create-workspace
+
+- Mode `ask`: agent hỏi URL, tên DB, login. Mật khẩu không hỏi qua chat. Agent nhắc người dùng chạy `! oqa workspace create NAME --url URL --db DB --login LOGIN`, lệnh tự hỏi mật khẩu bằng `getpass`.
+- Mode `dashboard`: `oqa workspace create NAME --mode dashboard` mở web server cục bộ `127.0.0.1` trên cổng trống, mở browser tới một form (URL, DB, login, mật khẩu). Gửi form thì server ghi workspace rồi tự tắt. Chỉ nghe loopback, token dùng một lần trong URL.
+- Cả hai: gọi `workspace check` ngay sau khi tạo. Lỗi kết nối báo nguyên văn. Không tạo, copy hay xóa database.
+- Skill hỏi mode trước nếu người dùng chưa nói.
+
+### 3.4 start
+
+1. `oqa start NAME --analysis ID`: kiểm tra workspace và analysis cùng tồn tại, copy analysis sang `sessions/<sid>/analysis.json` (đóng băng), tạo `session.json`, in `session_id`.
+2. AI soạn recipe cho từng case `ready`, dựa trên analysis, sitemap và metadata. Mỗi case một file `recipes/<case>.json`. Màn hình chưa biết thì khảo sát bằng `oqa inspect` (chỉ đọc).
+3. `oqa recipe check`: loại ID trùng, biến chưa định nghĩa, sai kiểu, thao tác ngoài danh sách cho phép, kỳ vọng không có lệnh kiểm tra UI, selector CSS hay sleep.
+4. Người dùng xem tóm tắt (số case, số lệnh, lệnh ghi dữ liệu) rồi `oqa recipe approve`. Hệ thống ghi `approval.json` chứa digest sha256 của từng recipe.
+
+### 3.5 run
+
+Theo cơ chế Hybrid hiện có (R1–R4 ở `studio-hybrid:docs/OQA-HYBRID-PLAN.md`), rút gọn còn những phần CLI cần.
+
+1. Kiểm tra digest từng recipe khớp `approval.json`. Lệch thì dừng.
+2. Mở một browser cho mỗi nhóm case cùng workspace, môi trường, profile, ngôn ngữ. Case đổi cài đặt toàn cục chạy riêng, tuần tự.
+3. Với từng lệnh: ghi ý định vào journal (fsync) → thực hiện một thao tác UI → ghi kết quả, đầu ra và cursor mới trong cùng giao dịch. Mỗi lệnh `shot` lưu ảnh vào `evidence/<case>/`.
+4. Lỗi kỹ thuật (không tìm thấy control, timeout đọc): thử lại một lần. Vẫn lỗi thì case sang PAUSED, ghi `repair/<case>.request.json` (script liên quan, lỗi, snapshot màn hình, ảnh), lệnh thoát với code 20. Agent ghi `repair/<case>.patch.json`, chạy `oqa run SID --resume`. Chỉ được sửa cách định vị hoặc thao tác tương đương ở lệnh chưa chạy. Cấm sửa kỳ vọng, dữ liệu, thêm lệnh ghi. Tối đa hai lần sửa mỗi lệnh.
+5. Lệnh ghi mà không rõ kết quả (timeout, mất kết nối): khóa mọi lệnh ghi của case, đối soát bằng UI rồi mới tiếp. Không lặp lại Save để chụp ảnh.
+6. Kết quả theo từng điểm kỳ vọng: PASS cần actual đọc từ UI khớp expected từ testcase. Sai nghiệp vụ có bằng chứng là FAIL. Thiếu proof hoặc lỗi công cụ là BLOCKED.
+7. Ghi `result.json` (từng case, từng bước, expected, actual, ảnh) và in tóm tắt.
+
+### 3.6 report và dashboard
+
+- `oqa report SID`: đọc `result.json` và `evidence/`, ghi `report.xlsx` vào thư mục session. Mỗi case một sheet, cột Step, Expected, Actual, Status, ảnh. Chạy lại được bất kỳ lúc nào, không đụng đến kết quả đã ghi. Run xong tự gọi `report`, lỗi xuất báo cáo không đổi kết quả test.
+- `oqa dashboard`: mở `127.0.0.1` trên cổng trống, token dùng một lần trong URL. Trang gồm danh sách workspace, session, từng case với bước, expected, actual và ảnh. Đọc trực tiếp `result.json` và journal nên xem được cả khi session đang chạy hoặc tạm dừng. Cùng server này phục vụ form tạo workspace ở 3.3.
+
+## 4. Ví dụ input/output và thay đổi ở `~/.odoo-test`
+
+Giả sử file `ban-hang.xlsx` có sheet `TC`, case `TC-SO-01` ở dòng 5–9 với ô bước `D5:D9` gộp.
+
+### Bước 1: `oqa init`
+
+Input: không có.
+
+Output (chữ):
+```
+OK    home        C:\Users\maido\.odoo-test
+OK    python      3.12.4
+OK    venv        playwright 1.49, openpyxl 3.1
+OK    chromium    đã cài
+OK    PATH        đã thêm ...\.odoo-test\bin (mở terminal mới để dùng)
+```
+`.odoo-test` sau bước:
+```
+config.json      {"version":"3.0.0-dev","plugin":"<đường dẫn plugin>"}
+venv/  bin/oqa  bin/oqa.cmd
+```
+
+### Bước 2: `oqa workspace create rtd --mode dashboard`
+
+Input: người dùng điền form (url `http://localhost:8069`, db `rtd`, login `admin`, mật khẩu).
+
+Output: `Workspace rtd đã tạo. Kết nối OK, Odoo 17.0.` 
+
+`.odoo-test` thêm:
+```
+secrets.json                    {"rtd/main/admin":"<mật khẩu>"}   (quyền 600)
+workspaces/rtd/workspace.json
+```
+```json
+{"name":"rtd","envs":{"main":{"url":"http://localhost:8069","db":"rtd"}},
+ "profiles":{"admin":{"login":"admin"}},"lang":"vi","test_prefix":"AUTO_TEST_"}
+```
+
+### Bước 3: `oqa analyze read ban-hang.xlsx --ws rtd`
+
+Output: `analyses/20261221-a1/cells.json`, in ra màn hình:
+```
+sheet TC
+  D5:D9 [merged, text từ D5]  "1. Mở Bán hàng > Báo giá\n2. Tạo báo giá mới, chọn KH\n3. Xác nhận"
+  E5:E9 [merged]              "1. Danh sách báo giá hiện\n2. Form mở ở Nháp\n3. Trạng thái Đã xác nhận"
+  B5 "TC-SO-01"   C5 "Xác nhận báo giá"
+```
+Sau khi AI viết `analysis.json` và `oqa analyze submit` thành công:
+```json
+{"schema":"oqa.analysis/1","id":"20261221-a1","workspace":"rtd",
+ "source":{"file":"ban-hang.xlsx","sha256":"…"},
+ "cases":[{"id":"TC-SO-01","title":"Xác nhận báo giá","sheet":"TC","verdict":"ready",
+  "role":"Nhân viên bán hàng","precondition":"Có khách hàng Azure Interior",
+  "steps":[
+   {"n":1,"action":"Mở menu Bán hàng > Báo giá","expected":"Danh sách báo giá hiển thị",
+    "ref":"TC!D5:D9","quote":"1. Mở Bán hàng > Báo giá"},
+   {"n":3,"action":"Nhấn Xác nhận","expected":"Trạng thái là Đã xác nhận",
+    "ref":"TC!E5:E9","quote":"3. Trạng thái Đã xác nhận"}],
+  "questions":[]}]}
+```
+`.odoo-test` thêm `workspaces/rtd/analyses/20261221-a1/{source.xlsx,cells.json,analysis.json}`.
+
+Lỗi mẫu của `submit`: `TC-SO-01 bước 1: action chứa 3 dòng đánh số, tách thành 3 bước.`
+
+### Bước 4: `oqa start rtd --analysis 20261221-a1`
+
+Output: `session_id: s-20261221-9f3c` (kèm số case ready/needs_info).
+
+Recipe AI soạn (`recipes/TC-SO-01.json`, rút gọn):
+```json
+{"case":"TC-SO-01","binding":{"ws":"rtd","env":"main","profile":"admin"},
+ "commands":[
+  {"id":"c1","step":1,"op":"menu","args":{"path":"Bán hàng > Báo giá"}},
+  {"id":"c2","step":2,"op":"new","args":{}},
+  {"id":"c3","step":2,"op":"set","args":{"values":{"partner_id":"Azure Interior"}}},
+  {"id":"c4","step":3,"op":"click","args":{"name":"action_confirm"}},
+  {"id":"c5","step":3,"op":"expect.field","args":{"name":"state","equals":"Đã xác nhận"}},
+  {"id":"c6","step":3,"op":"shot","args":{"caption":"Báo giá đã xác nhận"}}],
+ "expected":[{"step":3,"ref":"TC!E5:E9","check":"c5"}]}
+```
+Sau `oqa recipe check` và `oqa recipe approve`:
+```
+OK  TC-SO-01  6 lệnh, 1 lệnh ghi (c2..c4), digest 7be1…
+```
+`.odoo-test` thêm `workspaces/rtd/sessions/s-20261221-9f3c/{session.json,analysis.json,recipes/,approval.json}`.
+
+### Bước 5: `oqa run s-20261221-9f3c`
+
+Output:
+```
+TC-SO-01  PASS   6/6 lệnh   3 ảnh
+Tổng: 1 PASS, 0 FAIL, 0 BLOCKED
+```
+Trường hợp lỗi kỹ thuật ở c4: thoát code 20 và in
+```
+TC-SO-01  PAUSED tại c4: không thấy nút "action_confirm". Yêu cầu sửa: repair/TC-SO-01.request.json
+```
+`.odoo-test` thêm:
+```
+sessions/<sid>/journal/TC-SO-01.log         append-only, fsync từng sự kiện
+sessions/<sid>/evidence/TC-SO-01/c6.png
+sessions/<sid>/result.json
+sessions/<sid>/report.xlsx
+sessions/<sid>/repair/TC-SO-01.request.json (chỉ khi tạm dừng)
+```
+`result.json` (rút gọn):
+```json
+{"session":"s-20261221-9f3c","cases":[{"id":"TC-SO-01","status":"PASS",
+ "steps":[{"n":3,"expected":"Trạng thái là Đã xác nhận","actual":"Đã xác nhận",
+           "shot":"evidence/TC-SO-01/c6.png","status":"PASS"}]}]}
+```
+
+## 5. Tổ chức code
+
+```
+plugin/oqa/
+  __main__.py            python -m oqa
+  cli.py                 argparse, nối lệnh với module trong commands/ (~150 dòng)
+  home.py                đường dẫn trong ~/.odoo-test, đọc/ghi JSON nguyên tử, UTF-8
+  errors.py              OqaError, exit code
+  commands/
+    init.py  workspace.py  analyze.py  start.py  run.py  session.py
+  workbook/
+    reader.py            đọc xlsx, giải ô gộp -> cells.json     (nhập: file; xuất: lưới ô)
+  analysis/
+    schema.py            pydantic: analysis.json cố định
+    validate.py          kiểm quote/ref/tách bước
+  odoo/
+    rpc.py  sitemap.py   chỉ đọc, dùng cho workspace check, sitemap, form plan
+  recipe/
+    schema.py  check.py  approve.py   kiểu, tham chiếu, digest
+  hybrid/
+    journal.py  runner.py  repair.py  tiếp nối từ code cũ
+  browser/
+    daemon.py  ui.py     Playwright, lệnh UI theo role/label/text
+  report/
+    xlsx.py              result.json + evidence -> report.xlsx
+  dashboard/
+    server.py            web server loopback, token một lần
+    workspace_form.py    form tạo workspace
+    results_view.py      trang xem session, case, ảnh
+```
+
+Quy tắc: `commands/` chỉ đọc đối số và gọi module khác, không chứa logic. Module ở dưới không import `commands/`. Mỗi module ~400–600 dòng. Mỗi input/output ở mục 4 là một test tương ứng trong `plugin/tests/`, dùng workbook mẫu nhỏ và Odoo giả (không cần Odoo thật), cộng một test live chạy bằng cờ riêng.
+
+Cái lấy từ code cũ có chọn lọc: bộ đọc ô gộp (`workbook.py`), journal/runner/schema Hybrid, `command_spec.py` (danh sách thao tác cho phép), bài học trong `ui/`. Cái bỏ: sqlite store, daemon dashboard, session cũ, judge, knowledge, hơn 20 file trong `ui/` chỉ làm cho một widget.
+
+## 6. Thứ tự làm
+
+1. Khung: `home.py`, `cli.py`, `init`, test. Chạy được `oqa init` trên Windows.
+2. `workspace` (ask, rồi dashboard) và `check`.
+3. `workbook/reader` và `analyze` (read, submit, show) với validate.
+4. `recipe` và `start`.
+5. `hybrid` và `browser`, rồi `run` với một case thật trên Odoo `rtd`.
+6. `report` và `dashboard` (trang kết quả).
+7. Skill (5 file `SKILL.md`), thử qua Claude, rồi Codex và agy.
+8. Release 3.0.0.
+
+Mỗi bước kết thúc bằng test xanh và `deslop-please --lang python plugin` sạch trên Windows, rồi commit riêng.
+
+## 7. Quyết định đã chốt
+
+1. `.odoo-test` ở home: `~/.odoo-test`, đổi bằng `ODOO_TEST_HOME`.
+2. Bỏ sqlite, dùng file JSON thuần.
+3. Soạn recipe nằm trong `start`.
+4. Dashboard gồm cả form tạo workspace và trang xem kết quả, ảnh.
+5. Có báo cáo Excel: `oqa report SID`.

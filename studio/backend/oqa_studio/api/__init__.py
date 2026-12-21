@@ -1,1 +1,0 @@
-"""Versioned Studio HTTP contracts."""

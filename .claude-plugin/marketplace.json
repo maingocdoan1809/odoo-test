@@ -1,6 +1,6 @@
 {
   "name": "odoo-test-marketplace",
-  "description": "Odoo QA automation plugin (oqa v2)",
+  "description": "Odoo UI testcase automation (oqa v3)",
   "owner": {
     "name": "doanmn"
   },

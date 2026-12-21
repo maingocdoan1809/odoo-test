@@ -1,24 +1,93 @@
-# oqa v2: instructions for coding agents (Codex, Copilot, Claude)
+# odoo-test v3
 
-Same rules as [CLAUDE.md](CLAUDE.md). Read PLAN.md, LESSONS.md and HANDOFF.md **only when you change the code of this tool**. When you only run testcases with the `odoo-test` skill, read nothing else: every file you read stays in your context and is paid again on every command (a run that read them used 120k tokens per call).
+Plugin cho Claude Code, Codex và Antigravity (agy). Plugin đọc file testcase Excel, chạy test trên Odoo bằng UI thật và trả kết quả kèm ảnh bằng chứng. Mọi thứ xoay quanh CLI `oqa`. Skill chỉ là lớp mỏng gọi `oqa`.
 
-## Environment rules (set by the user, 2026-12-03)
+Branch `v3` làm lại từ đầu. Code cũ nằm ở branch `studio-hybrid` và `v2`, chỉ để tham khảo (`git show studio-hybrid:<path>`), không copy nguyên khối.
 
-- **Windows is the primary platform.** WSL is only a workaround for Windows, never the target. Verify every change on Windows first.
-- **Odoo is the user's existing install:** config `C:\Users\maido\odoo-dev\odoo.conf` (http_port 8069, Postgres 127.0.0.1:5432, data_dir `C:\Users\maido\odoo-dev\data`). Use the databases that already exist there.
-- **Never create, clone, copy, drop or restore a database or filestore.** Do not create a new Odoo/Docker environment. Use only what the user already has. If something is missing, ask.
-- The WSL workspace `astralink_local` (port 8081) mentioned in HANDOFF.md is not the Windows environment.
+Thiết kế, danh sách command và ví dụ input/output nằm ở [PLAN.md](PLAN.md). Đọc PLAN.md khi sửa code của tool. Khi chỉ chạy testcase bằng skill thì không cần đọc, mỗi file đọc thêm đều tốn context ở mọi lệnh sau.
 
-- Layout: `plugin/` holds the `oqa` engine, skills, and plugin tests; `studio/` holds OQA Studio (`backend/`, `web/`, `packaging/`, `tests/`); `docs/` holds Studio and Hybrid design/plan docs.
-- Test on Windows:
-  - Plugin: `$env:PYTHONPATH='plugin'; & "$env:USERPROFILE\.odoo-test-v2\venv\Scripts\python.exe" -m pytest plugin/tests`
-  - Studio backend: `$env:PYTHONPATH='plugin;studio\backend'; & "$env:USERPROFILE\.odoo-test-v2\venv\Scripts\python.exe" -m pytest studio/tests/backend`
-  - Studio web: `Set-Location studio\web; npm test -- --run`
-- Every Odoo-base lesson goes into `plugin/oqa/ui/` with a test. Scripts never contain CSS, ids, action numbers, sleeps or values of one run.
-- RPC writes only in `o.setup()`; what a testcase checks is verified on the screen.
-- Keep modules focused (~400–600 lines where practical, no strict 400-line cap).
-- Test on WSL: the env is already there, do not report python/pytest as missing. `python` is not on PATH, use the existing venv:
-  `cd /home/doanmn/odoo-test-v2; PYTHONPATH=plugin ~/.odoo-test-v2/venv/bin/python -m pytest plugin/tests` (has playwright, openpyxl, pytest). See HANDOFF.md sections 2–3.
-- Install the plugin for Claude, Codex and agy from git (`maingocdoan1809/odoo-test`, branch `v2`), not from a local folder. Commit and push first, then:
-  Claude `claude plugin update odoo-test@odoo-test-marketplace` + `/reload-plugins`; Codex `codex plugin marketplace upgrade odoo-test-marketplace`;
-  agy (no marketplace, always overwrites) `agy plugin install https://github.com/maingocdoan1809/odoo-test/tree/v2`.
+## 1. Tool làm gì
+
+Nhận file Excel testcase (định dạng không cố định), chạy từng case trên Odoo có sẵn, ghi PASS/FAIL/BLOCKED theo kết quả nhìn thấy trên màn hình, kèm ảnh từng bước.
+
+Người dùng đi qua 5 skill, mỗi skill ứng với một nhóm lệnh `oqa`:
+
+| Skill | Lệnh `oqa` | Việc |
+|---|---|---|
+| `odoo-test:init` | `oqa init` | Tạo `~/.odoo-test`, python env, thêm `oqa` vào PATH. Có rồi thì báo |
+| `odoo-test:create-workspace` | `oqa workspace create` | Tạo workspace (URL, DB, login). Hai mode: `ask`, `dashboard` |
+| `odoo-test:analyze` | `oqa analyze` | Đọc cả file Excel, viết lại thành `analysis.json` có cấu trúc cố định |
+| `odoo-test:start <workspace>` | `oqa start` | Mở phiên test từ một analysis, soạn và duyệt recipe |
+| `odoo-test:run <session_id>` | `oqa run`, `oqa report`, `oqa dashboard` | Chạy các recipe đã duyệt bằng cơ chế Hybrid, xuất báo cáo Excel, xem kết quả và ảnh |
+
+## 2. Quy trình test
+
+`init` → `create-workspace` → `analyze` → `start` → `run`. Chi tiết từng bước và ví dụ nằm ở PLAN.md mục 3 và 4.
+
+- Analyze do AI đọc file, không có script parse theo mẫu. Script duy nhất là bộ đọc ô gộp để AI không đọc sai dòng. AI viết lại câu cho rõ nghĩa dựa vào BD và context của workspace, nhưng `quote` phải trích đúng chữ trong file.
+- Start soạn toàn bộ recipe (danh sách lệnh UI) trước khi chạy, người dùng duyệt, hệ thống đóng băng bằng digest.
+- Run thực hiện từng lệnh, giữ một browser, ghi journal bền vững. Chỉ gặp lỗi kỹ thuật mới tạm dừng và nhờ AI sửa cách thao tác. Không bao giờ sửa kỳ vọng.
+- Kết quả đến từ màn hình. Giá trị kỳ vọng lấy từ testcase, giá trị thực tế đọc từ UI. RPC chỉ ghi dữ liệu trong bước setup đã duyệt.
+
+## 3. Thư mục dữ liệu `~/.odoo-test`
+
+Mọi input và output của tool nằm trong thư mục này (đổi bằng biến `ODOO_TEST_HOME`). Không ghi vào thư mục dự án của người dùng. Không dùng AppData: Python Store trên Windows ảo hóa thư mục đó.
+
+```
+~/.odoo-test/
+  config.json            phiên bản, đường dẫn plugin
+  venv/                  python env của oqa
+  bin/oqa, oqa.cmd       launcher, được thêm vào PATH khi init
+  secrets.json           mật khẩu (quyền 600), không nằm trong workspace
+  workspaces/<ws>/       workspace.json, sitemap, bd
+    analyses/<id>/       source.xlsx, cells.json, analysis.json
+    sessions/<sid>/      session.json, recipes, journal, evidence, result.json, report.xlsx
+```
+
+## 4. Cấu trúc repo
+
+```
+AGENTS.md  CLAUDE.md  README.md  PLAN.md
+.claude-plugin/  .codex-plugin/  .agents/      manifest cho từng client
+plugin/
+  plugin.json
+  bin/                 launcher oqa, oqa.cmd
+  skills/<tên>/SKILL.md
+  oqa/                 package Python
+  tests/
+```
+
+Package `oqa` chia theo việc, mỗi module một trách nhiệm, khoảng 400–600 dòng. Layout chi tiết ở PLAN.md mục 5.
+
+## 5. Develop, build, release
+
+Plugin không có bước build: skill là markdown, `oqa` là Python chạy trực tiếp từ `plugin/`.
+
+Chạy test (Windows là nền tảng chính, chạy ở đây trước):
+
+- Windows: `$env:PYTHONPATH='plugin'; & "$env:USERPROFILE\.odoo-test\venv\Scripts\python.exe" -m pytest plugin/tests`
+- WSL: `PYTHONPATH=plugin ~/.odoo-test/venv/bin/python -m pytest plugin/tests`
+- Kiểm tra với Odoo thật: `oqa run <session_id>` trên workspace đã có.
+
+Release (cài từ git, không trỏ vào thư mục local):
+
+1. Sửa version ở `plugin/plugin.json`, `.codex-plugin/plugin.json` cho khớp nhau.
+2. Chạy lint và test, commit theo `[TAG] module: tóm tắt`, push `v3`.
+3. Cập nhật từng client:
+   - Claude: `claude plugin update odoo-test@odoo-test-marketplace`, rồi `/reload-plugins`.
+   - Codex: `codex plugin marketplace upgrade odoo-test-marketplace`.
+   - agy: `agy plugin install https://github.com/maingocdoan1809/odoo-test/tree/v3`.
+4. Máy mới: `claude plugin marketplace add maingocdoan1809/odoo-test#v3` rồi `claude plugin install odoo-test@odoo-test-marketplace`. Codex: `codex plugin marketplace add maingocdoan1809/odoo-test --ref v3` rồi `codex plugin add odoo-test@odoo-test-marketplace`.
+
+Lint: chạy `deslop-please --lang python plugin` từ gốc repo và sửa hết lỗi trước khi commit. Các lint: module-cycle, tangle, field-leak, shallow-module, wide-directory, long-file, time-in-test. Nợ cũ ghi vào file allow bằng `--update-allow`, lỗi mới vẫn fail. Trên WSL gọi `/mnt/c/Users/doanmn/.local/bin/deslop-please.exe`.
+
+## 6. Quy tắc
+
+- Windows là nền tảng chính. WSL chỉ là đường vòng, không phải đích. Kiểm tra mọi thay đổi trên Windows trước.
+- Odoo là bản người dùng đã cài: config `C:\Users\maido\odoo-dev\odoo.conf` (http_port 8069, Postgres 127.0.0.1:5432, data_dir `C:\Users\maido\odoo-dev\data`). Dùng các database có sẵn.
+- Không tạo, clone, copy, drop hay restore database hoặc filestore. Không dựng môi trường Odoo/Docker mới. Thiếu gì thì hỏi.
+- Mật khẩu chỉ nằm trong `secrets.json`, không vào log, journal, recipe hay báo cáo.
+- Script và recipe không chứa CSS selector, id kỹ thuật, số action, sleep hay giá trị của một lần chạy cụ thể. Locator theo role, label, text, tên field.
+- Mỗi bài học về Odoo vào code của tool kèm test, không chỉ viết vào prompt.
+- Dùng CLI đang điều phối công việc để phân tích, viết và sửa recipe.
+- Commit theo skill `odoo-commit-message-guidelines`, nội dung tiếng Việt.
