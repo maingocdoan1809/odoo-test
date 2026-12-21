@@ -8,6 +8,7 @@ Executor contract: `perform(command) -> {"status", "actual", "value", "message"}
   unknown   something went wrong after the action started: the effect is not known
   blocked   the screen cannot be tested (missing setting, bad command): nothing to repair
 `snapshot(name)` saves a picture and returns its path; `controls()` lists what is visible.
+`button_context(op, before, after)` identifies an unambiguous replacement on the current screen.
 
 The state (cursor, outputs, steps, patches) is saved after every command. A paused case resumes from it in a new process.
 """
@@ -23,6 +24,12 @@ def new_state():
             "repairs": {}, "writes_locked": False, "paused": None}
 
 
+def drive_request(case, executor, why="no approved script: the AI drives this case"):
+    """Keep the live screen and the frozen testcase together for the agent."""
+    return {"case": case["id"], "command": "drive", "mode": "drive", "error": why, "testcase": case,
+            "controls": executor.controls(), "screenshot": executor.snapshot(f"{case['id']}/drive-start")}
+
+
 def resolve(value, outputs):
     if isinstance(value, dict):
         return outputs[value["ref"]] if set(value) == {"ref"} else {k: resolve(v, outputs) for k, v in value.items()}
@@ -30,10 +37,11 @@ def resolve(value, outputs):
 
 
 class CaseRun:
-    def __init__(self, case, recipe, executor, journal: Journal, state, save, stopped=lambda: False):
+    def __init__(self, case, recipe, executor, journal: Journal, state, save, stopped=lambda: False, *, button_fixes=()):
         self.case, self.recipe, self.executor, self.journal = case, recipe, executor, journal
         self.state, self.save, self.stopped = state, save, stopped
         self.commands = recipe["commands"]
+        self.button_fixes = button_fixes
         self.checks = {e["check"]: e["step"] for e in recipe["expected"]}
         self.analysis_steps = {s["n"]: s for s in case["steps"]}
 
@@ -82,6 +90,15 @@ class CaseRun:
             command = self.command(index)
             if index and self.commands[index - 1]["step"] != command["step"]:
                 self.close_step(self.commands[index - 1]["step"])
+            fix = None
+            if command["id"] in self.state["patches"]:
+                fix = repair.button_fix(self.executor, self.commands[index], command["args"], self.case["id"])
+            elif self.button_fixes:
+                reused = repair.reusable_button(self.executor, command, self.button_fixes)
+                if reused:
+                    self.journal.add("patch-reused", case=self.case["id"], command=command["id"], **reused)
+                    self.state["patches"][command["id"]] = reused["after"]
+                    command = {**command, "args": reused["after"]}
             outcome, reason = self.execute(command)
             if outcome == PAUSED:
                 self.state.update(status=PAUSED, reason=reason)
@@ -90,9 +107,25 @@ class CaseRun:
             if outcome != PASS:
                 self.close_step(command["step"], failed=True)
                 return self.finish(outcome, reason)
+            if fix:
+                self.state.setdefault("button_fixes", []).append(fix)
             self.state["cursor"] += 1
             self.save()
-        self.close_step(self.commands[-1]["step"])
+        last = self.commands[-1]["step"]
+        if self.recipe.get("handoff"):
+            if self.stopped():
+                return self.finish(STOPPED, "stopped by the user")
+            if last in self.checks.values():
+                self.close_step(last)
+            request = drive_request(self.case, self.executor, "script finished its prepared actions; continue from the current screen")
+            request["executed"] = [self.command(i) for i in range(len(self.commands))]
+            request["remaining"] = [n for n in self.analysis_steps if n > last or (n == last and last not in self.checks.values())]
+            request["completed"] = [s for s in self.state["steps"].values() if s["n"] not in request["remaining"]]
+            self.state.update(status=PAUSED, reason=request["error"], paused=request, driven=True)
+            self.journal.add("paused", case=self.case["id"], command="drive", mode="drive", remaining=request["remaining"])
+            self.save()
+            return self.result()
+        self.close_step(last)
         return self.finish(PASS)
 
     def close_step(self, n, failed=False):

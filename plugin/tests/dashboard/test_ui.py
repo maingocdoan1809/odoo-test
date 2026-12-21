@@ -32,6 +32,39 @@ def page(monkeypatch, ready_home):
     server.server_close()
 
 
+def test_upload_design_then_view_its_sources_and_the_case_conflict(page, started, tmp_path):
+    from oqa.cli import main
+    from oqa.testcase import bd_store
+    from tests.testcase.test_bd import workbook, draft
+
+    page.goto(page.base + "/w/rtd")
+    with page.expect_file_chooser() as chooser:
+        page.get_by_role("button", name="Tải file BD").click()
+    chooser.value.set_files(str(workbook(tmp_path / "Sales.xlsx")))
+    page.get_by_text("Đang phân tích Basic Design").wait_for()
+    request = inbox.take_next()
+    assert request["type"] == "bd" and request["skill"] == "odoo-test:bd"
+    source = bd_store.status("rtd")[0]["path"]
+    read = bd_store.read("rtd", source)
+    entry = bd_store.submit("rtd", draft(read))
+    bd_store.skip("rtd", read["key"], "History", "Change log")
+    inbox.finish(request["id"], True, "Đã lưu một màn hình")
+    page.get_by_role("button", name="Báo giá · Sales.xlsx / Sales").click()
+    page.get_by_text("Ô gốc trong Excel").wait_for()
+    page.get_by_text("Sales!C3", exact=True).wait_for()
+    aid, data = started
+    data["cases"][0].update(verdict="needs_info", questions=[{"text": "Khách nào?", "ref": "TC!B5", "quote": "TC-SO-01"}],
+                            bd_refs=[{"page": entry["path"], "step": 2, "ref": "Sales!C3", "quote": "Phải có khách hàng",
+                                      "conflict": "BD yêu cầu nhập khách hàng"}])
+    target = tmp_path / "draft.json"
+    home.write_json(target, data)
+    assert main(["analyze", "submit", str(target), "--ws", "rtd"]) == 0
+    page.goto(page.base + f"/w/rtd/a/{aid}")
+    page.get_by_text("Xác nhận báo giá").first.click()
+    page.get_by_text("BD yêu cầu nhập khách hàng", exact=True).wait_for()
+    page.get_by_text("Sales.xlsx · Sales!C3", exact=False).wait_for()
+
+
 def test_a_workspace_is_created_from_the_form_and_a_wrong_password_says_so(page, odoo):
     page.goto(page.base + "/new")
     for name, value in (("name", "rtd"), ("url", odoo.url), ("db", "demo"), ("login", "admin"), ("password", "wrong")):
@@ -50,7 +83,7 @@ def test_uploading_a_workbook_asks_the_agent_and_the_page_shows_when_an_agent_an
     workspace.create("rtd", odoo.url, "demo", "admin", "secret")
     page.goto(page.base + "/w/rtd")
     page.get_by_text("Chưa có agent").first.wait_for()
-    page.set_input_files("input[type=file]", str(sample(tmp_path / "ban-hang.xlsx")))
+    page.set_input_files(".upload-card input[type=file]", str(sample(tmp_path / "ban-hang.xlsx")))
     page.get_by_text("gọi /odoo-test:dashboard để agent nhận việc").wait_for()
     request = inbox.all_requests()[0]
     assert (request["type"], request["params"]["workspace"], request["params"]["name"]) == ("analyze", "rtd", "ban-hang.xlsx")
@@ -85,7 +118,7 @@ def test_while_the_agent_analyses_the_input_is_hidden_and_its_steps_and_thoughts
     workspace.create("rtd", odoo.url, "demo", "admin", "secret")
     page.goto(page.base + "/w/rtd")
     page.get_by_text("Kéo file Excel vào đây").wait_for()
-    page.set_input_files("input[type=file]", str(sample(tmp_path / "ban-hang.xlsx")))
+    page.set_input_files(".upload-card input[type=file]", str(sample(tmp_path / "ban-hang.xlsx")))
     page.get_by_role("heading", name="Đang phân tích testcase").wait_for()
     assert page.get_by_text("Kéo file Excel vào đây").count() == 0                                   # the input is gone while work runs
     assert page.get_by_role("progressbar").count() >= 1
@@ -107,7 +140,7 @@ def test_a_failed_analysis_shows_the_reason_and_lets_the_user_try_again(page, od
     from oqa import workspace
     workspace.create("rtd", odoo.url, "demo", "admin", "secret")
     page.goto(page.base + "/w/rtd")
-    page.set_input_files("input[type=file]", str(sample(tmp_path / "ban-hang.xlsx")))
+    page.set_input_files(".upload-card input[type=file]", str(sample(tmp_path / "ban-hang.xlsx")))
     page.get_by_role("heading", name="Đang phân tích testcase").wait_for()                            # the request exists now
     inbox.finish(inbox.take_next()["id"], False, "File không có sheet nào đọc được")
     page.get_by_role("heading", name="Không phân tích được").wait_for()
@@ -124,11 +157,67 @@ def current(page):
 def test_a_finished_analysis_moves_the_page_to_the_analyze_step(page, started, session_id, ready_home, tmp_path):
     analysis_id, _ = started                                                                          # session_id stored this analysis
     page.goto(page.base + "/w/rtd")
-    page.set_input_files("input[type=file]", str(sample(tmp_path / "ban-hang.xlsx")))
+    page.set_input_files(".upload-card input[type=file]", str(sample(tmp_path / "ban-hang.xlsx")))
     page.get_by_role("heading", name="Đang phân tích testcase").wait_for()
     inbox.finish(inbox.take_next()["id"], True, "Đã lưu", {"analysis": analysis_id})
     page.wait_for_function("hash => location.hash === hash", arg=f"#/w/rtd/a/{analysis_id}")
     page.get_by_text("Xác nhận báo giá").first.wait_for()
+
+
+def test_live_analysis_shows_cases_and_keeps_skip_draft_until_submission(page, started, tmp_path):
+    from oqa.cli import main
+    _, analysis = started
+    page.goto(page.base + "/w/rtd")
+    page.set_input_files(".upload-card input[type=file]", str(tmp_path / "ban-hang.xlsx"))
+    page.get_by_role("heading", name="Đang phân tích testcase").wait_for()
+    request = inbox.take_next()
+    source = request["params"]["file"]
+    assert main(["analyze", "read", source, "--ws", "rtd"]) == 0
+    analysis["id"] = inbox.load(request["id"])["params"]["analysis"]
+    analysis["source"]["file"] = home.read_json(home.workspace_dir("rtd") / "analyses" / analysis["id"] / "cells.json")["file"]
+    draft = tmp_path / "progress.json"
+    home.write_json(draft, analysis)
+    assert main(["analyze", "progress", str(draft), "--ws", "rtd", "--total", "2"]) == 0
+    page.get_by_text("Đã phân tích 1/2 case").wait_for()
+    assert page.get_by_role("button", name="Xác nhận và chuẩn bị").is_disabled()
+    page.get_by_role("button", name="Bỏ qua TC-SO-01").click()
+    send = page.get_by_role("button", name="Gửi yêu cầu cho AI")
+    assert send.is_disabled()
+    analysis["cases"].append({**analysis["cases"][0], "id": "TC-SO-02"})
+    home.write_json(draft, analysis)
+    assert main(["analyze", "submit", str(draft), "--ws", "rtd"]) == 0
+    page.get_by_text("Đã phân tích 2/2 case").wait_for()
+    assert send.is_enabled()
+    page.get_by_role("button", name="Bỏ qua", exact=True).click()
+    assert page.get_by_role("button", name="Không bỏ qua TC-SO-01").is_visible()
+    assert page.get_by_text("TC-SO-02").count() == 0
+
+
+def test_run_follows_the_running_case_between_commands_and_returns_in_one_click(page, two_cases, monkeypatch):
+    from oqa.dashboard import jobs
+    monkeypatch.setattr(jobs, "running_for", lambda sid: {"id": "job", "status": "running"})
+    folder = session.find(two_cases)
+    home.write_json(folder / "results/TC-SO-02.json", {"id": "TC-SO-02", "status": "PAUSED", "steps": []})
+    home.write_json(folder / "run-state/TC-SO-02.json", {"status": "RUNNING", "steps": {}, "cursor": 0})
+    page.goto(page.base + f"/w/rtd/s/{two_cases}/run")
+    detail = page.locator(".run-detail")
+    detail.get_by_text("TC-SO-02", exact=True).wait_for()
+    detail.get_by_text("Đang chạy", exact=True).wait_for()
+    assert detail.bounding_box()["y"] < page.locator(".run-rail").bounding_box()["y"]
+    page.locator(".rail-group").get_by_text("Chưa chạy").click()
+    assert page.locator(".rail-case").count() == 1
+    page.locator(".rail-case").click()
+    detail.get_by_text("TC-SO-01", exact=True).wait_for()
+    page.get_by_role("button", name="Về case đang chạy").click()
+    detail.get_by_text("TC-SO-02", exact=True).wait_for()
+    assert page.locator(".rail-case").count() == 2
+    home.write_json(folder / "run-state/TC-SO-02.json", {"status": "PASS", "cursor": 1})
+    home.write_json(folder / "results/TC-SO-02.json", {"id": "TC-SO-02", "status": "PASS", "steps": []})
+    home.write_json(folder / "run-state/TC-SO-01.json", {"status": "RUNNING", "steps": {}, "cursor": 0})
+    detail.get_by_text("TC-SO-01", exact=True).wait_for()
+    page.locator(".rail-group").get_by_text("Đã chạy").click()
+    assert page.locator(".rail-case").count() == 1
+    assert "TC-SO-02" in page.locator(".rail-case").inner_text()
 
 
 def test_confirming_testcases_prepares_them_then_the_page_goes_to_run_and_a_finished_run_goes_to_the_report(page, session_id, started, tmp_path):
@@ -214,6 +303,18 @@ def test_skipped_cases_go_to_the_agent_with_the_send_button(page, open_question)
     assert store.skipped("rtd", open_question) == ["TC-SO-01"] and inbox.all_requests()[0]["params"]["skipped"] == 1
 
 
+def test_no_script_still_has_a_run_button_and_an_ai_handoff(page, session_id):
+    folder = session.find(session_id)
+    session.confirm(folder, ["TC-SO-01"])
+    page.goto(page.base + f"/w/rtd/s/{session_id}/run")
+    button = page.get_by_role("button", name="Chạy test", exact=True)
+    button.wait_for()
+    assert button.is_enabled()
+    home.write_json(folder / "run-state/TC-SO-01.json", {"status": "PAUSED", "steps": {}, "paused": {
+        "case": "TC-SO-01", "command": "drive", "mode": "drive", "error": "waiting"}})
+    page.get_by_text("AI điều khiển · TC-SO-01").wait_for()
+
+
 def test_a_partial_run_says_what_is_not_tested_and_offers_to_write_the_missing_recipes(page, two_cases):
     folder = session.find(two_cases)
     home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PASS", "cursor": 4, "steps": {}, "paused": None})
@@ -221,6 +322,7 @@ def test_a_partial_run_says_what_is_not_tested_and_offers_to_write_the_missing_r
     page.goto(page.base + f"/w/rtd/s/{two_cases}/run")
     page.get_by_text("Đã chạy 1/2 case, còn 1 chưa test").wait_for()                                   # not "Phiên đã hoàn tất"
     assert page.get_by_text("Phiên đã hoàn tất").count() == 0
+    assert page.get_by_role("button", name="Chạy tiếp 1 case").is_enabled()
     page.get_by_text("1 case chưa có script.").wait_for()
     page.get_by_role("button", name="Chuẩn bị script cho các case còn lại").click()
     page.get_by_text("1 case chưa có script.").wait_for(state="hidden")                                 # the run screen does not show the agent card

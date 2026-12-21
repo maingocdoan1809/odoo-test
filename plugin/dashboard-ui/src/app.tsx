@@ -117,7 +117,7 @@ function App(){
    const id=analysisId??lastAnalysis;
    return id?go(path.analysis(workspace.name,id)):go(path.workspace(workspace.name));
   }
-  const current=sid??workspace.sessions[0]?.id;
+  const current=sid??(analysisParams?analysis?.currentSession:workspace.sessions[0]?.id);
   if(!current){setNotice('Chưa có session. Phân tích testcase và soạn recipe trước.');return}
   go(path.session(workspace.name,current,next));
  };
@@ -141,13 +141,13 @@ function App(){
  else if(isHome||(!isNew&&!wsName))screen=<Home workspaces={workspaces} onCreate={()=>go(path.new)} onOpen={openWorkspace}/>;
  else if(isNew)screen=<NewWorkspace onBack={()=>go(path.home)} onOpen={name=>go(path.workspace(name))}/>;
  else if(!workspace)screen=<Empty title="Workspace" text={'Không có workspace '+wsName+'.'} command="oqa workspace list" onCopy={copy}/>;
- else if(analysisParams)screen=<AnalyzeView workspace={workspace} detail={analysis} requests={requests} agent={agent.connected||agent.busy} onCopy={copy} onSession={id=>openWorkspace(workspace.name,id)}/>;
+ else if(analysisParams)screen=<AnalyzeView key={analysisParams.aid} workspace={workspace} detail={analysis} requests={requests} agent={agent.connected||agent.busy} onCopy={copy} onSession={id=>openWorkspace(workspace.name,id)}/>;
  else if(sessionParams){
   const view:SessionDetail|undefined=detail;
   if(!view)screen=<p className="panel">Đang tải phiên {sessionParams.sid}.</p>;
   else if(sessionParams.step==='review')screen=<ReviewView detail={view} requests={requests} agent={agent.connected||agent.busy} onRun={()=>go(path.session(workspace.name,view.id,'run'))} onCopy={copy} onNotice={setNotice}/>;
   else if(sessionParams.step==='report')screen=<Report detail={view} onRun={()=>go(path.session(workspace.name,view.id,'run'))} onCopy={copy} onNotice={setNotice}/>;
-  else screen=<RunView detail={view} workspace={workspace} agent={agent.connected||agent.busy} onNavigate={s=>go(path.session(workspace.name,view.id,s))} onCopy={copy} onNotice={setNotice}/>;
+  else screen=<RunView key={view.id} detail={view} workspace={workspace} agent={agent.connected||agent.busy} onNavigate={s=>go(path.session(workspace.name,view.id,s))} onCopy={copy} onNotice={setNotice}/>;
  }else screen=<WorkspaceView workspace={workspace} requests={requests} agent={agent.connected||agent.busy} onCopy={copy}
   onSession={id=>openWorkspace(workspace.name,id)} onAnalysis={id=>go(path.analysis(workspace.name,id))}/>;
  return <>

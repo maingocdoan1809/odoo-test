@@ -11,17 +11,20 @@ argument-hint: "<file.xlsx> --ws NAME"
 Định dạng và ví dụ của `analysis.json` nằm ở [analysis-format.md](analysis-format.md). Đọc file đó trước khi viết.
 
 1. `oqa analyze read FILE --ws NAME`. Lệnh in id của analysis, từng sheet với ô gộp đã giải (`D5:D9 [merged]` là một khối áp dụng cho cả 5 dòng), cộng phần context (ngôn ngữ, file sitemap, thư mục Basic Design). **Đọc hết**, kể cả sheet ẩn. Không cắt đầu ra bằng `head`.
-2. Hiểu ngữ cảnh trước khi viết: đọc file sitemap để biết menu và model thật, đọc Basic Design nếu có. Với mỗi màn hình case đi qua, chạy `oqa survey ACTION --ws NAME` để biết field và nút có thật, field nào bắt buộc.
+2. Đối chiếu từng màn hình với sitemap và `oqa survey ACTION --ws NAME`. Nếu có Basic Design, chạy `oqa bd status --ws NAME`. Với tài liệu mới, đã đổi hoặc còn thiếu sheet liên quan, xử lý theo [skill bd](../bd/SKILL.md) trong cùng yêu cầu. Dùng `oqa bd search --action ACTION --ws NAME`, hoặc `oqa bd search TEXT --model MODEL --ws NAME` rồi `oqa bd show PAGE --ws NAME`. Đọc điều kiện, field, nút và câu hỏi còn mở của đúng màn hình. Dùng lại trang đã kiểm tra cho các case cùng màn hình.
 3. Viết `analysis.json` vào `~/.odoo-test/workspaces/NAME/analyses/ID/draft.json` (không ghi vào thư mục dự án). Việc của bạn:
+   - Đối chiếu số case, số bước và từng kỳ vọng với nội dung gốc. Ghi `entry_action` nếu bước đầu mở màn hình có XML ID xác định từ sitemap của đúng profile. Không xác định được thì để trống. Không gán màn hình của bước sau cho bước đầu.
    - Tách case. Mỗi dòng đánh số (`1. ... 2. ...`) trong một ô là một step riêng.
    - Gắn kết quả mong đợi đúng step của nó. Dòng con ("- Layout") thuộc dòng cha ngay trên nó.
    - Viết lại câu viết tắt hoặc ngầm hiểu cho rõ nghĩa, dùng tên menu, model, field thật của Odoo.
    - `quote` phải trích đúng chữ trong ô `ref`. Phần viết lại nằm ở `action` và `expected`, không nằm ở `quote`.
    - Thiếu vai trò, dữ liệu mẫu hay tiền đề mà không suy ra được: không bịa. Ghi vào `questions`, `verdict` là `needs_info`.
    - Không phải testcase hoặc không kiểm tra được trên giao diện: `verdict` là `skip` kèm `skip_reason`.
-4. `oqa analyze submit DRAFT --ws NAME`. Lệnh trả mọi lỗi một lượt (quote không có trong ô, step chứa hai dòng đánh số, thiếu `expected_source`...). Sửa hết rồi gửi lại.
-5. `oqa analyze answers ID --ws NAME` cho biết người dùng đã trả lời câu nào và bỏ qua case nào (làm trên dashboard). Có thì phân tích lại theo đó rồi gửi lại cùng id.
-6. `oqa analyze show ID --ws NAME` để xem lại. Có case `needs_info` thì hỏi người dùng các câu trong `questions`, cập nhật rồi gửi lại.
-7. Báo cho người dùng: id, số case `ready`, `needs_info`, `skip`. Bước tiếp theo: `/odoo-test:start NAME`.
+   - Với mỗi căn cứ BD, lưu `bd_refs` theo [định dạng analysis](analysis-format.md). So từng expected với quote gốc và quy tắc BD. Nếu mâu thuẫn, ghi rõ hai yêu cầu trong `conflict`, đặt `needs_info` và hỏi người dùng, dẫn ô testcase trong `questions`. Chỉ ghi `resolution` sau khi có câu trả lời. Nếu không có trang phù hợp, ghi lý do vào `bd_note`. Thiếu BD vẫn phân tích được testcase đủ thông tin. Không dùng hành vi Odoo hiện tại để sửa kỳ vọng.
+4. Đếm số case trong toàn bộ file, kể cả case cần hỏi và case bỏ qua. Ngay sau case đầu tiên, sau mỗi nhóm tối đa 5 case và khi xong một sheet, chạy `oqa analyze progress DRAFT --ws NAME --total N`. Thay N bằng tổng số case. DRAFT chứa **tất cả case đã phân tích** theo cùng schema với bản cuối, giữ nguyên id. Dashboard cập nhật danh sách từ bản nháp này. Nếu cần sửa tổng số case, gửi lại progress trước khi submit.
+5. `oqa analyze submit DRAFT --ws NAME`. Lệnh trả mọi lỗi một lượt (quote không có trong ô, step chứa hai dòng đánh số, thiếu `expected_source`...). Sửa hết rồi gửi lại.
+6. `oqa analyze answers ID --ws NAME` cho biết người dùng đã trả lời câu nào và bỏ qua case nào (làm trên dashboard). Có thì phân tích lại theo đó rồi gửi lại cùng id.
+7. `oqa analyze show ID --ws NAME` để xem lại. Có case `needs_info` thì hỏi người dùng các câu trong `questions`, cập nhật rồi gửi lại.
+8. Báo cho người dùng: id, số case `ready`, `needs_info`, `skip`. Bước tiếp theo: `/odoo-test:start NAME`.
 
 Không thêm step hay điểm kiểm tra mà file không có.

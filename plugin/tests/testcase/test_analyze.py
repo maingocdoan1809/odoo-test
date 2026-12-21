@@ -31,6 +31,29 @@ def test_a_valid_analysis_is_stored_and_a_ref_inside_a_merged_block_resolves(sta
     assert "TC-SO-01  [ready]" in capsys.readouterr().out
 
 
+def test_progress_is_cumulative_validated_and_does_not_open_a_session(started, tmp_path):
+    from oqa.dashboard import readmodel
+    analysis_id, analysis = started
+    target = tmp_path / "progress.json"
+    command = ["analyze", "progress", str(target), "--ws", "rtd", "--total", "2"]
+    home.write_json(target, analysis)
+    assert main(command) == 0
+    detail = readmodel.analysis_detail("rtd", analysis_id)
+    assert not detail["analysed"] and detail["total"] == 2 and len(detail["analysis"]["cases"]) == 1
+    assert main(["start", "rtd", "--analysis", analysis_id]) != 0
+    assert submit(tmp_path, analysis) == 2
+    second = copy.deepcopy(analysis["cases"][0])
+    second.update(id="TC-SO-02")
+    home.write_json(target, {**analysis, "cases": [second]})
+    assert main(command) == 2
+    analysis["cases"].append(second)
+    home.write_json(target, analysis)
+    assert main(command[:-1] + ["1"]) == 2
+    assert submit(tmp_path, analysis) == 0
+    assert readmodel.analysis_detail("rtd", analysis_id)["analysed"]
+    assert main(command) == 2
+
+
 def problems(tmp_path, analysis, capsys):
     assert submit(tmp_path, analysis) == 2
     return capsys.readouterr().err
@@ -40,6 +63,19 @@ def test_a_quote_that_is_not_in_the_cell_is_rejected(started, tmp_path, capsys):
     _, analysis = started
     analysis["cases"][0]["steps"][0]["action_source"]["quote"] = "Mở menu Kho"
     assert "quote not found in TC!D5:D9" in problems(tmp_path, analysis, capsys)
+
+
+def test_dropping_the_middle_line_of_a_merged_list_is_rejected(started, tmp_path, capsys):
+    _, analysis = started
+    analysis["cases"][0]["steps"].pop(1)
+    err = problems(tmp_path, analysis, capsys)
+    assert "missing numbered line '2. Tạo báo giá" in err and "missing numbered line '2. Form" in err
+
+
+def test_ready_cannot_have_unresolved_questions(started, tmp_path, capsys):
+    _, analysis = started
+    analysis["cases"][0]["questions"] = [{"ref": "TC!B5", "quote": "TC-SO-01", "text": "Which customer?"}]
+    assert "unresolved questions" in problems(tmp_path, analysis, capsys)
 
 
 def test_a_step_with_several_numbered_lines_is_rejected(started, tmp_path, capsys):

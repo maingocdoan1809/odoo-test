@@ -25,8 +25,15 @@ Một binary `oqa`, mỗi skill ứng với một nhóm lệnh. Mọi lệnh in 
 | | `oqa form required XMLID --ws NAME [--set f=v]` | Field bắt buộc ba nhóm: luôn luôn, theo điều kiện (kèm biểu thức và trạng thái với giá trị đang nhập), còn thiếu trước khi lưu |
 | | `oqa workspace source NAME PATH` | Đăng ký thư mục source Odoo để quét ràng buộc Python |
 | | `oqa form plan XMLID --ws NAME --set f=v [--add-line t:c=v] [--edit-line t:i:c=v]` | Chạy thử form bằng onchange thật của Odoo, không lưu gì |
-| | `oqa workspace bd add NAME PATH` | Đăng ký thư mục BD làm context cho analyze |
+| | `oqa workspace bd add NAME PATH` | Đăng ký file Excel hoặc thư mục Basic Design của workspace |
+| `bd` | `oqa bd status --ws NAME` | Liệt kê file mới, đã đổi, đã đọc một phần và đã xử lý đủ các sheet |
+| | `oqa bd read FILE --ws NAME [--sheet SHEET]` | Đọc Excel BD, lưu ô gốc và in thông tin để viết trang theo màn hình |
+| | `oqa bd submit PAGE.md --ws NAME [--key KEY]` | Kiểm tra trang Markdown và các ô được trích trước khi lưu |
+| | `oqa bd skip KEY --ws NAME --sheet SHEET --reason TEXT` | Ghi lý do bỏ qua sheet phụ của phiên bản đã đọc |
+| | `oqa bd search [WORDS ...] --ws NAME [--model MODEL] [--action XMLID]` | Tra màn hình, field và quy tắc còn hiệu lực |
+| | `oqa bd show PAGE --ws NAME` | Xem trang đã lưu cùng nội dung ô gốc được dẫn |
 | `analyze` | `oqa analyze read FILE.xlsx --ws NAME` | Đọc cả file, in từng sheet với ô gộp đã giải. Không đoán, không viết lại |
+| | `oqa analyze progress DRAFT --ws NAME --total N` | Gửi bản nháp gồm các case đã phân tích và tổng số case trong file. Dashboard hiển thị tiến độ. Chỉ bản submit mới mở được phiên |
 | | `oqa analyze submit ANALYSIS.json --ws NAME` | Kiểm tra JSON AI viết và lưu thành một analysis |
 | | `oqa analyze show ID --ws NAME` | In analysis đã lưu |
 | `start` | `oqa start NAME --analysis ID` | Tạo session, đóng băng analysis, in `session_id` |
@@ -36,7 +43,7 @@ Một binary `oqa`, mỗi skill ứng với một nhóm lệnh. Mọi lệnh in 
 | | `oqa browser do OP --args '{…}' [--name N]` | Thực hiện một thao tác UI giống hệt một lệnh recipe (`menu`, `open`, `set`, `click`, `expect.field`…). In kết quả và cho phép dán nguyên lệnh vào recipe |
 | | `oqa browser snapshot [--name N]` | In màn hình hiện tại: model, view, field (widget, giá trị, có sửa được không), nút, dialog |
 | | `oqa browser shot --caption TEXT`, `oqa browser state`, `oqa browser close` | Chụp ảnh, xem URL/model/view, đóng browser |
-| `run` | `oqa run SID [--case C] [--headed]` | Chạy các recipe đã duyệt |
+| `run` | `oqa run SID [--case C] [--headless]` | Chạy các case được chọn, giao AI những bước chưa có script |
 | | `oqa run SID --resume` | Chạy tiếp sau khi AI đã ghi bản sửa |
 | | `oqa run SID --stop` | Dừng sau lệnh đang chạy |
 | | `oqa run SID --rerun [--case C]` | Quên kết quả của case chưa PASS (hoặc case chỉ định) rồi chạy lại. Case PASS được giữ |
@@ -58,7 +65,11 @@ Tên đầy đủ khớp bảng này. Không thêm lệnh ngoài bảng khi chư
 5. Ghi launcher vào `bin/` và thêm `bin/` vào PATH người dùng (Windows: biến môi trường User, Linux: dòng trong `~/.profile`). Mở terminal mới mới có hiệu lực, lệnh báo rõ điều này.
 6. In bảng OK/FAIL từng mục. `--fix` sửa mục sửa được.
 
-### 3.2 analyze
+### 3.2 Basic Design và Analyze
+
+Khi có BD, agent đọc workbook theo [skill bd](plugin/skills/bd/SKILL.md), lưu một trang Markdown cho mỗi sheet có nội dung nghiệp vụ và ghi lý do bỏ qua các sheet phụ. Trang mô tả màn hình, field, thao tác, chuyển trạng thái, quy tắc và câu hỏi còn mở. Từng dòng có Ref để xem lại nội dung gốc. Trong workspace, `bd/cells/` lưu các ô Excel, `bd/docs/` lưu các trang, `bd/index.json` dùng để tra cứu. Mỗi file có khóa theo đường dẫn và SHA-256 theo nội dung. File đổi thì trang cũ không còn xuất hiện khi tra cứu.
+
+Analyze tra cứu theo action, model hoặc từ khóa rồi lưu căn cứ trong `bd_refs` của từng case. Nếu có trang khớp `entry_action`, agent dẫn nguồn hoặc giải thích trong `bd_note` vì sao trang đó không áp dụng. Tool đối chiếu Ref và quote với ô gốc của đúng phiên bản. Agent đánh giá mâu thuẫn nghiệp vụ. Case còn mâu thuẫn chưa giải quyết phải hỏi người dùng trước khi chuyển sang `ready`. Nguồn của expected vẫn là testcase.
 
 Hai pha, vì AI không nên tự tạo script cho từng file.
 
@@ -78,9 +89,9 @@ Hai pha, vì AI không nên tự tạo script cho từng file.
 
 1. `oqa start NAME --analysis ID`: kiểm tra workspace và analysis cùng tồn tại, copy analysis sang `sessions/<sid>/analysis.json` (đóng băng), tạo `session.json`, in `session_id`.
 2. **Khảo sát trước.** Với mỗi action mà case đi qua, AI chạy `oqa survey ACTION` (và `oqa form required ACTION --set ...` cho các nhánh điều kiện). Nhờ đó recipe điền đủ field bắt buộc, kể cả bắt buộc có điều kiện và ràng buộc Python, thay vì thử lưu rồi đọc lỗi. Khi chạy thử trên astralink_local, source v19 cho thấy `check_case_type` (Incident cần Major/Minor Incident Classification) và `check_approval_process_error_check_error_048` (Submit cần Temporary Solution); lần đầu mình phát hiện chúng chỉ sau khi Odoo từ chối lưu.
-3. AI soạn recipe cho từng case `ready`, dựa trên analysis, sitemap, kết quả khảo sát và metadata. Mỗi case một file `recipes/<case>.json`. Màn hình chưa biết thì khảo sát bằng `oqa inspect` (chỉ đọc, thêm cùng bước 5 vì cần browser).
-4. `oqa recipe check`: loại ID trùng, tham chiếu `{"ref":…}` tới đầu ra chưa có, sai kiểu tham số, thao tác ngoài danh sách cho phép (không có sleep), tên field/nút không phải tên kỹ thuật (chặn selector CSS), mỗi bước có kỳ vọng phải có đúng một lệnh kiểm tra UI trong `expected`, mỗi lệnh kiểm tra phải nằm trong `expected`. Case `needs_info` không có recipe.
-5. Người dùng xem tóm tắt (số case, số lệnh, lệnh ghi dữ liệu) rồi `oqa recipe approve`. Hệ thống ghi `approval.json` chứa digest sha256 của từng recipe.
+3. Khi bước đầu có `entry_action` thuộc sitemap của profile hoặc tên menu khớp duy nhất, phiên tạo sẵn lệnh mở màn hình. AI lưu các thao tác chắc chắn trước, gồm cả mở form và nhập dữ liệu, rồi hoàn thiện từng `recipes/<case>.json`. Nếu chỉ soạn được phần đầu, giữ `"handoff": true` để AI tiếp tục. Nếu chưa biết mở màn hình nào, AI nhận case từ đầu khi chạy.
+4. `oqa recipe check SESSION --case CASE` kiểm tra từng script riêng. Các bước script hoàn thành phải có đủ lệnh kiểm tra cho kỳ vọng tương ứng. Bước còn dang dở và các bước sau do AI kiểm tra khi chạy. Chỉ case `ready` thuộc phạm vi đã chọn mới được chạy.
+5. Trên dashboard, người dùng xác nhận danh sách testcase, agent duyệt từng script hợp lệ. Nếu gọi skill thủ công, agent tóm tắt và hỏi trước khi duyệt. Hệ thống lưu digest của từng script trong `approval.json`.
 
 ### 3.4b browser (khảo sát Odoo)
 
@@ -95,7 +106,7 @@ Agent dùng nhóm này để biết màn hình thật trước khi soạn recipe
 
 Theo cơ chế Hybrid hiện có (R1–R4 ở `studio-hybrid:docs/OQA-HYBRID-PLAN.md`), rút gọn còn những phần CLI cần.
 
-1. Kiểm tra digest từng recipe khớp `approval.json`. Lệch thì dừng.
+1. Chạy theo thứ tự trong analysis. Script đã duyệt mà digest thay đổi phải được duyệt lại. Với case thiếu script, hoặc khi script có `handoff` đã chạy xong phần chuẩn bị, engine lưu yêu cầu `mode: drive` và giữ nguyên trình duyệt. AI tiếp tục trên màn hình hiện tại và ghi các bước còn lại bằng `oqa run SESSION --case CASE --record FILE`. Khi agent báo `oqa dashboard done ID`, dashboard tự chạy tiếp.
 2. Mở (hoặc dùng lại) daemon giữ browser của session. Engine chạy trong tiến trình `oqa run`, gửi từng lệnh sang daemon. Tiến độ ghi vào `run-state.json` sau mỗi lệnh, nên tạm dừng rồi `--resume` ở một tiến trình mới vẫn tiếp tục đúng lệnh đang dừng. v3.0 chạy các case tuần tự trong một browser.
 3. Với từng lệnh: ghi ý định vào journal (fsync) → daemon thực hiện một thao tác UI → ghi kết quả. Daemon ghi mỗi lệnh vào `browser/commands.jsonl` với input và output; đây là nguồn của màn hình lệnh trực tiếp. Cuối mỗi step có một ảnh `evidence/<case>/step-N`.
 
@@ -232,7 +243,8 @@ plugin/oqa/
   home.py                đường dẫn trong ~/.odoo-test, đọc/ghi JSON nguyên tử, UTF-8
   errors.py              OqaError, exit code
   commands/
-    init.py  workspace.py  analyze.py  start.py  run.py  session.py
+    init.py  workspace.py  start.py  run.py  session.py
+    analysis/   analyze.py  bd.py
   workbook/
     reader.py            đọc xlsx, giải ô gộp -> cells.json     (nhập: file; xuất: lưới ô)
   analysis/
@@ -296,7 +308,7 @@ Một cái vỏ web để thao tác với plugin: người dùng mở Claude, Co
 - **Giao diện**: lấy từ bản mẫu của bạn (`OQA-Dashboard-Source.zip`): giữ nguyên CSS, theme MUI, các component (header, hero, danh sách case, bước kiểm thử, bằng chứng). Thay lớp dữ liệu mô phỏng bằng API thật và thêm các màn còn thiếu. Nguồn ở `plugin/dashboard-ui/`, build ra một file HTML.
 - **Dữ liệu**: máy chủ chỉ đọc `~/.odoo-test` (workspace, analysis, session, recipe, kết quả, `browser/commands.jsonl`, ảnh).
 - **Việc không cần AI** do máy chủ gọi CLI: tạo workspace (mật khẩu gõ trên trang, đi thẳng tới máy chủ, không qua chat), kiểm tra kết nối, dựng sitemap, tải file Excel, `recipe check/approve`, `run`, `--stop`, `--resume`, `--rerun`, `report`.
-- **Việc cần AI** vào hàng đợi (`requests/`): `analyze` (file đã tải lên), `start` (soạn recipe), `repair` (tạo tự động khi một lần chạy dừng mã 20). Agent lấy bằng `oqa dashboard next --wait`, báo tiến độ bằng `note`, kết thúc bằng `done` hoặc `fail`. Trang hiện "Agent sẵn sàng" khi có agent lấy việc trong 45 giây gần nhất.
+- **Việc cần AI** vào hàng đợi (`requests/`) gồm `bd` (đọc Basic Design), `analyze` (phân tích testcase), `answer` (xử lý câu trả lời), `start` (soạn recipe), `repair` (sửa định vị hoặc AI điều khiển). Agent lấy bằng `oqa dashboard next --wait 50`, báo tiến độ bằng `note`, kết thúc bằng `done` hoặc `fail`. Trang hiện "Agent sẵn sàng" khi có agent lấy việc trong 45 giây gần nhất.
 - **Lúc chạy**: từng bước có log lệnh (input, output, thời gian). Bước đang chạy hiện lệnh mới nhất. Ảnh bằng chứng cập nhật trực tiếp mỗi giây (chụp màn hình browser đang mở), bấm phóng to thì ra toàn màn hình.
 - **Bảo mật**: chỉ nghe 127.0.0.1, kiểm tra Host (chống DNS rebinding), mọi lệnh ghi cần header `X-OQA` và Origin của trang. Ảnh chỉ phục vụ từ thư mục session.
 - **Quyết định của người dùng không đổi**: duyệt recipe vẫn do người dùng bấm, agent không tự duyệt.

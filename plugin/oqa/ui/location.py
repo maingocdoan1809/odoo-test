@@ -12,6 +12,7 @@ WHERE_JS = """() => {
     if (controller) {
       const action = controller.action || {};
       const props = controller.props || {};
+      out.action = action.xml_id || action.id || null;
       out.model = action.res_model || props.resModel || null;
       out.id = props.resId || null;
       out.view = (controller.view && controller.view.type) || props.type || null;

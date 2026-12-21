@@ -41,6 +41,12 @@ class DaemonExecutor:
             return {"status": "unknown" if op in CHANGES_DATA else "blocked", "message": f"the browser did not answer: {error}"}
         return translate(op, reply)
 
+    def button_context(self, op, before, after):
+        try:
+            return client.call(self.name, "button_context", {"op": op, "before": before, "after": after}, timeout=5)
+        except (OqaError, OSError):
+            return None  # Missing screen information always means using the original recipe.
+
     def snapshot(self, name):
         try:
             path = client.call(self.name, "capture", {"name": name})["path"]

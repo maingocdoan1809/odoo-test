@@ -30,6 +30,17 @@ class Question(Strict):
     text: str = Field(min_length=1)
 
 
+class DesignReference(Source):
+    """A quote from an original BD cell, separate from the testcase's own expectation."""
+    page: str = Field(min_length=1)
+    sha256: str = ""
+    source: str = ""
+    screen: str = ""
+    step: int | None = Field(default=None, ge=1)
+    conflict: str = ""
+    resolution: str = ""
+
+
 class Case(Strict):
     id: str = Field(min_length=1)
     title: str = Field(min_length=1)
@@ -38,6 +49,9 @@ class Case(Strict):
     role: str = ""
     precondition: str = ""
     data: str = ""
+    entry_action: str = ""
+    bd_refs: list[DesignReference] = []
+    bd_note: str = ""
     steps: list[Step] = []
     questions: list[Question] = []
     skip_reason: str = ""

@@ -9,6 +9,7 @@ import { dateTime, labels, type RequestInfo, type Status, type WorkspaceInfo } f
 import { Control, Disc, Next, State } from '../ui';
 import { AgentWork, Heading } from './shared';
 import { sessionState } from './home';
+import { DesignCard } from './design';
 
 type Check={name:string;ok:boolean;detail:string};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
@@ -80,10 +81,10 @@ function UploadCard({workspace,agent,request,onAnalysis}:{workspace:WorkspaceInf
   }catch(failure){setError(message(failure))}finally{setBusy(false)}
  };
  const drop=(event:DragEvent)=>{event.preventDefault();setDrag(false);void send(event.dataTransfer.files[0])};
- const analysis=typeof (request?.result as {analysis?:string}|null)?.analysis==='string'?(request!.result as {analysis:string}).analysis:undefined;
+ const analysis=typeof (request?.result as {analysis?:string}|null)?.analysis==='string'?(request!.result as {analysis:string}).analysis:request?.params.analysis;
  // While the agent works the page shows only that work: no input to distract from it.
  if(shown)return <AgentWork request={shown} agent={agent}>
-  {analysis&&<Control tone="filled" onClick={()=>onAnalysis(analysis)}>Xem phân tích</Control>}
+  {analysis&&<Control tone="filled" onClick={()=>onAnalysis(analysis)}>{shown.status==='running'?'Xem tiến độ':'Xem phân tích'}</Control>}
   <Control tone="tonal" onClick={()=>setDismissed([...dismissed,shown.id])}>Phân tích file khác</Control>
  </AgentWork>;
  return <Paper elevation={0} className="product-card upload-card">
@@ -122,6 +123,7 @@ export function WorkspaceView({workspace,requests,agent,onCopy,onSession,onAnaly
      <dl className="connection-values">{rows.map(([label,value])=><div key={label}><dt>{label}</dt><dd><code>{value}</code></dd></div>)}</dl>
      <div className="toolbar"><Control tone="tonal" disabled={busy!==''} onClick={()=>run('sitemap',async()=>{await actions.buildSitemap(workspace.name)})}>{busy==='sitemap'?'Đang dựng sitemap':'Dựng lại sitemap'}</Control></div>
     </Paper>
+    <DesignCard key={workspace.name} workspace={workspace} agent={agent} request={requests.find(r=>r.type==='bd'&&r.params.workspace===workspace.name)}/>
     <Paper elevation={0} className="product-card readiness-card">
      <div className="product-card-top"><h2>Kiểm tra kết nối</h2><FactCheckRounded className="mi"/></div>
      {checks?checks.map(check=><div className="verification-row" key={check.name}><Disc kind={check.ok?'ok':'fail'}/><span>{check.name}</span><small>{check.detail}</small></div>)
@@ -133,7 +135,7 @@ export function WorkspaceView({workspace,requests,agent,onCopy,onSession,onAnaly
     <Paper elevation={0} className="product-card session-card">
      <div className="product-card-top"><h2>Phân tích đã lưu</h2><small>{workspace.analyses.length} file</small></div>
      {workspace.analyses.length?workspace.analyses.map(a=><ButtonBase className="workspace-session-row" key={a.id} onClick={()=>onAnalysis(a.id)}>
-      <code>{a.id}</code><span>{a.file}</span><small>{a.analysed?a.ready+' sẵn sàng · '+a.needsInfo+' cần thông tin':'chưa có analysis'}</small><ChevronRightRounded className="mi"/>
+      <code>{a.id}</code><span>{a.file}</span><small>{a.analysed?a.ready+' sẵn sàng · '+a.needsInfo+' cần thông tin':a.total?a.cases+'/'+a.total+' case đã phân tích':'Đang chờ kết quả'}</small><ChevronRightRounded className="mi"/>
      </ButtonBase>):<p className="muted">Chưa có file nào được phân tích.</p>}
     </Paper>
     <Paper elevation={0} className="product-card session-card">

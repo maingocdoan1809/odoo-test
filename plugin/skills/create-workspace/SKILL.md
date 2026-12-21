@@ -28,7 +28,7 @@ Chưa biết mode thì hỏi người dùng chọn `ask` hay `dashboard`.
 1. `oqa workspace check NAME`: đăng nhập từng môi trường và profile, in phiên bản Odoo.
 2. `oqa workspace sitemap NAME`: dựng bản đồ menu và action mà profile thấy. Cần cho `analyze` và `start`.
 3. Có thư mục source Odoo thì `oqa workspace source NAME PATH`: để `oqa survey` đọc ràng buộc Python phía server.
-4. Có tài liệu Basic Design thì `oqa workspace bd add NAME PATH`.
+4. Có tài liệu Basic Design thì `oqa workspace bd add NAME PATH`, sau đó phân tích bằng `/odoo-test:bd NAME`. Trên dashboard có thể tải file hoặc nhập đường dẫn thư mục trong mục Basic Design.
 5. Bước tiếp theo: `/odoo-test:analyze`.
 
 Mật khẩu nằm trong `~/.odoo-test/secrets.json` (quyền 600), không bao giờ vào `workspace.json`, log hay recipe.

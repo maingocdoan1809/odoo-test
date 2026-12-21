@@ -18,13 +18,13 @@ Mã thoát: 0 tất cả PASS, 10 có case FAIL, 11 có case BLOCKED hoặc bị
 
 ## Case chưa có script (AI tự điều khiển)
 
-Case `ready` nào không có recipe đã duyệt không bị bỏ qua: `oqa run` chạy hết các case có script, rồi dừng ở case đầu tiên chưa có (mã 20, `repair/CASE.request.json` có `mode: drive`, kèm testcase, control đang hiện và ảnh). Bạn tự điều khiển case đó:
+Khi `repair/CASE.request.json` có `mode: drive`, AI điều khiển trình duyệt của phiên. Thiếu script thì bắt đầu từ bước đầu. Với script một phần, xem `executed`, `completed` và `remaining` rồi tiếp tục từ màn hình hiện tại. Không thực hiện lại các thao tác đã xong, kể cả phần đã nhập của bước dang dở. Nếu kết quả ghi chưa rõ, chỉ kiểm tra trạng thái trên UI, không gửi lại lệnh ghi.
 
 1. Đọc `testcase` trong request, kèm context workspace (`oqa survey`, `oqa sitemap find`, Basic Design nếu có). Browser của phiên là `--name run-SESSION`.
 2. Làm từng step bằng `oqa browser do OP --args '{...}' --name run-SESSION` (cùng thao tác như recipe), xem màn hình bằng `oqa browser snapshot`. Mỗi step chụp một ảnh: `oqa browser shot --name run-SESSION`, lấy đường dẫn ảnh trong thư mục session.
 3. Giá trị thực đọc từ màn hình, kỳ vọng lấy nguyên từ testcase, không sửa. Lệnh ghi dùng giá trị có tiền tố `AUTO_TEST_`. Không tự gửi lại lệnh ghi khi không rõ kết quả: ghi step đó `BLOCKED`.
-4. Ghi file JSON `{"steps": [{"n": 1, "status": "PASS|FAIL|BLOCKED", "actual": "<đọc từ màn hình>", "shots": ["evidence/..."]}], "reason": ""}` đủ mọi step của case, rồi `oqa run SESSION --case CASE --record FILE`.
-5. `oqa run SESSION` để sang case tiếp theo chưa có script, hoặc kết thúc phiên.
+4. Ghi file JSON `{"steps": [{"n": 1, "status": "PASS|FAIL|BLOCKED", "actual": "<đọc từ màn hình>", "shots": ["evidence/..."]}], "reason": ""}` đủ các bước trong `remaining` (nếu thiếu danh sách thì ghi mọi bước của case), rồi `oqa run SESSION --case CASE --record FILE`.
+5. Với yêu cầu dashboard, sau khi ghi thành công gọi `oqa dashboard done ID`. Dashboard tự chuyển sang case tiếp theo hoặc kết thúc. Nếu chạy bằng chat, gọi lại `oqa run SESSION` và giữ `--case CASE` nếu người dùng chỉ chọn một case.
 
 ## Tạm dừng (mã 20)
 
@@ -34,6 +34,8 @@ Một lệnh không tìm thấy control (đã thử lại một lần) thì case
 2. Ghi `repair/CASE.patch.json` dạng `{"args": {...}}` với **toàn bộ args mới** của lệnh đó. Chỉ được đổi tham số định vị: `name`, `label`, `text`, `field`, `section`, `control`, `option`, `row`, `notebook`, `path`, `action`, `model`.
 3. Không được đổi giá trị, kết quả mong đợi hay thêm lệnh. Assertion không sửa được: đó là kết quả đã duyệt.
 4. `oqa run SESSION --resume`. Patch sai bị từ chối kèm lý do ở `repair/CASE.rejected.json`. Tối đa 2 lần sửa mỗi lệnh, sau đó case BLOCKED.
+
+Với `click` và `dialog.click`, ưu tiên sửa bằng tên kỹ thuật ổn định hoặc đúng nhãn trên màn hình. Sau khi case PASS, runner tự dùng lại cách sửa cho các case cùng phiên có cùng lỗi nếu đúng màn hình, nút cũ không có và chỉ một nút thay thế khớp. Xem sự kiện `patch-reused` trong `journal.jsonl` để biết case nguồn. Giữ nguyên recipe đã duyệt và mọi kỳ vọng, kể cả khi testcase kiểm tra chính tả của nhãn.
 
 ## Kết quả
 

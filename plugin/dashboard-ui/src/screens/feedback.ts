@@ -12,7 +12,7 @@ function readDraft(id:string):Draft{
 }
 export function useFeedback(detail:AnalysisDetail|undefined,workspace:string){
  const id=detail?.id??'';
- const saved=useMemo(()=>Object.fromEntries((detail?.answers??[]).map(a=>[a.case+'|'+a.question,a.answer])),[detail?.answers]);
+ const saved=useMemo(()=>Object.fromEntries((detail?.answers??[]).map(a=>[a.case+'|'+a.ref+'|'+a.question,a.answer])),[detail?.answers]);
  const savedSkipped=useMemo(()=>detail?.skipped??[],[detail?.skipped]);
  const [draft,setDraft]=useState<Draft>(()=>readDraft(id));
  const [busy,setBusy]=useState(false);
@@ -23,7 +23,7 @@ export function useFeedback(detail:AnalysisDetail|undefined,workspace:string){
  const skipped=draft.skipped??savedSkipped;
  const answers={...saved,...draft.answers};
  const questions:Question[]=useMemo(()=>(detail?.analysis?.cases??[]).filter(c=>c.verdict==='needs_info'&&!skipped.includes(c.id))
-  .flatMap(c=>c.questions.map(q=>({key:c.id+'|'+q.text,case:c.id,ref:q.ref,quote:q.quote,text:q.text}))),[detail?.analysis,skipped]);
+  .flatMap(c=>c.questions.map(q=>({key:c.id+'|'+q.ref+'|'+q.text,case:c.id,ref:q.ref,quote:q.quote,text:q.text}))),[detail?.analysis,skipped]);
  const filled=questions.filter(q=>(answers[q.key]??'').trim()).length;
  const newAnswers=questions.filter(q=>(answers[q.key]??'').trim()&&answers[q.key]!==saved[q.key]).length;
  const skipChanged=skipped.length!==savedSkipped.length||skipped.some(c=>!savedSkipped.includes(c));

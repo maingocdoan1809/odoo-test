@@ -36,7 +36,7 @@ export function ReviewView({detail,agent,onRun,onCopy,onNotice}:Props){
  return <>
   <Heading title="Xác nhận testcase" sub={<><code>{detail.source}</code> · {ready.length} case sẵn sàng</>}
    action={<div className="heading-actions">
-    {prepared.length>0&&<Control tone="tonal" startIcon={<PlayArrowRounded/>} onClick={onRun}>Sang màn Chạy</Control>}
+    {(prepared.length>0||detail.confirmed?.length)&&<Control tone="tonal" startIcon={<PlayArrowRounded/>} onClick={onRun}>Sang màn Chạy</Control>}
     <Control tone="filled" startIcon={<FactCheckRounded/>} disabled={!chosen.length||busy||Boolean(working)} onClick={confirm}>Xác nhận và chuẩn bị ({chosen.length} case)</Control>
    </div>}/>
   {preparing&&<AgentWork request={preparing} agent={agent}/>}
@@ -53,7 +53,7 @@ export function ReviewView({detail,agent,onRun,onCopy,onNotice}:Props){
      <div className="product-card-top"><h2>Phạm vi kiểm thử</h2><FactCheckRounded className="mi"/></div>
      <div className="plan-totals"><NumberTile kind="ok" label="Case sẽ test" value={chosen.length}/><NumberTile kind="idle" label="Đã chuẩn bị" value={prepared.length}/>
       <NumberTile kind="block" label="Lệnh có thể ghi" value={writes}/></div>
-     <div className="plan-actions"><small className="muted">{commands} lệnh đã chuẩn bị cho {prepared.length} case. Xác nhận chưa chạy test: hệ thống chuẩn bị các tài nguyên còn thiếu (agent soạn các lệnh thao tác cho từng case), xong thì bạn bấm Chạy.</small></div>
+     <div className="plan-actions"><small className="muted">{commands} lệnh đã chuẩn bị cho {prepared.length} case. Khi bấm Chạy, AI sẽ tiếp tục những case còn thiếu script.</small></div>
     </Paper>
     {detail.cases.some(c=>c.changed)&&<Alert severity="warning">Recipe đã đổi sau khi chuẩn bị: {detail.cases.filter(c=>c.changed).map(c=>c.id).join(', ')}. Xác nhận lại để chuẩn bị lại.</Alert>}
    </aside>
@@ -62,9 +62,10 @@ export function ReviewView({detail,agent,onRun,onCopy,onNotice}:Props){
  </>;
 }
 function RecipeRow(c:RecipeCase){
- if(!c.recipe)return <State kind="idle">Chưa chuẩn bị</State>;
+ if(!c.recipe)return <State kind="idle">AI điều khiển nếu thiếu script</State>;
  if(c.problems.length)return <State kind="fail">{c.problems.length} lỗi</State>;
  if(c.changed)return <State kind="block">Đổi sau chuẩn bị</State>;
+ if(c.handoff)return <State kind="info">{c.commands} lệnh rồi AI tiếp tục</State>;
  return c.approved?<State kind="ok">{c.commands} lệnh · {c.writes} ghi</State>:<State kind="idle">Đang chuẩn bị</State>;
 }
 function CaseRow({c,checked,locked,onChange}:{c:RecipeCase;checked:boolean;locked:boolean;onChange:(on:boolean)=>void}){

@@ -34,6 +34,9 @@ class FakeExecutor:
     def controls(self):
         return [{"name": "action_confirm", "label": "Confirm"}]
 
+    def button_context(self, op, before, after):
+        return {"action": "sale.action_quotations", "model": "sale.order", "view": "form"}
+
 
 @pytest.fixture
 def make(tmp_path):
@@ -92,6 +95,22 @@ def test_a_repair_that_changes_what_is_done_or_expected_is_refused(make):
         run.resume({"args": {"name": "action_confirm", "confirm": True}})
     with pytest.raises(ValueError, match="changes nothing"):
         run.resume({"args": {"name": "action_confirm"}})
+
+
+def test_only_the_same_screen_and_button_arguments_can_reuse_a_correction(make):
+    from oqa.run import repair
+    run, _ = make()
+    command = {"op": "click", "args": {"label": "Confrim"}}
+    fix = repair.button_fix(run.executor, command, {"name": "action_confirm"}, "C1")
+    assert repair.reusable_button(run.executor, command, [fix]) == fix
+    for args in ({"label": "Confirm and pay"}, {"label": "Confrim", "confirm": True}):
+        assert repair.reusable_button(run.executor, {**command, "args": args}, [fix]) is None
+    assert repair.reusable_button(run.executor, {"op": "expect.text", "args": {"text": "Confrim"}}, [fix]) is None
+    assert repair.button_fix(run.executor, {"op": "dialog.click", "args": {"label": "Confrim", "section": "body"}},
+                             {"label": "Confirm", "section": "footer"}, "C1") is None
+    for change in ({"action": "sale.other"}, {"view": "list"}, {"model": "purchase.order"}, {"dialog": "Invoice"}):
+        other = {**fix, "context": {**fix["context"], **change}}
+        assert repair.reusable_button(run.executor, command, [other]) is None
 
 
 def test_an_assertion_cannot_be_repaired_and_blocks(make):

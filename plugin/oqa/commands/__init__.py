@@ -4,7 +4,8 @@ Modules load on demand: `oqa init` runs on a bare Python that has none of the pa
 """
 from importlib import import_module
 
-NAMES = ["init", "workspace", "sitemap", "survey", "analyze", "start", "form", "browser", "run", "report", "dashboard"]
+NAMES = ["init", "workspace", "sitemap", "survey", "analysis.bd", "analysis.analyze", "start", "form",
+         "browser", "run", "report", "dashboard"]
 
 
 def load(first=None):

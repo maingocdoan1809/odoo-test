@@ -25,6 +25,67 @@ def matches_label(item, want):
     }
 
 
+def matching_labels(locator, want):
+    """Read all labels in one browser round trip, including on lists with hundreds of row buttons."""
+    if not want:
+        return []
+    labels = locator.evaluate_all("""items => items.map(item => [
+        item.getAttribute('aria-label'), item.getAttribute('title'), item.innerText
+    ])""")
+    indices = [i for i, values in enumerate(labels) if any(norm(value).casefold() == want for value in values)]
+    # A rerender can move a button between the batch read and resolving its position.
+    if len(indices) == 1 and not matches_label(locator.nth(indices[0]), want):
+        raise ToolError("Button moved during lookup and is not visible at its previous position.")
+    return [locator.nth(i) for i in indices]
+
+
+def matching_buttons(o, root, *, name=None, label=None, dialog=False, section=None, timeout=None):
+    """Use the same visible targets for clicking and for checking a previously repaired locator."""
+    wait = {} if timeout is None else {"timeout": timeout}
+    if name:
+        return o.visible(o._button_selector(name, tabs=True), root, **wait)
+    if dialog:
+        selector = f"{DIALOG_SECTIONS[section]} button" if section else "button"
+    else:
+        selector = "button, a.btn, .dropdown-item, [role=tab]"
+    want = norm(label).casefold()
+    found = o.visible(selector, root, matching_label=want, **wait)
+    if not found and not dialog:
+        links = "a[role=button], .o_field_x2many_list_row_add > a, .o_form_button_create"
+        found = o.visible(links, root, matching_label=want, **wait)
+    return found
+
+
+def button_context(o, op, before, after):
+    """A reusable target must be unique, enabled, and on an identifiable Odoo screen."""
+    from .location import WHERE_JS
+
+    location = o.page.evaluate(WHERE_JS)
+    action = location.get("action") or o.action_xmlid
+    dialog = location.get("dialog")
+    if not action or not location.get("model") or not location.get("view") or dialog == "dialog":
+        return None
+    if op == "dialog.click" and (not dialog or after.get("section") not in (None, *DIALOG_SECTIONS)):
+        return None
+    root = o.scope()
+    if bool(dialog) != (root is not o.page):
+        return None
+
+    def candidates(args):
+        return matching_buttons(o, root, name=args.get("name"), label=args.get("label"), dialog=op == "dialog.click",
+                                section=args.get("section"), timeout=0)
+
+    if candidates(before):
+        return None
+    found = candidates(after)
+    if len(found) != 1 or not found[0].is_enabled() or found[0].get_attribute("aria-disabled") == "true":
+        return None
+    button = found[0]
+    return {"action": action, "model": location["model"], "view": location["view"], "dialog": dialog,
+            "name": button.get_attribute("name"), "label": norm(button.inner_text()),
+            "title": button.get_attribute("title"), "aria": button.get_attribute("aria-label")}
+
+
 def click_target(page, target):
     """Click after clearing a tooltip or toast that intercepts pointer events."""
     from contextlib import suppress

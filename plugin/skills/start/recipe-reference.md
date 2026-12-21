@@ -29,7 +29,7 @@ Thử từng lệnh trước bằng `oqa browser do OP --args '{...}'`: tên tha
 ```
 
 - `id` duy nhất trong case. `step` là số `n` của một step trong analysis, tăng dần.
-- Mỗi lệnh `expect.*` (và `save` với `expect_error`) phải nằm trong `expected` đúng một lần, cùng step. Mỗi step có kết quả mong đợi trong analysis phải có ít nhất một mục `expected`. Một step có thể có nhiều lệnh kiểm tra.
+- Mỗi lệnh `expect.*` (và `save` với `expect_error`) phải nằm trong `expected` đúng một lần, cùng step. Mỗi step mà script hoàn thành phải có ít nhất một mục `expected` nếu analysis có kỳ vọng. AI kiểm tra các bước còn lại khi có `handoff`.
 - Giá trị đọc ở lệnh trước dùng lại bằng `{"ref": "c8"}` (chỉ ref tới lệnh `read` đứng trước).
 - Không CSS, id kỹ thuật, số action, sleep. Dữ liệu tạo ra có tiền tố `AUTO_TEST_`.
 
@@ -96,3 +96,23 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 - **Chatter**: `chatter.note {"text": "..."}` (ghi chú nội bộ), kiểm bằng `expect.chatter {"text": "..."}`.
 - **Tệp đính kèm**: `upload {"name": "attachment_ids", "file": "<đường dẫn tuyệt đối>"}`.
 - **Tab ẩn**: `tab {"name": "<tên tab>"}`. Danh sách con trong tab đóng được mở tự động khi thao tác.
+
+## Script một phần
+
+Ví dụ bước 1 yêu cầu mở form báo giá mới, nhập khách hàng và kiểm tra điều kiện thanh toán. Biết cách nhập khách hàng nhưng chưa xác định được cách kiểm tra thì lưu phần đầu như sau.
+
+```json
+{
+  "format": "oqa.recipe/1",
+  "case": "TC-SO-01",
+  "handoff": true,
+  "commands": [
+    {"id": "open_sale", "step": 1, "op": "open", "args": {"action": "sale.action_quotations"}},
+    {"id": "create", "step": 1, "op": "new", "args": {}},
+    {"id": "customer", "step": 1, "op": "set", "args": {"values": {"partner_id": "Azure Interior"}}}
+  ],
+  "expected": []
+}
+```
+
+Dùng action và dữ liệu của testcase thực tế. Các bước trước bước cuối của script phải đủ lệnh và assertion tương ứng. AI tiếp tục từ bước cuối còn dang dở, hoặc từ bước kế tiếp nếu assertion của bước cuối đã chạy thành công. Không đặt `handoff` khi toàn bộ case đã kiểm tra xong.

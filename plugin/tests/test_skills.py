@@ -8,7 +8,7 @@ from oqa.cli import build_parser
 from oqa.recipe import ops
 
 SKILLS = Path(__file__).resolve().parents[1] / "skills"
-EXPECTED = {"init", "create-workspace", "analyze", "start", "run", "dashboard"}
+EXPECTED = {"init", "create-workspace", "bd", "analyze", "start", "run", "dashboard"}
 COMMAND = re.compile(r"`oqa ((?:--json )?[a-z][a-z-]*(?: [a-z][a-z-]*)?)")
 
 

@@ -49,39 +49,61 @@ def _command_problems(commands, case):
     return found, checks
 
 
-def _expected_problems(listed, checks, case):
-    """Every assertion is approved in `expected`, and every expected result of the case has an assertion."""
+def _expected_problems(listed, checks, case, handoff_step=None):
+    """Require all scripted expectations. The AI checks the unfinished step and the remaining steps."""
     if not isinstance(listed, list):
         return ["expected must be a list of {step, check}"]
     found, covered = [], []
     for entry in listed:
-        if not isinstance(entry, dict) or set(entry) != {"step", "check"} or checks.get(entry.get("check")) != entry.get("step"):
+        if not isinstance(entry, dict) or set(entry) != {"step", "check"} or entry["check"] not in checks or checks[entry["check"]] != entry["step"]:
             found.append(f"expected {entry!r}: check must be an assertion command (expect.* or save with expect_error) of that same step")
         else:
             covered.append(entry["check"])
     found += [f"assertion {c}: not listed in expected, so no approved result backs it" for c in checks if c not in covered]
-    steps_with_check = {e["step"] for e in listed if isinstance(e, dict)}
+    steps_with_check = {checks[c] for c in covered}
     found += [f"step {s['n']}: expected result {s['expected']!r} has no assertion in expected" for s in case["steps"]
-              if s["expected"] and s["n"] not in steps_with_check]
+              if s["expected"] and s["n"] not in steps_with_check and (handoff_step is None or s["n"] < handoff_step)]
     return found
 
 
 def problems(recipe, case) -> list[str]:
     """Everything wrong with `recipe` for `case` (an analysis case dict). Empty when it can be approved."""
+    try:
+        return _problems(recipe, case)
+    except (TypeError, KeyError, AttributeError) as error:
+        return [f"invalid recipe command or expectation: {error}"]
+
+
+def _problems(recipe, case):
     if not isinstance(recipe, dict) or recipe.get("format") != FORMAT or recipe.get("case") != case["id"]:
         return [f"format must be {FORMAT!r} and case must be {case['id']!r}"]
-    if recipe.keys() - {"format", "case", "commands", "expected"}:
-        return [f"unknown keys {sorted(recipe.keys() - {'format', 'case', 'commands', 'expected'})}"]
+    unknown = recipe.keys() - {"format", "case", "commands", "expected", "handoff"}
+    if unknown:
+        return [f"unknown keys {sorted(unknown)}"]
+    if not isinstance(recipe.get("handoff", False), bool):
+        return ["handoff must be a boolean"]
     if case["verdict"] != "ready":
         return [f"case {case['id']} is {case['verdict']}, only ready cases get a recipe"]
     commands = recipe.get("commands")
     if not isinstance(commands, list) or not commands:
         return ["commands must be a non-empty list"]
     found, checks = _command_problems(commands, case)
-    return found + _expected_problems(recipe.get("expected"), checks, case)
+    last = commands[-1].get("step") if recipe.get("handoff") and not found else None
+    if last is not None:
+        found += _handoff_problems(commands, checks, case["steps"], last)
+    return found + _expected_problems(recipe.get("expected"), checks, case, last)
+
+
+def _handoff_problems(commands, checks, steps, last):
+    """The script must cover a continuous prefix and leave work for the agent."""
+    scripted = {cmd["step"] for cmd in commands}
+    found = [f"step {s['n']}: missing before handoff" for s in steps if s["n"] < last and s["n"] not in scripted]
+    if last in checks.values() and last == steps[-1]["n"]:
+        found.append("nothing left to hand off after the final assertion")
+    return found
 
 
 def summary(recipe) -> dict:
     commands = recipe["commands"]
-    return {"commands": len(commands), "may_write": sum(ops.may_write(c["op"], c.get("args", {})) for c in commands),
+    return {"commands": len(commands), "handoff": recipe.get("handoff", False), "may_write": sum(ops.may_write(c["op"], c.get("args", {})) for c in commands),
             "digest": digest(recipe)}

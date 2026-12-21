@@ -1,5 +1,5 @@
 """Controls scoped to the top Odoo dialog."""
-from .controls import DIALOG_SECTIONS, matches_label
+from .controls import DIALOG_SECTIONS, matching_buttons
 from .errors import ToolError, norm
 from .transfers import ExportConfiguration
 
@@ -143,14 +143,10 @@ class Dialog(ExportConfiguration):
     def click(self, label, *, section=None):
         """Click by exact label in the active dialog, optionally within header, body, or footer."""
         o = self.o
-        selector = "button"
-        if section is not None:
-            if section not in DIALOG_SECTIONS:
-                raise ToolError(f"Unknown dialog section {section!r}.", o.diagnose())
-            selector = f"{DIALOG_SECTIONS[section]} button"
-        buttons = [button for button in o.visible(selector, self._root())
-                   if matches_label(button, norm(label).casefold()) and button.is_enabled()
-                   and button.get_attribute("aria-disabled") != "true"]
+        if section is not None and section not in DIALOG_SECTIONS:
+            raise ToolError(f"Unknown dialog section {section!r}.", o.diagnose())
+        buttons = [button for button in matching_buttons(o, self._root(), label=label, dialog=True, section=section)
+                   if button.is_enabled() and button.get_attribute("aria-disabled") != "true"]
         if len(buttons) != 1:
             hint = " Specify section='header', 'body' or 'footer'." if len(buttons) > 1 and section is None else ""
             raise ToolError(f"No unique enabled button {label!r} in the active dialog.{hint}", o.diagnose())

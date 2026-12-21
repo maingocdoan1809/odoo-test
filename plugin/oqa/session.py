@@ -3,6 +3,7 @@ from pathlib import Path
 
 from . import home, workspace
 from .testcase import store
+from .recipe import prepare
 from .errors import OqaError
 
 
@@ -16,6 +17,7 @@ def create(ws, analysis_id, env="main", profile="admin") -> Path:
     (folder / "recipes").mkdir(parents=True)
     home.write_json(folder / "analysis.json", analysis)
     home.write_json(folder / "session.json", {"id": sid, "workspace": ws, "analysis": analysis_id, "env": env, "profile": profile})
+    prepare.seed(folder, analysis, ws, env, profile)
     return folder
 
 

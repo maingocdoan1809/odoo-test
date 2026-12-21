@@ -37,10 +37,8 @@ def session_dirs(ws) -> list[Path]:
 
 
 def runnable(folder: Path, analysis: dict) -> list[str]:
-    """Cases in scope with an approved recipe: the ones a run can start now. A case that already ran stays in, even if its recipe is edited later."""
-    approval = home.read_json(folder / "approval.json", {"digests": {}})["digests"]
-    started = {p.stem for p in (folder / "run-state").glob("*.json")}
-    return [c for c in session.scope(folder, analysis) if c in approval or c in started]
+    """AI control is available even when a script has never been prepared."""
+    return session.scope(folder, analysis)
 
 
 def phase(folder: Path, analysis: dict) -> str:
@@ -68,14 +66,22 @@ def session_summary(folder: Path) -> dict:
             "counts": {k: statuses.count(k) for k in FINAL}}
 
 
+def analysis_snapshot(folder):
+    data = home.read_json(folder / "analysis.json")
+    if data:
+        return data, True, len(data["cases"])
+    draft = home.read_json(folder / "progress.json", {})
+    return draft.get("analysis"), False, draft.get("total")
+
+
 def analysis_summaries(ws) -> list[dict]:
     base = home.workspace_dir(ws) / "analyses"
     rows = []
     for folder in sorted(base.iterdir(), reverse=True) if base.is_dir() else []:
-        data = home.read_json(folder / "analysis.json")
+        data, final, total = analysis_snapshot(folder)
         book = home.read_json(folder / "cells.json") or {}
         rows.append({"id": folder.name, "file": (data or book).get("source", {}).get("file") or book.get("file", ""), "created": id_epoch(folder.name),
-                     "analysed": bool(data), "cases": len(data["cases"]) if data else 0,
+                     "analysed": final, "total": total, "cases": len(data["cases"]) if data else 0,
                      "ready": sum(c["verdict"] == "ready" for c in data["cases"]) if data else 0,
                      "needsInfo": sum(c["verdict"] == "needs_info" for c in data["cases"]) if data else 0})
     return rows
@@ -98,21 +104,30 @@ def overview() -> dict:
             "requests": inbox.all_requests(15), "workspaces": [workspace_summary(n) for n in workspace.names()]}
 
 
+def matching_session(ws, data):
+    return next((s for s in session_dirs(ws) if (home.read_json(s / "session.json") or {}).get("analysis") == data["id"]
+                 and home.read_json(s / "analysis.json") == data), None)
+
+
 def analysis_detail(ws, analysis_id) -> dict:
     folder = home.workspace_dir(ws) / "analyses" / home.valid_name(analysis_id)
-    data = home.read_json(folder / "analysis.json")
-    return {"id": analysis_id, "workspace": ws, "analysed": bool(data), "analysis": data, "answers": home.read_json(folder / "answers.json", []) or [], "skipped": home.read_json(folder / "skipped.json", []) or [],
+    data, final, total = analysis_snapshot(folder)
+    current = matching_session(ws, data) if final else None
+    return {"id": analysis_id, "workspace": ws, "analysed": final, "total": total, "analysis": data, "currentSession": current.name if current else None,
+            "answers": home.read_json(folder / "answers.json", []) or [], "skipped": home.read_json(folder / "skipped.json", []) or [],
             "sheets": [{"name": s["name"], "hidden": s["hidden"], "cells": len(s["cells"])} for s in (home.read_json(folder / "cells.json") or {}).get("sheets", [])]}
 
 
 def recipe_row(folder: Path, case: dict, approval: dict) -> dict:
     recipe = home.read_json(folder / "recipes" / f"{case['id']}.json")
-    if not recipe:
+    if recipe is None:
         return {"recipe": False, "commands": 0, "writes": 0, "problems": [], "approved": False, "changed": False}
-    commands = recipe["commands"]
+    problems = check.problems(recipe, case)
+    commands = [] if problems else recipe["commands"]
     digest = approval.get("digests", {}).get(case["id"])
     return {"recipe": True, "commands": len(commands), "writes": sum(ops.may_write(c["op"], c.get("args", {})) for c in commands),
-            "problems": check.problems(recipe, case), "approved": bool(digest) and digest == check.digest(recipe), "changed": bool(digest) and digest != check.digest(recipe)}
+            "handoff": not problems and recipe.get("handoff", False),
+            "problems": problems, "approved": bool(digest) and digest == check.digest(recipe), "changed": bool(digest) and digest != check.digest(recipe)}
 
 
 def shown_input(value):
@@ -168,15 +183,16 @@ def session_detail(sid) -> dict:
     current_phase = phase(folder, analysis)
     states = {p.stem: home.read_json(p) or {} for p in (folder / "run-state").glob("*.json")}
     for case_id, state in states.items():
-        if case_id not in results and state.get("status") in ("RUNNING", "PAUSED"):      # a case in progress: its steps so far
+        # A resumed case may still have the old PAUSED result until the runner finishes.
+        if state.get("status") == "RUNNING" or (case_id not in results and state.get("status") == "PAUSED"):
             results[case_id] = {"id": case_id, "status": state["status"], "reason": state.get("reason", ""),
                                 "steps": [state["steps"][k] for k in sorted(state.get("steps", {}), key=int)], "paused": state.get("paused")}
     ready_ids = session.scope(folder, analysis)
-    covered = set(runnable(folder, analysis))
+    covered = [c for c in ready_ids if not recipes[c]["changed"] or c in states]
     return {"id": sid, "workspace": meta["workspace"], "env": meta["env"], "profile": meta["profile"], "analysis": meta["analysis"],
             "source": analysis["source"].get("file", ""), "created": id_epoch(sid), "phase": current_phase,
             "approvedAt": approval.get("approved_at"), "approved": any(recipes[c]["approved"] for c in ready_ids), "runnable": sorted(covered), "confirmed": session.confirmed(folder), "scope": ready_ids,
-            "unapproved": [c for c in ready_ids if c not in covered],
+            "unapproved": [c for c in ready_ids if not recipes[c]["approved"] and c not in states],
             "cases": [{**c, "index": i, **recipes[c["id"]]} for i, c in enumerate(analysis["cases"])],
             "results": results, "run": run_block(folder, analysis, recipes, events, running, current_phase), "stepLog": log,
             "report": (folder / "report.xlsx").is_file(), "requests": [r for r in inbox.all_requests(50) if r["params"].get("session") == sid][:5]}
