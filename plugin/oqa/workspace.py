@@ -92,3 +92,14 @@ def check(name):
             except (RpcError, OqaError) as error:
                 rows.append({"name": label, "ok": False, "detail": str(error)})
     return rows
+
+
+def sitemap(name, env="main", profile="admin"):
+    """Log in as the profile and build the workspace's sitemap."""
+    from .odoo import sitemap as build
+    from .odoo.rpc import Odoo
+
+    data = load(name)
+    target = data["envs"][env]
+    login, password = credentials(data, env, profile)
+    return build.build(Odoo(target["url"], target["db"]).login(login, password), name, env, profile)

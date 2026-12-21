@@ -1,6 +1,7 @@
 """oqa workspace create | list | check."""
 import getpass
 import sys
+from pathlib import Path
 
 from .. import home, workspace
 from ..errors import FAILED, OqaError
@@ -25,6 +26,18 @@ def add_parser(sub):
     check = group.add_parser("check", help="log in to every environment of a workspace")
     check.add_argument("name")
     check.set_defaults(run=run_check)
+
+    sitemap = group.add_parser("sitemap", help="build the map of menus and actions the profile can see")
+    sitemap.add_argument("name")
+    sitemap.add_argument("--env", default="main")
+    sitemap.add_argument("--profile", default="admin")
+    sitemap.set_defaults(run=run_sitemap)
+
+    bd = group.add_parser("bd", help="register Basic Design folders used as context").add_subparsers(dest="bd_action", required=True)
+    add = bd.add_parser("add")
+    add.add_argument("name")
+    add.add_argument("path")
+    add.set_defaults(run=run_bd_add)
 
 
 def run_create(args):
@@ -66,3 +79,25 @@ def run_check(args):
     rows = workspace.check(args.name)
     emit(args, rows, [status_line(r["ok"], r["name"], r["detail"]) for r in rows])
     return 0 if all(r["ok"] for r in rows) else FAILED
+
+
+def run_sitemap(args):
+    from ..odoo import RpcError
+    from ..odoo import sitemap
+
+    try:
+        data = workspace.sitemap(args.name, args.env, args.profile)
+    except RpcError as error:
+        raise OqaError(str(error)) from error
+    emit(args, {"actions": len(data["actions"]), "file": str(sitemap.file(args.name, args.env, args.profile))},
+         [f"Sitemap of {args.name}/{args.env}/{args.profile}: {len(data['actions'])} actions, Odoo {data['version']}."])
+
+
+def run_bd_add(args):
+    data = workspace.load(args.name)
+    folder = Path(args.path).expanduser().resolve()
+    if not folder.exists():
+        raise OqaError(f"{folder} does not exist.")
+    roots = data["bd_roots"] if str(folder) in data["bd_roots"] else [*data["bd_roots"], str(folder)]
+    home.write_json(workspace.path(args.name), {**data, "bd_roots": roots})
+    emit(args, {"bd_roots": roots}, [f"Basic Design registered for {args.name}: {folder}"])
