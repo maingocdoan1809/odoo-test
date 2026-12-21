@@ -36,21 +36,21 @@ def session_dirs(ws) -> list[Path]:
     return sorted((p for p in base.iterdir() if (p / "session.json").is_file()), reverse=True) if base.is_dir() else []
 
 
-def runnable(folder: Path, cases: list[dict]) -> list[str]:
-    """Ready cases with an approved recipe: the ones a run covers. A case that already ran stays in, even if its recipe is edited later."""
+def runnable(folder: Path, analysis: dict) -> list[str]:
+    """Cases in scope with an approved recipe: the ones a run can start now. A case that already ran stays in, even if its recipe is edited later."""
     approval = home.read_json(folder / "approval.json", {"digests": {}})["digests"]
     started = {p.stem for p in (folder / "run-state").glob("*.json")}
-    return [c["id"] for c in cases if c["verdict"] == "ready" and (c["id"] in approval or c["id"] in started)]
+    return [c for c in session.scope(folder, analysis) if c in approval or c in started]
 
 
-def phase(folder: Path, cases: list[dict]) -> str:
+def phase(folder: Path, analysis: dict) -> str:
     states = {p.stem: (home.read_json(p) or {}).get("status") for p in (folder / "run-state").glob("*.json")}
     if "PAUSED" in states.values():
         return "paused"
     sid = folder.name
     if jobs.running_for(sid) or client.alive(client.meta(session_run.browser_name(sid))):
         return "running"
-    ready = [c["id"] for c in cases if c["verdict"] == "ready"]               # complete only when every ready case has a result
+    ready = session.scope(folder, analysis)                                   # complete only when every case in scope has a result
     if ready and all(states.get(c) in FINAL for c in ready):
         return "done"
     return "ready"
@@ -60,7 +60,7 @@ def session_summary(folder: Path) -> dict:
     meta = home.read_json(folder / "session.json")
     analysis = home.read_json(folder / "analysis.json") or {"cases": [], "source": {}}
     results = [home.read_json(p) or {} for p in (folder / "results").glob("*.json")]
-    current = phase(folder, analysis["cases"])
+    current = phase(folder, analysis)
     statuses = [r.get("status") for r in results]
     mode = "live" if current in ("running", "paused") else ("passed" if statuses and all(s == "PASS" for s in statuses) and current == "done" else "done" if current == "done" else "ready")
     return {"id": folder.name, "workspace": meta["workspace"], "source": analysis["source"].get("file", ""), "analysis": meta["analysis"],
@@ -138,9 +138,10 @@ def step_log(events: list[dict]) -> tuple[dict, dict | None]:
     return {case: {step: rows[-6:] for step, rows in steps.items()} for case, steps in log.items()}, still
 
 
-def run_block(folder: Path, cases: list[dict], recipes: dict, events: list[dict], running: dict | None, current_phase: str) -> dict:
+def run_block(folder: Path, analysis: dict, recipes: dict, events: list[dict], running: dict | None, current_phase: str) -> dict:
+    cases = analysis["cases"]
     states = {c["id"]: home.read_json(folder / "run-state" / f"{c['id']}.json") or {} for c in cases}
-    covered = runnable(folder, cases)
+    covered = runnable(folder, analysis)
     total = sum(recipes[c["id"]]["commands"] for c in cases if c["id"] in covered)
     done = 0
     for c in cases:
@@ -164,18 +165,18 @@ def session_detail(sid) -> dict:
     events = read_events(folder / "browser" / "commands.jsonl")
     log, running = step_log(events)
     results = {p.stem: home.read_json(p) for p in (folder / "results").glob("*.json")}
-    current_phase = phase(folder, analysis["cases"])
+    current_phase = phase(folder, analysis)
     states = {p.stem: home.read_json(p) or {} for p in (folder / "run-state").glob("*.json")}
     for case_id, state in states.items():
         if case_id not in results and state.get("status") in ("RUNNING", "PAUSED"):      # a case in progress: its steps so far
             results[case_id] = {"id": case_id, "status": state["status"], "reason": state.get("reason", ""),
                                 "steps": [state["steps"][k] for k in sorted(state.get("steps", {}), key=int)], "paused": state.get("paused")}
-    ready_ids = [c["id"] for c in analysis["cases"] if c["verdict"] == "ready"]
-    covered = set(runnable(folder, analysis["cases"]))
+    ready_ids = session.scope(folder, analysis)
+    covered = set(runnable(folder, analysis))
     return {"id": sid, "workspace": meta["workspace"], "env": meta["env"], "profile": meta["profile"], "analysis": meta["analysis"],
             "source": analysis["source"].get("file", ""), "created": id_epoch(sid), "phase": current_phase,
-            "approvedAt": approval.get("approved_at"), "approved": any(recipes[c]["approved"] for c in ready_ids), "runnable": sorted(covered),
+            "approvedAt": approval.get("approved_at"), "approved": any(recipes[c]["approved"] for c in ready_ids), "runnable": sorted(covered), "confirmed": session.confirmed(folder), "scope": ready_ids,
             "unapproved": [c for c in ready_ids if c not in covered],
             "cases": [{**c, "index": i, **recipes[c["id"]]} for i, c in enumerate(analysis["cases"])],
-            "results": results, "run": run_block(folder, analysis["cases"], recipes, events, running, current_phase), "stepLog": log,
+            "results": results, "run": run_block(folder, analysis, recipes, events, running, current_phase), "stepLog": log,
             "report": (folder / "report.xlsx").is_file(), "requests": [r for r in inbox.all_requests(50) if r["params"].get("session") == sid][:5]}

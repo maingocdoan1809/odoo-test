@@ -31,7 +31,7 @@ export type CaseResult={id:string;status:'PASS'|'FAIL'|'BLOCKED'|'STOPPED'|'RUNN
 export type RunBlock={total:number;done:number;elapsed:number;startedAt:number|null;current:{case:string;step:number;command:string;op:string;input:unknown}|null;paused:PausedInfo|null;job:{id:string;status:string}|null};
 export type SessionDetail={
  id:string;workspace:string;env:string;profile:string;analysis:string;source:string;created:number;phase:Phase;approvedAt:string|null;approved:boolean;
- cases:RecipeCase[];runnable:string[];unapproved:string[];results:Record<string,CaseResult>;run:RunBlock;stepLog:Record<string,Record<string,Logged[]>>;report:boolean;requests:RequestInfo[];
+ cases:RecipeCase[];runnable:string[];unapproved:string[];confirmed:string[]|null;scope:string[];results:Record<string,CaseResult>;run:RunBlock;stepLog:Record<string,Record<string,Logged[]>>;report:boolean;requests:RequestInfo[];
 };
 export type Job={id:string;label:string;status:'running'|'done'|'failed';exit:number|null;output:string[]};
 
@@ -50,13 +50,14 @@ export function stepStatus(result:CaseResult|undefined,n:number,live:boolean):St
  return 'ok';
 }
 export function totals(detail:SessionDetail){
- const ids=detail.cases.filter(c=>c.verdict==='ready').map(c=>c.id);
+ const ids=detail.scope;
  const status=ids.map(id=>caseStatus(detail,id));
  return {ok:status.filter(s=>s==='ok').length,fail:status.filter(s=>s==='fail').length,block:status.filter(s=>s==='block').length,
   idle:status.filter(s=>s==='idle'||s==='live'||s==='pause').length,all:ids.length};
 }
 // Ready cases that have no result yet: they are not tested, whatever else ran.
-export const untested=(detail:SessionDetail)=>detail.cases.filter(c=>c.verdict==='ready'&&!detail.results[c.id]).length;
+export const untested=(detail:SessionDetail)=>detail.scope.filter(id=>!detail.results[id]).length;
+export const inScope=(detail:SessionDetail)=>detail.cases.filter(c=>detail.scope.includes(c.id));
 export function clock(seconds:number){
  return [Math.floor(seconds/60),seconds%60].map(x=>String(x).padStart(2,'0')).join(':');
 }

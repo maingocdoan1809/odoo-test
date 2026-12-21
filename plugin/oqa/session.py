@@ -33,3 +33,21 @@ def load(sid):
     """(folder, session.json, analysis.json)."""
     folder = find(sid)
     return folder, home.read_json(folder / "session.json"), home.read_json(folder / "analysis.json")
+
+
+def confirmed(folder) -> list[str] | None:
+    """The case ids the user confirmed for testing, or None when they have not chosen (then every ready case counts)."""
+    return home.read_json(folder / "confirmed.json")
+
+
+def confirm(folder, case_ids) -> list[str]:
+    rows = sorted(set(case_ids))
+    home.write_json(folder / "confirmed.json", rows)
+    return rows
+
+
+def scope(folder, analysis) -> list[str]:
+    """The ready cases a run covers: the confirmed ones, or all ready cases when nothing was confirmed."""
+    ready = [c["id"] for c in analysis["cases"] if c["verdict"] == "ready"]
+    chosen = confirmed(folder)
+    return ready if chosen is None else [c for c in ready if c in chosen]

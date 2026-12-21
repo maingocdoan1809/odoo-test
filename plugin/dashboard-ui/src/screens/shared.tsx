@@ -74,7 +74,7 @@ export function MissingRecipes({detail,agent,onAsk,asked}:{detail:SessionDetail;
  const working=asked&&(asked.status==='pending'||asked.status==='running');
  if(working)return <AgentWork request={asked} agent={agent}/>;
  if(!left)return null;
- return <Alert className="missing-recipes" severity="warning" action={<Control tone="tonal" onClick={onAsk}>Nhờ agent soạn recipe</Control>}>
-  <strong>{left} case sẵn sàng chưa có recipe được duyệt, nên chưa được test.</strong> Soạn recipe chỉ là bước chuẩn bị: các case này vẫn phải chạy.
+ return <Alert className="missing-recipes" severity="warning" action={<Control tone="tonal" onClick={onAsk}>Chuẩn bị các case còn lại</Control>}>
+  <strong>{left} case chưa được chuẩn bị, nên chưa test được.</strong> Chuẩn bị chỉ là bước đầu: các case này vẫn phải chạy.
  </Alert>;
 }

@@ -1,5 +1,5 @@
 """Run the approved cases of a session, in order, in one browser. Pause for a repair, resume from the saved state."""
-from .. import home
+from .. import home, session
 from ..browser import client
 from ..errors import OqaError
 from ..recipe import check
@@ -20,8 +20,9 @@ def approved(folder, analysis, only=None):
     """
     approval = home.read_json(folder / "approval.json", {"digests": {}})["digests"]
     rows, left_out = [], {}
+    in_scope = set(session.scope(folder, analysis))
     for case in analysis["cases"]:
-        if case["verdict"] != "ready" or (only and case["id"] != only):
+        if case["id"] not in in_scope or (only and case["id"] != only):
             continue
         recipe = home.read_json(folder / "recipes" / f"{case['id']}.json")
         if not recipe or case["id"] not in approval:
