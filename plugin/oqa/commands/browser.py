@@ -29,6 +29,9 @@ def add_parser(sub):
         for flag in extra:
             parser.add_argument(flag, default="shot")
         parser.set_defaults(run=handler)
+    controls = group.add_parser("controls", help="every control of one embedded list (Add a line, Add new, Delete row, columns, rows)")
+    controls.add_argument("--field", required=True, help="technical name of the x2many field, for example related_change_ids")
+    controls.set_defaults(run=run_controls)
     for parser in group.choices.values():
         parser.add_argument("--name", default="default")
 
@@ -89,3 +92,17 @@ def run_close(args):
         pass
     emit(args, {"closed": args.name}, [f"Browser {args.name} closed."])
 
+
+
+def run_controls(args):
+    reply = client.call(args.name, "do", {"command": "controls", "args": {"field": args.field}, "meta": {"case": "", "command": "controls"}})
+    if not reply["ok"]:
+        emit(args, reply, [f"FAILED  {reply['message']}"])
+        return 2
+    data = reply["data"]
+    lines = [f"{data['field']}: {data['kind']}, {data['rows']} row(s){', read-only' if data['readonly'] else ''}"
+             f"{', optional columns toggle' if data['optional_columns'] else ''}",
+             "columns: " + (", ".join(c["name"] for c in data["columns"]) or "none visible")]
+    lines += [f"  {c['ref']}  {c.get('role', ''):<7} {c.get('name') or '-':<22} {(c.get('label') or '')[:60]}" + (f"\n      -> {c['hint']}" if c["hint"] else "")
+              for c in data["controls"]]
+    emit(args, data, lines)
