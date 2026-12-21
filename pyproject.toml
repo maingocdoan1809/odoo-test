@@ -12,5 +12,5 @@ where = ["plugin"]
 include = ["oqa*"]
 
 [tool.pytest.ini_options]
-pythonpath = ["plugin"]
+pythonpath = ["plugin", "plugin/tests"]
 testpaths = ["plugin/tests"]

@@ -1,0 +1,94 @@
+"""A workspace is one Odoo project: environments (url, db), profiles (login per environment) and a test prefix.
+
+`workspace.json` never holds a password. Passwords live in `<home>/secrets.json`, mode 600.
+"""
+from . import home
+from .errors import OqaError
+
+DEFAULT = {"envs": {"main": {"url": "", "db": ""}}, "profiles": {"admin": {"login": "admin"}},
+           "test_prefix": "AUTO_TEST_", "lang": "vi", "bd_roots": []}
+
+
+def path(name):
+    return home.workspace_dir(name) / "workspace.json"
+
+
+def names():
+    base = home.require() / "workspaces"
+    return sorted(p.name for p in base.iterdir() if (p / "workspace.json").is_file()) if base.is_dir() else []
+
+
+def load(name):
+    data = home.read_json(path(name))
+    if not data:
+        raise OqaError(f"Workspace {name} does not exist. Create it: oqa workspace create {name}")
+    return {**DEFAULT, **data, "name": name}
+
+
+def verify_login(url, db, login, password):
+    """Log in once. Returns the Odoo version, or raises OqaError with what Odoo said."""
+    from .odoo import RpcError
+    from .odoo.rpc import Odoo
+
+    try:
+        return Odoo(url, db).login(login, password).version
+    except RpcError as error:
+        raise OqaError(str(error)) from error
+
+
+def create(name, url, db, login, password, env="main", profile="admin", verify=True):
+    """Check the login, then write a new workspace and save its password. Never overwrites an existing one."""
+    home.valid_name(name)
+    if path(name).is_file():
+        raise OqaError(f"Workspace {name} already exists. Choose another name.")
+    if not (url and db and login and password):
+        raise OqaError("A workspace needs a URL, a database, a login and a password.")
+    version = verify_login(url, db, login, password) if verify else None
+    data = {**DEFAULT, "name": name, "envs": {env: {"url": url.rstrip("/"), "db": db}},
+            "profiles": {profile: {"login": login}}}
+    home.write_json(path(name), data)
+    set_secret(secret_key(name, env, profile), password)
+    return {**data, "odoo_version": version}
+
+
+def secret_key(name, env, profile):
+    return f"{name}/{env}/{profile}"
+
+
+def _secrets():
+    return home.require() / "secrets.json"
+
+
+def set_secret(key, value):
+    secrets = home.read_json(_secrets(), {}) or {}
+    secrets[key] = value
+    home.write_json(_secrets(), secrets, private=True)
+
+
+def credentials(data, env, profile):
+    """(login, password) of a profile. A missing password stops: never borrow another account's."""
+    entry = (data["profiles"] or {}).get(profile)
+    if not entry:
+        raise OqaError(f"Workspace {data['name']} has no profile {profile!r}.")
+    password = (home.read_json(_secrets(), {}) or {}).get(secret_key(data["name"], env, profile))
+    if password is None:
+        raise OqaError(f"No password saved for {profile} on {env} of {data['name']}.")
+    return entry["login"], password
+
+
+def check(name):
+    """Log in to every environment and profile. Returns one dict per login: ok, detail."""
+    from .odoo import RpcError
+    from .odoo.rpc import Odoo
+
+    data, rows = load(name), []
+    for env, target in data["envs"].items():
+        for profile in data["profiles"]:
+            label = f"{env}/{profile}"
+            try:
+                login, password = credentials(data, env, profile)
+                session = Odoo(target["url"], target["db"]).login(login, password)
+                rows.append({"name": label, "ok": True, "detail": f"Odoo {session.version}, database {target['db']}"})
+            except (RpcError, OqaError) as error:
+                rows.append({"name": label, "ok": False, "detail": str(error)})
+    return rows
