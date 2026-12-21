@@ -41,6 +41,15 @@ class Dispatcher:
                 "can_open": o.list._kanban_can_open() if location.get("view") == "kanban" else None,
                 "facets": o.list.facets()}
 
+    def _controls(self, field):
+        """Every control of one x2many table on the form, with the ref to click it and which operation fits."""
+        from ..ui.line_controls import hint, table_info
+
+        widget = self.o.form.lines._field(field)
+        info = table_info(widget)
+        found = [c for c in self.snapshot.take(100)["controls"] if c.get("field") == field and c.get("name") != field]   # not the widget itself
+        return {"field": field, **info, "controls": [{**c, "hint": hint(c, field)} for c in found]}
+
     def _invoke(self, name, args, field_control=None):
         path, positional, keyword = call_for(name, args)
         if field_control is not None:
@@ -101,6 +110,8 @@ class Dispatcher:
                     value = self.snapshot.take(args.get("limit", 60)) | self._state()
                 elif command == "state":
                     value = self._state()
+                elif command == "controls":
+                    value = self._controls(args["field"])
                 elif command == "read":
                     from ..ui.errors import norm
                     field = args["field"]
