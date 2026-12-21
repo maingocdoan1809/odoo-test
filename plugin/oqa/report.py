@@ -1,9 +1,9 @@
 """Add results to the source workbook and append a summary and evidence sheets."""
 import time
+from collections import Counter
 from pathlib import Path
 
 from . import paths, store, workbook
-from .run.commands import summarize_commands
 
 IMG_W = 960                     # pictures scaled to half of the 1920 px viewport
 
@@ -121,3 +121,23 @@ def write_scripts_zip(ws, out):
         for f in sorted(lib.glob("*.py")):
             z.write(f, f"scripts/{f.name}")
     return out
+
+
+def summarize_commands(events):
+    """Keep live and replay counts separate, including failures outside a recorded command."""
+    counts = {"run": Counter(), "replay": Counter()}
+    for event in events:
+        kind, data = event["kind"], event["data"]
+        if kind not in counts:
+            continue
+        measured = data.get("commands") or {}
+        counts[kind].update(measured)
+        if not measured:
+            counts[kind]["unmeasured_attempts"] += 1
+        if (data.get("attempt_status") or data.get("verdict") or data.get("status")) == "ERROR" and not measured.get("error"):
+            counts[kind]["execution_errors"] += 1
+    summary = {}
+    for kind, count in counts.items():
+        total = sum(count[key] for key in ("ok", "error", "expectation_failed", "blocked", "fixture_needed"))
+        summary[kind] = dict(count, total=total, error_pct=round(100 * count["error"] / total, 2) if total else None)
+    return summary

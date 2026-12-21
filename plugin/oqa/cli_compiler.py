@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 import re
 
-from .cli_commands import call_for
+from .command_spec import call_for
 
 
 VERSION = 1

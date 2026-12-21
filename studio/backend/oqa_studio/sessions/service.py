@@ -9,23 +9,16 @@ from uuid import uuid4
 
 from oqa import OqaError
 
-from ..api.schemas import AnalysisEnvelope, CaseAdd, CasePatch, SessionCreate, SessionDetail, SessionSummary
+from ..contracts import AnalysisEnvelope, CaseAdd, CasePatch, SessionCreate, SessionDetail, SessionSummary
 from ..oqa_gateway import OqaGateway
 from ..persistence.repositories import Repositories, RevisionConflict, utc_ms
+from .drafts import RAW_FIELDS, payload_update, proposal_operations
+from .errors import SessionError as SessionError
 from .projections import detail_fields
-
-
-class SessionError(ValueError):
-    def __init__(self, code: str, message: str, *, details=None):
-        super().__init__(message)
-        self.code = code
-        self.details = details
 
 
 MUTABLE = {"DRAFT", "REVIEW"}
 MAX_WORKBOOK_BYTES = 50 * 1024 * 1024
-_PATCHES = {"insert", "update", "delete"}
-_RAW_FIELDS = ("title", "precondition", "steps", "expected", "role", "data")
 
 
 def _hash(data: dict) -> str:
@@ -82,7 +75,7 @@ class Sessions:
                 for row in reversed(self.messages.list(session_id=session_id, limit=250))]
         preview = self.preview(session_id)
         tail = self.repos.events.list(session_id=session_id, limit=1)
-        return SessionDetail(**summary.model_dump(), **detail_fields(self, summary, review_only=review_only), chat=chat,
+        return SessionDetail(**summary.model_dump(), **detail_fields(summary, self.cases(session_id), self.gateway, self.root, self.repos, review_only=review_only), chat=chat,
                              event_cursor=tail[0]["seq"] if tail else 0, snapshot_hash=preview["snapshotHash"],
                              oqa_strategy_hash=preview["oqaStrategyHash"])
 
@@ -150,22 +143,6 @@ class Sessions:
                                          "payload": payload, "source": payload.get("source") or {},
                                          "selected": int(payload.get("selected", True)), "deleted": int(deleted)})
 
-    @staticmethod
-    def _payload_update(previous: dict, changes: Mapping) -> dict:
-        result = {**previous, **changes}
-        if any(key in changes and changes[key] != previous.get(key) for key in _RAW_FIELDS):
-            result.setdefault("templates", [])
-            if "analysis" not in changes:
-                result.update(analysis=None, templates=[])
-        if result.get("runner") != "hybrid" or (
-                "hybrid_recipe" not in changes and
-                any(result.get(key) != previous.get(key) for key in (*_RAW_FIELDS, "analysis"))):
-            result.pop("hybrid_recipe", None)
-        if result.get("hybrid_recipe") is not None:
-            from .hybrid_prepare import validate_recipe
-            validate_recipe(result["hybrid_recipe"], result.get("analysis"))
-        return result
-
     def change_case(self, session_id: str, case_id: str, request: CasePatch | CaseAdd | None,
                     *, base_revision: int | None = None) -> dict:
         adding = isinstance(request, CaseAdd)
@@ -180,9 +157,9 @@ class Sessions:
             if not adding and not previous:
                 raise SessionError("CASE_NOT_FOUND", "Testcase không còn tồn tại.")
             changes = request.model_dump(exclude={"base_revision", "case_id"}, exclude_unset=True, mode="json") if request else {}
-            if request and any(changes.get(key, True) is None for key in (*_RAW_FIELDS, "selected")):
+            if request and any(changes.get(key, True) is None for key in (*RAW_FIELDS, "selected")):
                 raise SessionError("INVALID_CASE", "Trường testcase không được đặt thành null.")
-            payload = self._payload_update(previous["payload"] if previous else {}, changes)
+            payload = payload_update(previous["payload"] if previous else {}, changes)
             item = self._draft(conn, session_id, revision + 1, case_id, payload, deleted=request is None)
             self.repos.sessions._update(conn, session_id, {"revision": revision + 1})
             return item
@@ -217,46 +194,15 @@ class Sessions:
                 raise SessionError("REVISION_CONFLICT", "Bản đề xuất AI cần được tạo lại trên revision hiện tại.")
             envelope = AnalysisEnvelope.model_validate(row["changes"])
             existing = {item["case_id"]: item["payload"] for item in self._cases(conn, session_id)}
-            operations = self._proposal_operations(envelope, existing)
+            operations = proposal_operations(envelope, existing)
             if not operations:
                 raise SessionError("INVALID_ANALYSIS", "Bản đề xuất chưa có thay đổi testcase.")
             for cid, operation, changes in operations:
                 previous = existing.get(cid, {})
-                payload = self._payload_update(previous, changes)
+                payload = payload_update(previous, changes)
                 self._draft(conn, session_id, revision + 1, cid, payload, deleted=operation == "delete")
             self.proposals._update(conn, proposal_id, {"status": "applied"})
             return self.repos.sessions._update(conn, session_id, {"revision": revision + 1, "phase": "REVIEW"})
-
-    @staticmethod
-    def _proposal_operations(envelope: AnalysisEnvelope, existing: dict) -> list[tuple]:
-        operations = []
-        seen = set()
-        for item in envelope.cases:
-            cid = item.analysis.id
-            if cid not in existing or cid in seen:
-                raise SessionError("INVALID_ANALYSIS", "AI phải phân tích các case đã đọc theo mã testcase gốc.")
-            seen.add(cid)
-            operations.append((cid, "update", {"analysis": item.analysis.model_dump(mode="json", exclude_none=True),
-                                               "templates": [t.model_dump(mode="json", by_alias=True) for t in item.templates]}))
-        for patch in envelope.patches:
-            cid, op = patch.get("caseId"), patch.get("op")
-            values = patch.get("values", {})
-            if (not isinstance(cid, str) or not cid.strip() or cid in seen or op not in _PATCHES or not isinstance(values, dict)
-                    or (op == "insert") == (cid in existing)):
-                raise SessionError("INVALID_ANALYSIS", "Thay đổi AI có thao tác hoặc mã testcase không hợp lệ.")
-            if set(values) - {*_RAW_FIELDS, "selected", "source", "analysis", "templates"}:
-                raise SessionError("INVALID_ANALYSIS", "Bản đề xuất có trường testcase không được phép.")
-            if op == "insert" and (not isinstance(values.get("title"), str) or not values["title"].strip()):
-                raise SessionError("INVALID_ANALYSIS", "Testcase mới cần tiêu đề.")
-            parsed = CasePatch.model_validate({"baseRevision": envelope.base_revision, **values})
-            changes = parsed.model_dump(exclude={"base_revision"}, exclude_unset=True, mode="json")
-            if changes.get("analysis") and changes["analysis"]["id"] != cid:
-                raise SessionError("INVALID_ANALYSIS", "Mã testcase trong phân tích không khớp với thay đổi.")
-            if "source" in values:
-                raise SessionError("INVALID_ANALYSIS", "Nguồn Excel chỉ do OQA xác nhận.")
-            seen.add(cid)
-            operations.append((cid, op, changes))
-        return operations
 
     def seed_cases(self, session_id: str, cases: list[dict], expected_revision: int) -> None:
         with self.repos.db.write() as conn:
@@ -267,7 +213,7 @@ class Sessions:
             for case in cases:
                 raw = case["raw"]
                 source = {"sheet": raw.get("sheet") or "", "range": str(raw.get("row") or "")} if raw.get("sheet") else None
-                payload = {**{key: raw.get(key, "") for key in _RAW_FIELDS}, "selected": bool(case["selected"]), "source": source}
+                payload = {**{key: raw.get(key, "") for key in RAW_FIELDS}, "selected": bool(case["selected"]), "source": source}
                 self._draft(conn, session_id, expected_revision, case["id"], payload)
 
     def preview(self, session_id: str) -> dict:
@@ -427,7 +373,7 @@ class Sessions:
             self.gateway.drop_cases(sid, missing)
         additions, changes = [], []
         for cid, draft in cases.items():
-            desired = {key: draft.get(key, "") for key in _RAW_FIELDS}
+            desired = {key: draft.get(key, "") for key in RAW_FIELDS}
             if cid not in existing:
                 additions.append({"id": cid, **desired})
             elif any(existing[cid]["raw"].get(key, "") != value for key, value in desired.items()):

@@ -3,6 +3,7 @@ import ast
 import time
 from collections import Counter
 
+from ..report import summarize_commands as summarize_commands
 from ..ui.errors import Blocked, ExpectFailed, FileNeeded, FixtureNeeded
 
 _FAILURE_STATUS = {ExpectFailed: "expectation_failed", Blocked: "blocked", FixtureNeeded: "fixture_needed", FileNeeded: "fixture_needed"}
@@ -99,23 +100,3 @@ def can_restart_lookup(old, new, calls):
     return (len(old[0].body) >= len(names) and set(names) <= nav
             and names == [direct(stmt) for stmt in old[0].body[:len(names)]]
             and all(command["status"] == "ok" for command in calls[:-1]))
-
-
-def summarize_commands(events):
-    """Keep live and replay counts separate, including failures outside a recorded command."""
-    counts = {"run": Counter(), "replay": Counter()}
-    for event in events:
-        kind, data = event["kind"], event["data"]
-        if kind not in counts:
-            continue
-        measured = data.get("commands") or {}
-        counts[kind].update(measured)
-        if not measured:
-            counts[kind]["unmeasured_attempts"] += 1
-        if (data.get("attempt_status") or data.get("verdict") or data.get("status")) == "ERROR" and not measured.get("error"):
-            counts[kind]["execution_errors"] += 1
-    summary = {}
-    for kind, count in counts.items():
-        total = sum(count[key] for key in ("ok", "error", "expectation_failed", "blocked", "fixture_needed"))
-        summary[kind] = dict(count, total=total, error_pct=round(100 * count["error"] / total, 2) if total else None)
-    return summary

@@ -1,5 +1,5 @@
 import { VerdictSummary } from "../components/VerdictCounts";
-import { text, type SessionSnapshot } from "../../../shared/api/snapshot";
+import { text, type SessionSnapshot } from "../../../shared/session/snapshot";
 import { ConfirmButton } from "../../../shared/components/ConfirmButton";
 import { Modal, Badge } from "../../../shared/components";
 import { LiveAiPanel } from "../../ai/components/AiSessionPanel";
@@ -8,14 +8,14 @@ import { useId, useState } from "react";
 import { PanelRightClose, PanelRightOpen, Download } from "lucide-react";
 import { PhaseBadge } from "../../../shared/components";
 import { uploadWorkbook, reportUrl } from "../../../shared/api/httpClient";
-import type { SessionEvent } from "../../../shared/api/types";
-import { useSession, type Action } from "../hooks/useSession";
+import type { SessionEvent, SessionAction } from "../../../shared/api/types";
+import { useSession } from "../hooks/useSession";
 import { WorkbookUploader } from "./SessionCreatePage";
 import { Cases } from "../components/Cases";
 
 type Props = {
   s: SessionSnapshot;
-  act: Action;
+  act: SessionAction;
   events: SessionEvent[];
 };
 export function canApprove(s: SessionSnapshot) {

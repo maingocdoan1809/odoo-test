@@ -1,11 +1,10 @@
 import { ProposalDiffCard, proposalsFor } from "./ProposalDiffCard";
 import { useState } from "react";
-import type { Models, SessionEvent } from "../../../shared/api/types";
-import type { Action } from "../../sessions/hooks/useSession";
+import type { Models, SessionEvent, SessionAction } from "../../../shared/api/types";
 type Props = {
   session: Models["SessionDetail"];
   events: SessionEvent[];
-  act: Action;
+  act: SessionAction;
 };
 export function collectMessages(events: SessionEvent[]) {
   const messages = new Map<string, string>();

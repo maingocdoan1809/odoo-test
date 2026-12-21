@@ -1,6 +1,5 @@
 import { memo, useEffect, useRef } from "react";
-import type { Models } from "../../../shared/api/types";
-import type { Action } from "../hooks/useSession";
+import type { Models, SessionAction } from "../../../shared/api/types";
 
 export const CaseRow = memo(function CaseRow({
   item,
@@ -14,7 +13,7 @@ export const CaseRow = memo(function CaseRow({
   active: boolean;
   choose: (id: string) => void;
   editable: boolean;
-  act: Action;
+  act: SessionAction;
   revision: number;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);

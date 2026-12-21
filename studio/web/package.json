@@ -7,7 +7,7 @@
     "test": "vitest run",
     "build": "tsc --noEmit && vite build",
     "dev": "vite",
-    "types": "openapi-typescript ../shared-contract/openapi.json -o src/shared/api/schema.ts"
+    "types": "openapi-typescript ../shared-contract/openapi.json -o src/shared/api/schema.d.ts"
   },
   "keywords": [],
   "author": "",

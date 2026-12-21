@@ -278,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
                 batch.stop(sid)
                 return self._send(200, {"ok": True})
             if route == "/api/replay":
-                return self._send(202, {"queued": batch.replay_case(sid, body["case"])})
+                return self._send(202, {"queued": replay.request_manual(sid, body["case"])})
             if route in ("/api/resume", "/api/rerun", "/api/rerun-failed"):
                 _guard_environment(sid)
                 sess = analyze.require_confirmed(sid)

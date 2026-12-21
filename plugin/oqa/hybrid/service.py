@@ -2,9 +2,10 @@
 from hashlib import sha256
 import json
 
-from ..daemon import error
-from ..daemon.platform import directory
-from ..ui.hybrid import BrowserUI
+from ..runner import approved_plan
+from ..runtime.client import error
+from ..runtime.platform import directory
+from .browser_ui import BrowserUI
 from .journal import Blocked, Journal
 from .runner import Runner, last, fence
 from .schema import validate
@@ -62,15 +63,14 @@ def report(s, events, after=0):
             "binding": s["binding"], "unexecuted": [c["id"] for c in s["commands"] if c["id"] not in dispatched]}
 
 
-def handle(live, args):
+def handle(live, args, *, check_approval=approved_plan):
     try:
         recipe = args["recipe"]
         if args["approval"] != digest(recipe):
             raise Blocked("Approval does not match recipe")
         binding = recipe["binding"]
         if binding.get("sid") or binding.get("case"):
-            from ..daemon.browser import approved_plan
-            approval, _ = approved_plan(binding["sid"], binding["case"], live.ws, live.env, live.profile)
+            approval, _ = check_approval(binding["sid"], binding["case"], live.ws, live.env, live.profile)
             if live.binding != (binding["sid"], binding["case"], approval) or binding.get("confirmed") != approval:
                 raise Blocked("Studio approval changed")
         ui = BrowserUI(live)

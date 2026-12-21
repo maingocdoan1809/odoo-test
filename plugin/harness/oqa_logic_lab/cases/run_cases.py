@@ -31,10 +31,21 @@ def build():
     print("wrote", out)
 
 
+def script_for(cid):
+    """Find a scenario by its workbook ID, including the separate tool probes."""
+    if cid.startswith("P"):
+        return HERE / "probes" / f"{cid}.py"
+    for group in ("view_rules", "order_workflows"):
+        script = HERE / group / f"{cid}.py"
+        if script.is_file():
+            return script
+    raise FileNotFoundError(f"No lab scenario with ID {cid!r}")
+
+
 def run_one(cid, out, shadow):
     """Run one script; returns (verdict, seconds, result.json dict)."""
     plan = next((c[6] for c in CASES if c[0] == cid), {})                       # probes (P..) have no plan
-    script = HERE / "probes" / f"{cid}.py" if cid.startswith("P") else HERE / f"{cid}.py"
+    script = script_for(cid)
     plan_file = out / f"{cid}.plan.json"
     plan_file.write_text(json.dumps(plan), encoding="utf-8")
     env = dict(os.environ, PYTHONPATH=str(REPO), OQA_SHADOW="1" if shadow else "0")

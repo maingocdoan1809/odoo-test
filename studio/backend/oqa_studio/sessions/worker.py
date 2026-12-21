@@ -16,12 +16,13 @@ from oqa.run.verdict import MAX_ROUNDS
 from ..agents.accounts import config_from_row, engine_plugin_version, skill_file, skill_version
 from ..agents.adapters import ADAPTERS, Turn
 from ..agents.transport import AgentError
-from ..api.schemas import AnalysisEnvelope
+from ..contracts import AnalysisEnvelope
 from ..bridge.broker import scoped_server
 from ..bridge.oqa_tools import build_tools, script_file
 from ..bridge.scripts import ScriptRejected, check_script
 from ..persistence.repositories import RevisionConflict, utc_ms
-from .events import SessionEvents, visible_text
+from ..contracts.visibility import visible_text
+from .events import SessionEvents
 from .service import SessionError, Sessions
 
 
@@ -61,6 +62,11 @@ class SessionWorker:
     def __init__(self, sessions: Sessions, *, adapters: Mapping | None = None, skill_lookup=skill_file):
         self.sessions = sessions
         self.repos = sessions.repos
+        self.messages = self.repos.entity("chat_message")
+        self.turns = self.repos.entity("agent_turn")
+        self.attempts = self.repos.entity("run_attempt")
+        self.permissions = self.repos.entity("permission_request")
+        self.usage = self.repos.entity("agent_usage_snapshot")
         self.gateway = sessions.gateway
         self.events = SessionEvents(self.repos)
         self.adapters = ADAPTERS if adapters is None else adapters
@@ -152,7 +158,7 @@ class SessionWorker:
         return affected
 
     def cancel_turn(self, session_id: str, turn_id: str) -> None:
-        turn = self.sessions.turns.get(turn_id)
+        turn = self.turns.get(turn_id)
         if not turn or turn["session_id"] != session_id or turn["status"] != "running":
             raise SessionError("TURN_NOT_RUNNING", "Lượt AI không hoạt động trong phiên này.")
         signal = self.running.get(turn["job_id"])
@@ -184,12 +190,12 @@ class SessionWorker:
         if decision not in {"accept", "decline", "cancel"}:
             raise SessionError("INVALID_REQUEST", "Quyết định quyền không hợp lệ.")
         with self.repos.db.write() as conn:
-            item = self.sessions.permissions._get(conn, request_id)
+            item = self.permissions._get(conn, request_id)
             target = self.waiting.get(request_id)
             if (not item or item["session_id"] != session_id or item["decision"] or item["expires_at"] <= utc_ms()
                     or target is None or target.done()):
                 raise SessionError("PERMISSION_EXPIRED", "Yêu cầu quyền đã hết hạn hoặc được xử lý.")
-            self.sessions.permissions._update(conn, request_id, {"decision": decision, "decided_at": utc_ms()})
+            self.permissions._update(conn, request_id, {"decision": decision, "decided_at": utc_ms()})
         target.set_result(decision)
 
     async def _review_job(self, job: dict, cancelled: asyncio.Event) -> dict:
@@ -211,7 +217,7 @@ class SessionWorker:
             session = self.repos.sessions.update(session["id"], phase="ANALYZING", blocked_reason=None)
             self.sessions.seed_cases(session["id"], self.gateway.cases(sid), revision)
         elif kind == "chat":
-            self.sessions.messages.create(session_id=session["id"], role="user", content=visible_text(body["message"]))
+            self.messages.create(session_id=session["id"], role="user", content=visible_text(body["message"]))
 
         issued = []
 
@@ -302,7 +308,7 @@ class SessionWorker:
         def emit(kind, payload):
             self.events.publish(session["id"], kind, payload, source="agent", job_id=job["id"], turn_id=turn_id)
             if kind in {"agent.usage.updated", "agent.limits.updated"}:
-                self.sessions.usage.create(ai_profile_id=profile.id, session_id=session["id"], turn_id=turn_id,
+                self.usage.create(ai_profile_id=profile.id, session_id=session["id"], turn_id=turn_id,
                     kind="usage" if kind == "agent.usage.updated" else "limits", payload=payload, occurred_at=utc_ms())
 
         prompt = "\n\n".join(("Use the installed odoo-test skill, constrained to the assigned stage and exposed MCP tools.",
@@ -334,11 +340,11 @@ class SessionWorker:
             raise
         self.sessions.finish_turn(turn_id, "succeeded")
         if result.text and not judge_bind:
-            self.sessions.messages.create(session_id=session["id"], turn_id=turn_id, role="assistant", content=visible_text(result.text))
+            self.messages.create(session_id=session["id"], turn_id=turn_id, role="assistant", content=visible_text(result.text))
         return result.text
 
     async def _permission(self, session_id, turn_id, provider_id, title, emit) -> str:
-        row = self.sessions.permissions.create(session_id=session_id, turn_id=turn_id, provider_request_id=provider_id,
+        row = self.permissions.create(session_id=session_id, turn_id=turn_id, provider_request_id=provider_id,
                                               payload={"name": visible_text(title)}, expires_at=utc_ms() + 60_000)
         key = row["id"]
         future = asyncio.get_running_loop().create_future()
@@ -352,9 +358,9 @@ class SessionWorker:
             return decision
         finally:
             self.waiting.pop(key, None)
-            current = self.sessions.permissions.get(key)
+            current = self.permissions.get(key)
             if current and not current["decision"]:
-                self.sessions.permissions.update(key, decision=decision, decided_at=utc_ms())
+                self.permissions.update(key, decision=decision, decided_at=utc_ms())
             emit("agent.permission.resolved", {"requestId": key, "name": title, "status": decision})
 
     async def _judge_cases(self, job, session, scripts, selected, guard, cancelled):
@@ -422,7 +428,7 @@ class SessionWorker:
                     if not case.get("hybrid_recipe"):
                         raise SessionError("GATE_BLOCKED", f"Thiếu recipe Hybrid đã duyệt cho {cid}.")
                     if job["kind"] != "resume" or not self.gateway.hybrid_file(sid, cid).is_file():
-                        baseline = self.sessions.attempts.get(regression_id) if regression_id else None
+                        baseline = self.attempts.get(regression_id) if regression_id else None
                         await asyncio.to_thread(
                             self.gateway.install_hybrid, sid, cid, case["hybrid_recipe"], approval["oqa_strategy_hash"],
                             regression_attempt=baseline["oqa_attempt_ref"] if baseline else None,
@@ -482,7 +488,7 @@ class SessionWorker:
                 guard()
                 workspace = self.gateway.get_workspace(session["workspace_ref"])
                 parallel = max(1, min(16, int(workspace.get("workers") or 1)))
-                attempt = self.sessions.attempts.create(session_id=session_id, approval_id=approval["id"], job_id=job["id"],
+                attempt = self.attempts.create(session_id=session_id, approval_id=approval["id"], job_id=job["id"],
                                                         status="starting", case_ids=sorted(target_cases))
                 log = scripts / f"{attempt['id']}.log"
                 try:
@@ -498,9 +504,9 @@ class SessionWorker:
                     else:
                         runner = self.gateway.start_batch(sid, scripts, log, ids=target_cases, parallel=parallel)
                 except (OSError, OqaError):
-                    self.sessions.attempts.update(attempt["id"], status="failed", finished_at=utc_ms())
+                    self.attempts.update(attempt["id"], status="failed", finished_at=utc_ms())
                     raise
-                self.sessions.attempts.update(attempt["id"], status="running", oqa_attempt_ref=str(runner.pid))
+                self.attempts.update(attempt["id"], status="running", oqa_attempt_ref=str(runner.pid))
                 self.repos.sessions.update(session_id, phase="RUNNING")
                 watch = asyncio.run_coroutine_threadsafe(self._watch_batch(job, session, attempt, runner, cancelled, cursor), loop)
                 runners.append((runner, attempt, watch))
@@ -560,7 +566,7 @@ class SessionWorker:
             await asyncio.sleep(0.25)
         native = self.gateway.session(sid)
         final = "stopped" if native["phase"] == "STOPPED" or cancelled.is_set() else "done" if runner.returncode in (0, 1) else "failed"
-        self.sessions.attempts.update(attempt["id"], status=final, finished_at=utc_ms())
+        self.attempts.update(attempt["id"], status=final, finished_at=utc_ms())
 
     def _forward_oqa(self, job, session, attempt, event):
         kind, data, cid = event["kind"], event["data"], event["case_id"]

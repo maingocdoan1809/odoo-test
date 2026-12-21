@@ -10,7 +10,7 @@ from oqa.daemon.server import Owner, validate as request
 from oqa.hybrid import validate
 from oqa.hybrid.journal import Journal, Blocked
 from oqa.hybrid.runner import Runner, LocatorError, last, fence
-from tests.test_form_browser import page, odoo
+from tests.forms.test_form_browser import page, odoo
 
 
 def recipe():
@@ -242,7 +242,7 @@ def test_browser_owner_dispatch(tmp_path, monkeypatch, fault):
     from oqa.daemon.browser import Browsers
     from oqa.hybrid import cli
     from oqa.hybrid.service import digest
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
 
     monkeypatch.setenv("OQA_DAEMON_DIR", str(tmp_path))
     page = Mock()
@@ -382,9 +382,9 @@ def test_stale_owner_two_threads(run):
 
 def test_python_script_legacy_execution(tmp_path):
     from contextlib import nullcontext
-    from time import time
-    from types import SimpleNamespace
     from oqa.run.case import Live
+    from oqa.ui.data import Data
+    from oqa.ui.session import Odoo
     script = tmp_path / "loop.py"
     script.write_text("""def helper(i):
     return i * 2
@@ -396,12 +396,13 @@ def test(o, data):
             values.append(helper(i))
 """)
     case = Live.__new__(Live)
-    case.o = SimpleNamespace(log={"steps": [], "rpc_writes": [], "observed": []},
-                             step=lambda *a: nullcontext(), ui_vocab=None)
-    case.data = SimpleNamespace(run_id="run", _created={}, _keys={})
+    case.o = Odoo.__new__(Odoo)
+    case.o.log = {"steps": [], "rpc_writes": [], "observed": []}
+    case.o.step, case.o.ui_vocab = lambda *a: nullcontext(), None
+    case.data = Data(case.o, run_id="run")
     case.ns = {"o": case.o, "data": case.data}
     case.case, case.env_name, case.profile = "legacy", "main", "admin"
-    case.runs, case.plan, case.started, case.out = 0, {}, time(), tmp_path
+    case.runs, case.plan, case.started, case.out = 0, {}, 0, tmp_path
     assert case.run(script)["verdict"] == "PASS"
     assert case.ns["values"] == [0, 2, 4]
 
@@ -503,7 +504,7 @@ def test_new_view(inline):
 
 @pytest.mark.parametrize("actual,verdict", [("Required name", "PASS"), ("Other", "FAIL")])
 def test_negative_proof(run, actual, verdict):
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
     ui = BrowserUI(Mock())
     ui.location = lambda: {"model": "sale.order"}
     ui.dispatcher.execute.return_value = {"actual": actual, "ok": True, "evidence": ["refused.png"]}
@@ -531,7 +532,7 @@ def test_two_concurrent_patches(run):
 
 @pytest.mark.parametrize("index", range(6))
 def test_wrong_context(index):
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
     live = Mock(profile="admin", ws="rtd", env="main")
     live.o.page.evaluate.return_value = ["d", 4, 1]
     b = dict(db="d", uid=4, company=1, profile="admin", ws="rtd", env="main")
@@ -552,7 +553,7 @@ def test_patch_cannot_change_recipe(run, bad):
 
 @pytest.mark.parametrize("op", ["click", "save"])
 def test_real_adapter_wrong_control_before_dispatch(tmp_path, op):
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
     from oqa.cli_commands import Dispatcher
     live = Mock(instance="live")
     live.o.log = {"steps": []}
@@ -592,7 +593,7 @@ def test_real_adapter_wrong_control_before_dispatch(tmp_path, op):
 
 
 def test_no_autosave_on_navigation():
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
     ui = BrowserUI(Mock(instance="live"))
     ui.context = lambda s: None
     ui.location = lambda: {"model": "sale.order"}
@@ -603,7 +604,7 @@ def test_no_autosave_on_navigation():
 
 @pytest.mark.parametrize("problem", ["missing", "mismatch", "wrong_id", "dialog", "wrong_model"])
 def test_uncertain_commit_never_replays(run, problem):
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
     ui = BrowserUI(Mock(instance="live"))
     ui.context = lambda s: None
     ui.o.page.locator.return_value.count.return_value = 0
@@ -626,7 +627,7 @@ def test_uncertain_commit_never_replays(run, problem):
 @pytest.mark.parametrize("defect", ["preexisting", "duplicate", "post", "late", "ok"])
 @pytest.mark.parametrize("operation", ["save", "autosave"])
 def test_verified_effect_and_late_commit(run, defect, operation):
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
     adapter = BrowserUI(Mock(instance="live"))
     adapter.context = lambda s: None
     adapter.location = lambda: {"model":"sale.order", "view":"form", "id":91}
@@ -739,7 +740,7 @@ def test_line_commands_require_same_parent_and_single_field():
 
 
 def test_embedded_line_rechecks_record_and_row(monkeypatch):
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
     ui = BrowserUI(Mock(instance="browser"))
     ui.context = lambda s: None
     loc = {"model":"sale.order", "view":"form", "id":92}
@@ -774,7 +775,7 @@ def test_embedded_line_rechecks_record_and_row(monkeypatch):
 @pytest.mark.parametrize("mode", ["confirmed", "unverified", "no_proof", "refusal"])
 def test_refusal_effects(run, mode):
     from oqa.hybrid.service import report
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
     ui = BrowserUI(Mock(instance="live"))
     ui.context = lambda s: None
     ui.location = lambda: {"model":"sale.order", "view":"form", "id":91}
@@ -822,7 +823,7 @@ def test_stopped_report_requires_proof(run):
 
 @pytest.mark.parametrize("switch", ["parent", "tag", "editor"])
 def test_change_between_verify_and_fill(switch):
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
     ui = BrowserUI(Mock(instance="live"))
     ui.context = lambda s: None
     loc = {"model":"sale.order", "id":91, "view":"form"}
@@ -861,7 +862,7 @@ def test_durable_intent_resume_before_send(run):
 
 
 def test_menu_rejects_wrong_model_before_following_step(run):
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
     ui = BrowserUI(Mock())
     ui.location = lambda: {"model":"account.move"}
     ui.dispatcher.execute.return_value = {"ok":True}
@@ -904,7 +905,7 @@ def test_dropdown_menu_prioritizes_floating_leaf_over_same_name_parent():
 @pytest.mark.parametrize("problem", ["Missing attempt marker on the edited record", "Unclassified UI response"])
 def test_block_before_write_with_reason(run, problem):
     from oqa.hybrid.service import report
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
 
     adapter = BrowserUI(Mock(instance="live"))
     adapter.context = lambda s: None
@@ -970,7 +971,7 @@ def test_menu_waits_for_controller_without_second_click():
 
 @pytest.mark.parametrize("wrong", ["record", "button"])
 def test_two_wrong_click_targets(run, wrong):
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
     from oqa.cli_commands import Dispatcher
 
     live = Mock(instance="live")
@@ -1098,7 +1099,7 @@ def test_cli_stop_during_daemon_dispatch(monkeypatch, tmp_path):
 
 
 def test_locator_tab_switch_and_label_widget_fallback():
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
 
     live = Mock(instance="live")
     ui = BrowserUI(live)
@@ -1138,7 +1139,7 @@ def test_locator_tab_switch_and_label_widget_fallback():
 
 def test_tab_locator_opens_real_notebook(page, tmp_path):
     from types import SimpleNamespace
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
 
     page.set_content("""<div class="o_form_view"><div class="o_notebook">
       <button role="tab" aria-selected="false"
@@ -1164,7 +1165,7 @@ def test_tab_locator_opens_real_notebook(page, tmp_path):
 def test_label_locator_uses_selected_widget_on_real_dom(page, tmp_path, op):
     from types import SimpleNamespace
     from oqa.cli_commands import Dispatcher
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
 
     page.set_content("""<div class="o_form_view">
       <div class="o_field_widget o_field_char" name="client_order_ref"><input value="Other"></div>
@@ -1197,7 +1198,7 @@ def test_label_locator_uses_selected_widget_on_real_dom(page, tmp_path, op):
 def test_label_locator_sets_selected_relation_on_real_dom(page, tmp_path):
     from types import SimpleNamespace
     from oqa.cli_commands import Dispatcher
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
 
     page.set_content("""<div class="o_form_view">
       <div class="o_field_widget o_field_many2one" name="partner_id">
@@ -1229,7 +1230,7 @@ def test_label_locator_sets_selected_relation_on_real_dom(page, tmp_path):
 
 @pytest.mark.parametrize("legacy_baseline", [False, True])
 def test_markerless_save_does_not_reconcile_unrelated_write(run, legacy_baseline):
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
 
     # Draft save without marker is still rejected.
     draft_plan = {
@@ -1289,7 +1290,7 @@ def test_markerless_save_does_not_reconcile_unrelated_write(run, legacy_baseline
 def test_markerless_save_requires_its_own_acknowledgement(page, tmp_path, run, save_result):
     from types import SimpleNamespace
     from oqa.cli_commands import Dispatcher
-    from oqa.ui.hybrid import BrowserUI
+    from oqa.hybrid.browser_ui import BrowserUI
 
     html = """<div class="o_form_view">
         <div class="o_field_widget" name="client_order_ref"><input value="PO-1"></div>

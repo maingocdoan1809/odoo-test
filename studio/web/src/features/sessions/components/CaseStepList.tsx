@@ -6,7 +6,7 @@ import {
   text,
   type CaseSnapshot,
   type Change,
-} from "../../../shared/api/snapshot";
+} from "../../../shared/session/snapshot";
 import { artifactUrl } from "../../../shared/api/httpClient";
 import { ImageLightbox } from "../../../shared/components";
 

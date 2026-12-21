@@ -44,6 +44,17 @@ class Data:
         self._lang = None
         o.data = self
 
+    def prepare_script(self, source):
+        from .fixtures import stable_labels
+
+        self.stable = stable_labels(source)
+
+    def run_data(self):
+        return {
+            "created": {model: len(ids) for model, ids in self._created.items() if ids},
+            "run_keys": list(self._keys.values()),
+        }
+
     def key(self, label):
         """A unique value for this run: AUTO_TEST_<label>_<case>_<run>. The same label gives the same value within the run."""
         if label not in self._keys:

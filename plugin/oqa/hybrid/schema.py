@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 import re
 
-from ..cli_commands import call_for
+from ..command_spec import call_for
 
 OUTPUT = {"autosave": "record", "save": "record", "read": "text"}
 READ = {"read", "expect.field", "expect.text", "expect.visible", "expect.absent", "expect.count"}

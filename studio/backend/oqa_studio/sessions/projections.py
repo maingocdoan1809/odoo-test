@@ -2,26 +2,25 @@
 
 from collections import Counter
 import json
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 from pydantic import ValidationError
 
-from ..api.schemas import AnalysisEnvelope, CaseView, ProposalView, SessionSummary
+from ..contracts import AnalysisEnvelope, CaseView, ProposalView, SessionSummary
 from ..evidence import case_result
-from ..persistence.repositories import utc_ms
-from .events import visible_payload
+from ..oqa_gateway import OqaGateway
+from ..persistence.repositories import Repositories, utc_ms
+from ..contracts.visibility import visible_payload
 
-if TYPE_CHECKING:
-    from .service import Sessions
+from .drafts import payload_update, proposal_operations
+from .errors import SessionError
 
 
-def _proposal_views(service: "Sessions", summary: SessionSummary, *, review_only: bool = False) -> list[ProposalView]:
-    from .service import SessionError
-
+def _proposal_views(repos: Repositories, summary: SessionSummary, *, review_only: bool = False) -> list[ProposalView]:
     views = []
     bases = {}
-    with service.repos.db.connect() as conn:
-        reports = service.proposals.list(session_id=summary.id)
+    with repos.db.connect() as conn:
+        reports = repos.entity("analysis_proposal").list(session_id=summary.id)
         for row in reports:
             if review_only and row["status"] not in {"ready", "stale"}:
                 continue
@@ -41,7 +40,7 @@ def _proposal_views(service: "Sessions", summary: SessionSummary, *, review_only
             if status == "ready" and (revision != summary.revision or summary.phase not in {"ANALYZING", "DRAFT", "REVIEW"}):
                 status = "stale"
             try:
-                operations = service._proposal_operations(envelope, base)
+                operations = proposal_operations(envelope, base)
             except (SessionError, ValidationError):
                 operations = []
                 label = "Đề xuất có thay đổi không hợp lệ."
@@ -49,7 +48,7 @@ def _proposal_views(service: "Sessions", summary: SessionSummary, *, review_only
                 label = f"{len(operations)} thay đổi testcase"
             changes = [
                 {"op": op, "caseId": cid, "before": base.get(cid),
-                 "after": service._payload_update(base.get(cid, {}), changes) if op != "delete" else None}
+                 "after": payload_update(base.get(cid, {}), changes) if op != "delete" else None}
                 for cid, op, changes in operations
             ]
             views.append(ProposalView(id=row["id"], base_revision=revision, status=status, operation=envelope.operation,
@@ -57,12 +56,13 @@ def _proposal_views(service: "Sessions", summary: SessionSummary, *, review_only
     return views
 
 
-def detail_fields(service: "Sessions", summary: SessionSummary, *, review_only: bool = False) -> dict:
+def detail_fields(summary: SessionSummary, drafts: list[dict], gateway: OqaGateway, root: Path,
+                  repos: Repositories, *, review_only: bool = False) -> dict:
     sid = summary.oqa_session_id
-    native = {item["id"]: item for item in service.gateway.cases(sid)} if sid else {}
-    evidence = service.gateway.evidence_root(sid).resolve() if sid and any(item.get("result") for item in native.values()) else None
+    native = {item["id"]: item for item in gateway.cases(sid)} if sid else {}
+    evidence = gateway.evidence_root(sid).resolve() if sid and any(item.get("result") for item in native.values()) else None
     cases = []
-    for draft in service.cases(summary.id):
+    for draft in drafts:
         case_id = draft["case_id"]
         state = native.get(case_id, {})
         result = None if state.get("status") == "RUNNING" else state.get("result")
@@ -71,24 +71,24 @@ def detail_fields(service: "Sessions", summary: SessionSummary, *, review_only: 
             "case_id": case_id, "revision": draft["revision"], "status": state.get("status"),
             "verdict": state.get("verdict"),
             "result": visible_payload(
-                case_result(result, evidence, service.root, oqa_session_id=sid, case_id=case_id,
+                case_result(result, evidence, root, oqa_session_id=sid, case_id=case_id,
                             attempt=state.get("attempts") or 0)
             ) if result else None,
         }))
 
-    env_gate = visible_payload(service.gateway.environment_gate(sid)) if sid else None
+    env_gate = visible_payload(gateway.environment_gate(sid)) if sid else None
     unresolved = set(env_gate["unresolved"]) if env_gate else set()
     blockers = [item for item in env_gate["items"] if item["id"] in unresolved] if env_gate else []
-    triage, reviews = service.gateway.review_queues(sid) if sid else ({}, {})
-    usage = service.usage.list(session_id=summary.id, kind="usage", limit=1)
+    triage, reviews = gateway.review_queues(sid) if sid else ({}, {})
+    usage = repos.entity("agent_usage_snapshot").list(session_id=summary.id, kind="usage", limit=1)
     now = utc_ms()
     permissions = [
         {"requestId": row["id"], "name": row["payload"]["name"], "status": "pending", "expiresAt": row["expires_at"]}
-        for row in service.permissions.list(session_id=summary.id, decision=None) if row["expires_at"] > now
+        for row in repos.entity("permission_request").list(session_id=summary.id, decision=None) if row["expires_at"] > now
     ]
     counts = Counter(case.verdict for case in cases if case.selected and case.verdict)
     return {
-        "cases": cases, "proposals": _proposal_views(service, summary, review_only=review_only), "blockers": blockers, "env_gate": env_gate,
+        "cases": cases, "proposals": _proposal_views(repos, summary, review_only=review_only), "blockers": blockers, "env_gate": env_gate,
         "pending_triage": [{"caseId": cid, "reason": visible_payload(reason)} for cid, reason in triage.items()],
         "pending_reviews": [{"caseId": cid, "flags": visible_payload(flags)} for cid, flags in reviews.items()],
         "pending_permissions": permissions, "usage": usage[0]["payload"] if usage else None, "counts": dict(counts),

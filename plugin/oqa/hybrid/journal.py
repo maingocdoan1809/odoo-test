@@ -7,7 +7,7 @@ from pathlib import Path
 import struct
 from uuid import uuid4
 
-from ..daemon.platform import mutex
+from ..runtime.platform import mutex
 
 HEADER = struct.Struct(">QI32s")
 LIMIT = 16 * 1024 * 1024

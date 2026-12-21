@@ -1,39 +1,20 @@
 """Prepare a declarative Hybrid draft without granting execution rights."""
-import json
-
 from pydantic import Field, JsonValue
 
 from oqa import OqaError
-from oqa.cli_commands import CALLS
-from oqa.hybrid.schema import OPS, validate
+from oqa.command_spec import CALLS
+from oqa.hybrid.schema import OPS
 
-from ..api.schemas import CasePatch
+from ..contracts import CasePatch
 from ..bridge.broker import Tool, ToolRegistry
 from ..bridge.oqa_tools import Input, ScreenInput
-from .service import SessionError
+from .drafts import validate_recipe
+from .errors import SessionError
 
 
 class RecipeInput(Input):
     commands: list[dict[str, JsonValue]] = Field(min_length=1, max_length=250)
     expected: dict[str, JsonValue]
-
-
-def validate_recipe(recipe, analysis):
-    try:
-        if set(recipe) != {"commands", "expected"} or len(json.dumps(recipe)) > 128_000:
-            raise ValueError("Provide only commands and expected within the recipe size limit")
-        if len(recipe["commands"]) > 250:
-            raise ValueError("A recipe supports at most 250 commands")
-        commands = validate(recipe["commands"], recipe["expected"])
-        if {c["step"] for c in commands} != {step["n"] for step in (analysis or {}).get("steps", [])}:
-            raise ValueError("Recipe must cover the analysed testcase steps")
-        for command in commands:
-            target = command["target"]
-            if command["op"] == "read" and (not target.get("view") or not (
-                    target.get("id") or target.get("draft") or command.get("record"))):
-                raise ValueError(f"{command['id']}: bind Read to a form and a record, Save output, or draft")
-    except (AttributeError, KeyError, TypeError, ValueError) as exc:
-        raise SessionError("INVALID_RECIPE", f"Recipe Hybrid chưa hợp lệ. {exc}") from exc
 
 
 async def prepare_case(worker, job, cancelled):

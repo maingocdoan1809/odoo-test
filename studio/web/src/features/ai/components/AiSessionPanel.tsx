@@ -2,17 +2,16 @@ import { PermissionRequests } from "./PermissionRequests";
 import {
   snapshotUsage,
   type SessionSnapshot,
-} from "../../../shared/api/snapshot";
+} from "../../../shared/session/snapshot";
 import { useAiActivity, type createActivity } from "../hooks/useAiActivity";
 import { AiUsageBar } from "./AiUsageBar";
 import { useState } from "react";
 import { Tabs } from "../../../shared/components";
-import type { SessionEvent } from "../../../shared/api/types";
-import type { Action } from "../../sessions/hooks/useSession";
+import type { SessionEvent, SessionAction } from "../../../shared/api/types";
 type Props = {
   session: SessionSnapshot;
   events: SessionEvent[];
-  act: Action;
+  act: SessionAction;
 };
 import { AiChatTab } from "./AiChatTab";
 import { AiActivityTab } from "./AiActivityTab";

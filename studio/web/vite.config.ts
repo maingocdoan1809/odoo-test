@@ -4,7 +4,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: "127.0.0.1",
-    proxy: { "/api": process.env.VITE_API_TARGET || "http://127.0.0.1:8787" },
+    proxy: { "/api": { target: process.env.VITE_API_TARGET || "http://127.0.0.1:8787", changeOrigin: false } },
   },
   test: {
     environment: "jsdom",

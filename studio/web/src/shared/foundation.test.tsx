@@ -8,7 +8,7 @@ import {
   isRevisionConflict,
   ApiError,
 } from "./api/httpClient";
-import { subscribe } from "./api/useSessionStream";
+import { subscribe } from "./session/useSessionStream";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();

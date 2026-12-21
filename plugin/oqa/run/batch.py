@@ -7,7 +7,6 @@ terminal prints one line per step.
 """
 import hashlib
 import json
-import queue
 import re
 import shutil
 import sys
@@ -19,13 +18,13 @@ from pathlib import Path
 from .. import OqaError, paths, report, store, workspace
 from ..lock import RunnerBusy, run_lock
 from ..odoo import sitemap
-from ..runner import _children, _children_lock, _run_subprocess, plan_of
+from ..runner import _children, _children_lock, plan_of
 from ..ui.intent import Intent
-from . import calibrate, gates, judge, lint, preflight
+from . import calibrate, gates, judge, lint, preflight, repair_queue
 from .case import Live
-from .context import case_dir, session_dir
+from .context import case_dir, script_for, session_dir
+from .verdict import FINAL as FINAL
 
-FINAL = {"PASS", "FAIL", "BLOCKED"}
 DEFAULT_VALUE = re.compile(r"(?:got\s+(?:0(?:\.0+)?|false|null|\"\"|'')|=\s*'?0(?:\.0+)?'?\s*\u2713)$", re.I)
 _stops_lock = threading.Lock()
 _stops = {}
@@ -52,9 +51,7 @@ def digest(sid):
 
 
 def _script_for(sid, c, scripts):
-    if scripts and (Path(scripts) / f"{c['id']}.py").is_file():
-        return Path(scripts) / f"{c['id']}.py"
-    return Path(c["script"]) if c.get("script") and Path(c["script"]).is_file() else None
+    return script_for(c, scripts)
 
 
 def _is_infra(res):
@@ -302,8 +299,7 @@ def finish_if_ready(sid):
     """Close the run (report, DONE) once nothing is running, queued, waiting for review or waiting for a FAIL judgement."""
     if pending_reviews(sid) or pending_triage(sid) or judge.pending(sid):
         return False
-    from . import repair
-    if repair.open_count(sid):                       # a BLOCKED case still has edits left: the coordinator repairs it first
+    if repair_queue.open_count(sid):                       # a BLOCKED case still has edits left: the coordinator repairs it first
         return False
     if store.advance_if_idle(sid, "RUN", "REPORT"):
         write_report(sid)
@@ -593,20 +589,10 @@ def run_session(sid, *, ids=None, scripts=None, env_name="main", headless=True, 
         if gaps:
             store.event(sid, "evidence_gaps", data={"cases": gaps})
             _say(out, "Missing evidence: " + "; ".join(f"{k}: steps {v}" for k, v in gaps.items()))
-        from . import repair
-        todo = repair.queue(sid, scripts)
+        todo = repair_queue.queue(sid, scripts)
         if todo:
             store.event(sid, "repair_needed", data={"cases": [i["case"] for i in todo]})
             _say(out, f"REPAIR NEEDED: {len(todo)} case(s) BLOCKED/ERROR can still be fixed by editing the script "
                       f"({', '.join(i['case'] for i in todo[:12])}). Run `oqa session repair --session {sid}`, edit, then `... repair --run`.")
         finish_if_ready(sid)
         return results
-
-
-_replay_queue = queue.Queue()
-
-
-def replay_case(sid, cid):
-    """Run a PASS script again with fresh data, in a visible browser (the dashboard's replay button)."""
-    from .. import replay
-    return replay.request(sid, cid, _replay_queue, _run_subprocess)

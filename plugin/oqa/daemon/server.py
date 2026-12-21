@@ -11,17 +11,18 @@ import secrets
 from threading import Condition, Thread
 from time import monotonic, time
 
-from . import error
+from ..runtime.client import error
 from .browser import Browsers
-from .platform import directory, mutex, own_children, secure_directory
+from ..runtime.platform import directory, mutex, own_children, secure_directory
 
 
 class Owner:
-    def __init__(self, browsers, ttl=900):
+    def __init__(self, browsers, ttl=900, *, clock=monotonic):
         self.browsers, self.ttl = browsers, ttl
         self.condition = Condition()
         self.queues = {}
-        self.idle_since = monotonic()
+        self.clock = clock
+        self.idle_since = self.clock()
         self.closing = False
 
     def submit(self, request):
@@ -30,7 +31,7 @@ class Owner:
         with self.condition:
             if self.closing or sum(map(len, self.queues.values())) >= 256:
                 return error("BUSY", "Daemon busy or stopping")
-            self.queues.setdefault(request["session"], deque()).append((request, future, monotonic() + timeout))
+            self.queues.setdefault(request["session"], deque()).append((request, future, self.clock() + timeout))
             self.condition.notify()
         try:
             return future.result(timeout)
@@ -44,7 +45,7 @@ class Owner:
             while True:
                 with self.condition:
                     while not self.queues:
-                        left = self.ttl - (monotonic() - self.idle_since)
+                        left = self.ttl - (self.clock() - self.idle_since)
                         if left <= 0:
                             self.closing = True
                             return
@@ -57,7 +58,7 @@ class Owner:
                 if not future.set_running_or_notify_cancel():
                     continue
                 try:
-                    reply = (self.browsers.handle(req) if monotonic() < deadline
+                    reply = (self.browsers.handle(req) if self.clock() < deadline
                              else error("TIMEOUT", "Expired in queue"))
                     if req["write"] and reply.get("code") in ("TIMEOUT", "DAEMON_DISCONNECTED"):
                         reply = error("WRITE_OUTCOME_UNKNOWN", "Verify state before retrying")
@@ -65,7 +66,7 @@ class Owner:
                     code = "WRITE_OUTCOME_UNKNOWN" if req["write"] else "TOOL_GAP"
                     reply = error(code, str(exc).split("Call log:")[0][:400])
                 future.set_result(reply)
-                self.idle_since = monotonic()
+                self.idle_since = self.clock()
         finally:
             self.browsers.stop()
 
@@ -79,7 +80,7 @@ def validate(raw):
             or type(req["write"]) is not bool or type(req["timeout_s"]) not in (int, float)
             or not math.isfinite(req["timeout_s"]) or not 0 < req["timeout_s"] <= 600):
         raise ValueError()
-    from ..cli_commands import write_command
+    from ..command_spec import write_command
     req["write"] = req["write"] or write_command(req["command"], req["args"])
     return req
 

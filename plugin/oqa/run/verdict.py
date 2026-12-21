@@ -22,6 +22,8 @@ case outcome
 """
 from dataclasses import dataclass, field
 
+FINAL = {"PASS", "FAIL", "BLOCKED"}
+
 MAX_ROUNDS = 2
 GREEN, RED, BLOCKED_RAW = "GREEN", "RED", "BLOCKED_RAW"
 SATISFIED, VIOLATED, DISAGREE = "satisfied", "violated", "disagree"

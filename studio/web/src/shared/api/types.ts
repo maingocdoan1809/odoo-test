@@ -4,6 +4,11 @@ export type Models = components["schemas"];
 export type SessionEvent = Models[Extract<keyof Models, `${string}Event`>];
 export type EventKind = SessionEvent["kind"];
 export type ApiErrorBody = Models["ErrorResponse"];
+export type SessionAction = (
+  endpoint: string,
+  body?: unknown,
+  method?: string,
+) => Promise<boolean>;
 export type AnalysisEnvelope = {
   schemaVersion: 1;
   sessionId: string;

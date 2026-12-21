@@ -5,9 +5,8 @@ import {
   type Proposal,
   type SessionSnapshot,
   type Change,
-} from "../../../shared/api/snapshot";
-import type { SessionEvent } from "../../../shared/api/types";
-import type { Action } from "../../sessions/hooks/useSession";
+} from "../../../shared/session/snapshot";
+import type { SessionEvent, SessionAction } from "../../../shared/api/types";
 
 function validChange(c: Change) {
   return (
@@ -24,7 +23,7 @@ export function ProposalDiffCard({
 }: {
   proposal: Proposal;
   session: SessionSnapshot;
-  act: Action;
+  act: SessionAction;
 }) {
   const stale =
     proposal.status === "stale" || proposal.baseRevision !== session.revision;

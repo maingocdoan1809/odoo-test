@@ -1,6 +1,5 @@
 import { useId } from "react";
-import type { Models } from "../../../shared/api/types";
-import type { Action } from "../hooks/useSession";
+import type { Models, SessionAction } from "../../../shared/api/types";
 import { Modal, Select } from "../../../shared/components";
 type Case = Models["CaseView"];
 export function TriageModal({
@@ -10,7 +9,7 @@ export function TriageModal({
   error,
 }: {
   item: Case;
-  act: Action;
+  act: SessionAction;
   close: () => void;
   error: string;
 }) {
