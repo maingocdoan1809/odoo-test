@@ -48,7 +48,7 @@ async function tick() {
     const log = document.getElementById('log'), atEnd = log.parentElement.scrollTop + log.parentElement.clientHeight >= log.parentElement.scrollHeight - 40;
     log.innerHTML = Object.keys(rows).map(k => { const r = rows[k], i = r.in || {}, o = r.out;
       const cls = !o ? 'wait' : (o.ok ? 'ok' : 'bad');
-      return '<div class="cmd"><div class="head"><span class="' + cls + '">' + (!o ? 'running' : (o.ok ? 'ok' : 'failed')) + '</span><span>' + esc(i.case || '') + ' ' + esc(i.command || '') + '</span><span>' + esc(i.op || '') + '</span><span>' + esc(i.at || '') + '</span></div>' +
+      return '<div class="cmd"><div class="head"><span class="' + cls + '">' + (!o ? 'running' : (o.ok ? 'ok' : 'failed')) + '</span><span>' + esc(i.case || '') + ' ' + esc(i.command || '') + '</span><span>' + esc(i.op || '') + '</span><span>' + esc(i.at || '') + '</span>' + (o && o.ms !== undefined ? '<span>' + (o.ms >= 1000 ? (o.ms / 1000).toFixed(1) + ' s' : o.ms + ' ms') + '</span>' : '') + '</div>' +
         '<div><div class="label">input</div><pre>' + json(i.input) + '</pre></div>' +
         (o ? '<div><div class="label">output</div><pre>' + json(o.message || '') + (o.data !== null && o.data !== undefined ? '\\n' + json(o.data) : '') + (o.actual !== null && o.actual !== undefined ? '\\nactual: ' + json(o.actual) : '') + '</pre>' +
         (o.evidence || []).map(p => '<a target="_blank" href="file?token=' + token + '&path=' + encodeURIComponent(p) + '"><img src="file?token=' + token + '&path=' + encodeURIComponent(p) + '"></a>').join('') + '</div>' : '') + '</div>'; }).join('');

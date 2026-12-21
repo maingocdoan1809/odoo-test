@@ -39,8 +39,9 @@ def serve(live, out: Path, name):
         if method == "do":
             meta, request = params.get("meta") or {}, {"command": params["command"], "args": params.get("args") or {}}
             commands.add("command", **meta, op=params.get("op") or params["command"], input=request["args"])
+            started = time.monotonic()
             reply = live.dispatcher.execute(request)
-            commands.add("output", **meta, ok=reply["ok"], code=reply["code"], message=reply["message"], data=reply["data"],
+            commands.add("output", **meta, ms=round((time.monotonic() - started) * 1000), ok=reply["ok"], code=reply["code"], message=reply["message"], data=reply["data"],
                          expected=reply["expected"], actual=reply["actual"], evidence=reply["evidence"])
             return reply
         raise ValueError(f"unknown method {method!r}")

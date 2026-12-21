@@ -5,7 +5,7 @@ from .. import workspace
 from ..odoo.rpc import Odoo as Rpc
 from ..ui import vocab
 from ..ui.session import VIEWPORT, Odoo
-from .chromium import fit_window, launch
+from .chromium import fit_window, launch, maximize
 from .dispatch import Dispatcher
 
 
@@ -15,7 +15,8 @@ def open_live(playwright, ws, env, profile, headed, out):
     settings = workspace.env(config, env)
     login, password = workspace.credentials(config, env, profile)
     browser = launch(playwright, not headed)
-    context = browser.new_context(viewport=None if headed else VIEWPORT, ignore_https_errors=True)
+    # viewport=None still means the default 1280x720 in Playwright for Python: only no_viewport follows the window.
+    context = browser.new_context(no_viewport=True, ignore_https_errors=True) if headed else browser.new_context(viewport=VIEWPORT, ignore_https_errors=True)
     try:
         rpc = Rpc(settings["url"], settings["db"], browser_request=context.request)
         rpc.login(login, password)
@@ -23,6 +24,7 @@ def open_live(playwright, ws, env, profile, headed, out):
         page.set_default_timeout(10000)
         page.goto(settings["url"] + "/web", wait_until="domcontentloaded", timeout=45000)
         if headed:
+            maximize(page)
             fit_window(page)
         vocab.configure(config.get("ui_vocab"))
         o = Odoo(page, rpc, evidence_dir=out / "evidence", case=ws, plan={})

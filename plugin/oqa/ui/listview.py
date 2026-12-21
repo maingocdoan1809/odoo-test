@@ -82,16 +82,37 @@ class ListView(SearchRules, ListGroups, ListSelection, ImportMapping, CalendarVi
         facets = root.locator(".o_searchview_facet")
         has_count = callable(getattr(facets, "count", None))
         before = facets.count() if has_count else None
+        was = [norm(f.inner_text()) for f in facets.all()] if isinstance(before, int) else None
         o.shot(f"Search {label}: {value}", pick[:1])
         if hasattr(o, "_click_target"):
             o._click_target(pick[0])
         else:
             pick[0].click()
-        if has_count:
-            end = time.time() + 2
-            while time.time() < end and facets.count() == before:
-                time.sleep(0.05)
+        if isinstance(before, int):                       # a real locator; the unit tests that stub the page have no facets to count
+            self._facet_added(facets, was, label, value, texts)
         o.settle()
+
+    def _facet_added(self, facets, was, label, value, offered):
+        """Wait for the facet. A selection or relation field first expands its suggestion into the options: choose the one that is the
+        value. When nothing was filtered, say so: a search that silently filters nothing makes every later row check meaningless."""
+        o = self.o
+        shown = lambda: [norm(f.inner_text()) for f in facets.all()]            # noqa: E731
+        end = time.time() + 2
+        while time.time() < end and shown() == was:
+            time.sleep(0.05)
+        if shown() != was:
+            return
+        items = o.visible(".o_searchview_autocomplete .o-dropdown-item", o.page, timeout=1)
+        options = [(i, norm(i.inner_text())) for i in items if norm(i.inner_text()) not in offered]
+        want = norm(value).casefold()
+        pick = next((i for i, t in options if t.casefold() == want), None) or next((i for i, t in options if want in t.casefold()), None)
+        if pick is not None:
+            o._click_target(pick) if hasattr(o, "_click_target") else pick.click()
+            end = time.time() + 2
+            while time.time() < end and shown() == was:
+                time.sleep(0.05)
+        if shown() == was:
+            raise ToolError(f"Searching {label} for {value!r} added no filter. Options it offers: {[t for _, t in options][:10]}", o.diagnose())
 
     def _active_view(self):
         o = self.o

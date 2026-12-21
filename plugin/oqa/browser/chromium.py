@@ -30,6 +30,15 @@ def launch(pw, headless=True, *, with_channel=False):
     raise OqaError("No browser could start: " + " | ".join(errors) + ". Run: oqa init --fix")
 
 
+def maximize(page):
+    """Maximise the real window. `--start-maximized` is ignored under WSLg and some window managers, the DevTools protocol is not."""
+    with suppress(Exception):
+        session = page.context.new_cdp_session(page)
+        window = session.send("Browser.getWindowForTarget")["windowId"]
+        session.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "maximized"}})
+        page.wait_for_timeout(1200)
+
+
 def fit_window(page):
     """Pin the viewport to what the maximised window really shows (the library reads page.viewport_size)."""
     page.wait_for_timeout(300)

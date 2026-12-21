@@ -487,3 +487,61 @@ def test_where_rules_waits_for_search_facet_before_settle():
     dialog.wait_for.assert_called_once_with(state="hidden", timeout=3000)
     assert facets.count.call_count == 3
     o.settle.assert_called_once()
+
+
+def test_search_chooses_the_option_when_a_selection_suggestion_only_expands_and_reports_a_search_that_filters_nothing():
+    """Odoo 19: 'Search Status for: x' on a selection field expands into the options; the facet appears when one is chosen."""
+    from oqa.ui.errors import ToolError
+
+    def facets_that(after_click):
+        state = {"clicked": []}
+        facets = MagicMock()
+        facets.count.side_effect = lambda: len(state["facets"])
+        facets.all.side_effect = lambda: [MagicMock(inner_text=MagicMock(return_value=t)) for t in state["facets"]]
+        state["facets"] = []
+        return facets, state, after_click
+
+    facets, state, _ = facets_that(None)
+    parent, child = MagicMock(), MagicMock()
+    parent.inner_text.return_value, child.inner_text.return_value = "Search Status for: Ticket Created", "Ticket Created"
+    root = MagicMock()
+    root.locator.return_value.first = MagicMock()
+    page = MagicMock()
+    page.locator.return_value = facets
+    o = MagicMock()
+    o.page = page
+
+    def visible(selector, scope, timeout=None):
+        return [parent] if len(state["clicked"]) == 0 else [parent, child]
+
+    o.visible.side_effect = visible
+    o._click_target.side_effect = lambda element: (state["clicked"].append(element), state["facets"].append("Status Ticket Created") if element is child else None)
+    list_view = ListView(o)
+    root.locator.side_effect = lambda selector: facets if "facet" in selector else MagicMock(first=MagicMock())
+    list_view._search(root, "Status", "Ticket Created")
+    assert state["clicked"] == [parent, child] and state["facets"] == ["Status Ticket Created"]
+
+    facets2, state2, _ = facets_that(None)
+    o2 = MagicMock()
+    o2.visible.side_effect = lambda selector, scope, timeout=None: [parent]
+    o2._click_target.side_effect = lambda element: None
+    root2 = MagicMock()
+    root2.locator.side_effect = lambda selector: facets2 if "facet" in selector else MagicMock(first=MagicMock())
+    with pytest.raises(ToolError, match="added no filter"):
+        ListView(o2)._search(root2, "Status", "Ticket Created")
+
+
+def test_search_on_a_plain_field_that_adds_its_facet_at_once_is_not_reported_as_empty():
+    state = {"facets": []}
+    facets = MagicMock()
+    facets.count.side_effect = lambda: len(state["facets"])
+    facets.all.side_effect = lambda: [MagicMock(inner_text=MagicMock(return_value=t)) for t in state["facets"]]
+    item = MagicMock()
+    item.inner_text.return_value = "Search Subject for: AUTO_TEST"
+    o = MagicMock()
+    o.visible.side_effect = lambda selector, scope, timeout=None: [item]
+    o._click_target.side_effect = lambda element: state["facets"].append("Subject AUTO_TEST")
+    root = MagicMock()
+    root.locator.side_effect = lambda selector: facets if "facet" in selector else MagicMock(first=MagicMock())
+    ListView(o)._search(root, "Subject", "AUTO_TEST")
+    assert state["facets"] == ["Subject AUTO_TEST"]
