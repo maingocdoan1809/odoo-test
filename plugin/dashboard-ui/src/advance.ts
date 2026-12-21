@@ -1,7 +1,8 @@
 // When a step finishes, the page moves on to the next one by itself.
-//   analysis done  -> Analyze     start (recipes) done -> Duyệt     recipes approved -> Chạy     run finished -> Báo cáo
+//   analysis done  -> Analyze     prepared (confirmed) -> Chạy     prepare-and-run -> Chạy and starts it     run finished -> Báo cáo
 // Only a change seen while the page is open counts: loading the page with old results never jumps anywhere.
 import { useEffect, useRef } from 'react';
+import { actions } from './api';
 import type { Overview, RequestInfo, SessionDetail, WorkspaceInfo } from './model';
 
 type Go=(to:string)=>void;
@@ -32,8 +33,14 @@ export function useAdvance({overview,workspace,detail,step,go,notify}:{
     const id=request.params.analysis;
     if(id&&!location.hash.includes('/a/'+id)){notify('Đã phân tích lại theo câu trả lời. Chuyển sang bước Analyze.');go('/w/'+owner.name+'/a/'+id)}
    }else if(request.type==='start'){
-    const id=result.session??owner.sessions.find(s=>s.analysis===request.params.analysis)?.id;
-    if(id){notify('Đã soạn recipe xong. Chuyển sang bước Duyệt.');go('/w/'+owner.name+'/s/'+id+'/review')}
+    const id=result.session??request.params.session??owner.sessions.find(s=>s.analysis===request.params.analysis)?.id;
+    if(!id)continue;
+    if(request.params.autorun==='true'){
+     notify('Đã chuẩn bị xong. Bắt đầu chạy.');
+     actions.session(id,'run',{}).catch(error=>notify(String(error instanceof Error?error.message:error)));
+     go('/w/'+owner.name+'/s/'+id+'/run');
+    }else if(request.params.confirmed==='true'){notify('Đã chuẩn bị xong. Chuyển sang bước Chạy.');go('/w/'+owner.name+'/s/'+id+'/run')}
+    else{notify('Đã soạn recipe xong. Chuyển sang bước Xác nhận.');go('/w/'+owner.name+'/s/'+id+'/review')}
    }
   }
  },[overview,workspace,go,notify]);
@@ -44,8 +51,7 @@ export function useAdvance({overview,workspace,detail,step,go,notify}:{
   const before=session.current;
   session.current={id:detail.id,phase:detail.phase,approved:detail.approved};
   if(!before||before.id!==detail.id)return;
-  if(step==='review'&&!before.approved&&detail.approved){notify('Đã duyệt recipe. Chuyển sang bước Chạy.');go('/w/'+detail.workspace+'/s/'+detail.id+'/run')}
-  else if(step==='run'&&(before.phase==='running'||before.phase==='paused')&&detail.phase==='done'){notify('Phiên đã chạy xong. Chuyển sang Báo cáo.');go('/w/'+detail.workspace+'/s/'+detail.id+'/report')}
+  if(step==='run'&&(before.phase==='running'||before.phase==='paused')&&detail.phase==='done'){notify('Phiên đã chạy xong. Chuyển sang Báo cáo.');go('/w/'+detail.workspace+'/s/'+detail.id+'/report')}
  },[detail,step,go,notify]);
 }
 

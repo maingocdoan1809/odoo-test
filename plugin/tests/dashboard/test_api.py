@@ -212,3 +212,30 @@ def test_the_agent_reads_the_feedback_in_one_command_and_gets_the_instruction(re
     out = json.loads(capsys.readouterr().out)
     assert out["skill"] == "odoo-test:analyze" and analysis_id in out["instruction"] and "Người dùng bỏ qua" in out["instruction"]
     assert f'oqa analyze answers {analysis_id} --ws rtd' in out["instruction"] and '"analysis"' in out["instruction"]
+
+
+def test_a_session_is_opened_from_an_analysis_without_the_agent_and_only_once(dash, started, session_id):
+    analysis_id, _ = started                                                                           # session_id already opened one
+    status, again = dash.post(f"/api/analyses/rtd/{analysis_id}/session")
+    assert status == 200 and again == {"session": session_id, "created": False}
+    assert dash.post("/api/analyses/rtd/a-none/session")[0] == 400
+
+
+def test_confirming_testcases_asks_the_agent_only_for_the_ones_not_prepared_and_narrows_the_scope(dash, two_cases):
+    from oqa.dashboard import inbox as box
+    assert dash.post(f"/api/sessions/{two_cases}/confirm", {"cases": ["TC-NOPE"]})[0] == 400
+    status, made = dash.post(f"/api/sessions/{two_cases}/confirm", {"cases": ["TC-SO-01"]})
+    assert status == 200 and made == {"confirmed": ["TC-SO-01"], "prepare": None}                    # TC-SO-01 is already approved: nothing to prepare
+    assert dash.call(f"/api/sessions/{two_cases}")[1]["scope"] == ["TC-SO-01"] and box.all_requests() == []
+    status, made = dash.post(f"/api/sessions/{two_cases}/confirm", {"cases": ["TC-SO-01", "TC-SO-02"], "autorun": True})
+    prepare = made["prepare"]
+    assert prepare["type"] == "start" and prepare["params"]["cases"] == ["TC-SO-02"]                  # only the missing one
+    assert (prepare["params"]["confirmed"], prepare["params"]["autorun"], prepare["params"]["session"]) == ("true", "true", two_cases)
+
+
+def test_a_run_covers_only_the_confirmed_cases(dash, two_cases, capsys):
+    from oqa.cli import main
+    assert dash.post(f"/api/sessions/{two_cases}/confirm", {"cases": ["TC-SO-01"]})[0] == 200
+    detail = dash.call(f"/api/sessions/{two_cases}")[1]
+    assert detail["unapproved"] == [] and detail["runnable"] == ["TC-SO-01"]                          # TC-SO-02 is out of scope, so not "missing"
+    assert main(["run", two_cases, "--case", "TC-SO-02", "--headless", "--no-live"]) == 2             # out of scope: not run

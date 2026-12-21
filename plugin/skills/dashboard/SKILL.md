@@ -31,12 +31,12 @@ Lặp lại cho đến khi người dùng bảo dừng:
 |---|---|---|
 | `analyze` | `/odoo-test:analyze` | `params.file` là file đã tải lên máy này, `params.workspace` là workspace. Chạy analyze trên file đó. Kết quả: id analysis, số case sẵn sàng, cần thông tin, bị loại. |
 | `answer` | `/odoo-test:analyze` | `params.workspace`, `params.analysis`. Người dùng đã trả lời các câu hỏi và chọn case bỏ qua trên trang, gửi một lần. Đọc hết bằng `oqa analyze answers ANALYSIS --ws W` (có `answers` và `skipped`), phân tích lại một lượt: case bỏ qua có `verdict` `skip` và `skip_reason` "Người dùng bỏ qua", case đã trả lời đủ thì thành `ready` (đưa nội dung câu trả lời vào step, precondition, data, quote vẫn trích từ ô gốc), câu chưa trả lời vẫn `needs_info`. `oqa analyze submit` cùng id rồi `done` với `--result '{"analysis": "<id>"}'`. |
-| `start` | `/odoo-test:start` | `params.workspace`, `params.analysis`, và `params.session` nếu có (phiên đã mở, còn case thiếu recipe: chỉ soạn cho các case đó, không mở phiên mới). Mở phiên, khảo sát, soạn recipe, `recipe check`. **Không tự duyệt**: người dùng duyệt trên trang ở bước Duyệt. Kết quả: id phiên, số recipe, cảnh báo. |
+| `start` | `/odoo-test:start` | `params.workspace`, `params.analysis`, và `params.session` nếu có (phiên đã mở, còn case thiếu recipe: chỉ soạn cho các case đó, không mở phiên mới). Mở phiên, khảo sát, soạn recipe, `recipe check`. Nếu `params.confirmed` là `true` thì người dùng đã xác nhận testcase trên trang: sau khi `recipe check` xanh, tự `oqa recipe approve SESSION --case ...` các case đó. Kết quả: id phiên, số recipe, cảnh báo. |
 | `repair` | `/odoo-test:run`, mục "Tạm dừng" | `params.session`, `params.case`, `params.command`. Đọc `repair/CASE.request.json`, viết patch chỉ đổi tham số định vị. Người dùng bấm Tiếp tục trên trang, đừng tự chạy `--resume`. |
 
 ## 4. Việc trang tự làm, không cần agent
 
-Tạo workspace, kiểm tra kết nối, dựng sitemap, kiểm tra và duyệt recipe, chạy, dừng, tiếp tục, chạy lại, xuất báo cáo. Trang gọi thẳng các lệnh `oqa` tương ứng. Chỉ khi một lần chạy dừng để sửa thì trang mới nhờ agent.
+Tạo workspace, kiểm tra kết nối, dựng sitemap, mở phiên từ analysis, xác nhận testcase, chạy, dừng, tiếp tục, chạy lại, xuất báo cáo. Trang gọi thẳng các lệnh `oqa` tương ứng. Chỉ khi một lần chạy dừng để sửa thì trang mới nhờ agent.
 
 ## 5. Kiểm tra
 

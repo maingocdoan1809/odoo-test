@@ -32,7 +32,7 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
  const [jobId,setJob]=useState<string>();
  const refresh=useRefresh();
  const job=useJob(jobId).data;
- const scope=detail.cases.filter(c=>c.verdict==='ready');
+ const scope=detail.cases.filter(c=>detail.scope.includes(c.id));
  const current=detail.run.current?.case??null;
  const selected=scope.find(c=>c.id===caseId)??scope.find(c=>c.id===current)??scope.find(c=>detail.results[c.id]?.status==='PAUSED')??scope[0];
  const kind:Status=detail.phase==='running'?'live':detail.phase==='paused'?'pause':detail.phase==='done'?'ok':'idle';
@@ -49,9 +49,9 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
   partial?'Đã chạy '+Object.keys(detail.results).length+'/'+scope.length+' case, còn '+left+' chưa test':'Phiên đang chờ chạy';
  const activity=kind==='live'?'Đang thao tác trên '+workspace.name+'.':kind==='pause'?'Một lệnh không tìm thấy control. Agent sửa cách định vị, rồi bấm Tiếp tục.':
   kind==='ok'?'Xem kết quả và bằng chứng trong báo cáo.':partial?(waiting?'Bấm Chạy tiếp để chạy '+waiting+' case đã duyệt.':'Các case còn lại cần recipe được duyệt rồi mới chạy được.'):
-  detail.approved?'Recipe đã duyệt. Bấm Chạy test.':'Duyệt recipe để bắt đầu.';
+  detail.approved?'Đã chuẩn bị xong. Bấm Chạy test.':'Bấm Chuẩn bị và chạy: hệ thống chuẩn bị rồi chạy luôn.';
  const askRecipes=async()=>{
-  try{await actions.request('start',{workspace:workspace.name,analysis:detail.analysis,session:detail.id});await refresh()}catch(error){onNotice(String(error instanceof Error?error.message:error))}
+  try{await actions.confirm(detail.id,detail.scope,true);await refresh()}catch(error){onNotice(String(error instanceof Error?error.message:error))}
  };
  const startRequest=detail.requests.find(r=>r.type==='start');
  const start=async(action:'run'|'resume'|'rerun')=>{
@@ -96,7 +96,7 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
       {count.fail+count.block>0&&<Control tone="neutral" startIcon={<ReplayRounded/>} onClick={()=>start('rerun')}>Chạy lại case lỗi</Control>}</>}
      {kind==='idle'&&(detail.approved?<><Control tone="filled" startIcon={<PlayArrowRounded/>} disabled={!scope.length||job?.status==='running'||(partial&&!waiting)} onClick={()=>start('run')}>{partial?'Chạy tiếp '+waiting+' case':'Chạy test'}</Control>
       <FormControlLabel className="hero-toggle" control={<Switch size="small" checked={headless} onChange={(_,v)=>setHeadless(v)}/>} label="Ẩn cửa sổ browser"/></>:
-      <Control tone="filled" startIcon={<FactCheckRounded/>} onClick={()=>onNavigate('review')}>Duyệt recipe</Control>)}
+      <Control tone="filled" startIcon={<FactCheckRounded/>} disabled={Boolean(startRequest&&(startRequest.status==='pending'||startRequest.status==='running'))} onClick={askRecipes}>Chuẩn bị và chạy</Control>)}
     </div>
    </div>
    <section className="hero-meter" aria-label="Tiến độ lệnh">

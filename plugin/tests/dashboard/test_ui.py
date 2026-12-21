@@ -131,19 +131,21 @@ def test_a_finished_analysis_moves_the_page_to_the_analyze_step(page, started, s
     page.get_by_text("Xác nhận báo giá").first.wait_for()
 
 
-def test_finished_recipes_move_to_review_approval_moves_to_run_and_a_finished_run_moves_to_the_report(page, session_id, started, tmp_path):
+def test_confirming_testcases_prepares_them_then_the_page_goes_to_run_and_a_finished_run_goes_to_the_report(page, session_id, started, tmp_path):
     from oqa.cli import main
     analysis_id, _ = started
-    write_recipe(session_id, GOOD)
     page.goto(page.base + f"/w/rtd/a/{analysis_id}")
-    request = inbox.create("start", {"workspace": "rtd", "analysis": analysis_id})
-    page.get_by_role("heading", name="Đang soạn recipe").wait_for()
+    page.get_by_role("button", name="Mở phiên " + session_id).wait_for()                               # this analysis already has a session
+    page.goto(page.base + f"/w/rtd/s/{session_id}/review")
+    page.get_by_role("heading", name="Xác nhận testcase").wait_for()
+    page.get_by_role("button", name="Xác nhận và chuẩn bị (1 case)").click()
+    page.get_by_role("heading", name="Đang soạn recipe").wait_for()                                     # the agent prepares what the case needs
+    request = inbox.all_requests()[0]
+    assert (request["type"], request["params"]["session"], request["params"]["confirmed"], request["params"]["cases"]) == ("start", session_id, "true", ["TC-SO-01"])
+    write_recipe(session_id, GOOD)
     inbox.take_next()
-    inbox.finish(request["id"], True, "Đã soạn", {"session": session_id})
-    page.wait_for_function("hash => location.hash === hash", arg=f"#/w/rtd/s/{session_id}/review")
-    page.get_by_role("heading", name="Duyệt recipe").wait_for()
-    page.wait_for_timeout(2500)                                                                        # the page has seen "not approved yet"
-    assert main(["recipe", "approve", session_id, "--offline"]) == 0
+    assert main(["recipe", "approve", session_id, "--case", "TC-SO-01", "--offline"]) == 0             # what the agent does after its check is green
+    inbox.finish(request["id"], True, "Đã chuẩn bị 1 case", {"session": session_id})
     page.wait_for_function("hash => location.hash === hash", arg=f"#/w/rtd/s/{session_id}/run")
     folder = session.find(session_id)
     home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PAUSED", "cursor": 2, "steps": {}, "paused": {"case": "TC-SO-01", "command": "c3"}})
@@ -219,8 +221,8 @@ def test_a_partial_run_says_what_is_not_tested_and_offers_to_write_the_missing_r
     page.goto(page.base + f"/w/rtd/s/{two_cases}/run")
     page.get_by_text("Đã chạy 1/2 case, còn 1 chưa test").wait_for()                                   # not "Phiên đã hoàn tất"
     assert page.get_by_text("Phiên đã hoàn tất").count() == 0
-    page.get_by_text("1 case sẵn sàng chưa có recipe được duyệt, nên chưa được test.").wait_for()
-    page.get_by_role("button", name="Nhờ agent soạn recipe").click()
+    page.get_by_text("1 case chưa được chuẩn bị, nên chưa test được.").wait_for()
+    page.get_by_role("button", name="Chuẩn bị các case còn lại").click()
     page.get_by_role("heading", name="Đang soạn recipe").wait_for()
     request = inbox.all_requests()[0]
     assert (request["type"], request["params"]["session"]) == ("start", two_cases)                      # the same session, not a new one

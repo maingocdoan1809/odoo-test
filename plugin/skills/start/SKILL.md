@@ -36,6 +36,8 @@ Mỗi case một file `recipes/CASE.json` trong thư mục session. Mỗi step c
 
 1. `oqa recipe check SESSION`. Lệnh kiểm tra cú pháp và thao tác, rồi mô phỏng form bằng onchange của Odoo (2-3 giây mỗi form): báo field bắt buộc chưa điền tại mỗi `save` kèm điều kiện làm nó bắt buộc, lựa chọn không tồn tại, ngày sai định dạng. Sửa hết lỗi (`FAIL`), đọc cảnh báo (`warning`). `--offline` bỏ qua mô phỏng.
 2. Mô phỏng không bắt được ràng buộc Python phía server. Đối chiếu với mục "Python constraints" của `survey`.
-3. Tóm tắt cho người dùng: số case, số lệnh, số lệnh có thể ghi dữ liệu (`may write`), các cảnh báo. Hỏi duyệt.
-4. Người dùng đồng ý: `oqa recipe approve SESSION`. Sau đó recipe đóng băng bằng digest, sửa thì phải duyệt lại. Không tự duyệt thay người dùng.
+3. Tóm tắt: số case, số lệnh, số lệnh có thể ghi dữ liệu (`may write`), các cảnh báo.
+4. Duyệt: `oqa recipe approve SESSION --case CASE` (lặp `--case`). Sau đó recipe đóng băng bằng digest, sửa thì phải duyệt lại.
+   - **Yêu cầu đến từ dashboard** (`params.confirmed` là `true`): người dùng đã xác nhận testcase ở bước Duyệt và đó là sự đồng ý của họ. Hệ thống tự chuẩn bị tài nguyên, nên sau khi `recipe check` không còn lỗi thì bạn tự duyệt các case đã xác nhận, rồi báo số case, số lệnh, số lệnh ghi trong ghi chú.
+   - **Chạy skill bằng tay** trong phiên chat: tóm tắt cho người dùng rồi hỏi họ trước khi duyệt.
 5. Bước tiếp theo: `/odoo-test:run SESSION`.

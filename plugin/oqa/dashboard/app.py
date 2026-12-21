@@ -177,6 +177,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.create_workspace(self.json_body())
         if route[:1] == ["workspaces"] and len(route) == 3:
             return self.workspace_action(route[1], route[2])
+        if route[:1] == ["analyses"] and len(route) == 4 and route[3] == "session":
+            return self.open_session(route[1], route[2])
         if route[:1] == ["analyses"] and len(route) == 4 and route[3] == "answers":
             return self.answer_questions(route[1], route[2], self.json_body())
         if route == ["uploads"]:
@@ -187,6 +189,30 @@ class Handler(BaseHTTPRequestHandler):
         if route[:1] == ["sessions"] and len(route) == 3:
             return self.session_action(route[1], route[2], self.json_body())
         return self.fail("Not found", 404)
+
+    def open_session(self, ws, analysis_id):
+        """The session of an analysis (made now when there is none). Fast and mechanical: the agent is not needed to open one."""
+        existing = next((s for s in readmodel.session_dirs(ws) if (home.read_json(s / "session.json") or {}).get("analysis") == analysis_id), None)
+        folder = existing or session.create(ws, analysis_id)
+        return {"session": folder.name, "created": existing is None}
+
+    def confirm_cases(self, sid, body):
+        """The user confirms which testcases to test. The system then prepares what they need: any confirmed case without an approved recipe
+        goes to the agent, who writes it (and approves it: the confirmation is the user's go-ahead). Nothing to prepare means nothing is asked."""
+        folder, meta, analysis = session.load(sid)
+        ready = {c["id"] for c in analysis["cases"] if c["verdict"] == "ready"}
+        chosen = [c for c in body.get("cases") or [] if c in ready]
+        if not chosen:
+            raise OqaError("Choose at least one ready case to test.")
+        session.confirm(folder, chosen)
+        detail = readmodel.session_detail(sid)
+        missing = [c for c in chosen if c in detail["unapproved"]]
+        if not missing:
+            return {"confirmed": chosen, "prepare": None}
+        params = {"workspace": meta["workspace"], "analysis": meta["analysis"], "session": sid, "confirmed": "true", "cases": missing}
+        if body.get("autorun"):
+            params["autorun"] = "true"
+        return {"confirmed": chosen, "prepare": inbox.create("start", params)}
 
     def answer_questions(self, ws, analysis_id, body):
         """Keep the user's answers and the cases to skip with the analysis, and ask the agent to analyse again with all of them at once."""
@@ -220,6 +246,8 @@ class Handler(BaseHTTPRequestHandler):
     def session_action(self, sid, action, body):
         session.find(sid)
         cases = [x for case in (body.get("cases") or []) for x in ("--case", case)]
+        if action == "confirm":
+            return self.confirm_cases(sid, body)
         if action in ("approve", "check"):
             argv = ["recipe", action, sid, *cases] + (["--offline"] if body.get("offline") else [])
             return jobs.run(argv, f"recipe {action}", sid)

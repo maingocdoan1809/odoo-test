@@ -31,20 +31,18 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession}:P
  const shown=cases.filter(c=>filter==='all'||(filter==='ready'&&c.verdict==='ready')||(filter==='info'&&c.verdict==='needs_info'));
  const sheets=[...new Set(shown.map(c=>c.sheet))];
  const session:SessionInfo|undefined=workspace.sessions.find(s=>s.analysis===detail.id);
- const asked=requests.find(r=>r.type==='start'&&r.params.analysis===detail.id);
- const start=async()=>{
-  try{await actions.request('start',{workspace:workspace.name,analysis:detail.id});await refresh()}catch(failure){setError(failure instanceof Error?failure.message:String(failure))}
+ const open=async()=>{
+  try{const made=await actions.openSession(workspace.name,detail.id);await refresh();onSession(made.session)}catch(failure){setError(failure instanceof Error?failure.message:String(failure))}
  };
-const sending=requests.find(r=>r.type==='answer'&&r.params.analysis===detail.id);
+ const sending=requests.find(r=>r.type==='answer'&&r.params.analysis===detail.id);
  const working=sending&&(sending.status==='pending'||sending.status==='running');
  const sendButton=<Control tone={feedback.changes?'filled':'tonal'} startIcon={<SendRounded/>} disabled={!feedback.changes||feedback.busy||Boolean(working)} onClick={feedback.send}>
   Gửi yêu cầu cho AI{feedback.changes?' ('+feedback.skipped.length+' bỏ qua · '+feedback.filled+' trả lời)':''}</Control>;
  const action=session?<Control tone="filled" startIcon={<FactCheckRounded/>} onClick={()=>onSession(session.id)}>Mở phiên {session.id}</Control>:
-  <Control tone="filled" startIcon={<FactCheckRounded/>} disabled={!ready.length||asked?.status==='pending'||asked?.status==='running'} onClick={start}>Soạn recipe và tạo phiên</Control>;
+  <Control tone="filled" startIcon={<FactCheckRounded/>} disabled={!ready.length} onClick={open}>Xác nhận và chuẩn bị</Control>;
  return <>
   <Heading title="Phân tích testcase" sub={<><code>{analysis.source.file}</code> · {new Set(cases.map(c=>c.sheet)).size} sheet · {cases.length} case</>} action={<div className="heading-actions">{sendButton}{action}</div>}/>
   {error&&<Alert severity="error" sx={{mb:2}}>{error}</Alert>}
-  {asked&&<AgentWork request={asked} agent={agent}/>}
   <div className="product-grid plan-grid">
    <Paper elevation={0} className="product-card plan-list">
     <div className="product-card-top"><h2>Case theo sheet</h2><small>{shown.length} case</small></div>
@@ -63,7 +61,7 @@ const sending=requests.find(r=>r.type==='answer'&&r.params.analysis===detail.id)
     <QuestionCard feedback={feedback} request={sending} agent={agent}/>
    </aside>
   </div>
-  <Next text={session?'Duyệt recipe của phiên.':'Agent soạn recipe cho các case sẵn sàng.'} command={session?'oqa recipe check '+session.id:'oqa start '+workspace.name+' --analysis '+detail.id} onCopy={onCopy}/>
+  <Next text={session?'Mở phiên để xác nhận testcase.':'Xác nhận danh sách case, hệ thống chuẩn bị tài nguyên.'} command={'oqa start '+workspace.name+' --analysis '+detail.id} onCopy={onCopy}/>
  </>;
 }
 function CaseRow({c,skipped,onToggle}:{c:AnalysisCase;skipped:boolean;onToggle:()=>void}){

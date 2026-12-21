@@ -16,7 +16,7 @@ export function Report({detail,onRun,onCopy,onNotice}:Props){
  const [filter,setFilter]=useState<(typeof filters)[number][0]>(errors?'issues':'all');
  const [photo,setPhoto]=useState<Photo|null>(null);
  if(!Object.keys(detail.results).length)return <Empty title="Báo cáo" text="Báo cáo sẽ có khi đã chạy ít nhất một case." command={'oqa report '+detail.id} onCopy={onCopy}/>;
- const ready=detail.cases.filter(c=>c.verdict==='ready');
+ const ready=detail.cases.filter(c=>detail.scope.includes(c.id));
  const filtered=ready.filter(c=>{
   const state=caseStatus(detail,c.id);
   return filter==='all'||state===filter||(filter==='issues'&&(state==='fail'||state==='block'));
