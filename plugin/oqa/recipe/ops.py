@@ -1,4 +1,5 @@
 """The UI operations a recipe may use, and the arguments each accepts. Anything else is rejected before a browser opens."""
+import os
 import re
 
 # op -> (required arguments, optional arguments)
@@ -26,6 +27,10 @@ OPS = {
     "action-menu": (("label",), ("confirm",)),
     "dialog.confirm": ((), ("accepted",)),
     "dialog.choose": (("text",), ()),
+    "dialog.choose_many": (("texts",), ()),
+    "upload": (("name", "file"), ()),
+    "chatter.note": (("text",), ()),
+    "expect.chatter": (("text",), ("search", "note", "visible")),
     "dialog.click": (("label",), ("section",)),
     "read": (("field",), ()),
     "expect.count": (("n",), ("current_page",)),
@@ -71,6 +76,10 @@ def check_args(op, args):
         raise ValueError(f"{op} needs exactly one of name or label")
     if op in ONE_OF and len(ONE_OF[op] & args.keys()) != 1:
         raise ValueError(f"{op} needs exactly one of {', '.join(sorted(ONE_OF[op]))}")
+    if op == "dialog.choose_many" and not (isinstance(args["texts"], list) and args["texts"] and all(isinstance(t, str) and t for t in args["texts"])):
+        raise ValueError("dialog.choose_many needs a list of record texts")
+    if op == "upload" and not (isinstance(args["file"], str) and os.path.isabs(args["file"])):
+        raise ValueError("upload needs the absolute path of the file")
     if op == "expect.count" and (type(args["n"]) is not int or args["n"] < 0):
         raise ValueError("expect.count: n must be a whole number, 0 or more")
     if op == "expect.rows" and not (args.get("contains") or args.get("absent")):

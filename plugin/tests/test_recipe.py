@@ -90,3 +90,23 @@ def test_digest_ignores_key_order_and_sees_any_change():
 def test_navigation_may_write_but_assertions_and_reads_do_not():
     assert ops.may_write("menu", {}) and ops.may_write("click", {"name": "a"})
     assert not ops.may_write("expect.text", {}) and not ops.may_write("read", {}) and not ops.may_write("save", {"expect_error": True})
+
+
+def test_every_recipe_operation_has_a_ui_call_and_the_other_way_round():
+    """ops.OPS (what a recipe may say) and calls.CALLS (what it calls) are two views of one list; `read` is answered by the dispatcher itself."""
+    from oqa.recipe import calls
+    assert set(ops.OPS) - {"read"} == set(calls.CALLS)
+
+
+def test_the_new_operations_check_their_arguments():
+    from oqa.recipe import calls
+    ops.check_args("dialog.choose_many", {"texts": ["PRB1", "PRB2"]})
+    ops.check_args("upload", {"name": "attachment_ids", "file": "/tmp/a.txt"})
+    ops.check_args("chatter.note", {"text": "hello"})
+    for op, args in (("dialog.choose_many", {"texts": []}), ("upload", {"name": "attachment_ids"})):
+        with pytest.raises(ValueError):
+            ops.check_args(op, args)
+    with pytest.raises(ValueError, match="absolute path"):
+        calls.call_for("upload", {"name": "attachment_ids", "file": "relative.txt"})
+    with pytest.raises(ValueError, match="list of record texts"):
+        calls.call_for("dialog.choose_many", {"texts": "PRB1"})
