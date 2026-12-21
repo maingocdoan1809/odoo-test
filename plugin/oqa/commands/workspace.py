@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .. import home, workspace
 from ..errors import FAILED, OqaError
-from ..output import emit, status_line
+from .output import emit, status_line
 
 
 def add_parser(sub):

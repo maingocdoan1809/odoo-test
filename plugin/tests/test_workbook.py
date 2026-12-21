@@ -1,5 +1,5 @@
 from make_workbook import sample
-from oqa.workbook import reader
+from oqa.testcase import reader
 
 
 def test_a_merged_block_is_one_entry_that_covers_its_rows(tmp_path):

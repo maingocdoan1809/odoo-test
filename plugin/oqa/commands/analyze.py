@@ -4,11 +4,11 @@ import sys
 from pathlib import Path
 
 from .. import home, workspace
-from ..analysis import store
-from ..analysis.validate import validate
+from ..testcase import store
+from ..testcase.validate import validate
 from ..errors import OqaError
-from ..output import emit
-from ..workbook import reader
+from .output import emit
+from ..testcase import reader
 
 
 def add_parser(sub):

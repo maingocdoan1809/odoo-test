@@ -47,17 +47,25 @@ Mọi input và output của tool nằm trong thư mục này (đổi bằng bi�
 ## 4. Cấu trúc repo
 
 ```
-AGENTS.md  CLAUDE.md  README.md  PLAN.md
+AGENTS.md  CLAUDE.md  README.md  PLAN.md  pyproject.toml  deslop.allow
 .claude-plugin/  .codex-plugin/  .agents/      manifest cho từng client
 plugin/
-  plugin.json
-  bin/                 launcher oqa, oqa.cmd
-  skills/<tên>/SKILL.md
-  oqa/                 package Python
-  tests/
+  plugin.json  bootstrap.py  bin/oqa, oqa.cmd
+  skills/<tên>/SKILL.md                        (chưa viết)
+  oqa/
+    cli.py  home.py  errors.py  session.py  workspace.py
+    commands/    mỗi nhóm lệnh một file, chỉ đọc đối số rồi gọi module khác
+    testcase/    đọc Excel (ô gộp), schema và kiểm tra analysis.json
+    recipe/      thao tác cho phép, kiểm tra recipe, digest
+    run/         engine, repair, executor, session_run, report.xlsx
+    browser/     daemon giữ browser, client, dispatch thao tác
+    dashboard/   web loopback: form tạo workspace, màn hình lệnh trực tiếp
+    odoo/        rpc, sitemap, meta, formsim (chỉ đọc)
+    ui/          thư viện thao tác Odoo (port từ bản cũ, 57 file)
+  tests/         test của oqa; tests/ui/ là test của lớp ui và odoo
 ```
 
-Package `oqa` chia theo việc, mỗi module một trách nhiệm, khoảng 400–600 dòng. Layout chi tiết ở PLAN.md mục 5.
+Module nhỏ, mỗi module một trách nhiệm. Chi tiết ở PLAN.md.
 
 ## 5. Develop, build, release
 
@@ -79,7 +87,7 @@ Release (cài từ git, không trỏ vào thư mục local):
    - agy: `agy plugin install https://github.com/maingocdoan1809/odoo-test/tree/v3`.
 4. Máy mới: `claude plugin marketplace add maingocdoan1809/odoo-test#v3` rồi `claude plugin install odoo-test@odoo-test-marketplace`. Codex: `codex plugin marketplace add maingocdoan1809/odoo-test --ref v3` rồi `codex plugin add odoo-test@odoo-test-marketplace`.
 
-Lint: chạy `deslop-please --lang python` từ gốc repo (cần `pyproject.toml` ở gốc) và sửa hết lỗi trước khi commit. Các lint: module-cycle, tangle, field-leak, shallow-module, wide-directory, long-file, time-in-test. Nợ cũ ghi vào file allow bằng `--update-allow`, lỗi mới vẫn fail. Trên WSL gọi `/mnt/c/Users/doanmn/.local/bin/deslop-please.exe`.
+Lint: chạy `deslop-please --lang python --allow deslop.allow` từ gốc repo (cần `pyproject.toml` ở gốc) và sửa hết lỗi trước khi commit. Các lint: module-cycle, tangle, field-leak, shallow-module, wide-directory, long-file, time-in-test. `deslop.allow` ghi nợ cũ: hiện chỉ có `plugin/oqa/ui/` (57 file, port từ bản cũ, cần tách thành gói con). Lỗi mới vẫn fail, không thêm vào allow. Trên WSL gọi `/mnt/c/Users/doanmn/.local/bin/deslop-please.exe`.
 
 ## 6. Quy tắc
 

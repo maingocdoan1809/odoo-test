@@ -2,6 +2,7 @@
 import time
 
 from .. import home
+from . import meta
 
 
 def file(ws, env, profile):
@@ -24,7 +25,35 @@ def build(odoo, ws, env, profile):
             rows.append({"xmlid": names.get(action["id"], ""), "name": action["name"], "model": action["res_model"],
                          "menu": menu["complete_name"], "view_mode": action["view_mode"]})
     rows.sort(key=lambda r: (r["menu"], r["name"]))
-    data = {"built": time.strftime("%Y-%m-%d %H:%M"), "version": odoo.version, "env": env, "profile": profile, "actions": rows}
+    data = {"built": time.strftime("%Y-%m-%d %H:%M"), "version": odoo.major, "env": env, "profile": profile, "actions": rows}
     home.write_json(file(ws, env, profile), data)
     return data
 
+
+
+SCREEN_SCHEMA = 8
+
+
+def load(ws, env, profile):
+    return home.read_json(file(ws, env, profile))
+
+
+def find(data, text, limit=20):
+    """Actions whose XML ID, name, model or menu path contain every word of `text`."""
+    words = text.lower().split()
+    hits = [a for a in data.get("actions", []) if all(w in f"{a['xmlid']} {a['name']} {a['model']} {a['menu']}".lower() for w in words)]
+    return hits[:limit]
+
+
+def screen(odoo, ws, profile, xmlid, env="main"):
+    """The parsed views of an action (fields, buttons, modifiers), cached in the sitemap file of the profile."""
+    data = load(ws, env, profile) or {"actions": [], "screens": {}}
+    lang = (getattr(odoo, "user_context", None) or {}).get("lang") or ""
+    cached = data.get("screens", {}).get(xmlid, {})
+    if cached.get("schema") == SCREEN_SCHEMA and (not lang or cached.get("lang") == lang):
+        return cached
+    detail = {**meta.screen(odoo, xmlid), "schema": SCREEN_SCHEMA, "lang": lang}
+    if not detail.get("view_error"):
+        data.setdefault("screens", {})[xmlid] = detail
+        home.write_json(file(ws, env, profile), data)
+    return detail

@@ -64,12 +64,7 @@ def check_args(op, args):
     unknown, missing = sorted(args.keys() - {*required, *optional}), [k for k in required if k not in args]
     if unknown or missing:
         raise ValueError(f"{op}: unknown arguments {unknown}, missing arguments {missing}")
-    for key in BOOLEAN & args.keys():
-        if type(args[key]) is not bool:
-            raise ValueError(f"{op}: {key} must be true or false")
-    for key in TECHNICAL:
-        if key in args and (not isinstance(args[key], str) or not IDENT.fullmatch(args[key])):
-            raise ValueError(f"{op}: {key} must be a technical name such as partner_id, not a label or selector")
+    _check_types(op, args)
     if op == "open" and ("." not in args["action"] or not IDENT.fullmatch(args["action"])):
         raise ValueError("open needs an Odoo action XML ID such as sale.action_quotations")
     if op in {"click", "tab"} and bool(args.get("name")) == bool(args.get("label")):
@@ -80,6 +75,19 @@ def check_args(op, args):
         raise ValueError("expect.count: n must be a whole number, 0 or more")
     if op == "expect.rows" and not (args.get("contains") or args.get("absent")):
         raise ValueError("expect.rows needs a contains or absent list of texts")
+    _check_values(op, args)
+
+
+def _check_types(op, args):
+    for key in BOOLEAN & args.keys():
+        if type(args[key]) is not bool:
+            raise ValueError(f"{op}: {key} must be true or false")
+    for key in TECHNICAL:
+        if key in args and (not isinstance(args[key], str) or not IDENT.fullmatch(args[key])):
+            raise ValueError(f"{op}: {key} must be a technical name such as partner_id, not a label or selector")
+
+
+def _check_values(op, args):
     if "values" in args:
         values = args["values"]
         if not isinstance(values, dict) or not values or any(not FIELD.fullmatch(k) for k in values):

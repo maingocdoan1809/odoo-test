@@ -16,7 +16,9 @@ class FakeOdoo:
                 params = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["params"]
                 if self.path == "/web/session/authenticate":
                     good = (params["db"], params["login"], params["password"]) == (owner.db, owner.login, owner.password)
-                    result = {"uid": 2, "server_version_info": [owner.version, 0]} if good else {"uid": False}
+                    result = {"uid": 2, "user_context": {}, "server_version_info": [owner.version, 0]} if good else {"uid": False}
+                elif self.path == "/web/webclient/version_info":
+                    result = {"server_version": f"{owner.version}.0", "server_version_info": [owner.version, 0]}
                 else:
                     owner.calls.append((params["model"], params["method"]))
                     result = owner.answers.get((params["model"], params["method"]), [])

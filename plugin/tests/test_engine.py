@@ -1,7 +1,7 @@
 import pytest
 
 from oqa.run import engine
-from oqa.run.journal import Journal
+from oqa.home import Journal
 
 CASE = {"id": "TC-1", "title": "Confirm", "steps": [
     {"n": 1, "action": "Open quotations", "expected": "List shows"},

@@ -1,4 +1,7 @@
 import json
+import os
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -7,6 +10,16 @@ from oqa import home, workspace
 from oqa.cli import main
 
 from fake_odoo import FakeOdoo
+
+
+def _browsers():
+    """Where Playwright keeps its browsers, found before the tests move HOME."""
+    if os.name == "nt":
+        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "ms-playwright"
+    return Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache") / "ms-playwright"
+
+
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(_browsers()))
 
 
 @pytest.fixture(autouse=True)
@@ -52,3 +65,15 @@ def started(ready_home, odoo, tmp_path, capsys):
                                 "action_source": {"ref": "TC!D5", "quote": "3. Xác nhận"},
                                 "expected_source": {"ref": "TC!E5:E9", "quote": "3. Trạng thái Đã xác nhận"}}]}]}
     return read["id"], analysis
+
+
+@pytest.fixture
+def session_id(started, tmp_path, capsys):
+    """A session on the stored sample analysis."""
+    analysis_id, analysis = started
+    target = tmp_path / "analysis.json"
+    target.write_text(json.dumps(analysis, ensure_ascii=False), encoding="utf-8")
+    assert main(["analyze", "submit", str(target), "--ws", "rtd"]) == 0
+    capsys.readouterr()
+    assert main(["--json", "start", "rtd", "--analysis", analysis_id]) == 0
+    return json.loads(capsys.readouterr().out)["session"]

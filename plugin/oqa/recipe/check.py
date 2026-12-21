@@ -21,17 +21,8 @@ def refs(value):
         yield from (r for v in value for r in refs(v))
 
 
-def problems(recipe, case) -> list[str]:
-    """Everything wrong with `recipe` for `case` (an analysis case dict). Empty when it can be approved."""
-    if not isinstance(recipe, dict) or recipe.get("format") != FORMAT or recipe.get("case") != case["id"]:
-        return [f"format must be {FORMAT!r} and case must be {case['id']!r}"]
-    if recipe.keys() - {"format", "case", "commands", "expected"}:
-        return [f"unknown keys {sorted(recipe.keys() - {'format', 'case', 'commands', 'expected'})}"]
-    commands = recipe.get("commands")
-    if case["verdict"] != "ready":
-        return [f"case {case['id']} is {case['verdict']}, only ready cases get a recipe"]
-    if not isinstance(commands, list) or not commands:
-        return ["commands must be a non-empty list"]
+def _command_problems(commands, case):
+    """(problems, ids of assertion commands by step) for the command list."""
     found, step_numbers, seen, reads, checks, last = [], {s["n"] for s in case["steps"]}, set(), set(), {}, 0
     for position, command in enumerate(commands, 1):
         if not isinstance(command, dict) or command.keys() - {"id", "step", "op", "args"}:
@@ -55,19 +46,39 @@ def problems(recipe, case) -> list[str]:
             reads.add(name)
         if ops.is_assertion(op, args):
             checks[name] = step
-    listed = recipe.get("expected")
+    return found, checks
+
+
+def _expected_problems(listed, checks, case):
+    """Every assertion is approved in `expected`, and every expected result of the case has an assertion."""
     if not isinstance(listed, list):
-        return [*found, "expected must be a list of {step, check}"]
-    covered = []
+        return ["expected must be a list of {step, check}"]
+    found, covered = [], []
     for entry in listed:
         if not isinstance(entry, dict) or set(entry) != {"step", "check"} or checks.get(entry.get("check")) != entry.get("step"):
             found.append(f"expected {entry!r}: check must be an assertion command (expect.* or save with expect_error) of that same step")
         else:
             covered.append(entry["check"])
     found += [f"assertion {c}: not listed in expected, so no approved result backs it" for c in checks if c not in covered]
-    found += [f"step {s['n']}: expected result {s['expected']!r} has no assertion in expected"
-              for s in case["steps"] if s["expected"] and s["n"] not in {e["step"] for e in listed if isinstance(e, dict)}]
+    steps_with_check = {e["step"] for e in listed if isinstance(e, dict)}
+    found += [f"step {s['n']}: expected result {s['expected']!r} has no assertion in expected" for s in case["steps"]
+              if s["expected"] and s["n"] not in steps_with_check]
     return found
+
+
+def problems(recipe, case) -> list[str]:
+    """Everything wrong with `recipe` for `case` (an analysis case dict). Empty when it can be approved."""
+    if not isinstance(recipe, dict) or recipe.get("format") != FORMAT or recipe.get("case") != case["id"]:
+        return [f"format must be {FORMAT!r} and case must be {case['id']!r}"]
+    if recipe.keys() - {"format", "case", "commands", "expected"}:
+        return [f"unknown keys {sorted(recipe.keys() - {'format', 'case', 'commands', 'expected'})}"]
+    if case["verdict"] != "ready":
+        return [f"case {case['id']} is {case['verdict']}, only ready cases get a recipe"]
+    commands = recipe.get("commands")
+    if not isinstance(commands, list) or not commands:
+        return ["commands must be a non-empty list"]
+    found, checks = _command_problems(commands, case)
+    return found + _expected_problems(recipe.get("expected"), checks, case)
 
 
 def summary(recipe) -> dict:

@@ -1,0 +1,91 @@
+"""oqa browser open | do | snapshot | state | shot | close: explore Odoo one operation at a time, in a browser that stays open."""
+import json
+import sys
+
+from .. import workspace
+from ..browser import client
+from ..errors import OqaError
+from .output import emit
+from ..recipe import calls
+
+
+def add_parser(sub):
+    group = sub.add_parser("browser", help="explore Odoo in a browser kept open in the background").add_subparsers(dest="action", required=True)
+
+    opened = group.add_parser("open", help="sign in to a workspace and keep the browser open")
+    opened.add_argument("--ws", required=True)
+    opened.add_argument("--env", default="main")
+    opened.add_argument("--profile", default="admin")
+    opened.add_argument("--headless", action="store_true", help="no browser window (default: a maximized window opens so you can watch)")
+    opened.set_defaults(run=run_open)
+
+    do = group.add_parser("do", help="run one operation, with the same name and arguments as a recipe command")
+    do.add_argument("op", help="menu, open, set, click, save, expect.field, ...")
+    do.add_argument("--args", default="{}", help='JSON arguments, for example \'{"path": "Sales > Quotations"}\' ("-" reads stdin)')
+    do.set_defaults(run=run_do)
+
+    for name, handler, extra in (("snapshot", run_snapshot, ()), ("state", run_state, ()), ("close", run_close, ()), ("shot", run_shot, ("--caption",))):
+        parser = group.add_parser(name)
+        for flag in extra:
+            parser.add_argument(flag, default="shot")
+        parser.set_defaults(run=handler)
+    for parser in group.choices.values():
+        parser.add_argument("--name", default="default")
+
+
+def run_open(args):
+    data = workspace.load(args.ws)
+    workspace.env(data, args.env)
+    info = client.start(args.name, args.ws, args.env, args.profile, not args.headless)
+    out = client.directory(args.name)
+    emit(args, {"name": args.name, "pid": info["pid"], "commands": str(out / "commands.jsonl")},
+         [f"Browser {args.name} is open on {args.ws}/{args.env}/{args.profile} (pid {info['pid']}).",
+          f"Every command is logged in {out / 'commands.jsonl'}. Next: oqa browser snapshot --name {args.name}"])
+
+
+def run_do(args):
+    raw = sys.stdin.read() if args.args == "-" else args.args
+    try:
+        arguments = json.loads(raw)
+    except ValueError as error:
+        raise OqaError(f"--args is not valid JSON: {error}") from error
+    verb, _, leaf = args.op.partition(".")
+    if not isinstance(arguments, dict) or args.op not in calls.CALLS and args.op not in ("read",):
+        raise OqaError(f"Unknown operation {args.op!r}. Operations: {', '.join(sorted(calls.CALLS))}, read")
+    sent = {**arguments, "op": leaf} if leaf else arguments
+    reply = client.call(args.name, "do", {"command": verb, "args": sent, "op": args.op, "meta": {"case": "", "command": args.op}}, timeout=180)
+    lines = [f"{'ok' if reply['ok'] else 'FAILED'}  {args.op}" + (f"  {reply['message']}" if reply["message"] else "")]
+    if reply["data"] is not None:
+        lines.append(f"output: {json.dumps(reply['data'], ensure_ascii=False)}")
+    if reply["actual"] is not None:
+        lines.append(f"actual: {json.dumps(reply['actual'], ensure_ascii=False)}")
+    lines += [f"evidence: {path}" for path in reply["evidence"]]
+    emit(args, reply, lines)
+    return 0 if reply["ok"] else (10 if reply["exit_code"] == 1 else 2)
+
+
+def _simple(args, command, params=None):
+    reply = client.call(args.name, "do", {"command": command, "args": params or {}, "meta": {"case": "", "command": command}})
+    emit(args, reply, [json.dumps(reply["data"], ensure_ascii=False, indent=2)] if reply["ok"] else [f"FAILED  {reply['message']}"])
+    return 0 if reply["ok"] else 2
+
+
+def run_snapshot(args):
+    return _simple(args, "snapshot", {"limit": 60})
+
+
+def run_state(args):
+    return _simple(args, "state")
+
+
+def run_shot(args):
+    return _simple(args, "shot", {"caption": args.caption})
+
+
+def run_close(args):
+    try:
+        client.call(args.name, "close")
+    except OqaError:
+        pass
+    emit(args, {"closed": args.name}, [f"Browser {args.name} closed."])
+

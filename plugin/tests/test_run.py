@@ -1,0 +1,211 @@
+import json
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+from oqa import home, session
+from oqa.browser import client, daemon
+from oqa.browser.dispatch import envelope
+from oqa.cli import main
+from oqa.dashboard.live import LivePage
+from oqa.run.executor import translate
+from recipes import GOOD
+
+
+class FakePage:
+    def screenshot(self, path):
+        open(path, "wb").write(b"\x89PNG fake")
+
+
+class FakeDispatcher:
+    """Answers each (verb, args) from `script`, or ok. Records what it received."""
+
+    def __init__(self, script):
+        self.script, self.received = script, []
+
+    def execute(self, request):
+        self.received.append(request)
+        answer = self.script.get(request["command"], lambda r: envelope(0))
+        return answer(request) if callable(answer) else answer
+
+
+def ok(**payload):
+    return lambda request: envelope(0, **payload)
+
+
+@pytest.fixture
+def fake_browser(monkeypatch, ready_home):
+    """An in-process browser daemon (real HTTP, token, journal) with a scripted dispatcher. Yields start(name, out, script)."""
+    threads = []
+
+    def start(name, script):
+        out = client.directory(name)
+        out.mkdir(parents=True, exist_ok=True)
+        live = type("Live", (), {"ws": "rtd", "env": "main", "profile": "admin", "page": FakePage(), "dispatcher": FakeDispatcher(script)})()
+        thread = threading.Thread(target=daemon.serve, args=(live, out, name), daemon=True)
+        thread.start()
+        while not (out / "daemon.json").is_file():
+            thread.join(0.02)
+        threads.append(thread)
+        return live
+
+    monkeypatch.setattr(client, "start", lambda *a, **k: client.meta(a[0]))
+    yield start
+    for thread in threads:
+        thread.join(5)
+
+
+def approved_session(session_id):
+    write = __import__("test_recipe").write_recipe
+    write(session_id, GOOD)
+    assert main(["recipe", "approve", session_id]) == 0
+    return session.find(session_id)
+
+
+SCRIPT = {"expect": ok(actual="Báo giá")}
+
+
+def test_every_command_is_logged_with_its_input_and_output(fake_browser, ready_home):
+    live = fake_browser("a", {"menu": ok(data="done")})
+    reply = client.call("a", "do", {"command": "menu", "args": {"path": "Sales"}, "op": "menu", "meta": {"case": "C1", "command": "c1"}})
+    assert reply["ok"] and reply["data"] == "done"
+    events = [json.loads(line) for line in (client.directory("a") / "commands.jsonl").read_text().splitlines()]
+    assert [e["event"] for e in events] == ["command", "output"]
+    assert events[0]["input"] == {"path": "Sales"} and events[0]["case"] == "C1" and events[1]["data"] == "done"
+    assert live.dispatcher.received == [{"command": "menu", "args": {"path": "Sales"}}]
+    client.call("a", "close")
+
+
+def test_the_daemon_refuses_a_request_without_the_token(fake_browser):
+    fake_browser("b", {})
+    info = client.meta("b")
+    request = urllib.request.Request(f"http://127.0.0.1:{info['port']}/call", b"{}", {"X-OQA-Token": "wrong"})
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(request, timeout=5)
+    assert error.value.code == 403
+    client.call("b", "close")
+
+
+def test_a_failed_operation_does_not_kill_the_daemon(fake_browser):
+    fake_browser("c", {})
+    with pytest.raises(Exception, match="unknown method"):
+        client.call("c", "nope")
+    assert client.call("c", "ping")["pid"]
+    client.call("c", "close")
+
+
+def test_oqa_browser_do_prints_input_free_output_and_exits_by_result(fake_browser, capsys):
+    fake_browser("default", {"expect": lambda r: envelope(1, "ASSERTION_FAILED", "FAIL", "state differs", expected="Done", actual="Draft")})
+    assert main(["browser", "do", "expect.field", "--args", '{"name": "state", "equals": "Done"}']) == 10
+    out = capsys.readouterr().out
+    assert "FAILED  expect.field" in out and '"Draft"' in out
+    assert main(["browser", "do", "teleport"]) == 2
+    client.call("default", "close")
+
+
+@pytest.mark.parametrize("op,reply,status", [
+    ("menu", envelope(0, data="x", actual="Báo giá"), "ok"),
+    ("expect.field", envelope(1, "ASSERTION_FAILED", "FAIL", "differs", actual="Draft"), "mismatch"),
+    ("save", envelope(2, "TOOL_GAP", "TOOL", "save was refused by Odoo with the dialog 'Validation Error': Customer is required"), "refused"),
+    ("click", envelope(2, "TOOL_GAP", "TOOL", "timeout after the click"), "unknown"),
+    ("click", envelope(2, "WRITE_OUTCOME_UNKNOWN", "TOOL", "browser error"), "unknown"),
+    ("set", envelope(2, "TOOL_GAP", "TOOL", "Field 'partner_id' has no unique editable text input."), "locator"),
+    ("click", envelope(2, "TOOL_GAP", "TOOL", "Button 'action_confirm' is not visible here."), "locator"),
+    ("set", envelope(2, "USAGE", "TOOL", "bad args"), "blocked"),
+    ("menu", envelope(2, "BLOCKED", "TOOL", "module not installed"), "blocked"),
+])
+def test_dispatcher_answers_become_engine_statuses(op, reply, status):
+    assert translate(op, reply)["status"] == status
+
+
+def test_a_session_runs_to_pass_and_leaves_results_pictures_and_a_command_log(fake_browser, session_id, capsys):
+    folder = approved_session(session_id)
+    live = fake_browser(f"run-{session_id}", {"expect": ok(actual="Đã xác nhận"), "click": ok()})
+    capsys.readouterr()
+    assert main(["run", session_id, "--headless", "--no-live"]) == 0
+    result = home.read_json(folder / "result.json")
+    assert result["summary"]["PASS"] == 1
+    case = home.read_json(folder / "results" / "TC-SO-01.json")
+    assert [(s["n"], s["status"]) for s in case["steps"]] == [(1, "PASS"), (3, "PASS")]
+    assert case["steps"][1]["actual"] == "Đã xác nhận" and (folder / case["steps"][1]["shots"][0]).is_file()
+    log = [json.loads(line) for line in (folder / "browser" / "commands.jsonl").read_text().splitlines()]
+    assert [e["input"] for e in log if e["event"] == "command"][:1] == [{"path": "Bán hàng > Báo giá"}]
+    assert {e["case"] for e in log} == {"TC-SO-01"} and [e["command"] for e in log if e["event"] == "command"][:2] == ["c1", "c2"]
+    assert len(live.dispatcher.received) == 5
+
+
+def test_a_changed_recipe_is_not_run(fake_browser, session_id, capsys):
+    folder = approved_session(session_id)
+    recipe = home.read_json(folder / "recipes" / "TC-SO-01.json")
+    recipe["commands"][0]["args"]["path"] = "Kho"
+    home.write_json(folder / "recipes" / "TC-SO-01.json", recipe)
+    assert main(["run", session_id, "--headless", "--no-live"]) == 2
+    assert "changed after it was approved" in capsys.readouterr().err
+
+
+def test_a_missing_control_pauses_with_a_request_and_resumes_after_a_repair(fake_browser, session_id, capsys):
+    folder = approved_session(session_id)
+    missing = envelope(2, "TOOL_GAP", "TOOL", "Button 'action_confirm' is not visible here.")
+    live = fake_browser(f"run-{session_id}", {"expect": ok(actual="Đã xác nhận"),
+                                              "click": lambda r: ok()(r) if r["args"].get("label") else missing,
+                                              "snapshot": ok(data={"controls": [{"ref": "@1", "label": "Confirm", "name": "action_confirm"}]})})
+    capsys.readouterr()
+    assert main(["run", session_id, "--headless", "--no-live"]) == 20
+    out = capsys.readouterr().out
+    assert "Paused at TC-SO-01 c3" in out and "--resume" in out
+    request = home.read_json(folder / "repair" / "TC-SO-01.request.json")
+    assert request["command"] == "c3" and request["controls"][0]["label"] == "Confirm"
+    home.write_json(folder / "repair" / "TC-SO-01.patch.json", {"args": {"name": "action_confirm", "confirm": True}})
+    assert main(["run", session_id, "--headless", "--no-live", "--resume"]) == 20           # refused: it changes what is done
+    assert "only locating" in (folder / "repair" / "TC-SO-01.rejected.json").read_text()
+    home.write_json(folder / "repair" / "TC-SO-01.patch.json", {"args": {"label": "Confirm"}})
+    assert main(["run", session_id, "--headless", "--no-live", "--resume"]) == 0
+    assert home.read_json(folder / "results" / "TC-SO-01.json")["status"] == "PASS"
+    assert any(r["args"] == {"label": "Confirm"} for r in live.dispatcher.received)
+
+
+def test_the_live_view_shows_cases_and_pairs_inputs_with_outputs(fake_browser, session_id, capsys):
+    folder = approved_session(session_id)
+    fake_browser(f"run-{session_id}", {"expect": ok(actual="Đã xác nhận")})
+    main(["run", session_id, "--headless", "--no-live"])
+    page = LivePage("t", folder)
+    status, body, kind = page.get("/data", {"after": ["0"]})
+    data = json.loads(body)
+    assert status == 200 and kind == "application/json"
+    assert [c["status"] for c in data["cases"]] == ["PASS"]
+    pairs = {}
+    for event in data["events"]:
+        pairs.setdefault(event["key"], set()).add(event["event"])
+    assert pairs and all(kinds == {"command", "output"} for kinds in pairs.values())
+    later = json.loads(page.get("/data", {"after": [str(data["events"][-1]["seq"])]})[1])
+    assert later["events"] == []
+
+
+def test_the_live_view_serves_only_pictures_inside_the_session(fake_browser, session_id, tmp_path):
+    folder = approved_session(session_id)
+    (tmp_path / "secret.png").write_bytes(b"x")
+    page = LivePage("t", folder)
+    assert page.get("/file", {"path": ["../../../../../" + str(tmp_path / "secret.png")]})[0] == 404
+    assert page.get("/file", {"path": ["recipes/TC-SO-01.json"]})[0] == 404
+
+
+def test_the_report_has_a_summary_and_a_sheet_per_case_with_the_picture(fake_browser, session_id, capsys):
+    import openpyxl
+    from PIL import Image
+
+    folder = approved_session(session_id)
+    live = fake_browser(f"run-{session_id}", {"expect": ok(actual="Đã xác nhận")})
+    live.page = type("Page", (), {"screenshot": lambda self, path: Image.new("RGB", (40, 20), "white").save(path)})()
+    daemon_live = live
+    assert main(["run", session_id, "--headless", "--no-live"]) == 0
+    book = openpyxl.load_workbook(folder / "report.xlsx")
+    assert book.sheetnames == ["Summary", "TC-SO-01"]
+    sheet = book["TC-SO-01"]
+    assert [c.value for c in sheet[2]] == ["Step", "Action", "Expected", "Actual", "Status", "Screenshot"]
+    assert (sheet["A3"].value, sheet["E3"].value, sheet["D4"].value) == (1, "PASS", "Đã xác nhận") and len(sheet._images) == 2
+    assert daemon_live
+    capsys.readouterr()
+    assert main(["session", "show", session_id]) == 0
+    assert "TC-SO-01" in capsys.readouterr().out
