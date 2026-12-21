@@ -1,4 +1,5 @@
 """How each recipe operation calls the Odoo UI library (`o.*`), and the argument checks done before it is called."""
+import os
 import re
 
 
@@ -28,6 +29,10 @@ CALLS = {
     "action-menu": ("o.action_menu", ("label",), ("confirm",)),
     "dialog.confirm": ("o.dialog.confirm", (), ("accepted",)),
     "dialog.choose": ("o.dialog.choose_record", ("text",), ()),
+    "dialog.choose_many": ("o.dialog.choose_records", ("texts",), ()),
+    "upload": ("o.form.upload", ("name", "file"), ()),
+    "chatter.note": ("o.chatter.log_note", ("text",), ()),
+    "expect.chatter": ("o.expect_chatter_message", ("text",), ("search", "note", "visible")),
     "dialog.click": ("o.dialog.click", ("label",), ("section",)),
     "expect.count": ("o.expect_count", ("n",), ("current_page",)),
     "expect.rows": ("o.expect_rows", (), ("contains", "absent")),
@@ -61,6 +66,10 @@ def call_for(name, args):
     for key in ("name", "field", "model", "button"):
         if key in args and (not isinstance(args[key], str) or not _IDENT.fullmatch(args[key])):
             raise ValueError(f"Invalid technical identifier for {key}")
+    if name == "dialog.choose_many" and (not isinstance(args["texts"], list) or not args["texts"] or not all(isinstance(t, str) and t for t in args["texts"])):
+        raise ValueError("dialog.choose_many needs a list of record texts")
+    if name == "upload" and (not isinstance(args["file"], str) or not os.path.isabs(args["file"])):
+        raise ValueError("upload needs the absolute path of the file")
     if name == "open" and (not isinstance(args["action"], str) or not _IDENT.fullmatch(args["action"]) or "." not in args["action"]):
         raise ValueError("open requires an Odoo action XML ID")
     if name in {"click", "tab"} and bool(args.get("name")) == bool(args.get("label")):

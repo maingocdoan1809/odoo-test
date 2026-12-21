@@ -21,7 +21,7 @@ def _json_value(value):
 def command_name(command, args):
     """`row` with op `open` is the operation `row.open`."""
     leaf = args.get("op")
-    return f"{command}.{leaf}" if command in {"row", "line", "dialog", "expect"} and isinstance(leaf, str) else command
+    return f"{command}.{leaf}" if command in {"row", "line", "dialog", "expect", "chatter"} and isinstance(leaf, str) else command
 
 
 class Dispatcher:

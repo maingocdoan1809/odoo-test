@@ -13,7 +13,7 @@ def open_url(url):
     """Open `url` in the user's browser. Under WSL that is the Windows browser, which Python's webbrowser cannot reach."""
     if "microsoft" in platform.release().lower():
         try:
-            subprocess.run(["explorer.exe", url], capture_output=True, timeout=10)
+            subprocess.run(["powershell.exe", "-NoProfile", "-Command", "Start-Process", f"'{url}'"], capture_output=True, timeout=15)
             return
         except (OSError, subprocess.TimeoutExpired):
             pass

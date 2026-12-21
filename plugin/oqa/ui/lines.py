@@ -66,6 +66,8 @@ class Lines(EmbeddedControls):
                        if f.evaluate("(form, widget) => !form.contains(widget)", table.element_handle()) is True]
             if dialogs:
                 return self._edit_dialog(field, dialogs[-1], self._relation(field), values, replace_tags)
+        if not selected.count() and not values and not replace_tags and o.visible(".modal .o_list_renderer, .modal .o_list_view", o.page, timeout=2):
+            return None          # many2many: Add opened a record selector; choose in it with dialog.choose / dialog.choose_many
         return self._fill(field, selected, values, replace_tags, new=True)
 
     @staticmethod
