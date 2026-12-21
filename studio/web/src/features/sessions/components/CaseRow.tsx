@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef } from "react";
 import type { Models, SessionAction } from "../../../shared/api/types";
+import { caseState } from "./CaseInsight";
 
 export const CaseRow = memo(function CaseRow({
   item,
@@ -23,8 +24,8 @@ export const CaseRow = memo(function CaseRow({
     }
   }, [active]);
 
-  const badge = item.verdict || item.status || "";
-  const tone = badge.toLowerCase();
+  const { key, label: badge } = caseState(item);
+  const tone = key.toLowerCase();
 
   return (
     <div

@@ -29,8 +29,13 @@ def validate_recipe(recipe, analysis):
         raise SessionError("INVALID_RECIPE", f"Recipe Hybrid chưa hợp lệ. {exc}") from exc
 
 
+DEFAULT_RUNNER = "hybrid"
+
+
 def payload_update(previous: dict, changes: Mapping) -> dict:
     result = {**previous, **changes}
+    if not previous:
+        result.setdefault("runner", DEFAULT_RUNNER)
     if any(key in changes and changes[key] != previous.get(key) for key in RAW_FIELDS):
         result.setdefault("templates", [])
         if "analysis" not in changes:

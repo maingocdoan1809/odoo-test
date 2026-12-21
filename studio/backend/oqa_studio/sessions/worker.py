@@ -28,7 +28,7 @@ from .service import SessionError, Sessions
 
 LEASE_MS = 45_000
 TURN_INSTRUCTIONS = {
-    "ANALYZE": "Analyse the selected OQA testcase workbook. Call analysis_prompt and read_cases. If OQA could not recognize the workbook, use read_layout with a mapping grounded in dump_workbook. Submit one versioned analysis envelope using submit_analysis. Preserve native OQA oracle quotes, IDs, fields and numbering.",
+    "ANALYZE": "Analyse the selected OQA testcase workbook following the analyze skill below. Do not use a parser: read the whole workbook with dump_workbook, map every testcase with read_layout (read merged blocks as the skill says), then submit one versioned analysis envelope using submit_analysis. Preserve native OQA oracle quotes, IDs, fields and numbering. Ask the tester about anything unclear through questions with verdict needs_info.",
     "CHAT_REVIEW": "Answer the tester about this OQA workbook. For a requested edit or reread, use submit_analysis to propose patches. Do not apply any change or start a test. Read source using the OQA tools.",
     "PREPARE": "Use the approved snapshot and OQA API reference. For each approved case, generate only def test(o, data) and send it to write_script. Use lint_script and fix blocked scripts. Keep each approved step and its UI evidence. Do not start the batch yet.",
     "HYBRID_PREPARE": (
@@ -56,6 +56,13 @@ TURN_INSTRUCTIONS = {
              "Inspect the stamped image yourself and submit_judge according to the pack. Never guess the stamp.",
     "TRIAGE": "Use read_test_events and read_evidence. Classify pending failures using submit_triage when clear. Use repair_queue, write_repair_script, lint_script and run_repair for eligible script errors. Report uncertain cases for the tester. Never change the approved expected result.",
 }
+
+
+def stage_skill(skill: Path, stage: str) -> str:
+    """The skill body of one stage, kept next to the main skill (skills/analyze/SKILL.md for ANALYZE)."""
+    name = {"ANALYZE": "analyze"}.get(stage)
+    path = skill.parent.parent / name / "SKILL.md" if name else None
+    return path.read_text(encoding="utf-8-sig") if path and path.is_file() else ""
 
 
 class SessionWorker:
@@ -88,6 +95,9 @@ class SessionWorker:
             elif job["kind"] == "hybrid_prepare":
                 from .hybrid_prepare import prepare_case
                 result = await prepare_case(self, job, cancelled)
+            elif job["kind"] == "hybrid_prepare_all":
+                from .hybrid_prepare import prepare_all
+                result = await prepare_all(self, job, cancelled)
             elif job["kind"] in {"execute", "resume", "rerun"}:
                 result = await self._execute_job(job, cancelled)
             else:
@@ -210,7 +220,7 @@ class SessionWorker:
             raise SessionError("WORKBOOK_REQUIRED", "Workbook không tồn tại trong phiên.")
         if not session["oqa_session_id"]:
             native = await asyncio.to_thread(self.gateway.new_session, session["workspace_ref"], self.sessions.workbook_path(workbook),
-                                             env=session["odoo_env"], profile=session["odoo_profile"])
+                                             env=session["odoo_env"], profile=session["odoo_profile"], header_read=False)
             session = self.repos.sessions.bind_oqa(session["id"], native["session"])
         sid = session["oqa_session_id"]
         if kind == "analyze":
@@ -269,7 +279,7 @@ class SessionWorker:
             gate = await asyncio.to_thread(self.gateway.environment_gate, sid)
             if gate.get("unresolved"):
                 raise OqaError("Unresolved environment requirements: " + str(gate["unresolved"]))
-            check = await asyncio.to_thread(self.gateway.check_environment, sid)
+            check = await asyncio.to_thread(self.gateway.check_environment, sid, language="sync")
             if (check.get("lang") or {}).get("mismatch"):
                 raise OqaError("Odoo language requires review")
             seen = set()
@@ -298,6 +308,8 @@ class SessionWorker:
         expected_version = engine_plugin_version() if self.skill_lookup is skill_file else None
         if expected_version and skill_version(skill) != expected_version:
             raise AgentError("SKILL_VERSION_MISMATCH", f"Đồng bộ plugin của profile CLI lên OQA {expected_version} trước khi chạy.")
+        if stage == "ANALYZE" and not stage_skill(skill, stage):
+            raise AgentError("SKILL_UNAVAILABLE", "Plugin odoo-test của profile CLI chưa có skill analyze. Cập nhật plugin trước khi phân tích.")
         if cancelled.is_set():
             raise AgentError("TURN_CANCELLED", "AI turn was cancelled")
         turn_row = self.sessions.begin_turn(job, stage)
@@ -316,6 +328,7 @@ class SessionWorker:
                  "then propose exactly one equivalent locator via propose_locator (use 'tab:<Tab Name>' to switch "
                  "to the notebook tab holding the field). Do not execute actions."
                  if stage == "EXECUTE" else TURN_INSTRUCTIONS[stage]), "" if conversation else skill.read_text(encoding="utf-8-sig"),
+                stage_skill(skill, stage),
                 json.dumps({"sessionId": session["id"], "baseRevision": session["revision"], "schemaVersion": 1, **data}, ensure_ascii=False)))
         scope = self.sessions.directory(session["id"]) / (
             f"judge-{turn_id}" if judge_bind else f"hybrid-{turn_id}" if isolated else "agent"

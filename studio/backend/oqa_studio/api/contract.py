@@ -60,12 +60,14 @@ ROUTES = (
     Route("POST", "/sessions/{id}/workbooks", "uploadWorkbook", s.WorkbookRevision, status=201, params=(
         ("file", UploadFile, File()), ("base_revision", int, Form(ge=0, alias="baseRevision")),
     )),
+    Route("POST", "/sessions/{id}/preflight", "preflightSession", list[s.PreflightItem]),
     Route("POST", "/sessions/{id}/analyze", "analyzeSession", s.JobAccepted, s.AnalyzeRequest, 202),
     Route("POST", "/sessions/{id}/chat", "chatSession", s.JobAccepted, s.ChatRequest, 202),
     Route("POST", "/sessions/{id}/reread", "rereadWorkbook", s.JobAccepted, s.RereadRequest, 202),
     Route("POST", "/sessions/{id}/cases", "addCase", s.CaseView, s.CaseAdd, 201),
     Route("PATCH", "/sessions/{id}/cases/{caseId}", "updateCase", s.CaseView, s.CasePatch),
     Route("DELETE", "/sessions/{id}/cases/{caseId}", "deleteCase", params=(_revision,)),
+    Route("POST", "/sessions/{id}/hybrid/prepare", "prepareAllHybrid", s.JobAccepted, s.RevisionRequest, 202),
     Route("POST", "/sessions/{id}/cases/{caseId}/hybrid/prepare", "prepareHybrid", s.JobAccepted, s.RevisionRequest, 202),
     Route("GET", "/sessions/{id}/cases/{caseId}/hybrid/events", "hybridEvents", list[SessionEvent], params=(
         ("after", int, Query(default=0, ge=0)),

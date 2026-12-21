@@ -297,6 +297,7 @@ class SessionDetail(SessionSummary):
     pending_triage: list[JSONObject] = Field(default_factory=list)
     pending_reviews: list[JSONObject] = Field(default_factory=list)
     pending_permissions: list[JSONObject] = Field(default_factory=list)
+    ai_busy: bool = False
     usage: JSONObject | None = None
     counts: dict[str, int] = Field(default_factory=dict)
 
@@ -388,6 +389,14 @@ class WorkspaceCheck(ContractModel):
     env: str
     profile: str
     ok: bool
+    detail: str
+
+
+class PreflightItem(ContractModel):
+    id: str
+    label: str
+    ok: bool
+    required: bool = True
     detail: str
 
 

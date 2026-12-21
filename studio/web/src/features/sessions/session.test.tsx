@@ -1,7 +1,7 @@
 import { RunToolbar } from "./pages/SessionDetailPage";
 import { CaseStepList } from "./components/CaseStepList";
 import { ProposalDiffCard } from "../ai/components/ProposalDiffCard";
-import { SessionDetailPage, ApprovalGateBar } from "./pages/SessionDetailPage";
+import { SessionDetailPage } from "./pages/SessionDetailPage";
 import { it, expect, vi, afterEach } from "vitest";
 import {
   render,
@@ -18,6 +18,7 @@ import { collectMessages } from "../ai/components/AiChatTab";
 import { AiSessionPanel } from "../ai/components/AiSessionPanel";
 import { AiSettingsPage } from "../ai/pages/AiSettingsPage";
 const session: Models["SessionDetail"] = {
+  aiBusy: false,
   id: "s",
   workspaceRef: "w",
   odooEnv: "test",
@@ -149,39 +150,6 @@ it("warns about shared credentials", async () => {
   );
   render(<AiSettingsPage />);
   expect(await screen.findByText(/dùng chung/)).toBeTruthy();
-});
-
-it("requires a reason for env waiver", async () => {
-  HTMLDialogElement.prototype.showModal ??= function () {
-    this.open = true;
-  };
-  HTMLDialogElement.prototype.close ??= function () {
-    this.open = false;
-  };
-  const act = vi.fn().mockResolvedValue(true);
-  render(
-    <ApprovalGateBar
-      s={{ ...session, blockedReason: "env" }}
-      act={act}
-      events={[]}
-    />,
-  );
-  fireEvent.click(screen.getByText("Miễn điều kiện"));
-  fireEvent.change(screen.getByLabelText("Điều kiện"), {
-    target: { value: "env" },
-  });
-  fireEvent.click(screen.getByText("Xác nhận miễn"));
-  expect(act).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText("Lý do"), {
-    target: { value: "test" },
-  });
-  fireEvent.click(screen.getByText("Xác nhận miễn"));
-  await waitFor(() =>
-    expect(act).toHaveBeenCalledWith("/env-gate/waive", {
-      requirement: "env",
-      reason: "test",
-    }),
-  );
 });
 
 function mountDetail() {

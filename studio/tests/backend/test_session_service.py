@@ -1,7 +1,7 @@
 import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.request import ProxyHandler, Request, build_opener
 
 import pytest
@@ -47,10 +47,19 @@ ANALYSIS = {"id": "SALE!TC-01", "profile": "qa", "lang": "en_US", "verdict": "re
             "steps": [{"n": 1, "action": "Confirm", "expected": "Done", "oracle": {"source": "testcase", "ref": "SALE!D3", "quote": "Done"}}]}
 
 
+def plugin_skill(root):
+    main = root / "skills" / "odoo-test" / "SKILL.md"
+    (root / "skills" / "analyze").mkdir(parents=True, exist_ok=True)
+    (root / "skills" / "analyze" / "SKILL.md").write_text("analyze skill")
+    main.parent.mkdir(parents=True, exist_ok=True)
+    return main
+
+
 def ready(studio):
     studio.repos.sessions.bind_oqa(studio.sid, "native-1")
     studio.repos.sessions.update(studio.sid, phase="ANALYZING")
-    studio.service.seed_cases(studio.sid, studio.gateway.cases.return_value, 1)
+    with patch("oqa_studio.sessions.service.DEFAULT_RUNNER", "python"):   # these tests cover the Python path; hybrid is the product default
+        studio.service.seed_cases(studio.sid, studio.gateway.cases.return_value, 1)
     proposal = studio.service.propose(envelope(studio, cases=[{"title": "Order", "analysis": ANALYSIS}]))
     studio.service.apply_proposal(studio.sid, proposal["id"], 1)
 
@@ -152,7 +161,7 @@ def test_sse_replays_from_cursor_and_deduplicates_native_event(studio):
 
 
 def test_worker_analyze_and_chat_keep_one_provider_conversation(studio, tmp_path):
-    skill = tmp_path / "SKILL.md"
+    skill = plugin_skill(tmp_path)
     skill.write_text("Use OQA only", encoding="utf-8")
     studio.gateway.environment_gate.return_value = {"items": [], "unresolved": []}
     studio.gateway.read_case_sitemap.return_value = {"complete": True}
@@ -186,7 +195,7 @@ def test_worker_analyze_and_chat_keep_one_provider_conversation(studio, tmp_path
 def test_worker_uses_same_conversation_for_approved_execution_and_persists_oqas_events(studio, tmp_path, workers, expected):
     ready(studio)
     studio.repos.sessions.bind_conversation(studio.sid, "native-ai-01")
-    skill = tmp_path / "SKILL.md"
+    skill = plugin_skill(tmp_path)
     skill.write_text("Use OQA only", encoding="utf-8")
     studio.gateway.get_workspace.return_value = {"workers": workers}
     studio.gateway.preflight.return_value = {"blocked": None, "warnings": []}
@@ -246,3 +255,48 @@ def test_worker_rejects_plugin_version_mismatch_before_contacting_provider(studi
         asyncio.run(worker._turn(job, studio.service.get(studio.sid), "ANALYZE", None, asyncio.Event(), {}))
     assert error.value.code == "SKILL_VERSION_MISMATCH"
     adapter.turn.assert_not_called()
+
+
+def test_new_cases_default_to_hybrid_runner(studio):
+    studio.repos.sessions.update(studio.sid, phase="ANALYZING")
+    studio.service.seed_cases(studio.sid, studio.gateway.cases.return_value, 1)
+    cases = studio.service.cases(studio.sid)
+    assert cases and all(row["payload"]["runner"] == "hybrid" for row in cases)
+
+
+def test_analyze_stage_loads_the_analyze_skill_next_to_the_main_skill(tmp_path):
+    from oqa_studio.sessions.worker import stage_skill
+
+    main = tmp_path / "skills" / "odoo-test" / "SKILL.md"
+    main.parent.mkdir(parents=True)
+    main.write_text("main")
+    (tmp_path / "skills" / "analyze").mkdir()
+    (tmp_path / "skills" / "analyze" / "SKILL.md").write_text("merge cells")
+    assert stage_skill(main, "ANALYZE") == "merge cells"
+    assert stage_skill(main, "PREPARE") == ""
+
+
+def test_prepare_all_skips_unready_cases_and_continues_after_a_failure(monkeypatch):
+    from oqa_studio.sessions import hybrid_prepare
+    from oqa_studio.sessions.errors import SessionError as Error
+
+    def row(cid, verdict="ready", recipe=None, runner="hybrid", selected=True):
+        return {"case_id": cid, "selected": selected, "payload": {
+            "runner": runner, "hybrid_recipe": recipe, "analysis": {"verdict": verdict}}}
+
+    rows = [row("A"), row("B", verdict="needs_info"), row("C", recipe={"commands": []}), row("D", runner="python"),
+            row("E", selected=False), row("F"), row("G")]
+    called = []
+
+    async def fake(worker, job, cancelled, cid, revision):
+        called.append(cid)
+        if cid == "F":
+            raise Error("TOOL_GAP", "no recipe")
+
+    monkeypatch.setattr(hybrid_prepare, "_prepare", fake)
+    worker = SimpleNamespace(sessions=SimpleNamespace(cases=lambda sid: rows, get=lambda sid: {"revision": 3}),
+                             events=SimpleNamespace(publish=Mock()))
+    result = asyncio.run(hybrid_prepare.prepare_all(worker, {"id": "j", "session_id": "s"}, asyncio.Event()))
+    assert called == ["A", "F", "G"]
+    assert result["prepared"] == ["A", "G"] and list(result["failed"]) == ["F"]
+    worker.events.publish.assert_called_once()

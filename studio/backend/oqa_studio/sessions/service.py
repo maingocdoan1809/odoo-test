@@ -12,7 +12,7 @@ from oqa import OqaError
 from ..contracts import AnalysisEnvelope, CaseAdd, CasePatch, SessionCreate, SessionDetail, SessionSummary
 from ..oqa_gateway import OqaGateway
 from ..persistence.repositories import Repositories, RevisionConflict, utc_ms
-from .drafts import RAW_FIELDS, payload_update, proposal_operations
+from .drafts import DEFAULT_RUNNER, RAW_FIELDS, payload_update, proposal_operations
 from .errors import SessionError as SessionError
 from .projections import detail_fields
 
@@ -213,7 +213,8 @@ class Sessions:
             for case in cases:
                 raw = case["raw"]
                 source = {"sheet": raw.get("sheet") or "", "range": str(raw.get("row") or "")} if raw.get("sheet") else None
-                payload = {**{key: raw.get(key, "") for key in RAW_FIELDS}, "selected": bool(case["selected"]), "source": source}
+                payload = {**{key: raw.get(key, "") for key in RAW_FIELDS}, "selected": bool(case["selected"]), "source": source,
+                           "runner": DEFAULT_RUNNER}
                 self._draft(conn, session_id, expected_revision, case["id"], payload)
 
     def preview(self, session_id: str) -> dict:
@@ -231,6 +232,11 @@ class Sessions:
         with self.repos.db.write() as conn:
             session = self.get(session_id, conn)
             self._check(session, revision)
+            if kind == "hybrid_prepare_all":
+                self._check(session, revision, phases={"REVIEW"})
+                if conn.execute("SELECT 1 FROM job WHERE session_id=? AND status IN ('queued','running') AND idempotency_key<>?",
+                                (session_id, key)).fetchone():
+                    raise SessionError("SESSION_BUSY", "Đợi lượt AI hiện tại hoàn tất.")
             if kind == "hybrid_prepare":
                 self._check(session, revision, phases={"REVIEW"})
                 pending = conn.execute(

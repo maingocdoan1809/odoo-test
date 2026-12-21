@@ -7,11 +7,12 @@ import { Tabs, VerdictBadge } from "../../../shared/components";
 import { useSessionQuery } from "../../../app/routes";
 type Case = Models["CaseView"];
 import { CaseStepList } from "./CaseStepList";
-import { fields } from "./caseFields";
 import { CaseEditor } from "./CaseEditor";
 import { TriageModal } from "./TriageModal";
 import { text } from "../../../shared/session/snapshot";
 import { HybridPanel } from "./HybridPanel";
+import { AnswerBar, CaseQuestions, caseState } from "./CaseInsight";
+import { CaseFlow } from "./CaseFlow";
 
 function isTypingTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false;
@@ -47,8 +48,9 @@ export function Cases({
   const verdictCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const c of allCases) {
-      const key = c.verdict || c.status;
-      if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+      const { key, label } = caseState(c);
+      if (label) counts.set(label, (counts.get(label) ?? 0) + 1);
+      void key;
     }
     const keys = [
       ...VERDICT_ORDER.filter((k) => counts.has(k)),
@@ -61,7 +63,7 @@ export function Cases({
     () =>
       allCases.filter(
         (c) =>
-          (!status || c.status === status || c.verdict === status) &&
+          (!status || caseState(c).label === status) &&
           (c.caseId + " " + c.title)
             .toLowerCase()
             .includes(filter.toLowerCase()),
@@ -134,6 +136,8 @@ export function Cases({
       : "";
 
   return (
+    <>
+    {editable && <AnswerBar session={session} act={act} />}
     <div className="review">
       <aside className="panel case-sidebar" aria-label="Danh sách testcase">
         <div className="case-sidebar-head">
@@ -193,17 +197,27 @@ export function Cases({
 
         <div className="case-list-scroll">
           {list.length ? (
-            list.map((c) => (
-              <CaseRow
-                key={c.caseId}
-                item={c}
-                active={item === c}
-                choose={(id) => update("case", id)}
-                editable={editable}
-                act={act}
-                revision={session.revision}
-              />
-            ))
+            list.map((c, i) => {
+              const sheet = c.source?.sheet ?? "";
+              const head = sheet && sheet !== (list[i - 1]?.source?.sheet ?? "");
+              return (
+                <div key={c.caseId} className="case-list-item">
+                  {head && (
+                    <div className="case-sheet-head">
+                      {sheet} <span>{list.filter((x) => x.source?.sheet === sheet).length}</span>
+                    </div>
+                  )}
+                  <CaseRow
+                    item={c}
+                    active={item === c}
+                    choose={(id) => update("case", id)}
+                    editable={editable}
+                    act={act}
+                    revision={session.revision}
+                  />
+                </div>
+              );
+            })
           ) : (
             <p className="case-list-empty">Không có testcase khớp bộ lọc.</p>
           )}
@@ -218,7 +232,7 @@ export function Cases({
                 <div className="case-detail-meta">
                   <span className="case-id-chip">{item.caseId}</span>
                   <VerdictBadge
-                    value={item.verdict || item.status || "Chờ chạy"}
+                    value={caseState(item).label || "Chờ chạy"}
                   />
                   {item.source?.sheet && (
                     <small className="case-source-ref">
@@ -317,6 +331,8 @@ export function Cases({
               </div>
             )}
 
+            <CaseQuestions item={item} sessionId={session.id} editable={editable} />
+
             {hasResult && (
               <div className="case-detail-tabs">
                 <Tabs
@@ -344,32 +360,10 @@ export function Cases({
               <div className="case-spec-body">
                 {(editable || !hasResult) &&
                   <HybridPanel key={item.caseId} session={session} item={item} events={events} act={act} />}
-                <div className="case-spec-grid">
-                  {(Object.keys(fields) as (keyof typeof fields)[]).map(
-                    (k) =>
-                      k !== "title" &&
-                      item[k] && (
-                        <div key={k} className="case-spec-card">
-                          <small>{fields[k]}</small>
-                          <p>{item[k]}</p>
-                        </div>
-                      ),
-                  )}
-                </div>
-                {item.analysis?.steps.map((step) => (
-                  <article key={step.n} className="analysis-step">
-                    <b>
-                      {step.n}. {step.action}
-                    </b>
-                    <p>{step.expected}</p>
-                    <small>
-                      {step.oracle.ref} · {step.oracle.quote}
-                    </small>
-                  </article>
-                ))}
+                <CaseFlow item={item} />
                 {item.analysis && (
-                  <details>
-                    <summary>Chi tiết phân tích</summary>
+                  <details className="accordion">
+                    <summary>Chi tiết phân tích (JSON)</summary>
                     <pre>{JSON.stringify(item.analysis, null, 2)}</pre>
                   </details>
                 )}
@@ -399,5 +393,6 @@ export function Cases({
         />
       )}
     </div>
+    </>
   );
 }

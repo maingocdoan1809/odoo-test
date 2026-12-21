@@ -5,6 +5,7 @@ from oqa import OqaError
 from oqa.command_spec import CALLS
 from oqa.hybrid.schema import OPS
 
+from ..agents.transport import AgentError
 from ..contracts import CasePatch
 from ..bridge.broker import Tool, ToolRegistry
 from ..bridge.oqa_tools import Input, ScreenInput
@@ -18,10 +19,45 @@ class RecipeInput(Input):
 
 
 async def prepare_case(worker, job, cancelled):
+    return await _prepare(worker, job, cancelled, job["payload"]["caseId"], job["payload"]["baseRevision"])
+
+
+def needs_recipe(row) -> bool:
+    case = row["payload"]
+    analysis = case.get("analysis") or {}
+    return bool(row["selected"] and case.get("runner") == "hybrid" and analysis.get("verdict") == "ready"
+                and not case.get("hybrid_recipe"))
+
+
+async def prepare_all(worker, job, cancelled):
+    """One recipe per selected, ready case that has none. A case the AI cannot prepare is reported and the next one goes on."""
+    sessions = worker.sessions
+    done, failed = [], {}
+    for row in sessions.cases(job["session_id"]):
+        if cancelled.is_set():
+            break
+        if not needs_recipe(row):
+            continue
+        cid = row["case_id"]
+        revision = sessions.get(job["session_id"])["revision"]
+        try:
+            await _prepare(worker, job, cancelled, cid, revision)
+            done.append(cid)
+        except (AgentError, OqaError, SessionError) as error:
+            if getattr(error, "code", "") == "TURN_CANCELLED":
+                raise
+            failed[cid] = str(error)[:300]
+            worker.events.publish(job["session_id"], "session.gate.updated", {"conditions": [
+                {"code": getattr(error, "code", "HYBRID_PREPARE_FAILED"), "message": f"{cid}: {str(error)[:300]}"}]},
+                job_id=job["id"], case_id=cid)
+    if failed and not done:
+        raise SessionError("TOOL_GAP", "AI chưa soạn được recipe Hybrid cho case nào.")
+    return {"prepared": done, "failed": failed}
+
+
+async def _prepare(worker, job, cancelled, cid, revision):
     sessions = worker.sessions
     session = sessions.get(job["session_id"])
-    payload = job["payload"]
-    cid, revision = payload["caseId"], payload["baseRevision"]
     sessions._check(session, revision, phases={"REVIEW"})
     row = next((current for current in sessions.cases(session["id"]) if current["case_id"] == cid), None)
     if not row or not row["selected"] or row["payload"].get("runner") != "hybrid":

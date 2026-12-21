@@ -1,17 +1,20 @@
 import { VerdictSummary } from "../components/VerdictCounts";
 import { text, type SessionSnapshot } from "../../../shared/session/snapshot";
 import { ConfirmButton } from "../../../shared/components/ConfirmButton";
-import { Modal, Badge } from "../../../shared/components";
+import { Badge } from "../../../shared/components";
 import { LiveAiPanel } from "../../ai/components/AiSessionPanel";
 import { useLocation, useParams } from "react-router-dom";
-import { useId, useState } from "react";
-import { PanelRightClose, PanelRightOpen, Download } from "lucide-react";
+import { useCallback, useState } from "react";
+import { MessageCircle, X, Download } from "lucide-react";
 import { PhaseBadge } from "../../../shared/components";
 import { uploadWorkbook, reportUrl } from "../../../shared/api/httpClient";
 import type { SessionEvent, SessionAction } from "../../../shared/api/types";
 import { useSession } from "../hooks/useSession";
 import { WorkbookUploader } from "./SessionCreatePage";
 import { Cases } from "../components/Cases";
+import { EnvCheck } from "../components/EnvCheck";
+import { PhaseStepper, WorkbookMeta, AnalysisProgress, RunSummary } from "../components/PhaseFlow";
+import { useAiActivity } from "../../ai/hooks/useAiActivity";
 
 type Props = {
   s: SessionSnapshot;
@@ -32,98 +35,20 @@ export function canApprove(s: SessionSnapshot) {
   );
 }
 export function ApprovalGateBar({ s, act, events }: Props) {
-  const [waive, show] = useState(false);
-  const [failed, fail] = useState(false);
-  const waiveFormId = useId();
-  const latest = [...events].reverse();
-  const gate = latest.find((e) => e.kind === "session.gate.updated");
+  const hasIssues = Boolean(s.blockedReason || s.blockers?.length);
   return (
-    <>
-      {s.blockers?.map((b, i) => (
-        <p key={i} role="alert">
-          {text(b.message ?? b.label ?? b.id ?? b)} {text(b.status)}
-        </p>
-      ))}
-      {s.envGate != null && (
-        <details>
-          <summary>Môi trường</summary>
-          <pre>{text(s.envGate)}</pre>
-        </details>
-      )}
-      {s.cases
-        ?.filter(
-          (c) => c.selected !== false && c.analysis?.verdict === "needs_info",
-        )
-        .map((c) => (
-          <article key={c.caseId}>
-            {c.caseId} · Cần làm rõ{" "}
-            {c.analysis?.questions?.map((q) => q.question).join(" · ")}
-          </article>
-        ))}
-      {gate && (
-        <details>
-          <summary>Điều kiện chạy</summary>
-          <pre>{JSON.stringify(gate.payload.conditions, null, 2)}</pre>
-        </details>
-      )}
-      {(s.blockedReason ||
-        gate ||
-        s.envGate != null ||
-        !!s.blockers?.length) && (
-        <div className="row">
-          <strong>{s.blockedReason}</strong>
-          <button onClick={() => act("/env-check/sync-lang")}>
-            Đồng bộ ngôn ngữ
-          </button>
-          <button onClick={() => act("/env-check/accept-lang")}>
-            Chấp nhận ngôn ngữ
-          </button>
-          <button onClick={() => show(true)}>Miễn điều kiện</button>
-          {waive && (
-            <Modal
-              size="sm"
-              title="Miễn điều kiện môi trường"
-              onClose={() => show(false)}
-              footer={
-                <>
-                  <button type="button" onClick={() => show(false)}>
-                    Hủy
-                  </button>
-                  <button
-                    type="submit"
-                    form={waiveFormId}
-                    className="primary"
-                  >
-                    Xác nhận miễn
-                  </button>
-                </>
-              }
-            >
-              <form
-                id={waiveFormId}
-                className="stack"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const f = new FormData(e.currentTarget);
-                  if (await act("/env-gate/waive", Object.fromEntries(f)))
-                    show(false);
-                  else fail(true);
-                }}
-              >
-                <label>
-                  Điều kiện
-                  <input required name="requirement" />
-                </label>
-                <label>
-                  Lý do
-                  <textarea name="reason" required />
-                </label>
-                {failed && <p role="alert">Không thể miễn điều kiện này.</p>}
-              </form>
-            </Modal>
-          )}
+    <div className="gate-bar">
+      {hasIssues && (
+        <div className="gate-issues">
+          {s.blockers?.map((b, i) => (
+            <p key={i} role="alert">
+              {text(b.message ?? b.label ?? b.id ?? b)} {text(b.status)}
+            </p>
+          ))}
+          {s.blockedReason && <strong>{s.blockedReason}</strong>}
         </div>
       )}
+      <div className="gate-actions">
       <ConfirmButton
         key={s.revision}
         className="primary"
@@ -141,21 +66,28 @@ export function ApprovalGateBar({ s, act, events }: Props) {
       >
         Duyệt và chạy
       </ConfirmButton>
-    </>
+      </div>
+    </div>
   );
 }
 export function RunToolbar({
   s,
   act,
   events,
-  showAi,
-  onToggleAi,
-}: Props & { showAi?: boolean; onToggleAi?: () => void }) {
+  analyzeBlocked,
+}: Props & { analyzeBlocked?: boolean }) {
   const [stopping, set] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const missingRecipes =
+    s.cases?.filter(
+      (c) => c.selected !== false && c.runner === "hybrid" && c.analysis?.verdict === "ready" && !c.hybridRecipe,
+    ).length ?? 0;
   return (
     <div className="session-toolbar">
+      <div className="toolbar-row">
       <div className="session-toolbar-left">
-        <VerdictSummary counts={s.counts} />
+        {Object.values(s.counts ?? {}).some(Boolean) && <VerdictSummary counts={s.counts} />}
         {["pending_triage", "pending_reviews"].map((k) => {
           const pending =
             k === "pending_triage" ? s.pendingTriage : s.pendingReviews;
@@ -171,12 +103,36 @@ export function RunToolbar({
       </div>
       <div className="session-toolbar-actions">
         {["DRAFT", "REVIEW"].includes(s.phase) && s.workbook && (
-          <button onClick={() => act("/analyze", { baseRevision: s.revision })}>
-            Phân tích Excel
+          <button
+            disabled={sending || analyzeBlocked}
+            title={analyzeBlocked ? "Hoàn tất kiểm tra môi trường trước" : undefined}
+            onClick={async () => {
+              setSending(true);
+              try {
+                await act("/analyze", { baseRevision: s.revision });
+              } finally {
+                setSending(false);
+              }
+            }}
+          >
+            {sending ? "Đang gửi yêu cầu…" : s.phase === "REVIEW" ? "Phân tích lại" : "Phân tích Excel"}
           </button>
         )}
-        {s.phase === "REVIEW" && (
-          <ApprovalGateBar s={s} act={act} events={events} />
+        {s.phase === "REVIEW" && missingRecipes > 0 && (
+          <button
+            disabled={preparing}
+            title="AI soạn recipe Hybrid cho các testcase đã sẵn sàng, lần lượt từng case"
+            onClick={async () => {
+              setPreparing(true);
+              try {
+                await act("/hybrid/prepare", { baseRevision: s.revision });
+              } finally {
+                setPreparing(false);
+              }
+            }}
+          >
+            {preparing ? "Đang gửi yêu cầu…" : `Soạn recipe Hybrid (${missingRecipes})`}
+          </button>
         )}
         {["RUNNING", "ANALYZING", "PREPARING"].includes(s.phase) && (
           <button
@@ -209,25 +165,19 @@ export function RunToolbar({
             </a>
           </>
         )}
-        {onToggleAi && (
-          <button
-            type="button"
-            className={"ai-toggle-btn" + (showAi ? " is-open" : "")}
-            aria-pressed={Boolean(showAi)}
-            onClick={onToggleAi}
-            title={showAi ? "Ẩn bảng Trợ lý AI" : "Mở bảng Trợ lý AI & Hoạt động"}
-          >
-            {showAi ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
-            <span>Trợ lý AI</span>
-          </button>
-        )}
       </div>
+      </div>
+      {s.phase === "REVIEW" && (
+        <ApprovalGateBar s={s} act={act} events={events} />
+      )}
     </div>
   );
 }
 function Detail({ id }: { id: string }) {
-  const [pane, setPane] = useState("cases");
   const [aiOverride, setAiOverride] = useState<boolean | null>(null);
+  const [replacing, setReplacing] = useState(false);
+  const [envOk, setEnvOk] = useState<boolean | null>(null);
+  const onEnv = useCallback((ok: boolean) => setEnvOk(ok), []);
   const {
     data: s,
     activity,
@@ -239,20 +189,31 @@ function Detail({ id }: { id: string }) {
     run,
   } = useSession(id);
   const [warning, set] = useState(useLocation().state?.warning);
+  const feed = useAiActivity(activity);
   if (!s) return <p>{error || "Đang tải phiên…"}</p>;
-  const defaultAiOpen = !["DONE", "TRIAGE"].includes(s.phase);
-  const showAi = aiOverride ?? defaultAiOpen;
+  const needsAttention = Boolean(s.pendingPermissions?.length);
+  const showAi = aiOverride ?? needsAttention;
+  const working = ["ANALYZING", "PREPARING", "RUNNING"].includes(s.phase);
   return (
     <div className="session-page">
       <div className="session-header">
         <div className="session-header-title">
           <h1>{s.workbook?.filename || id}</h1>
           <PhaseBadge value={s.phase} />
+        </div>
+        <div className="session-meta-line">
+          <WorkbookMeta s={s} />
           <small className="session-meta">
-            {s.workspaceRef} · {s.odooProfile} · v{s.revision}
+            {s.workspaceRef} · {s.odooProfile}
           </small>
+          {["DRAFT", "REVIEW"].includes(s.phase) && s.workbook && (
+            <button type="button" className="link-btn" onClick={() => setReplacing(!replacing)}>
+              {replacing ? "Hủy đổi file" : "Đổi file"}
+            </button>
+          )}
         </div>
       </div>
+      <PhaseStepper s={s} envOk={envOk === true} />
       {(error || warning) && (
         <p role="alert">
           {error || warning}
@@ -264,41 +225,57 @@ function Detail({ id }: { id: string }) {
           s={s}
           events={events}
           act={act}
-          showAi={showAi}
-          onToggleAi={() => setAiOverride(!showAi)}
+          analyzeBlocked={s.phase === "DRAFT" && envOk !== true}
         />
-        {["DRAFT", "REVIEW"].includes(s.phase) && (
-          <details open={!s.workbook}>
-            <summary>Tải Excel lên</summary>
-            <form
-              className="row"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const file = new FormData(e.currentTarget).get("file") as File;
-                void run(async () => {
-                  await uploadWorkbook(id, file, s.revision);
-                  set("");
-                  await reload();
-                });
-              }}
-            >
-              <WorkbookUploader />
-              <button>Tải lên</button>
-            </form>
-          </details>
+        {["DRAFT", "REVIEW"].includes(s.phase) && (replacing || !s.workbook) && (
+          <form
+            className="row upload-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const file = new FormData(e.currentTarget).get("file") as File;
+              void run(async () => {
+                await uploadWorkbook(id, file, s.revision);
+                set("");
+                setReplacing(false);
+                await reload();
+              });
+            }}
+          >
+            <WorkbookUploader />
+            <button>Tải lên</button>
+          </form>
         )}
-        <div className="phone-switch" role="group" aria-label="Nội dung phiên">
-          <button type="button" aria-pressed={pane === "cases"} onClick={() => setPane("cases")}>Testcase</button>
-          <button type="button" aria-pressed={pane === "ai"} onClick={() => setPane("ai")}>Trợ lý AI</button>
-        </div>
-        <div
-          className={"studio" + (showAi ? "" : " is-ai-hidden")}
-          data-pane={pane}
-        >
-          <Cases session={s} events={events} act={act} error={error} />
-          {showAi && <LiveAiPanel activity={activity} session={s} act={act} />}
-        </div>
+        {s.phase === "DRAFT" && s.workbook && <EnvCheck sessionId={id} onResult={onEnv} />}
+        {s.phase === "ANALYZING" && (
+          <AnalysisProgress s={s} activity={feed} onStop={() => void act("/stop")} />
+        )}
+        {["PREPARING", "RUNNING", "TRIAGE", "STOPPED", "DONE"].includes(s.phase) && <RunSummary s={s} />}
+        {(s.phase !== "DRAFT" || (s.cases?.length ?? 0) > 0) && (
+          <div className="studio is-ai-hidden">
+            <Cases session={s} events={events} act={act} error={error} />
+          </div>
+        )}
       </fieldset>
+      {showAi && (
+        <section className="ai-chat-window" aria-label="Trợ lý AI">
+          <header>
+            <strong>Trợ lý AI</strong>
+            <button type="button" className="link-btn" onClick={() => setAiOverride(false)} aria-label="Đóng Trợ lý AI">
+              <X size={16} />
+            </button>
+          </header>
+          <LiveAiPanel activity={activity} session={s} act={act} />
+        </section>
+      )}
+      <button
+        type="button"
+        className={"ai-fab" + (showAi ? " is-open" : "") + (working ? " is-working" : "") + (needsAttention ? " needs-attention" : "")}
+        aria-label={showAi ? "Đóng Trợ lý AI" : "Mở Trợ lý AI"}
+        aria-pressed={showAi}
+        onClick={() => setAiOverride(!showAi)}
+      >
+        {showAi ? <X size={22} /> : <MessageCircle size={22} />}
+      </button>
     </div>
   );
 }

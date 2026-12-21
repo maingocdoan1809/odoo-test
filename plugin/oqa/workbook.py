@@ -186,28 +186,34 @@ Skip sheets that are not testcases (cover, history, legend, evidence).
 
 
 def dump(path, max_cells=6000, max_len=300):
+    """Non-empty cells as `Sheet!A1: text`. A merged block is one line `Sheet!D5:D9 [merged]: text`: it holds for every row it covers."""
     import openpyxl
     wb = openpyxl.load_workbook(path, data_only=True)
     lines = []
     for ws in wb.worksheets:
+        merged = {(r.min_row, r.min_col): r for r in ws.merged_cells.ranges}
         for row in ws.iter_rows():
             for cell in row:
                 if cell.value is not None and str(cell.value).strip():
-                    lines.append(f"{ws.title}!{cell.coordinate}: {str(cell.value).strip()[:max_len]}")
+                    rng = merged.get((cell.row, cell.column))
+                    ref = f"{ws.title}!{rng.coord} [merged]" if rng else f"{ws.title}!{cell.coordinate}"
+                    lines.append(f"{ref}: {str(cell.value).strip()[:max_len]}")
                     if len(lines) >= max_cells:
                         return "\n".join(lines) + "\n(cut)"
     return "\n".join(lines)
 
 
 def _cells(wb, ref):
+    """(row, text) of every non-empty cell in the range; a cell inside a merged block gives the block's text."""
     from openpyxl.utils.cell import range_boundaries
     sheet, _, rng = ref.rpartition("!")
     ws = wb[sheet.strip("'")]
+    merged = list(ws.merged_cells.ranges)
     c1, r1, c2, r2 = range_boundaries(rng if ":" in rng else f"{rng}:{rng}")
     out = []
     for r in range(r1, r2 + 1):
         for c in range(c1, c2 + 1):
-            v = ws.cell(r, c).value
+            v = _merged_value(ws, r, c, merged)
             if v is not None and str(v).strip():
                 out.append((r, str(v).strip()))
     return out

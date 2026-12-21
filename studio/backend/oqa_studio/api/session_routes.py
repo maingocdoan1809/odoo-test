@@ -58,6 +58,11 @@ def prepare_hybrid(request, id, caseId, payload):
     return {"jobId": job["id"]}
 
 
+def prepare_all_hybrid(request, id, payload):
+    key = request.headers.get("Idempotency-Key") or uuid4().hex
+    return {"jobId": _service(request).enqueue_turn(id, "hybrid_prepare_all", payload.base_revision, {}, key)["id"]}
+
+
 def hybrid_events(request, id, caseId, after):
     from ..sessions.events import SessionEvents
 
@@ -142,6 +147,13 @@ def _native(request, id, phases):
     return row["oqa_session_id"]
 
 
+def preflight(request, id):
+    row = _service(request).get(id)
+    if row["phase"] not in {"DRAFT", "REVIEW"}:
+        raise SessionError("INVALID_PHASE", "This operation is unavailable in the current phase.")
+    return request.app.state.oqa.environment_preflight(row["workspace_ref"], row["odoo_env"], row["odoo_profile"])
+
+
 def waive(request, id, payload):
     request.app.state.oqa.waive_environment(_native(request, id, {"REVIEW"}), payload.requirement, payload.reason)
     return {}
@@ -202,10 +214,10 @@ def report(request, id):
 
 HANDLERS = {
     "listSessions": list_sessions, "createSession": create_session, "getSession": get_session,
-    "uploadWorkbook": upload_workbook, "analyzeSession": analyze, "chatSession": chat, "rereadWorkbook": reread,
+    "uploadWorkbook": upload_workbook, "analyzeSession": analyze, "preflightSession": preflight, "chatSession": chat, "rereadWorkbook": reread,
     "addCase": add_case, "updateCase": update_case, "deleteCase": delete_case, "applyProposal": apply_proposal,
     "approveSession": approve, "stopSession": stop, "resumeSession": resume, "rerunSession": rerun,
-    "prepareHybrid": prepare_hybrid, "hybridEvents": hybrid_events,
+    "prepareHybrid": prepare_hybrid, "prepareAllHybrid": prepare_all_hybrid, "hybridEvents": hybrid_events,
     "resolvePermission": decide, "cancelTurn": cancel_turn, "waiveEnvironmentGate": waive,
     "syncLanguage": sync_lang, "acceptLanguage": accept_lang, "triageCase": triage, "reviewPass": review_pass,
     "getSessionEvents": events, "getSessionReport": report,
