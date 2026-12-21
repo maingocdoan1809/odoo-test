@@ -14,9 +14,9 @@ import KeyboardArrowDownRounded from '@mui/icons-material/KeyboardArrowDownRound
 import KeyboardArrowUpRounded from '@mui/icons-material/KeyboardArrowUpRounded';
 import TerminalRounded from '@mui/icons-material/TerminalRounded';
 import CheckRounded from '@mui/icons-material/CheckRounded';
-import { actions, evidenceUrl, useJob } from './api';
-import { caseStatus, clock, commandLine, duration, labels, outputLine, stepStatus, totals, type Logged, type RecipeCase, type SessionDetail, type Status, type WorkspaceInfo } from './model';
-import { AgentWork } from './screens/shared';
+import { actions, evidenceUrl, useJob, useRefresh } from './api';
+import { caseStatus, clock, commandLine, duration, labels, outputLine, stepStatus, totals, untested, type Logged, type RecipeCase, type SessionDetail, type Status, type WorkspaceInfo } from './model';
+import { AgentWork, MissingRecipes } from './screens/shared';
 import { Control, Disc, Evidence, Gallery, Next, NumberTile, State, symbols, type Photo, type Shot } from './ui';
 
 type ViewProps={detail:SessionDetail;workspace:WorkspaceInfo;agent:boolean;onNavigate:(step:string)=>void;onCopy:(command:string)=>void;onNotice:(text:string)=>void};
@@ -30,6 +30,7 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
  const [headless,setHeadless]=useState(false);
  const [photo,setPhoto]=useState<Photo|null>(null);
  const [jobId,setJob]=useState<string>();
+ const refresh=useRefresh();
  const job=useJob(jobId).data;
  const scope=detail.cases.filter(c=>c.verdict==='ready');
  const current=detail.run.current?.case??null;
@@ -41,9 +42,18 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
  const percent=run.total?Math.floor(run.done/run.total*100):0;
  const activeStep=current?detail.cases.find(c=>c.id===current)?.steps.find(s=>s.n===run.current?.step):undefined;
  const paused=run.paused;
- const title=kind==='live'?activeStep?.action??'Đang chạy':kind==='pause'?'Phiên đã tạm dừng':kind==='ok'?'Phiên đã hoàn tất':'Phiên đang chờ chạy';
+ const left=untested(detail);
+ const partial=kind==='idle'&&Object.keys(detail.results).length>0;                 // some cases ran, some did not
+ const waiting=detail.runnable.filter(id=>!detail.results[id]).length;               // approved, not run yet
+ const title=kind==='live'?activeStep?.action??'Đang chạy':kind==='pause'?'Phiên đã tạm dừng':kind==='ok'?'Phiên đã hoàn tất':
+  partial?'Đã chạy '+Object.keys(detail.results).length+'/'+scope.length+' case, còn '+left+' chưa test':'Phiên đang chờ chạy';
  const activity=kind==='live'?'Đang thao tác trên '+workspace.name+'.':kind==='pause'?'Một lệnh không tìm thấy control. Agent sửa cách định vị, rồi bấm Tiếp tục.':
-  kind==='ok'?'Xem kết quả và bằng chứng trong báo cáo.':detail.approved?'Recipe đã duyệt. Bấm Chạy test.':'Duyệt recipe để bắt đầu.';
+  kind==='ok'?'Xem kết quả và bằng chứng trong báo cáo.':partial?(waiting?'Bấm Chạy tiếp để chạy '+waiting+' case đã duyệt.':'Các case còn lại cần recipe được duyệt rồi mới chạy được.'):
+  detail.approved?'Recipe đã duyệt. Bấm Chạy test.':'Duyệt recipe để bắt đầu.';
+ const askRecipes=async()=>{
+  try{await actions.request('start',{workspace:workspace.name,analysis:detail.analysis,session:detail.id});await refresh()}catch(error){onNotice(String(error instanceof Error?error.message:error))}
+ };
+ const startRequest=detail.requests.find(r=>r.type==='start');
  const start=async(action:'run'|'resume'|'rerun')=>{
   try{setJob((await actions.session(detail.id,action,{headless})).id)}catch(error){onNotice(String(error instanceof Error?error.message:error))}
  };
@@ -84,7 +94,7 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
      {kind==='pause'&&<Control tone="filled" startIcon={<PlayArrowRounded/>} onClick={()=>start('resume')}>Tiếp tục</Control>}
      {kind==='ok'&&<><Control tone="filled" startIcon={<AssessmentRounded/>} onClick={()=>onNavigate('report')}>Xem báo cáo</Control>
       {count.fail+count.block>0&&<Control tone="neutral" startIcon={<ReplayRounded/>} onClick={()=>start('rerun')}>Chạy lại case lỗi</Control>}</>}
-     {kind==='idle'&&(detail.approved?<><Control tone="filled" startIcon={<PlayArrowRounded/>} disabled={!scope.length||job?.status==='running'} onClick={()=>start('run')}>Chạy test</Control>
+     {kind==='idle'&&(detail.approved?<><Control tone="filled" startIcon={<PlayArrowRounded/>} disabled={!scope.length||job?.status==='running'||(partial&&!waiting)} onClick={()=>start('run')}>{partial?'Chạy tiếp '+waiting+' case':'Chạy test'}</Control>
       <FormControlLabel className="hero-toggle" control={<Switch size="small" checked={headless} onChange={(_,v)=>setHeadless(v)}/>} label="Ẩn cửa sổ browser"/></>:
       <Control tone="filled" startIcon={<FactCheckRounded/>} onClick={()=>onNavigate('review')}>Duyệt recipe</Control>)}
     </div>
@@ -123,6 +133,7 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
    </Paper>
    <RunCase key={selected.id} detail={detail} c={selected} showCurrent={current!==null&&current!==selected.id} onCurrent={()=>setCase(null)} onPhoto={setPhoto}/>
   </div>:<p className="panel section">Chưa có case sẵn sàng. Quay lại Analyze và Duyệt.</p>}
+  <MissingRecipes detail={detail} agent={agent} asked={startRequest} onAsk={askRecipes}/>
   {detail.requests.filter(r=>r.type==='repair').slice(0,1).map(r=><AgentWork key={r.id} request={r} agent={agent}/>)}
   {detail.run.paused&&<PausedPanel paused={detail.run.paused}/>}
   <Next text={kind==='live'?'Xem kết quả sau khi phiên hoàn tất.':kind==='pause'?'Tiếp tục từ lệnh đang dừng.':kind==='ok'?'Mở báo cáo kết quả.':'Chạy các case đã duyệt.'}
@@ -162,6 +173,7 @@ function RunCase({detail,c,showCurrent,onCurrent,onPhoto}:{detail:SessionDetail;
  return <Paper component="section" elevation={0} className="run-detail" aria-label="Chi tiết case">
   <div className="run-case-title"><div><div className="detail-id"><code>{c.id}</code><State kind={kind}/></div><h2>{c.title}</h2></div>
    {showCurrent&&<Control startIcon={<MyLocationRounded/>} onClick={onCurrent}>Về case đang chạy</Control>}</div>
+  {detail.unapproved.includes(c.id)&&<Alert severity="warning" sx={{mb:2}}>Case này chưa có recipe được duyệt nên chưa được test. Duyệt recipe ở bước Duyệt, hoặc nhờ agent soạn.</Alert>}
   {result?.reason&&kind!=='ok'&&<Alert severity={kind==='fail'?'error':'warning'} sx={{mb:2}}>{result.reason}</Alert>}
   <div className="run-case-columns">
    <section aria-label="Các bước kiểm thử"><h3 className="run-subtitle">Các bước kiểm thử</h3><div className="timeline">

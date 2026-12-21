@@ -4,7 +4,8 @@ import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
 import CheckRounded from '@mui/icons-material/CheckRounded';
 import ErrorRounded from '@mui/icons-material/ErrorRounded';
 import PsychologyRounded from '@mui/icons-material/PsychologyRounded';
-import { clock, shortTime, type RequestInfo } from '../model';
+import { clock, shortTime, type RequestInfo, type SessionDetail } from '../model';
+import { Control } from '../ui';
 import { Next } from '../ui';
 
 export function Heading({title,sub,action}:{title:string;sub?:ReactNode;action?:ReactNode}){
@@ -65,4 +66,15 @@ export function AgentWork({request,agent,children}:{request:RequestInfo;agent:bo
   {request.status==='failed'&&request.messages.at(-1)&&<Alert severity="error">{request.messages.at(-1)!.text}</Alert>}
   {!active&&children&&<div className="work-actions">{children}</div>}
  </Paper>;
+}
+
+// The cases of a session that are ready but have no approved recipe are not tested yet: this asks the agent to write them.
+export function MissingRecipes({detail,agent,onAsk,asked}:{detail:SessionDetail;agent:boolean;onAsk:()=>void;asked?:RequestInfo}){
+ const left=detail.unapproved.length;
+ const working=asked&&(asked.status==='pending'||asked.status==='running');
+ if(working)return <AgentWork request={asked} agent={agent}/>;
+ if(!left)return null;
+ return <Alert className="missing-recipes" severity="warning" action={<Control tone="tonal" onClick={onAsk}>Nhờ agent soạn recipe</Control>}>
+  <strong>{left} case sẵn sàng chưa có recipe được duyệt, nên chưa được test.</strong> Soạn recipe chỉ là bước chuẩn bị: các case này vẫn phải chạy.
+ </Alert>;
 }

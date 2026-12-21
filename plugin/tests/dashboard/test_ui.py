@@ -210,3 +210,20 @@ def test_skipped_cases_go_to_the_agent_with_the_send_button(page, open_question)
     page.get_by_role("button", name="Gửi yêu cầu cho AI (1 bỏ qua · 0 trả lời)").click()
     page.get_by_role("heading", name="Đang phân tích lại theo câu trả lời").wait_for()
     assert store.skipped("rtd", open_question) == ["TC-SO-01"] and inbox.all_requests()[0]["params"]["skipped"] == 1
+
+
+def test_a_partial_run_says_what_is_not_tested_and_offers_to_write_the_missing_recipes(page, two_cases):
+    folder = session.find(two_cases)
+    home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PASS", "cursor": 4, "steps": {}, "paused": None})
+    home.write_json(folder / "results" / "TC-SO-01.json", {"id": "TC-SO-01", "status": "PASS", "reason": "", "steps": [], "paused": None})
+    page.goto(page.base + f"/w/rtd/s/{two_cases}/run")
+    page.get_by_text("Đã chạy 1/2 case, còn 1 chưa test").wait_for()                                   # not "Phiên đã hoàn tất"
+    assert page.get_by_text("Phiên đã hoàn tất").count() == 0
+    page.get_by_text("1 case sẵn sàng chưa có recipe được duyệt, nên chưa được test.").wait_for()
+    page.get_by_role("button", name="Nhờ agent soạn recipe").click()
+    page.get_by_role("heading", name="Đang soạn recipe").wait_for()
+    request = inbox.all_requests()[0]
+    assert (request["type"], request["params"]["session"]) == ("start", two_cases)                      # the same session, not a new one
+    page.goto(page.base + f"/w/rtd/s/{two_cases}/report")
+    page.get_by_text("Còn 1 case chưa test").wait_for()
+    page.get_by_text("Tỷ lệ đạt 50%").wait_for()                                                         # over all ready cases, not only the ones that ran

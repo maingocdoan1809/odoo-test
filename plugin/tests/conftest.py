@@ -77,3 +77,25 @@ def session_id(started, tmp_path, capsys):
     capsys.readouterr()
     assert main(["--json", "start", "rtd", "--analysis", analysis_id]) == 0
     return json.loads(capsys.readouterr().out)["session"]
+
+
+@pytest.fixture
+def two_cases(started, ready_home, tmp_path, capsys):
+    """A session whose analysis has two ready cases; only TC-SO-01 gets an approved recipe."""
+    import copy
+    analysis_id, analysis = started
+    second = copy.deepcopy(analysis["cases"][0])
+    second.update(id="TC-SO-02", title="Hủy báo giá")
+    analysis["cases"].append(second)
+    draft = tmp_path / "two.json"
+    draft.write_text(json.dumps(analysis, ensure_ascii=False), encoding="utf-8")
+    assert main(["analyze", "submit", str(draft), "--ws", "rtd"]) == 0
+    capsys.readouterr()
+    assert main(["--json", "start", "rtd", "--analysis", analysis_id]) == 0
+    sid = json.loads(capsys.readouterr().out)["session"]
+    from recipes import GOOD
+    from tests.test_recipe import write_recipe as write
+    write(sid, GOOD)
+    assert main(["recipe", "approve", sid, "--case", "TC-SO-01", "--offline"]) == 0
+    capsys.readouterr()
+    return sid

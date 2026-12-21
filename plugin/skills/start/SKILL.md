@@ -10,6 +10,10 @@ argument-hint: "<workspace> [--analysis ID]"
 
 Danh sách thao tác, định dạng recipe và các mẫu thao tác khó nằm ở [recipe-reference.md](recipe-reference.md). Đọc file đó trước khi soạn.
 
+## 0. Phiên đã có, còn case thiếu recipe
+
+Soạn recipe chỉ là bước chuẩn bị: mọi case `ready` đều phải được test. Nếu phiên đã mở mà còn case `ready` chưa có recipe (dashboard hoặc người dùng gửi `session`), không mở phiên mới: `oqa recipe check SESSION` nêu case nào chưa có recipe, soạn nốt cho các case đó rồi làm tiếp từ mục 4. Người dùng chạy các case đã duyệt trước được, còn phiên chỉ hoàn tất khi không còn case `ready` nào chưa có kết quả.
+
 ## 1. Mở phiên
 
 `oqa start NAME --analysis ID` in `session` (ví dụ `s-20261221-142715-73e9`), thư mục `recipes/` và danh sách case `ready`. Case `needs_info` và `skip` không có recipe.

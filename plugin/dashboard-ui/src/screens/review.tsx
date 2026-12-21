@@ -5,7 +5,7 @@ import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded';
 import { actions, useJob, useRefresh } from '../api';
 import type { RecipeCase, RequestInfo, SessionDetail } from '../model';
 import { Control, Next, NumberTile, State } from '../ui';
-import { AgentWork, Empty, Heading } from './shared';
+import { AgentWork, Empty, Heading, MissingRecipes } from './shared';
 
 const filters=[['all','Tất cả'],['selected','Đã chọn'],['writes','Có lệnh ghi'],['problems','Có lỗi']] as const;
 type Props={detail:SessionDetail;requests:RequestInfo[];agent:boolean;onRun:()=>void;onCopy:(command:string)=>void;onNotice:(text:string)=>void};
@@ -25,6 +25,9 @@ export function ReviewView({detail,requests,agent,onRun,onCopy,onNotice}:Props){
  const go=async(action:'check'|'approve')=>{
   try{setJob((await actions.session(detail.id,action,{cases:chosen.map(c=>c.id)})).id);void refresh()}catch(failure){onNotice(failure instanceof Error?failure.message:String(failure))}
  };
+ const ask=async()=>{
+  try{await actions.request('start',{workspace:detail.workspace,analysis:detail.analysis,session:detail.id});await refresh()}catch(failure){onNotice(failure instanceof Error?failure.message:String(failure))}
+ };
  if(!ready.length)return <Empty title="Duyệt recipe" text="Phiên này chưa có case sẵn sàng." command={'oqa analyze show '+detail.analysis} onCopy={onCopy}/>;
  const commands=chosen.reduce((sum,c)=>sum+c.commands,0),writes=chosen.reduce((sum,c)=>sum+c.writes,0);
  const running=job?.status==='running';
@@ -33,6 +36,7 @@ export function ReviewView({detail,requests,agent,onRun,onCopy,onNotice}:Props){
    action={detail.approved?<Control tone="filled" startIcon={<PlayArrowRounded/>} onClick={onRun}>Sang màn Chạy</Control>:
     <Control tone="filled" startIcon={<FactCheckRounded/>} disabled={!chosen.length||running||chosen.some(c=>c.problems.length>0)} onClick={()=>go('approve')}>Duyệt recipe</Control>}/>
   {asked&&!withRecipe.length&&<AgentWork request={asked} agent={agent}/>}
+  {withRecipe.length>0&&<MissingRecipes detail={detail} agent={agent} asked={detail.requests.find(r=>r.type==='start')} onAsk={ask}/>}
   <div className="product-grid plan-grid">
    <Paper elevation={0} className="product-card plan-list">
     <div className="product-card-top"><h2>Danh sách recipe</h2><small>{shown.length} case</small></div>
