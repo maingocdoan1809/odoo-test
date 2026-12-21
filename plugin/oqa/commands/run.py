@@ -1,9 +1,9 @@
-"""oqa run SESSION: run the approved recipes. Exit 0 all PASS, 10 a FAIL, 11 BLOCKED or stopped, 20 paused for a repair."""
+"""oqa run SESSION: run the approved recipes. Exit 0 all PASS, 10 a FAIL, 11 BLOCKED or stopped, 12 all that ran passed but some ready cases are not tested, 20 paused for a repair."""
 import time
 
 from .. import home, session
 from ..browser import client
-from ..errors import BLOCKED, FAILED, PAUSED, OqaError
+from ..errors import BLOCKED, FAILED, INCOMPLETE, PAUSED, OqaError
 from .output import emit
 from ..run import session_run
 from ..run.engine import BLOCKED as CASE_BLOCKED, FAIL, PAUSED as CASE_PAUSED, PASS, STOPPED
@@ -21,13 +21,15 @@ def add_parser(sub):
     parser.set_defaults(run=run)
 
 
-def exit_code(results):
+def exit_code(results, left_out=()):
     statuses = {r["status"] for r in results.values() if r}
     if CASE_PAUSED in statuses:
         return PAUSED
     if FAIL in statuses:
         return FAILED
-    return BLOCKED if statuses & {CASE_BLOCKED, STOPPED} else 0
+    if statuses & {CASE_BLOCKED, STOPPED}:
+        return BLOCKED
+    return INCOMPLETE if left_out else 0
 
 
 def run(args):
@@ -46,12 +48,12 @@ def run(args):
         page = "#/w/" + meta["workspace"] + "/s/" + args.session + "/run"
         print(f"Live commands: {app.ensure_running(page)}{page}", flush=True)
     started = time.time()
-    results = session_run.run(args.session, folder, meta, analysis, args.case, headed=not args.headless,
+    results, left_out = session_run.run(args.session, folder, meta, analysis, args.case, headed=not args.headless,
                               resume=args.resume, report=lambda line: print(line, flush=True))
-    code = exit_code(results)
+    code = exit_code(results, left_out)
     summary = {k: sum(1 for r in results.values() if r and r["status"] == k) for k in (PASS, FAIL, CASE_BLOCKED, CASE_PAUSED, STOPPED)}
     home.write_json(folder / "result.json", {"session": args.session, "workspace": meta["workspace"], "seconds": round(time.time() - started, 1),
-                                             "summary": summary, "cases": list(results.values())})
+                                             "summary": summary, "not_run": sorted(left_out), "cases": list(results.values())})
     if code != PAUSED:
         try:
             from ..run import report as xlsx
@@ -63,6 +65,8 @@ def run(args):
         except OqaError:
             pass
     lines = [f"{k}: {v}" for k, v in summary.items() if v]
+    if left_out:
+        lines.append(f"NOT TESTED ({len(left_out)}): {', '.join(sorted(left_out))}. Their recipes are not approved yet: the session is incomplete.")
     if code == PAUSED:
         paused = next(r for r in results.values() if r["status"] == CASE_PAUSED)["paused"]
         lines += [f"Paused at {paused['case']} {paused['command']}: {paused['error']}",

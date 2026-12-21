@@ -13,21 +13,28 @@ def browser_name(sid):
 
 
 def approved(folder, analysis, only=None):
-    """[(case, recipe)] for the ready cases, each checked against its approved digest."""
+    """([(case, recipe)] to run, {case id: why not}) for the ready cases.
+
+    A case runs when its recipe is approved and unchanged. The others are left out and named, so a session with some recipes
+    still runs those. Naming a case with `only` is strict: that one must be approved, or this raises.
+    """
     approval = home.read_json(folder / "approval.json", {"digests": {}})["digests"]
-    rows = []
+    rows, left_out = [], {}
     for case in analysis["cases"]:
         if case["verdict"] != "ready" or (only and case["id"] != only):
             continue
         recipe = home.read_json(folder / "recipes" / f"{case['id']}.json")
         if not recipe or case["id"] not in approval:
-            raise OqaError(f"Case {case['id']} has no approved recipe. Run: oqa recipe check SESSION, then oqa recipe approve SESSION")
-        if check.digest(recipe) != approval[case["id"]]:
-            raise OqaError(f"The recipe of {case['id']} changed after it was approved. Check it and approve again: oqa recipe approve SESSION")
-        rows.append((case, recipe))
+            left_out[case["id"]] = f"Case {case['id']} has no approved recipe. Run: oqa recipe check SESSION, then oqa recipe approve SESSION"
+        elif check.digest(recipe) != approval[case["id"]]:
+            left_out[case["id"]] = f"The recipe of {case['id']} changed after it was approved. Check it and approve again: oqa recipe approve SESSION"
+        else:
+            rows.append((case, recipe))
+    if only and left_out:
+        raise OqaError(left_out[only])
     if not rows:
-        raise OqaError("No ready case with an approved recipe to run.")
-    return rows
+        raise OqaError("Nothing to run. " + (" ".join(left_out.values()) or "No ready case in this session."))
+    return rows, left_out
 
 
 def state_file(folder, case_id):
@@ -56,8 +63,11 @@ def reset(folder, case_id=None):
 
 
 def run(sid, folder, meta, analysis, only=None, headed=False, resume=False, report=print):
-    """Run every case that has no final result yet. Returns {case_id: result}. Stops at the first paused case."""
-    cases = approved(folder, analysis, only)
+    """Run every approved case that has no final result yet. Returns ({case_id: result}, {case id: why it was left out}).
+    Stops at the first paused case. A case left out is not tested: the session is not complete until it is."""
+    cases, left_out = approved(folder, analysis, only)
+    if left_out:
+        report(f"Not run ({len(left_out)}): " + ", ".join(left_out) + ". They have no approved recipe, or it changed after approval.")
     name = browser_name(sid)
     client.start(name, meta["workspace"], meta["env"], meta["profile"], headed)
     executor = DaemonExecutor(name, folder)
@@ -76,14 +86,14 @@ def run(sid, folder, meta, analysis, only=None, headed=False, resume=False, repo
             patch = take_patch(folder, case["id"]) if resume else None
             if patch is None:
                 results[case["id"]] = run_case.result()
-                return results
+                return results, left_out
             try:
                 run_case.resume(patch)
             except ValueError as error:
                 journal.add("patch-rejected", case=case["id"], reason=str(error))
                 home.write_json(folder / "repair" / f"{case['id']}.rejected.json", {"reason": str(error)})
                 results[case["id"]] = run_case.result()
-                return results
+                return results, left_out
         report(f"case {case['id']}: running")
         result = run_case.run()
         home.write_json(folder / "results" / f"{case['id']}.json", result)
@@ -91,5 +101,5 @@ def run(sid, folder, meta, analysis, only=None, headed=False, resume=False, repo
         report(f"case {case['id']}: {result['status']}" + (f" ({result['reason']})" if result["reason"] and result["status"] != PASS else ""))
         if result["status"] == PAUSED:
             home.write_json(folder / "repair" / f"{case['id']}.request.json", result["paused"])
-            return results
-    return results
+            return results, left_out
+    return results, left_out

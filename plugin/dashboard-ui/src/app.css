@@ -765,3 +765,5 @@ button,select{touch-action:manipulation}
 .plan-summary .plan-approval{margin-top:14px}
 .plan-actions{display:grid;gap:10px;justify-items:start;margin-top:14px;padding-top:14px;border-top:1px solid color-mix(in srgb,var(--soft) 25%,transparent)}
 .plan-actions small{line-height:1.55;max-width:60ch}
+
+.missing-recipes{margin:16px 0}

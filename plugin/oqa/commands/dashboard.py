@@ -19,7 +19,7 @@ from .output import emit
 INSTRUCTIONS = {
     "analyze": "Run /odoo-test:analyze on {file} for workspace {workspace} (the file is already on disk). When it is stored: oqa dashboard done {id} --message \"<id of the analysis, counts>\".",
     "answer": "The user sent feedback on analysis {analysis} (workspace {workspace}): {answers} answer(s) and {skipped} skipped case(s). Read it all: oqa analyze answers {analysis} --ws {workspace}. Analyse again in one pass. A skipped case gets verdict skip with skip_reason \"Người dùng bỏ qua\". A case whose questions are all answered can become ready: put what the answers say into its steps, precondition and data (quotes still come from the workbook cells). Questions left unanswered stay needs_info. Then oqa analyze submit with the same id, and: oqa dashboard done {id} --result '{{\"analysis\": \"{analysis}\"}}'.",
-    "start": "Run /odoo-test:start for workspace {workspace} with analysis {analysis}. Write the recipes, check them, then ask the user to approve on the dashboard (do not approve for them). Then: oqa dashboard done {id}.",
+    "start": "Run /odoo-test:start for workspace {workspace} with analysis {analysis}. If the request has a session, it is an existing one: write recipes only for its ready cases that have none (oqa recipe check SESSION names them), do not start a new session. Write the recipes, check them, then ask the user to approve on the dashboard (do not approve for them). Then: oqa dashboard done {id}.",
     "repair": "Session {session} paused at case {case}, command {command}. Follow the Paused section of /odoo-test:run: read repair/CASE.request.json, write the patch (locating arguments only). Then: oqa dashboard done {id}. The user presses Continue on the dashboard.",
 }
 

@@ -14,7 +14,9 @@ argument-hint: "<session_id> [--case CASE] [--resume | --rerun | --stop]"
 
 Trên dashboard (`/odoo-test:dashboard`) nút Chạy test làm đúng việc này, kèm ảnh trực tiếp và từng lệnh theo từng bước.
 
-Mã thoát: 0 tất cả PASS, 10 có case FAIL, 11 có case BLOCKED hoặc bị dừng, 20 tạm dừng chờ sửa.
+Mã thoát: 0 tất cả PASS, 10 có case FAIL, 11 có case BLOCKED hoặc bị dừng, 12 các case đã chạy đều PASS nhưng còn case `ready` chưa có recipe được duyệt (chưa test), 20 tạm dừng chờ sửa.
+
+`oqa run` chỉ chạy các case đã duyệt và liệt kê case còn lại ở dòng `NOT TESTED`. Đây chưa phải kết thúc: báo cho người dùng còn bao nhiêu case chưa test và cần soạn tiếp recipe cho chúng (`/odoo-test:start`). Chỉ gọi là xong khi không còn case nào chưa có kết quả.
 
 ## Tạm dừng (mã 20)
 

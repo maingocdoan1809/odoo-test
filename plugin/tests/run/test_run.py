@@ -229,3 +229,29 @@ def test_rerun_forgets_cases_that_did_not_pass_and_keeps_the_passed_ones(fake_br
     home.write_json(folder / "run-state" / "TC-SO-01.json", {**state, "status": "BLOCKED"})
     from oqa.run import session_run
     assert session_run.reset(folder) == ["TC-SO-01"] and not (folder / "results" / "TC-SO-01.json").exists()
+
+
+def test_cases_without_an_approved_recipe_are_named_not_tested_and_the_session_is_incomplete(fake_browser, two_cases, capsys):
+    folder = session.find(two_cases)
+    fake_browser(f"run-{two_cases}", {"expect": ok(actual="Đã xác nhận"), "click": ok()})
+    assert main(["run", two_cases, "--headless", "--no-live"]) == 12                                  # what ran passed, the rest is untested
+    out = capsys.readouterr().out
+    assert "NOT TESTED (1): TC-SO-02" in out and "PASS: 1" in out
+    result = home.read_json(folder / "result.json")
+    assert result["not_run"] == ["TC-SO-02"] and [c["id"] for c in result["cases"]] == ["TC-SO-01"]
+
+
+def test_naming_a_case_without_an_approved_recipe_is_still_an_error(fake_browser, two_cases, capsys):
+    assert main(["run", two_cases, "--case", "TC-SO-02", "--headless", "--no-live"]) == 2
+    assert "TC-SO-02 has no approved recipe" in capsys.readouterr().err
+
+
+def test_the_dashboard_calls_a_session_done_only_when_every_ready_case_has_a_result(two_cases):
+    from oqa.dashboard import readmodel
+    folder = session.find(two_cases)
+    home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PASS", "cursor": 4, "steps": {}, "paused": None})
+    home.write_json(folder / "results" / "TC-SO-01.json", {"id": "TC-SO-01", "status": "PASS", "reason": "", "steps": [], "paused": None})
+    detail = readmodel.session_detail(two_cases)
+    assert detail["phase"] == "ready" and detail["approved"] is True and detail["unapproved"] == ["TC-SO-02"] and detail["runnable"] == ["TC-SO-01"]
+    home.write_json(folder / "run-state" / "TC-SO-02.json", {"status": "PASS", "cursor": 4, "steps": {}, "paused": None})
+    assert readmodel.session_detail(two_cases)["phase"] == "done"

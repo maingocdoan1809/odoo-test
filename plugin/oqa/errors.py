@@ -5,6 +5,7 @@ USAGE = 2
 MISSING = 3
 FAILED = 10
 BLOCKED = 11
+INCOMPLETE = 12     # everything that ran passed, but some ready cases have no approved recipe yet: they are not tested
 PAUSED = 20
 
 
