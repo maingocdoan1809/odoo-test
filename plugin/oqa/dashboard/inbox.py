@@ -10,7 +10,7 @@ from pathlib import Path
 from .. import home
 
 # request type -> the skill that handles it
-SKILLS = {"analyze": "odoo-test:analyze", "start": "odoo-test:start", "repair": "odoo-test:run"}
+SKILLS = {"analyze": "odoo-test:analyze", "answer": "odoo-test:analyze", "start": "odoo-test:start", "repair": "odoo-test:run"}
 AGENT_SEEN_SECONDS = 45
 
 

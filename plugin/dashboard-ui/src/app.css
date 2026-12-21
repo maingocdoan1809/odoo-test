@@ -749,3 +749,15 @@ button,select{touch-action:manipulation}
 @media(min-width:1000px){.workspace-grid{grid-template-columns:minmax(280px,.9fr) minmax(0,1.3fr)}.workspace-grid>.workspace-col:last-child{grid-column:1/-1}}
 @media(min-width:1500px){.workspace-grid{grid-template-columns:minmax(300px,.85fr) minmax(0,1.35fr) minmax(320px,.95fr)}.workspace-grid>.workspace-col:last-child{grid-column:auto}}
 .workspace-session-row{min-width:0}.workspace-session-row>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.question-row{display:grid;gap:6px;padding:10px 0;border-top:1px solid color-mix(in srgb,var(--soft) 25%,transparent)}
+.question-row:first-of-type{border-top:0}.question-input textarea{font:inherit}
+
+.heading-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.case-row.skipped{opacity:.6}.case-row.skipped strong{text-decoration:line-through}
+.case-row summary .MuiButton-root{margin-left:auto;min-height:32px;padding-inline:10px}
+
+/* an analysis row has one more cell: the skip button */
+.plan-list .case-row.has-skip summary{grid-template-columns:14px 110px minmax(0,1fr) auto auto}
+.case-row summary .MuiButton-root{white-space:nowrap}
+@media(max-width:839px){.plan-list .case-row.has-skip summary{grid-template-columns:10px 1fr auto}.plan-list .case-row.has-skip summary .MuiButton-root{grid-column:2/-1;justify-self:start;margin-left:0}}

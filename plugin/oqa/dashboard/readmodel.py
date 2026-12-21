@@ -94,7 +94,7 @@ def overview() -> dict:
 def analysis_detail(ws, analysis_id) -> dict:
     folder = home.workspace_dir(ws) / "analyses" / home.valid_name(analysis_id)
     data = home.read_json(folder / "analysis.json")
-    return {"id": analysis_id, "workspace": ws, "analysed": bool(data), "analysis": data,
+    return {"id": analysis_id, "workspace": ws, "analysed": bool(data), "analysis": data, "answers": home.read_json(folder / "answers.json", []) or [], "skipped": home.read_json(folder / "skipped.json", []) or [],
             "sheets": [{"name": s["name"], "hidden": s["hidden"], "cells": len(s["cells"])} for s in (home.read_json(folder / "cells.json") or {}).get("sheets", [])]}
 
 

@@ -11,7 +11,7 @@ export type WorkspaceInfo={
  sitemap:{builtAt:string;actions:number}|null;sessions:SessionInfo[];analyses:AnalysisInfo[];
 };
 export type RequestInfo={
- id:string;type:'analyze'|'start'|'repair';skill:string;params:Record<string,string>;status:'pending'|'running'|'done'|'failed';
+ id:string;type:'analyze'|'answer'|'start'|'repair';skill:string;params:Record<string,string>;status:'pending'|'running'|'done'|'failed';
  created:number;updated:number;messages:{at:number;text:string;kind?:'step'|'thought'}[];result:unknown;
 };
 export type Overview={home:string;agent:{connected:boolean;seen:number|null};requests:RequestInfo[];workspaces:WorkspaceInfo[]};
@@ -20,7 +20,8 @@ export type Source={ref:string;quote:string};
 export type StepDef={n:number;action:string;expected:string;action_source:Source;expected_source?:Source|null};
 export type Question={ref:string;quote:string;text:string};
 export type AnalysisCase={id:string;title:string;sheet:string;verdict:'ready'|'needs_info'|'skip';role:string;precondition:string;data:string;steps:StepDef[];questions:Question[];skip_reason:string};
-export type AnalysisDetail={id:string;workspace:string;analysed:boolean;analysis:{source:{file:string};cases:AnalysisCase[]}|null;sheets:{name:string;hidden:boolean;cells:number}[]};
+export type Answer={case:string;question:string;ref:string;answer:string;at:number};
+export type AnalysisDetail={id:string;workspace:string;analysed:boolean;answers:Answer[];skipped:string[];analysis:{source:{file:string};cases:AnalysisCase[]}|null;sheets:{name:string;hidden:boolean;cells:number}[]};
 
 export type RecipeCase=AnalysisCase&{index:number;recipe:boolean;commands:number;writes:number;problems:string[];approved:boolean;changed:boolean};
 export type Logged={case:string;step:number;command:string;op:string;input:unknown;at:number;running:boolean;ok?:boolean;message?:string|null;data?:unknown;actual?:unknown;ms?:number;evidence?:string[]};

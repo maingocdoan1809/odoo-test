@@ -31,6 +31,7 @@ export const actions={
  upload:(file:File)=>call<{path:string;name:string;size:number}>('uploads',{method:'POST',headers:{'X-Filename':encodeURIComponent(file.name)},body:file}),
  request:(type:RequestInfo['type'],params:Record<string,string>)=>post<RequestInfo>('requests',{type,params}),
  session:(id:string,action:'approve'|'check'|'run'|'resume'|'rerun'|'stop'|'report',body:Record<string,unknown>={})=>post<Job>('sessions/'+id+'/'+action,body),
+ sendFeedback:(workspace:string,analysis:string,answers:{case:string;question:string;ref:string;answer:string}[],skipped:string[])=>post<RequestInfo>('analyses/'+workspace+'/'+analysis+'/answers',{answers,skipped}),
  job:(id:string)=>call<Job>('jobs/'+id),
 };
 // Run an action, then refresh what the screens show.

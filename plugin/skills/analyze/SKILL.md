@@ -20,7 +20,8 @@ argument-hint: "<file.xlsx> --ws NAME"
    - Thiếu vai trò, dữ liệu mẫu hay tiền đề mà không suy ra được: không bịa. Ghi vào `questions`, `verdict` là `needs_info`.
    - Không phải testcase hoặc không kiểm tra được trên giao diện: `verdict` là `skip` kèm `skip_reason`.
 4. `oqa analyze submit DRAFT --ws NAME`. Lệnh trả mọi lỗi một lượt (quote không có trong ô, step chứa hai dòng đánh số, thiếu `expected_source`...). Sửa hết rồi gửi lại.
-5. `oqa analyze show ID --ws NAME` để xem lại. Có case `needs_info` thì hỏi người dùng các câu trong `questions`, cập nhật rồi gửi lại.
-6. Báo cho người dùng: id, số case `ready`, `needs_info`, `skip`. Bước tiếp theo: `/odoo-test:start NAME`.
+5. `oqa analyze answers ID --ws NAME` cho biết người dùng đã trả lời câu nào và bỏ qua case nào (làm trên dashboard). Có thì phân tích lại theo đó rồi gửi lại cùng id.
+6. `oqa analyze show ID --ws NAME` để xem lại. Có case `needs_info` thì hỏi người dùng các câu trong `questions`, cập nhật rồi gửi lại.
+7. Báo cho người dùng: id, số case `ready`, `needs_info`, `skip`. Bước tiếp theo: `/odoo-test:start NAME`.
 
 Không thêm step hay điểm kiểm tra mà file không có.
