@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from . import home, workspace
-from .analysis import store
+from .testcase import store
 from .errors import OqaError
 
 

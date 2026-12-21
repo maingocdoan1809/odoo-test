@@ -31,7 +31,7 @@ def verify_login(url, db, login, password):
     from .odoo.rpc import Odoo
 
     try:
-        return Odoo(url, db).login(login, password).version
+        return Odoo(url, db).login(login, password).major
     except RpcError as error:
         raise OqaError(str(error)) from error
 
@@ -49,6 +49,17 @@ def create(name, url, db, login, password, env="main", profile="admin", verify=T
     home.write_json(path(name), data)
     set_secret(secret_key(name, env, profile), password)
     return {**data, "odoo_version": version}
+
+
+def env_of(data, name="main"):
+    """{name, url, db} of one environment of a loaded workspace."""
+    target = (data.get("envs") or {}).get(name)
+    if not target or not target.get("url"):
+        raise OqaError(f"Workspace {data['name']} has no environment {name!r}. It has: {', '.join(data.get('envs') or {}) or 'none'}.")
+    return {"name": name, "url": target["url"].rstrip("/"), "db": target.get("db", "")}
+
+
+env = env_of
 
 
 def secret_key(name, env, profile):
@@ -88,7 +99,7 @@ def check(name):
             try:
                 login, password = credentials(data, env, profile)
                 session = Odoo(target["url"], target["db"]).login(login, password)
-                rows.append({"name": label, "ok": True, "detail": f"Odoo {session.version}, database {target['db']}"})
+                rows.append({"name": label, "ok": True, "detail": f"Odoo {session.major}, database {target['db']}"})
             except (RpcError, OqaError) as error:
                 rows.append({"name": label, "ok": False, "detail": str(error)})
     return rows
@@ -103,3 +114,13 @@ def sitemap(name, env="main", profile="admin"):
     target = data["envs"][env]
     login, password = credentials(data, env, profile)
     return build.build(Odoo(target["url"], target["db"]).login(login, password), name, env, profile)
+
+
+def rpc(name, env="main", profile="admin"):
+    """A logged-in Odoo RPC client for a profile of a workspace."""
+    from .odoo.rpc import Odoo
+
+    data = load(name)
+    target = env_of(data, env)
+    login, password = credentials(data, env, profile)
+    return Odoo(target["url"], target["db"]).login(login, password)

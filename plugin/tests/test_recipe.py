@@ -6,28 +6,7 @@ import pytest
 from oqa import home, session
 from oqa.cli import main
 from oqa.recipe import check, ops
-
-
-@pytest.fixture
-def session_id(started, tmp_path, capsys):
-    """A session on the stored sample analysis, plus helpers to write recipes."""
-    analysis_id, analysis = started
-    target = tmp_path / "analysis.json"
-    target.write_text(json.dumps(analysis, ensure_ascii=False), encoding="utf-8")
-    assert main(["analyze", "submit", str(target), "--ws", "rtd"]) == 0
-    capsys.readouterr()
-    assert main(["--json", "start", "rtd", "--analysis", analysis_id]) == 0
-    return json.loads(capsys.readouterr().out)["session"]
-
-
-GOOD = {"format": "oqa.recipe/1", "case": "TC-SO-01",
-        "commands": [
-            {"id": "c1", "step": 1, "op": "menu", "args": {"path": "Bán hàng > Báo giá"}},
-            {"id": "c2", "step": 1, "op": "expect.text", "args": {"text": "Báo giá"}},
-            {"id": "c3", "step": 3, "op": "click", "args": {"name": "action_confirm"}},
-            {"id": "c4", "step": 3, "op": "expect.field", "args": {"name": "state", "equals": "Đã xác nhận"}},
-            {"id": "c5", "step": 3, "op": "shot", "args": {"caption": "Báo giá đã xác nhận"}}],
-        "expected": [{"step": 1, "check": "c2"}, {"step": 3, "check": "c4"}]}
+from recipes import GOOD
 
 
 def write_recipe(session_id, recipe):

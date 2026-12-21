@@ -25,7 +25,7 @@ class WorkspaceForm:
         values = {"name": self.name, "url": "", "db": "", "login": "admin", **(values or {})}
         return FORM.format(message=message, token=self.token, **{k: escape(v, quote=True) for k, v in values.items()})
 
-    def get(self, query):
+    def get(self, path, query):
         return 200, self.render()
 
     def post(self, form):

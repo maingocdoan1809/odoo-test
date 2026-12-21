@@ -1,0 +1,66 @@
+"""oqa run SESSION: run the approved recipes. Exit 0 all PASS, 10 a FAIL, 11 BLOCKED or stopped, 20 paused for a repair."""
+import time
+
+from .. import home, session
+from ..browser import client
+from ..errors import BLOCKED, FAILED, PAUSED, OqaError
+from .output import emit
+from ..run import session_run
+from ..run.engine import BLOCKED as CASE_BLOCKED, FAIL, PAUSED as CASE_PAUSED, PASS, STOPPED
+
+
+def add_parser(sub):
+    parser = sub.add_parser("run", help="run the approved recipes of a session")
+    parser.add_argument("session")
+    parser.add_argument("--case", help="run only this case")
+    parser.add_argument("--headless", action="store_true", help="no browser window (default: a window opens so you can watch)")
+    parser.add_argument("--resume", action="store_true", help="continue a paused case with the repair written to repair/CASE.patch.json")
+    parser.add_argument("--stop", action="store_true", help="stop a running session after the current command")
+    parser.add_argument("--no-live", action="store_true", help="do not open the live command view")
+    parser.set_defaults(run=run)
+
+
+def exit_code(results):
+    statuses = {r["status"] for r in results.values() if r}
+    if CASE_PAUSED in statuses:
+        return PAUSED
+    if FAIL in statuses:
+        return FAILED
+    return BLOCKED if statuses & {CASE_BLOCKED, STOPPED} else 0
+
+
+def run(args):
+    folder, meta, analysis = session.load(args.session)
+    if args.stop:
+        (folder / "stop").write_text("stop", encoding="utf-8")
+        emit(args, {"stop": True}, [f"Stop requested for {args.session}: the case ends after its current command."])
+        return 0
+    (folder / "stop").unlink(missing_ok=True)
+    if not args.no_live:
+        from ..dashboard.live import start_live
+        print(f"Live commands: {start_live(folder)}", flush=True)
+    started = time.time()
+    results = session_run.run(args.session, folder, meta, analysis, args.case, headed=not args.headless,
+                              resume=args.resume, report=lambda line: print(line, flush=True))
+    code = exit_code(results)
+    summary = {k: sum(1 for r in results.values() if r and r["status"] == k) for k in (PASS, FAIL, CASE_BLOCKED, CASE_PAUSED, STOPPED)}
+    home.write_json(folder / "result.json", {"session": args.session, "workspace": meta["workspace"], "seconds": round(time.time() - started, 1),
+                                             "summary": summary, "cases": list(results.values())})
+    if code != PAUSED:
+        try:
+            from ..run import report as xlsx
+            xlsx.write(folder)
+        except Exception as error:      # a report problem never changes the result of the run
+            print(f"report not written: {error}")
+        try:
+            client.call(session_run.browser_name(args.session), "close")
+        except OqaError:
+            pass
+    lines = [f"{k}: {v}" for k, v in summary.items() if v]
+    if code == PAUSED:
+        paused = next(r for r in results.values() if r["status"] == CASE_PAUSED)["paused"]
+        lines += [f"Paused at {paused['case']} {paused['command']}: {paused['error']}",
+                  f"Request: {folder / 'repair' / (paused['case'] + '.request.json')}",
+                  f"Write {{\"args\": {{...}}}} to {folder / 'repair' / (paused['case'] + '.patch.json')}, then: oqa run {args.session} --resume"]
+    emit(args, {"session": args.session, "summary": summary, "exit": code}, lines)
+    return code

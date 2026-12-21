@@ -6,13 +6,14 @@ Executor contract: `perform(command) -> {"status", "actual", "value", "message"}
   refused   Odoo refused the action with an error dialog (`message` holds its text)
   locator   a control could not be found before anything was done: safe to retry or repair
   unknown   something went wrong after the action started: the effect is not known
+  blocked   the screen cannot be tested (missing setting, bad command): nothing to repair
 `snapshot(name)` saves a picture and returns its path; `controls()` lists what is visible.
 
 The state (cursor, outputs, steps, patches) is saved after every command. A paused case resumes from it in a new process.
 """
 from ..recipe import ops
 from . import repair
-from .journal import Journal
+from ..home import Journal
 
 RUNNING, PAUSED, PASS, FAIL, BLOCKED, STOPPED = "RUNNING", "PAUSED", "PASS", "FAIL", "BLOCKED", "STOPPED"
 
@@ -121,6 +122,8 @@ class CaseRun:
             if status in ("mismatch", "refused"):
                 step.update(actual=result.get("actual") if status == "mismatch" else result.get("message"), status="FAIL")
                 return FAIL, result.get("message") or f"{command['id']}: the screen does not show the expected result"
+            if status == "blocked":
+                return BLOCKED, f"{command['id']}: {result.get('message', '')}"
             if status == "unknown":
                 self.state["writes_locked"] = True
                 return BLOCKED, f"{command['id']}: effect unknown ({result.get('message', '')}). Check the record in Odoo, then run the case again"

@@ -3,7 +3,7 @@ import time
 
 from .. import home, session
 from ..errors import OqaError
-from ..output import emit
+from .output import emit
 from ..recipe import check
 
 

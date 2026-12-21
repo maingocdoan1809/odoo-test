@@ -8,10 +8,10 @@ from pathlib import Path
 
 from .. import __version__, home
 from ..errors import MISSING, OqaError
-from ..output import emit, status_line
+from .output import emit, status_line
 from .launcher import ensure_on_path, write_launchers
 
-PACKAGES = ["playwright>=1.45", "openpyxl>=3.1", "pydantic>=2"]
+PACKAGES = ["playwright>=1.45", "openpyxl>=3.1", "pydantic>=2", "pillow>=10"]
 PLUGIN = Path(__file__).resolve().parents[2]
 
 
@@ -23,7 +23,7 @@ def add_parser(sub):
 
 def venv_works(python, runner=subprocess.run):
     try:
-        done = runner([str(python), "-c", "import playwright, openpyxl, pydantic"],
+        done = runner([str(python), "-c", "import playwright, openpyxl, pydantic, PIL"],
                               capture_output=True, timeout=60)
         return done.returncode == 0
     except (OSError, subprocess.TimeoutExpired):

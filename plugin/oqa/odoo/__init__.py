@@ -1,5 +1,7 @@
-"""Talking to Odoo: JSON-RPC (read-only metadata and approved setup) and the sitemap."""
+"""Odoo integrations and their common error type."""
+
+from ..errors import OqaError
 
 
-class RpcError(Exception):
-    """Odoo answered with an error, or did not answer."""
+class RpcError(OqaError):
+    pass
