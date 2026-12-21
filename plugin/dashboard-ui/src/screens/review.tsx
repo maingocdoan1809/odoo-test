@@ -47,8 +47,10 @@ export function ReviewView({detail,requests,agent,onRun,onCopy,onNotice}:Props){
      <div className="plan-totals"><NumberTile kind="ok" label="Case được chọn" value={chosen.length}/><NumberTile kind="idle" label="Tổng lệnh" value={commands}/>
       <NumberTile kind="block" label="Lệnh có thể ghi" value={writes}/></div>
      <div className="plan-approval"><State kind={detail.approved?'ok':'idle'}>{detail.approved?'Đã duyệt':'Chưa duyệt'}</State>{detail.approvedAt&&<small>{detail.approvedAt}</small>}</div>
-     <Control tone="tonal" disabled={!chosen.length||running} onClick={()=>go('check')}>{running?'Đang kiểm tra':'Kiểm tra recipe'}</Control>
-     <small>Kiểm tra chạy mô phỏng form bằng onchange của Odoo (2-3 giây mỗi form) để bắt field bắt buộc còn thiếu. Duyệt đóng băng recipe: sửa thì phải duyệt lại.</small>
+     <div className="plan-actions">
+      <Control tone="tonal" disabled={!chosen.length||running} onClick={()=>go('check')}>{running?'Đang kiểm tra':'Kiểm tra recipe'}</Control>
+      <small className="muted">Kiểm tra chạy mô phỏng form bằng onchange của Odoo (2-3 giây mỗi form) để bắt field bắt buộc còn thiếu. Duyệt đóng băng recipe: sửa thì phải duyệt lại.</small>
+     </div>
     </Paper>
     {job&&<Paper elevation={0} className="product-card job-card"><div className="product-card-top"><h2>{job.label}</h2><State kind={job.status==='running'?'live':job.status==='done'?'ok':'fail'}/></div>
      <pre className="job-output">{job.output.join('\n')||'...'}</pre></Paper>}
