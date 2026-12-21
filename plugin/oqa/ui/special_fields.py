@@ -233,7 +233,7 @@ class SpecialFields(DateRanges, Relations, SmartButtons, VisualFields, Propertie
             raise ToolError(f"{name}: found {len(matches)} SelectMenu choices for {value!r}. Visible choices: {shown}.", o.diagnose())
         label, option = matches[0]
         o._click_target(option)
-        self._confirm_choice(name, label)
+        self._confirm_choice(name, label, widget)
         return label
 
     def _selection_label(self, name, value):

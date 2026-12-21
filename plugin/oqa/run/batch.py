@@ -521,7 +521,7 @@ def active(sid):
 def stop(sid, reason="user"):
     _stop_event(sid).set()
     with _children_lock:
-        procs = list(_children)
+        procs = [proc for proc, session in _children.items() if session == sid]
     for p in procs:
         paths.kill_tree(p)
     for c in store.cases(sid):

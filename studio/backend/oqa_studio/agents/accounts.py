@@ -13,13 +13,14 @@ import oqa
 
 from ..persistence.repositories import utc_ms
 from .adapters import ADAPTERS
+from .codex_sdk import codex_session
 from .transport import ANSI, AgentError, Profile, command, spawn, terminate
 
 
 LOGIN_TIMEOUT = 5 * 60
-LOGIN_ARGS = {"codex": ["login", "--device-auth"], "claude": ["auth", "login"], "agy": ["login", "--no-browser"]}
-STATUS_ARGS = {"codex": ["login", "status"], "claude": ["auth", "status"], "agy": ["login", "--status"]}
-LOGOUT_ARGS = {"codex": ["logout"], "claude": ["auth", "logout"], "agy": ["logout"]}
+LOGIN_ARGS = {"claude": ["auth", "login"], "agy": ["login", "--no-browser"]}
+STATUS_ARGS = {"claude": ["auth", "status"], "agy": ["login", "--status"]}
+LOGOUT_ARGS = {"claude": ["auth", "logout"], "agy": ["logout"]}
 LOGIN_HOSTS = {"codex": {"auth.openai.com"}, "claude": {"claude.ai", "claude.com", "console.anthropic.com", "platform.claude.com"},
                "agy": {"accounts.google.com"}}
 
@@ -42,19 +43,21 @@ def auth_state(provider: str, code: int, stdout: str, stderr: str) -> dict:
         auth = str(data.get("authMethod") or "").lower()
         connected = data["loggedIn"] and "key" not in auth
         return {"status": "logged_in" if connected else "logged_out", "account": mask_account(data.get("email"))}
-    output = (stdout + "\n" + stderr).casefold()
-    if provider == "codex":
-        if "not logged in" in output or "api key" in output:
-            return {"status": "logged_out"}
-        if code == 0 and "logged in" in output:
-            return {"status": "logged_in"}
-    else:
-        if code == 0 and "signed in" in output:
-            address = re.search(r"signed in as\s+(\S+)", stdout + "\n" + stderr, re.I)
-            return {"status": "logged_in", "account": mask_account(address[1] if address else None)}
-        if code == 1:
-            return {"status": "logged_out"}
+    output = stdout + "\n" + stderr
+    if code == 0 and "signed in" in output.casefold():
+        address = re.search(r"signed in as\s+(\S+)", output, re.I)
+        return {"status": "logged_in", "account": mask_account(address[1] if address else None)}
+    if code == 1:
+        return {"status": "logged_out"}
     return {"status": "unknown"}
+
+
+async def _codex_identity(session) -> dict:
+    response = await session.request("account/read", {"refreshToken": False})
+    account = response.get("account") or {}
+    if account.get("type") != "chatgpt":
+        return {"status": "logged_out"}
+    return {"status": "logged_in", "account": mask_account(account.get("email"))}
 
 
 def skill_file(profile: Profile) -> Path | None:
@@ -148,16 +151,21 @@ class Accounts:
 
     async def probe(self, profile: Profile) -> dict:
         try:
-            code, version, _ = await command(profile, ["--version"])
-            if code != 0:
-                raise AgentError("CLI_UNAVAILABLE", "CLI version command was unsuccessful")
-            status_code, stdout, stderr = await command(profile, STATUS_ARGS[profile.provider])
+            if profile.provider == "codex":
+                async with codex_session(profile) as session:
+                    identity, version = await _codex_identity(session), session.version or ""
+            else:
+                code, version, _ = await command(profile, ["--version"])
+                if code != 0:
+                    raise AgentError("CLI_UNAVAILABLE", "CLI version command was unsuccessful")
+                status = await command(profile, STATUS_ARGS[profile.provider])
+                identity = auth_state(profile.provider, *status)
         except AgentError as error:
             return {"status": "not_installed" if error.code == "CLI_UNAVAILABLE" else "error",
                     "detail": str(error), "checkedAt": utc_ms()}
         skill = skill_file(profile)
         current, expected = skill_version(skill), engine_plugin_version()
-        return {**auth_state(profile.provider, status_code, stdout, stderr), "version": version.strip().splitlines()[0][:100] if version.strip() else None,
+        return {**identity, "version": version.strip().splitlines()[0][:100] if version.strip() else None,
                 "checkedAt": utc_ms(), "skillVersion": current,
                 "detail": f"Plugin OQA {current} cần đồng bộ với bản engine {expected}." if current and expected and current != expected else None,
                 "capabilities": {"resume": True, "summary": profile.provider == "codex", "toolStream": True,
@@ -185,6 +193,10 @@ class Accounts:
                 attempt.parse("\n".join(parts.values()))
 
         try:
+            if attempt.profile.provider == "codex":
+                async with asyncio.timeout(LOGIN_TIMEOUT):
+                    await Accounts._login_codex(attempt)
+                return
             attempt.process = await spawn(attempt.profile, LOGIN_ARGS[attempt.profile.provider])
             async with asyncio.timeout(LOGIN_TIMEOUT):
                 await asyncio.gather(consume(0, attempt.process.stdout), consume(1, attempt.process.stderr))
@@ -209,6 +221,30 @@ class Accounts:
             attempt.url = None
             if attempt.process:
                 await terminate(attempt.process)
+
+    @staticmethod
+    async def _login_codex(attempt: Attempt) -> None:
+        async with codex_session(attempt.profile) as session:
+            login = await session.request("account/login/start", {"type": "chatgptDeviceCode"})
+            login_id = login.get("loginId")
+            if login.get("type") != "chatgptDeviceCode" or not login_id:
+                raise AgentError("LOGIN_FAILED", "Codex did not return a device login")
+            success = False
+            try:
+                attempt.parse(f"{login.get('verificationUrl', '')}\nOne-time code: {login.get('userCode', '')}")
+                if attempt.status != "waiting":
+                    raise AgentError("LOGIN_FAILED", "Codex returned an invalid device login URL or code")
+                success = await session.wait_for_login(login_id)
+                success = success and (await _codex_identity(session))["status"] == "logged_in"
+                attempt.status = "complete" if success else "failed"
+                if not success:
+                    attempt.detail = "Codex did not confirm login. Check the provider account and try again."
+            finally:
+                if not success:
+                    try:
+                        await session.request("account/login/cancel", {"loginId": login_id}, timeout=5)
+                    except AgentError:
+                        pass
 
     def _attempt(self, attempt_id: str) -> Attempt:
         if attempt_id not in self.attempts:
@@ -249,6 +285,12 @@ class Accounts:
         if busy or any(a.profile.credential_scope == profile.credential_scope and a.status in {"starting", "waiting"}
                        for a in self.attempts.values()):
             raise AgentError("PROFILE_BUSY", "A running job or login is using this credential scope")
+        if profile.provider == "codex":
+            async with codex_session(profile) as session:
+                await session.request("account/logout")
+                if (await _codex_identity(session))["status"] != "logged_out":
+                    raise AgentError("CLI_LOGOUT_FAILED", "Codex did not confirm logout")
+            return
         code, _, _ = await command(profile, LOGOUT_ARGS[profile.provider])
         if code != 0:
             raise AgentError("CLI_LOGOUT_FAILED", "CLI logout failed")

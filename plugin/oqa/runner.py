@@ -54,7 +54,7 @@ def _run_subprocess(sess, c, script, out, run_id, env_name="main", headless=True
     proc = _launch_case(sess, c, out, run_id, env_name, headless, *args,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     with _children_lock:
-        _children.add(proc)
+        _children[proc] = sess["id"]
     try:
         _, err = proc.communicate(timeout=900)
     except subprocess.TimeoutExpired:
@@ -65,12 +65,12 @@ def _run_subprocess(sess, c, script, out, run_id, env_name="main", headless=True
         err = str(exc)
     finally:
         with _children_lock:
-            _children.discard(proc)
+            _children.pop(proc, None)
     detail = paths.clean(err)[-800:] or f"exit code {proc.returncode}; no result was produced"
     return paths.read_json(out / "result.json") or {"verdict": "ERROR", "error": f"runner crashed: {detail}", "steps": []}
 
 
-_children = set()
+_children = {}
 _children_lock = threading.Lock()
 _stop = threading.Event()
 REQUEST_TIMEOUT_S = 600

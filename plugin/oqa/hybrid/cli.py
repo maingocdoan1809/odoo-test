@@ -7,13 +7,14 @@ from uuid import uuid4
 from ..daemon import execute
 from .service import digest, journal, report
 from .journal import Blocked
+from .runner import Runner
 
 
 def control(recipe, approval, action, *, token=None, patch=None, regression=False, after=0, headed=False, single=False):
     if approval != digest(recipe):
         raise Blocked("Recipe has changed since approval")
     b = recipe["binding"]
-    if action in ("events", "export"):
+    if action in ("events", "export", "stop"):
         with journal(b).locked() as log:
             state = next((e["state"] for e in reversed(log.events) if "state" in e and (not token or e["state"]["attempt"] == token["attempt"])), None)
             if not state or state["binding"] != b or (token and state["attempt"] != token["attempt"]):
@@ -22,7 +23,13 @@ def control(recipe, approval, action, *, token=None, patch=None, regression=Fals
                          and e["state"]["attempt"] == state["attempt"])
             if any(start[k] != recipe[k] for k in ("commands", "expected", "binding")):
                 raise Blocked("Different approved recipe")
-            return report(state, log.events, after)
+            in_flight = state["status"] in {"INTENT", "SENT"}
+            if action == "stop":
+                state = Runner.stop_locked(log, token)
+            result = report(state, log.events, after)
+        if action == "stop" and not in_flight and not result["pending"]:
+            execute(dict(session="hybrid-" + state["attempt"], command="close", args={}))
+        return result
     attempt = uuid4().hex if action == "start" else token["attempt"]
     session = "hybrid-" + attempt
     if action in ("start", "resume"):
@@ -35,9 +42,16 @@ def control(recipe, approval, action, *, token=None, patch=None, regression=Fals
         args = dict(action=action, token=token, recipe=recipe, approval=approval, attempt=attempt,
                     patch=patch, regression=regression)
         reply = execute(dict(session=session, command="hybrid", args=args, timeout_s=120))
-        if not reply["ok"]:
-            raise Blocked(reply.get("message") or reply["code"])
-        result = reply["data"]
+        if reply["ok"]:
+            result = reply["data"]
+        else:
+            if action != "advance":
+                raise Blocked(reply.get("message") or reply["code"])
+            result = control(recipe, approval, "events", token=token, after=after)
+            if result["status"] != "STOPPED" or any(
+                result["token"][key] != token[key] for key in ("owner", "generation", "revision", "cursor")
+            ):
+                raise Blocked(reply.get("message") or reply["code"])
         if result["status"] in ("PASS", "FAIL", "STOPPED") and not result["pending"]:
             execute(dict(session=session, command="close", args={}))
         if single or result["status"] != "READY":

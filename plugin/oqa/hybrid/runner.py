@@ -106,11 +106,22 @@ class Runner:
 
     def stop(self, token):
         with self.journal.locked() as log:
-            s = self.check(log, token)
-            if s["status"] in FINAL:
-                raise Blocked("Already finished")
-            s["status"] = "STOPPED"
-            return emit(log, s, "stop")
+            return self.stop_locked(log, token)
+
+    @staticmethod
+    def stop_locked(log, token):
+        s = last(log)
+        if not s:
+            raise Blocked("No matching attempt")
+        current_token = fence(s)
+        # A caller may still hold READY while this same command enters dispatch.
+        ready_token = dict(current_token, status="READY", trial=s["trial"] - 1)
+        if current_token != token and not (s["status"] in {"INTENT", "SENT"} and ready_token == token):
+            raise Blocked("Stale attempt, owner, revision or cursor")
+        if s["status"] in FINAL:
+            raise Blocked("Already finished")
+        s["status"] = "STOPPED"
+        return emit(log, s, "stop")
 
     def resume(self, token):
         with self.journal.locked() as log:

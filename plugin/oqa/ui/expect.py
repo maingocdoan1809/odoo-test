@@ -164,10 +164,10 @@ class Expects(ViewChecks):
     def _number(self, value):
         return self.data._parse_number(value) if hasattr(self, "data") else _num(value, monetary=True)
 
-    def expect_field(self, name, equals=None, contains=None, matches=None, empty=None):
+    def expect_field(self, name, equals=None, contains=None, matches=None, empty=None, *, widget=None):
         deadline = time.time() + min(2.0, FIND_S)
         while True:
-            w = self.form.widget(name, for_read=True)
+            w = self.form.widget(name, for_read=True) if widget is None else widget
             actual = norm(self.form.read(name, w))
             ok, want = True, ""
             if equals is not None:
