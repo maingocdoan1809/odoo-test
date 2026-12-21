@@ -47,7 +47,7 @@ class OqaGateway:
         gate = self.environment_gate(sid)
         if gate["unresolved"]:
             raise OqaError("Unresolved environment requirements: " + ", ".join(gate["unresolved"]))
-        if self.check_environment(sid)["lang"]["mismatch"]:
+        if self.check_environment(sid, language="sync")["lang"]["mismatch"]:
             raise OqaError("Odoo language requires review")
         seen = set()
         while True:
@@ -251,6 +251,48 @@ class OqaGateway:
                 results.append({"env": env, "profile": profile, **result})
         return results
 
+    def environment_preflight(self, name: str, env: str, profile: str) -> list[dict]:
+        """Case-independent environment checks shown between upload and analysis. Reads only; nothing is written to Odoo.
+        Takes the Studio session's workspace, env and profile: the OQA session does not exist before the first analysis."""
+        data = workspace.load(name)
+        items = []
+
+        def add(item_id, label, ok, detail, required=True):
+            items.append({"id": item_id, "label": label, "ok": bool(ok), "required": required, "detail": detail})
+
+        saved = set(workspace.secret_keys(name))
+        if profile not in (data.get("profiles") or {}):
+            add("profile", f"Profile {profile}", False, f"Workspace {name} chưa có profile {profile}")
+        elif f"{env}/{profile}" not in saved:
+            add("profile", f"Profile {profile}", False, f"Chưa lưu mật khẩu cho {profile} trên môi trường {env}")
+        else:
+            add("profile", f"Profile {profile}", True, f"Đã lưu mật khẩu trên môi trường {env}")
+        rpc = None
+        try:
+            rpc = batch.rpc_for(data, env, profile)
+            add("odoo", "Kết nối Odoo", True, f"Odoo {rpc.server_version()} · {rpc.db}")
+        except (OqaError, OSError) as err:
+            url = (data.get("envs", {}).get(env) or {}).get("url") or env
+            reason = str(err).splitlines()[0][:160] if str(err) else "connection refused"
+            add("odoo", "Kết nối Odoo", False, f"Không kết nối được {url}: {reason}")
+        if rpc is not None:
+            try:
+                lang = rpc.call("res.users", "read", [[rpc.uid]], {"fields": ["lang"]})[0].get("lang")
+                add("lang", "Ngôn ngữ user Odoo", True, f"Đang là {lang}. Tự đồng bộ theo testcase khi phân tích", required=False)
+            except Exception as err:  # noqa: BLE001 - informational check
+                add("lang", "Ngôn ngữ user Odoo", False, f"Không đọc được: {str(err).splitlines()[0][:120]}", required=False)
+        site = sitemap.load(name, profile)
+        count = len((site or {}).get("actions") or [])
+        add("sitemap", "Sitemap màn hình", count > 0, f"{count} màn hình" if count else "Chưa dựng sitemap, vào Workspace để làm mới")
+        cfg = (data.get("pgadmin") or {}).get(env) or {}
+        if not cfg.get("url"):
+            add("pgadmin", "PgAdmin", False, "Workspace chưa cấu hình PgAdmin. Case đọc DB sẽ bị chặn", required=False)
+        elif not readiness._pgadmin_reachable(cfg["url"]):
+            add("pgadmin", "PgAdmin", False, f"{cfg['url']} không phản hồi. Case đọc DB sẽ bị chặn", required=False)
+        else:
+            add("pgadmin", "PgAdmin", True, f"{cfg['url']} phản hồi", required=False)
+        return items
+
     def read_sitemap(self, name: str, profile: str = "admin") -> dict:
         self._profile(workspace.load(name), profile)
         return {**(sitemap.load(name, profile) or {}), "profile": profile}
@@ -285,7 +327,8 @@ class OqaGateway:
         self.update_knowledge(name, knowledge_id, status="rejected")
 
     def new_session(self, name: str, workbook_path: Path, *, env: str = "main", profile: str = "admin",
-                    refs: Iterable[Path] = (), judge_mode: str = "selective") -> dict:
+                    refs: Iterable[Path] = (), judge_mode: str = "selective", header_read: bool = True) -> dict:
+        """header_read=False leaves the case list empty: the AI reads the workbook itself and maps it with read_layout."""
         if judge_mode not in {"selective", "all", "off"}:
             raise OqaError("Invalid judge mode")
         file = self._file(workbook_path, {".xlsx", ".xlsm"})
@@ -296,7 +339,7 @@ class OqaGateway:
             raise OqaError(f"OQA sitemap is missing for {name}/{profile}; reload it before intake")
         references = [str(self._file(ref, {".xlsx", ".xlsm", ".md", ".txt", ".pdf", ".docx"})) for ref in refs]
         try:
-            cases = workbook.read(file)
+            cases = workbook.read(file) if header_read else []
         except OqaError:
             cases = []
         sid = store.new_session(name, file, {"env": env, "profile": profile, "mode": "coordinator", "judge": judge_mode != "off", "judge_mode": judge_mode,

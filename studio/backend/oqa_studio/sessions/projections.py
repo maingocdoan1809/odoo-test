@@ -56,6 +56,18 @@ def _proposal_views(repos: Repositories, summary: SessionSummary, *, review_only
     return views
 
 
+TITLE_MAX = 160
+
+
+def display_title(value) -> str:
+    """A workbook cell can hold a row number and the whole procedure; the view must still render, so shorten it for display only."""
+    lines = [line.strip() for line in str(value or "").splitlines() if line.strip()]
+    if len(lines) > 1 and lines[0].isdigit():
+        lines = lines[1:]
+    text = " ".join(lines)
+    return text if len(text) <= TITLE_MAX else text[:TITLE_MAX - 1].rstrip() + "…"
+
+
 def detail_fields(summary: SessionSummary, drafts: list[dict], gateway: OqaGateway, root: Path,
                   repos: Repositories, *, review_only: bool = False) -> dict:
     sid = summary.oqa_session_id
@@ -67,6 +79,8 @@ def detail_fields(summary: SessionSummary, drafts: list[dict], gateway: OqaGatew
         state = native.get(case_id, {})
         result = None if state.get("status") == "RUNNING" else state.get("result")
         case = {key: value for key, value in draft["payload"].items() if key in CaseView.model_fields}
+        if "title" in case:
+            case["title"] = display_title(case["title"])
         cases.append(CaseView.model_validate(case | {
             "case_id": case_id, "revision": draft["revision"], "status": state.get("status"),
             "verdict": state.get("verdict"),
@@ -87,9 +101,11 @@ def detail_fields(summary: SessionSummary, drafts: list[dict], gateway: OqaGatew
         for row in repos.entity("permission_request").list(session_id=summary.id, decision=None) if row["expires_at"] > now
     ]
     counts = Counter(case.verdict for case in cases if case.selected and case.verdict)
+    jobs = repos.entity("job")
+    ai_busy = any(jobs.list(session_id=summary.id, status=status, limit=1) for status in ("running", "queued"))
     return {
         "cases": cases, "proposals": _proposal_views(repos, summary, review_only=review_only), "blockers": blockers, "env_gate": env_gate,
         "pending_triage": [{"caseId": cid, "reason": visible_payload(reason)} for cid, reason in triage.items()],
         "pending_reviews": [{"caseId": cid, "flags": visible_payload(flags)} for cid, flags in reviews.items()],
-        "pending_permissions": permissions, "usage": usage[0]["payload"] if usage else None, "counts": dict(counts),
+        "pending_permissions": permissions, "ai_busy": ai_busy, "usage": usage[0]["payload"] if usage else None, "counts": dict(counts),
     }

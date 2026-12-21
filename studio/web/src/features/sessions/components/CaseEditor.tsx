@@ -108,21 +108,22 @@ export function CaseEditor({
           </label>
         ))}
         {item?.analysis && (
-          <label>
-            Phân tích JSON
+          <details className="accordion">
+            <summary>Phân tích (JSON, nâng cao)</summary>
             <textarea
+              aria-label="Phân tích JSON"
               rows={10}
               name="analysis"
               defaultValue={JSON.stringify(item.analysis, null, 2)}
             />
-          </label>
+          </details>
         )}
-        <label>
+        <label className="check-row">
           <input
             name="selected"
             type="checkbox"
             defaultChecked={item?.selected ?? true}
-          />{" "}
+          />
           Chọn để chạy
         </label>
         {problem && <p role="alert">{problem}</p>}

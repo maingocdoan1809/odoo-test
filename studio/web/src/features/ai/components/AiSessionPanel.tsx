@@ -4,7 +4,6 @@ import {
   type SessionSnapshot,
 } from "../../../shared/session/snapshot";
 import { useAiActivity, type createActivity } from "../hooks/useAiActivity";
-import { AiUsageBar } from "./AiUsageBar";
 import { useState } from "react";
 import { Tabs } from "../../../shared/components";
 import type { SessionEvent, SessionAction } from "../../../shared/api/types";
@@ -16,7 +15,7 @@ type Props = {
 import { AiChatTab } from "./AiChatTab";
 import { AiActivityTab } from "./AiActivityTab";
 export function AiSessionPanel(props: Props) {
-  const { events, session, act } = props;
+  const { events, session } = props;
   const [tab, set] = useState("Chat");
   const last = [...events].reverse();
   const stored = snapshotUsage(session.usage);
@@ -26,7 +25,6 @@ export function AiSessionPanel(props: Props) {
       (!stored || e.id > session.eventCursor),
   );
   const limits = last.find((e) => e.kind === "agent.limits.updated")?.payload;
-  const turn = last.find((e) => e.turnId)?.turnId;
   const activeUsage =
     usage?.kind === "agent.usage.updated" ? usage.payload : stored;
   const provider =
@@ -37,26 +35,18 @@ export function AiSessionPanel(props: Props) {
     session.aiModel || (provider ? `Trợ lý AI · ${provider}` : "Trợ lý AI");
   return (
     <section className="panel stack ai-session-panel">
-      <div className="ai-panel-head">
-        <b>{heading}</b>
-        {provider && session.aiModel && (
-          <span className="ai-provider-chip">{provider}</span>
-        )}
-      </div>
-      <AiUsageBar usage={activeUsage} limits={limits} />
+      <small className="ai-model">
+        {heading}
+        {provider && session.aiModel ? ` · ${provider}` : ""}
+      </small>
       <PermissionRequests {...props} />
       <Tabs items={["Chat", "Hoạt động"]} value={tab} onSelect={set} />
-      <div hidden={tab !== "Chat"}>
-        <AiChatTab {...props} />
+      <div className="ai-body" hidden={tab !== "Chat" && false}>
+        <div className="ai-body-chat" hidden={tab !== "Chat"}>
+          <AiChatTab {...props} usage={activeUsage} limits={limits} />
+        </div>
+        {tab === "Hoạt động" && <AiActivityTab events={events} />}
       </div>
-      {tab === "Hoạt động" && <AiActivityTab events={events} />}
-      {turn && (
-        <button
-          onClick={() => act("/turns/" + encodeURIComponent(turn) + "/cancel")}
-        >
-          Dừng lượt AI
-        </button>
-      )}
     </section>
   );
 }

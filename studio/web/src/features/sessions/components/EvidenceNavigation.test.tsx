@@ -17,7 +17,7 @@ function viewer() {
     <MemoryRouter>
       <Cases events={[]} act={vi.fn()} error="" session={{
         id: "s", workspaceRef: "w", odooEnv: "main", odooProfile: "user",
-        aiProfileId: "a", revision: 1, updatedAt: 1, phase: "DONE", cases, eventCursor: 0,
+        aiProfileId: "a", revision: 1, updatedAt: 1, phase: "DONE", cases, eventCursor: 0, aiBusy: false,
       }} />
     </MemoryRouter>,
   );
