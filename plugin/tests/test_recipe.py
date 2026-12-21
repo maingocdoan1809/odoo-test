@@ -15,7 +15,7 @@ def write_recipe(session_id, recipe):
 
 
 def run_check(session_id, capsys):
-    code = main(["--json", "recipe", "check", session_id])
+    code = main(["--json", "recipe", "check", session_id, "--offline"])
     return code, json.loads(capsys.readouterr().out)[0]
 
 
@@ -73,10 +73,10 @@ def test_bad_recipes_are_rejected_with_the_reason(name, session_id, capsys):
 
 def test_approve_records_the_digest_and_refuses_a_bad_recipe(session_id, capsys):
     write_recipe(session_id, mutate(BAD["duplicate id"][0]))
-    assert main(["recipe", "approve", session_id]) == 2
+    assert main(["recipe", "approve", session_id, "--offline"]) == 2
     assert not (session.find(session_id) / "approval.json").exists()
     write_recipe(session_id, GOOD)
-    assert main(["recipe", "approve", session_id]) == 0
+    assert main(["recipe", "approve", session_id, "--offline"]) == 0
     approval = home.read_json(session.find(session_id) / "approval.json")
     assert approval["digests"] == {"TC-SO-01": check.digest(GOOD)}
 

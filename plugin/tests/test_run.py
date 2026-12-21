@@ -60,7 +60,7 @@ def fake_browser(monkeypatch, ready_home):
 def approved_session(session_id):
     from tests.test_recipe import write_recipe as write
     write(session_id, GOOD)
-    assert main(["recipe", "approve", session_id]) == 0
+    assert main(["recipe", "approve", session_id, "--offline"]) == 0
     return session.find(session_id)
 
 
