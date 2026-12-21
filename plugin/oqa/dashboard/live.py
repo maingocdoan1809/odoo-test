@@ -9,7 +9,7 @@ from urllib.parse import parse_qs  # noqa: F401  (query dicts come from server.p
 
 from .. import home
 from ..errors import OqaError
-from .server import Page, serve
+from .server import Page, open_url, serve
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>oqa live</title>
 <style>
@@ -130,8 +130,7 @@ def start_live(folder: Path, open_browser=True) -> str:
         info = home.read_json(folder / "live.json")
         if info:
             if open_browser:
-                import webbrowser
-                webbrowser.open(info["url"])
+                open_url(info["url"])
             return info["url"]
         time.sleep(0.1)
     raise OqaError("The live view did not start.")
