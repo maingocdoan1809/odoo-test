@@ -133,8 +133,8 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
 const liveEntry=(current:NonNullable<SessionDetail['run']['current']>):Logged=>({...current,case:current.case,at:0,running:true});
 function PausedPanel({paused}:{paused:NonNullable<SessionDetail['run']['paused']>}){
  return <Paper elevation={0} className="product-card paused-card"><div className="product-card-top"><h2>Tạm dừng ở {paused.case} · {paused.command}</h2><State kind="pause"/></div>
-  <p>{paused.error}</p><code className="quote muted">{commandLine(paused.op,paused.args)}</code>
-  <small>Control đang hiện: {paused.controls.slice(0,12).map(c=>c.name||c.label).filter(Boolean).join(', ')||'không có'}</small></Paper>;
+  <p>{paused.error??'Một lệnh không tìm thấy control.'}</p><code className="quote muted">{commandLine(paused.op,paused.args)}</code>
+  <small>Control đang hiện: {(paused.controls??[]).slice(0,12).map(c=>c.name||c.label).filter(Boolean).join(', ')||'không có'}</small></Paper>;
 }
 function StepCommand({entry}:{entry:Logged}){
  return <div className="step-command" aria-label="Lệnh đang chạy">

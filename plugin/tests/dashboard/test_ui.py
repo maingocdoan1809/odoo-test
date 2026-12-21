@@ -7,6 +7,8 @@ import pytest
 from oqa import home, session
 from oqa.dashboard import app, inbox
 from make_workbook import sample
+from recipes import GOOD
+from tests.test_recipe import write_recipe
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -94,9 +96,8 @@ def test_while_the_agent_analyses_the_input_is_hidden_and_its_steps_and_thoughts
     page.get_by_text("E5:E7 gộp ô, ba dòng đánh số nên là ba bước").wait_for()
     page.get_by_text("Suy nghĩ của agent").wait_for()
     inbox.note(request["id"], "Gửi analysis")
-    inbox.finish(request["id"], True, "Đã lưu 1 case", {"analysis": "a-1"})
+    inbox.finish(request["id"], True, "Đã lưu 1 case")                                              # no analysis id: the page has nowhere to go
     page.get_by_role("heading", name="Đã phân tích xong").wait_for()
-    page.get_by_role("button", name="Xem phân tích").wait_for()
     assert page.get_by_text("Kéo file Excel vào đây").count() == 0
     page.get_by_role("button", name="Phân tích file khác").click()
     page.get_by_text("Kéo file Excel vào đây").wait_for()                                           # a finished request no longer blocks the next upload
@@ -114,3 +115,49 @@ def test_a_failed_analysis_shows_the_reason_and_lets_the_user_try_again(page, od
     page.get_by_text("File không có sheet nào đọc được").wait_for()
     page.get_by_role("button", name="Phân tích file khác").click()
     page.get_by_text("Kéo file Excel vào đây").wait_for()
+
+
+def current(page):
+    return page.evaluate("location.hash")
+
+
+def test_a_finished_analysis_moves_the_page_to_the_analyze_step(page, started, session_id, ready_home, tmp_path):
+    analysis_id, _ = started                                                                          # session_id stored this analysis
+    page.goto(page.base + "/w/rtd")
+    page.set_input_files("input[type=file]", str(sample(tmp_path / "ban-hang.xlsx")))
+    page.get_by_role("heading", name="Đang phân tích testcase").wait_for()
+    inbox.finish(inbox.take_next()["id"], True, "Đã lưu", {"analysis": analysis_id})
+    page.wait_for_function("hash => location.hash === hash", arg=f"#/w/rtd/a/{analysis_id}")
+    page.get_by_text("Xác nhận báo giá").first.wait_for()
+
+
+def test_finished_recipes_move_to_review_approval_moves_to_run_and_a_finished_run_moves_to_the_report(page, session_id, started, tmp_path):
+    from oqa.cli import main
+    analysis_id, _ = started
+    write_recipe(session_id, GOOD)
+    page.goto(page.base + f"/w/rtd/a/{analysis_id}")
+    request = inbox.create("start", {"workspace": "rtd", "analysis": analysis_id})
+    page.get_by_role("heading", name="Đang soạn recipe").wait_for()
+    inbox.take_next()
+    inbox.finish(request["id"], True, "Đã soạn", {"session": session_id})
+    page.wait_for_function("hash => location.hash === hash", arg=f"#/w/rtd/s/{session_id}/review")
+    page.get_by_role("heading", name="Duyệt recipe").wait_for()
+    page.wait_for_timeout(2500)                                                                        # the page has seen "not approved yet"
+    assert main(["recipe", "approve", session_id, "--offline"]) == 0
+    page.wait_for_function("hash => location.hash === hash", arg=f"#/w/rtd/s/{session_id}/run")
+    folder = session.find(session_id)
+    home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PAUSED", "cursor": 2, "steps": {}, "paused": {"case": "TC-SO-01", "command": "c3"}})
+    page.get_by_text("Phiên đã tạm dừng").wait_for()
+    home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PASS", "cursor": 4, "steps": {}, "paused": None})
+    home.write_json(folder / "results" / "TC-SO-01.json", {"id": "TC-SO-01", "status": "PASS", "reason": "", "steps": [], "paused": None})
+    page.wait_for_function("hash => location.hash === hash", arg=f"#/w/rtd/s/{session_id}/report")
+
+
+def test_opening_the_page_on_old_results_does_not_jump_anywhere(page, started, ready_home):
+    analysis_id, _ = started
+    done = inbox.create("analyze", {"workspace": "rtd", "file": "/x.xlsx"})
+    inbox.take_next()
+    inbox.finish(done["id"], True, "old", {"analysis": analysis_id})
+    page.goto(page.base + "/w/rtd")
+    page.wait_for_timeout(3500)
+    assert current(page) == "#/w/rtd"

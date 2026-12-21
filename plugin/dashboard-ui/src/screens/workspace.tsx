@@ -115,31 +115,37 @@ export function WorkspaceView({workspace,requests,agent,onCopy,onSession,onAnaly
   <Heading title={workspace.name} sub="Cấu hình workspace, phân tích testcase và lịch sử kiểm thử."
    action={<Control tone="filled" disabled={busy!==''} onClick={()=>run('check',async()=>setChecks((await actions.checkWorkspace(workspace.name)).checks))}>{busy==='check'?'Đang kiểm tra':'Kiểm tra kết nối'}</Control>}/>
   {error&&<Alert severity="error" sx={{mb:2}}>{error}</Alert>}
-  <div className="product-grid">
-   <Paper elevation={0} className="product-card connection-card">
-    <div className="product-card-top"><h2>Thông tin kết nối</h2><DnsRounded className="mi"/></div>
-    <dl className="connection-values">{rows.map(([label,value])=><div key={label}><dt>{label}</dt><dd><code>{value}</code></dd></div>)}</dl>
-    <div className="toolbar"><Control tone="tonal" disabled={busy!==''} onClick={()=>run('sitemap',async()=>{await actions.buildSitemap(workspace.name)})}>{busy==='sitemap'?'Đang dựng sitemap':'Dựng lại sitemap'}</Control></div>
-   </Paper>
-   <Paper elevation={0} className="product-card readiness-card">
-    <div className="product-card-top"><h2>Kiểm tra kết nối</h2><FactCheckRounded className="mi"/></div>
-    {checks?checks.map(check=><div className="verification-row" key={check.name}><Disc kind={check.ok?'ok':'fail'}/><span>{check.name}</span><small>{check.detail}</small></div>)
-     :<p className="muted">Bấm "Kiểm tra kết nối" để đăng nhập từng môi trường và profile.</p>}
-   </Paper>
+  <div className="workspace-grid">
+   <div className="workspace-col" aria-label="Cấu hình">
+    <Paper elevation={0} className="product-card connection-card">
+     <div className="product-card-top"><h2>Thông tin kết nối</h2><DnsRounded className="mi"/></div>
+     <dl className="connection-values">{rows.map(([label,value])=><div key={label}><dt>{label}</dt><dd><code>{value}</code></dd></div>)}</dl>
+     <div className="toolbar"><Control tone="tonal" disabled={busy!==''} onClick={()=>run('sitemap',async()=>{await actions.buildSitemap(workspace.name)})}>{busy==='sitemap'?'Đang dựng sitemap':'Dựng lại sitemap'}</Control></div>
+    </Paper>
+    <Paper elevation={0} className="product-card readiness-card">
+     <div className="product-card-top"><h2>Kiểm tra kết nối</h2><FactCheckRounded className="mi"/></div>
+     {checks?checks.map(check=><div className="verification-row" key={check.name}><Disc kind={check.ok?'ok':'fail'}/><span>{check.name}</span><small>{check.detail}</small></div>)
+      :<p className="muted">Bấm "Kiểm tra kết nối" để đăng nhập từng môi trường và profile.</p>}
+    </Paper>
+   </div>
+   <div className="workspace-col" aria-label="Phân tích testcase">
+    <UploadCard workspace={workspace} agent={agent} request={lastAnalyze} onAnalysis={onAnalysis}/>
+    <Paper elevation={0} className="product-card session-card">
+     <div className="product-card-top"><h2>Phân tích đã lưu</h2><small>{workspace.analyses.length} file</small></div>
+     {workspace.analyses.length?workspace.analyses.map(a=><ButtonBase className="workspace-session-row" key={a.id} onClick={()=>onAnalysis(a.id)}>
+      <code>{a.id}</code><span>{a.file}</span><small>{a.analysed?a.ready+' sẵn sàng · '+a.needsInfo+' cần thông tin':'chưa có analysis'}</small><ChevronRightRounded className="mi"/>
+     </ButtonBase>):<p className="muted">Chưa có file nào được phân tích.</p>}
+    </Paper>
+   </div>
+   <div className="workspace-col" aria-label="Phiên kiểm thử">
+    <Paper elevation={0} className="product-card session-card">
+     <div className="product-card-top"><h2>Phiên kiểm thử</h2><small>{workspace.sessions.length} phiên</small></div>
+     {workspace.sessions.length?workspace.sessions.map(s=><ButtonBase className="workspace-session-row" key={s.id} onClick={()=>onSession(s.id)}>
+      <code>{s.id}</code><span>{s.source}</span><small>{dateTime(s.created)}</small><State kind={sessionState(s)}/>
+     </ButtonBase>):<p className="muted">Workspace này chưa có session.</p>}
+    </Paper>
+   </div>
   </div>
-  <UploadCard workspace={workspace} agent={agent} request={lastAnalyze} onAnalysis={onAnalysis}/>
-  <Paper elevation={0} className="product-card session-card">
-   <div className="product-card-top"><h2>Phân tích đã lưu</h2><small>{workspace.analyses.length} file</small></div>
-   {workspace.analyses.length?workspace.analyses.map(a=><ButtonBase className="workspace-session-row" key={a.id} onClick={()=>onAnalysis(a.id)}>
-    <code>{a.id}</code><span>{a.file}</span><small>{a.analysed?a.ready+' sẵn sàng · '+a.needsInfo+' cần thông tin':'chưa có analysis'}</small><ChevronRightRounded className="mi"/>
-   </ButtonBase>):<p className="muted">Chưa có file nào được phân tích.</p>}
-  </Paper>
-  <Paper elevation={0} className="product-card session-card">
-   <div className="product-card-top"><h2>Phiên kiểm thử</h2><small>{workspace.sessions.length} phiên</small></div>
-   {workspace.sessions.length?workspace.sessions.map(s=><ButtonBase className="workspace-session-row" key={s.id} onClick={()=>onSession(s.id)}>
-    <code>{s.id}</code><span>{s.source}</span><small>{dateTime(s.created)}</small><State kind={sessionState(s)}/>
-   </ButtonBase>):<p className="muted">Workspace này chưa có session.</p>}
-  </Paper>
   <Next text="Kiểm tra lại cấu hình workspace." command={'oqa workspace check '+workspace.name} onCopy={onCopy}/>
  </>;
 }
