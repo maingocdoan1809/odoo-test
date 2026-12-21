@@ -27,6 +27,10 @@ Một binary `oqa`, mỗi skill ứng với một nhóm lệnh. Mọi lệnh in 
 | `start` | `oqa start NAME --analysis ID` | Tạo session, đóng băng analysis, in `session_id` |
 | | `oqa recipe check SID [--case C]` | Kiểm tra recipe AI soạn (kiểu, tham chiếu, thao tác cho phép) |
 | | `oqa recipe approve SID` | Người dùng duyệt, ghi digest. Sau bước này recipe không đổi |
+| | `oqa browser open --ws NAME [--name N] [--headed]` | Mở một browser đã đăng nhập Odoo, giữ sống ở nền để khảo sát |
+| | `oqa browser do OP --args '{…}' [--name N]` | Thực hiện một thao tác UI giống hệt một lệnh recipe (`menu`, `open`, `set`, `click`, `expect.field`…). In kết quả và cho phép dán nguyên lệnh vào recipe |
+| | `oqa browser snapshot [--name N]` | In màn hình hiện tại: model, view, field (widget, giá trị, có sửa được không), nút, dialog |
+| | `oqa browser shot --caption TEXT`, `oqa browser state`, `oqa browser close` | Chụp ảnh, xem URL/model/view, đóng browser |
 | `run` | `oqa run SID [--case C] [--headed]` | Chạy các recipe đã duyệt |
 | | `oqa run SID --resume` | Chạy tiếp sau khi AI đã ghi bản sửa |
 | | `oqa run SID --stop` | Dừng, đối soát lệnh đang chạy |
@@ -70,12 +74,21 @@ Hai pha, vì AI không nên tự tạo script cho từng file.
 3. `oqa recipe check`: loại ID trùng, tham chiếu `{"ref":…}` tới đầu ra chưa có, sai kiểu tham số, thao tác ngoài danh sách cho phép (không có sleep), tên field/nút không phải tên kỹ thuật (chặn selector CSS), mỗi bước có kỳ vọng phải có đúng một lệnh kiểm tra UI trong `expected`, mỗi lệnh kiểm tra phải nằm trong `expected`. Case `needs_info` không có recipe.
 4. Người dùng xem tóm tắt (số case, số lệnh, lệnh ghi dữ liệu) rồi `oqa recipe approve`. Hệ thống ghi `approval.json` chứa digest sha256 của từng recipe.
 
+### 3.4b browser (khảo sát Odoo)
+
+Agent dùng nhóm này để biết màn hình thật trước khi soạn recipe, và để thử từng lệnh.
+
+1. `oqa browser open --ws rtd`: đăng nhập bằng profile của workspace, mở daemon nền giữ browser, ghi `browsers/<name>.json` (cổng loopback, token). Chạy lại với cùng `--name` thì dùng lại.
+2. `oqa browser do menu --args '{"path":"Bán hàng > Báo giá"}'`: tên thao tác và đối số y hệt recipe, cùng bộ kiểm tra `recipe/ops.py`. Trả `status` (`ok`, `mismatch`, `refused`, `locator`, `unknown`) và `actual`.
+3. `oqa browser snapshot`: cho agent thấy tên kỹ thuật của field và nút để viết recipe, thay vì đoán.
+4. Browser chỉ ghi dữ liệu khi lệnh `do` được gọi. `snapshot`, `state`, `shot` không đổi gì.
+
 ### 3.5 run
 
 Theo cơ chế Hybrid hiện có (R1–R4 ở `studio-hybrid:docs/OQA-HYBRID-PLAN.md`), rút gọn còn những phần CLI cần.
 
 1. Kiểm tra digest từng recipe khớp `approval.json`. Lệch thì dừng.
-2. Mở một browser cho mỗi nhóm case cùng workspace, môi trường, profile, ngôn ngữ. Case đổi cài đặt toàn cục chạy riêng, tuần tự.
+2. Mở (hoặc dùng lại) daemon giữ browser của session. Engine chạy trong tiến trình `oqa run`, gửi từng lệnh sang daemon. Tiến độ ghi vào `run-state.json` sau mỗi lệnh, nên tạm dừng rồi `--resume` ở một tiến trình mới vẫn tiếp tục đúng lệnh đang dừng. v3.0 chạy các case tuần tự trong một browser.
 3. Với từng lệnh: ghi ý định vào journal (fsync) → thực hiện một thao tác UI → ghi kết quả, đầu ra và cursor mới trong cùng giao dịch. Mỗi lệnh `shot` lưu ảnh vào `evidence/<case>/`.
 4. Lỗi kỹ thuật (không tìm thấy control, timeout đọc): thử lại một lần. Vẫn lỗi thì case sang PAUSED, ghi `repair/<case>.request.json` (script liên quan, lỗi, snapshot màn hình, ảnh), lệnh thoát với code 20. Agent ghi `repair/<case>.patch.json`, chạy `oqa run SID --resume`. Chỉ được sửa cách định vị hoặc thao tác tương đương ở lệnh chưa chạy. Cấm sửa kỳ vọng, dữ liệu, thêm lệnh ghi. Tối đa hai lần sửa mỗi lệnh.
 5. Lệnh có thể ghi mà không rõ kết quả (timeout, mất kết nối): case sang BLOCKED, khóa mọi lệnh ghi, không tự gửi lại. Người dùng xem trên Odoo rồi chạy lại case. Tự đối soát bằng marker và postcondition như thiết kế cũ để sau 3.0. Không lặp lại Save để chụp ảnh.
@@ -219,10 +232,12 @@ plugin/oqa/
     rpc.py  sitemap.py   chỉ đọc, dùng cho workspace check, sitemap, form plan
   recipe/
     schema.py  check.py  approve.py   kiểu, tham chiếu, digest
-  hybrid/
-    journal.py  runner.py  repair.py  tiếp nối từ code cũ
   browser/
-    daemon.py  ui.py     Playwright, lệnh UI theo role/label/text
+    daemon.py            tiến trình nền giữ Playwright, API loopback có token
+    client.py            gọi daemon
+    driver.py            thực hiện từng thao tác trên Odoo
+  run/
+    engine.py  journal.py  repair.py  state.py
   report/
     xlsx.py              result.json + evidence -> report.xlsx
   dashboard/
