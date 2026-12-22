@@ -19,6 +19,7 @@ const titles:Record<RequestInfo['type'],[string,string,string]>={
  analyze:['Đang phân tích testcase','Đã phân tích xong','Không phân tích được'],
  answer:['Đang phân tích lại theo câu trả lời','Đã phân tích lại','Không phân tích lại được'],
  start:['Đang soạn recipe','Đã soạn recipe xong','Không soạn được recipe'],
+ look:['Đang xem ảnh','Đã chấm xong ảnh','Chưa chấm được ảnh'],
  repair:['Đang sửa lệnh bị dừng','Đã gửi bản sửa','Không sửa được lệnh'],
 };
 // Re-render every second while something is running, so the elapsed time moves.

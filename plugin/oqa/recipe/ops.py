@@ -44,7 +44,15 @@ OPS = {
     "label.choose": (("label", "option"), ()),
     "row.click": (("text", "label"), ()),
     "download": (("label",), ()),
-    "expect.file": ((), ("contains", "absent", "count", "split")),
+    "expect.file": ((), ("contains", "absent", "count", "split", "header", "rows")),
+    "expect.columns": (("labels",), ()),
+    "expect.sorted": (("field",), ("direction",)),
+    "expect.choices": (("source", "contains"), ("unique",)),
+    "expect.state": (("name",), ("visible", "readonly", "required")),
+    "expect.control": (("label",), ("visible", "enabled")),
+    "expect.page": (("first", "last", "total"), ()),
+    "expect.groups": (("counts",), ()),
+    "read.count": ((), ()),
     "sort": (("field",), ("direction",)),
     "pager": (("first",), ("last",)),
     "group_by": (("field",), ()),
@@ -59,16 +67,20 @@ OPS = {
     "window": (("number",), ()),
     "account": (("profile",), ()),
     "shot": (("caption",), ()),
+    "look": (("ask",), ()),
 }
 RUN_KEY = "{run}"                                          # in any text argument: replaced by the key of the attempt, so names never repeat
-NO_WRITE = {"read", "shot", "tab", "search", "where", "filter", "group", "clear", "sort", "pager", "group_by", "filter.fields", "export.fields", "export.add_all", "window", "account"}
+NO_WRITE = {"look", "read", "read.count", "shot", "tab", "search", "where", "filter", "group", "clear", "sort", "pager", "group_by", "filter.fields", "export.fields", "export.add_all", "window", "account"}
 SHOWS = {"back", "open", "menu", "new", "tab", "row.open"}         # may write by the rules of approval, but only move around
 KEYS = ("Tab", "Shift+Tab", "Enter", "Escape")
-NUMBERS = ("first", "last", "times", "number")
-BOOLEAN = {"enabled", "selected", "open_unique", "current_page", "expect_error", "empty", "confirm", "accepted", "default", "shared"}
+NUMBERS = ("first", "last", "times", "number", "total", "rows")
+BOOLEAN = {"enabled", "selected", "open_unique", "current_page", "expect_error", "empty", "confirm", "accepted", "default", "shared", "visible", "readonly", "required", "unique"}
 ONE_OF = {"expect.field": {"equals", "contains", "matches", "empty"}, "expect.visible": {"button", "field", "view"},
           "expect.absent": {"button", "field", "text"}}
-TEXT_LISTS = {"expect.rows": ("contains", "absent"), "expect.file": ("contains", "absent", "split")}
+TEXT_LISTS = {"expect.rows": ("contains", "absent"), "expect.file": ("contains", "absent", "split", "header"), "expect.columns": ("labels",),
+              "expect.choices": ("contains",)}
+READS = {"read", "read.count"}                              # their value can be used by a later command as {"ref": id}
+SOURCES = ("filter", "group", "export")
 IDENT = re.compile(r"[a-zA-Z][a-zA-Z_0-9.]*\Z")
 FIELD = re.compile(r"[a-zA-Z][a-zA-Z_0-9]*\Z")
 TECHNICAL = ("name", "field", "model", "button")
@@ -78,14 +90,18 @@ def check_text_lists(op, args):
     """The checks that take lists of texts need at least one, and only texts in it."""
     keys = TEXT_LISTS[op]
     given = [args[key] for key in keys if args.get(key)]
-    if not given and type(args.get("count")) is not int:
+    if not given and type(args.get("count")) is not int and "rows" not in args:
         raise ValueError(f"{op} needs one of {', '.join(keys)}")
     if any(not isinstance(texts, list) or not all(isinstance(t, str) and t for t in texts) for texts in given):
         raise ValueError(f"{op}: {', '.join(keys)} are lists of texts")
 
 
+def is_ref(value):
+    return isinstance(value, dict) and set(value) == {"ref"}
+
+
 def is_assertion(op, args):
-    return op.startswith("expect.") or (op == "save" and bool(args.get("expect_error")))
+    return op == "look" or op.startswith("expect.") or (op == "save" and bool(args.get("expect_error")))
 
 
 def may_write(op, args):
@@ -128,10 +144,20 @@ def check_new_args(op, args):
         raise ValueError(f"press: key must be one of {', '.join(KEYS)}")
     if op == "account" and not (isinstance(args["profile"], str) and IDENT.fullmatch(args["profile"].replace("-", "_"))):
         raise ValueError("account: profile is the name of a profile of the workspace, never a login or a password")
-    if op == "sort" and args.get("direction", "ascending") not in ("ascending", "descending"):
-        raise ValueError("sort: direction must be ascending or descending")
-    if any(key in args and (type(args[key]) is not int or args[key] < 1) for key in NUMBERS):
-        raise ValueError(f"{op}: {', '.join(NUMBERS)} must be whole numbers from 1")
+    if op == "look" and not (isinstance(args["ask"], str) and args["ask"].strip()):
+        raise ValueError("look: ask is the question the picture answers")
+    if op == "expect.choices" and args["source"] not in SOURCES:
+        raise ValueError(f"expect.choices: source must be one of {', '.join(SOURCES)}")
+    if op == "expect.groups" and not (isinstance(args["counts"], dict) and args["counts"] and all(type(n) is int for n in args["counts"].values())):
+        raise ValueError('expect.groups: counts is {"<group label>": <records>}')
+    if op in {"expect.state", "expect.control"} and len(args.keys() - {"op"}) < 2:
+        raise ValueError(f"{op} needs at least one state to compare")
+    if op in {"sort", "expect.sorted"} and args.get("direction", "ascending") not in ("ascending", "descending"):
+        raise ValueError(f"{op}: direction must be ascending or descending")
+    for key in NUMBERS:
+        least = 0 if key in ("total", "rows") else 1
+        if key in args and not is_ref(args[key]) and (type(args[key]) is not int or args[key] < least):
+            raise ValueError(f"{op}: {key} must be a whole number from {least}")
 
 
 def _check_types(op, args):

@@ -21,7 +21,7 @@ def _json_value(value):
 def command_name(command, args):
     """`row` with op `open` is the operation `row.open`."""
     leaf = args.get("op")
-    return f"{command}.{leaf}" if command in {"row", "line", "dialog", "expect", "chatter", "label", "filter", "favorite", "export"} and isinstance(leaf, str) else command
+    return f"{command}.{leaf}" if command in {"row", "line", "dialog", "expect", "chatter", "label", "filter", "favorite", "export", "read"} and isinstance(leaf, str) else command
 
 
 class Dispatcher:
@@ -106,7 +106,7 @@ class Dispatcher:
                     value = self._state()
                 elif command == "controls":
                     value = self._controls(args["field"])
-                elif command == "read":
+                elif name == "read":
                     from ..ui.errors import norm
                     field = args["field"]
                     value = norm(self.o.form.read(field, self.o.form.widget(field, for_read=True)))
@@ -170,7 +170,9 @@ def _expected(name, args):
     if name in {"expect.absent", "expect.visible"}:
         return name.split(".")[1]
     if name in {"expect.rows", "expect.file"}:
-        return {k: args[k] for k in ("contains", "absent", "count", "split") if k in args}
+        return {k: args[k] for k in ("contains", "absent", "count", "split", "header", "rows") if k in args}
     if name == "expect.tooltip":
         return args["contains"]
+    if name.split(".")[1] in {"columns", "sorted", "choices", "state", "control", "page", "groups"}:
+        return {k: v for k, v in args.items() if k != "op"}
     return next((args[k] for k in ("equals", "n", "text", "contains", "matches", "empty") if k in args), None)

@@ -17,6 +17,7 @@ from .expect import Expects, FIND_S
 from .form_memory import FormMemory
 from .free import Free
 from .identity import Identity
+from .list_checks import ListChecks
 from .intent import Intent
 from .proof import Proof, forms
 from .shadow import Shadow
@@ -30,7 +31,7 @@ SETTLE_S = 8.0          # max wait for Odoo to go quiet; then we act anyway and 
 STANDARD_VIEWS = ("form", "kanban", "list", "hierarchy", "calendar", "pivot", "graph", "activity")
 
 
-class Odoo(Identity, Pointer, FormMemory, Expects, Proof):
+class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
     intent = Intent()                                   # nothing required until a plan says so
     shadow = None                                       # the form simulation, set by __init__
     compact_evidence = False

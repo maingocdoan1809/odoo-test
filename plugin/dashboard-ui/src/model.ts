@@ -11,7 +11,7 @@ export type WorkspaceInfo={
  sitemap:{builtAt:string;actions:number}|null;sessions:SessionInfo[];analyses:AnalysisInfo[];
 };
 export type RequestInfo={
- id:string;type:'bd'|'analyze'|'answer'|'start'|'repair';skill:string;params:Record<string,string>;status:'pending'|'running'|'done'|'failed';
+ id:string;type:'bd'|'analyze'|'answer'|'start'|'repair'|'look';skill:string;params:Record<string,string>;status:'pending'|'running'|'done'|'failed';
  created:number;updated:number;messages:{at:number;text:string;kind?:'step'|'thought'}[];result:unknown;
 };
 // The agent has not finished this request yet.
@@ -24,14 +24,14 @@ export type Question={ref:string;quote:string;text:string};
 type DesignReference=Source&{screen:string;step:number|null;source:string;conflict:string;resolution:string};
 export type AnalysisCase={bd_note?:string;bd_refs?:DesignReference[];id:string;title:string;sheet:string;verdict:'ready'|'needs_info'|'skip';role:string;precondition:string;data:string;steps:StepDef[];questions:Question[];skip_reason:string};
 export type Answer={case:string;question:string;ref:string;answer:string;at:number};
-export type AnalysisDetail={currentSession:string|null;id:string;workspace:string;analysed:boolean;total:number|null;answers:Answer[];skipped:string[];analysis:{source:{file:string};cases:AnalysisCase[]}|null;sheets:{name:string;hidden:boolean;cells:number}[]};
+export type AnalysisDetail={scripts:Record<string,Record<string,string>|null>;currentSession:string|null;id:string;workspace:string;analysed:boolean;total:number|null;answers:Answer[];skipped:string[];analysis:{source:{file:string};cases:AnalysisCase[]}|null;sheets:{name:string;hidden:boolean;cells:number}[]};
 
 export type RecipeCase=AnalysisCase&{handoff?:boolean;checks:Check[];index:number;recipe:boolean;commands:number;writes:number;problems:string[];approved:boolean;changed:boolean};
 export type Logged={case:string;step:number;command:string;op:string;input:unknown;at:number;running:boolean;ok?:boolean;message?:string|null;data?:unknown;actual?:unknown;ms?:number;evidence?:string[]};
 // One comparison made by the tool: an approved assertion of a recipe, or its outcome on screen.
 export type Check={op:string;args:Record<string,unknown>;step?:number;ok?:boolean;actual?:unknown};
-export type StepResult={judged_by?:'tool'|'ai';checks?:Check[];n:number;action:string;expected:string;actual:string|null;status:'PASS'|'FAIL'|'BLOCKED'|'DONE'|'NOT_RUN';shots:string[];commands:{id:string;op:string;status:string}[]};
-export type PausedInfo={mode?:'drive';remaining?:number[];case:string;command:string;op:string;args:unknown;error:string;controls:{ref?:string;name?:string;label?:string}[];screenshot:string};
+export type StepResult={judged_by?:'tool'|'ai';checks?:Check[];n:number;action:string;expected:string;actual:string|null;status:'PASS'|'FAIL'|'BLOCKED'|'DONE'|'NOT_RUN'|'LOOK';shots:string[];commands:{id:string;op:string;status:string}[]};
+export type PausedInfo={mode?:'drive'|'look';remaining?:number[];case:string;command:string;op:string;args:unknown;error:string;controls:{ref?:string;name?:string;label?:string}[];screenshot:string};
 export type CaseResult={id:string;status:'PASS'|'FAIL'|'BLOCKED'|'STOPPED'|'RUNNING'|'PAUSED';reason:string;steps:StepResult[];ai_judged?:number[];paused:PausedInfo|null};
 export type RunBlock={total:number;done:number;elapsed:number;startedAt:number|null;active:{case:string;step:number|null;command:string|null;op:string|null;input:unknown}[];paused:PausedInfo|null;job:{id:string;status:string}|null};
 export type SessionDetail={
@@ -52,6 +52,7 @@ export function stepStatus(result:CaseResult|undefined,n:number,live:boolean):St
  if(!step||step.status==='NOT_RUN')return 'idle';
  if(step.status==='FAIL')return 'fail';
  if(step.status==='BLOCKED')return 'block';
+ if(step.status==='LOOK')return 'info';
  if(live&&result?.status==='PAUSED'&&n===Math.max(...result.steps.filter(s=>s.status!=='NOT_RUN').map(s=>s.n)))return 'pause';
  return 'ok';
 }

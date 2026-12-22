@@ -1,6 +1,7 @@
 """Run the selected cases: one browser for the user and the AI, and more beside it for the cases that need neither."""
 import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from .. import home, session
@@ -69,27 +70,52 @@ def reset(folder, case_id=None):
 
 def independent(recipe) -> bool:
     """A case that may run beside others: a complete script that writes nothing, or only records named with the key of its own attempt."""
-    if recipe is None or recipe.get("handoff"):
+    if recipe is None or recipe.get("handoff") or recipe.get("alone"):
         return False
+    return repeatable(recipe)
+
+
+def repeatable(recipe) -> bool:
+    """The script can start over: its records carry the key of the attempt, so a second one meets nothing the first one left."""
     writes = any(ops.may_write(c["op"], c.get("args", {})) and c["op"] not in ops.SHOWS for c in recipe["commands"])
     return not writes or ops.RUN_KEY in json.dumps(recipe["commands"])
+
+
+WAIT = object()
+
+
+def alone(recipe) -> bool:
+    return bool(recipe and recipe.get("alone"))
+
+
+def waits_elsewhere(folder, case_id, state, resume) -> bool:
+    """A paused case that needs no browser now: its pictures wait for the AI, or it was set aside and nobody repaired it yet."""
+    if not state or state["status"] != PAUSED:
+        return False
+    if (state.get("paused") or {}).get("mode") == "look":
+        return True
+    return bool(state.get("aside")) and not (resume and session.patch_file(folder, case_id).is_file())
 
 
 class SessionRun:
     """The cases of one `oqa run` and the browsers (slots) that share them.
 
     Slot 1 takes the cases in workbook order. The other slots, without a window, take only independent cases. A case that pauses keeps its
-    browser on the screen where it stopped, so that slot takes no more cases, while the others finish theirs.
+    browser on the screen where it stopped, so that slot takes no more cases, while the others finish theirs. Only a pause that needs the live
+    screen does so: a script that can start over is set aside with its picture, and its browser goes on.
     """
 
     def __init__(self, sid, folder, meta, cases, headed, resume, report):
         self.sid, self.folder, self.meta, self.headed, self.resume, self.report = sid, folder, meta, headed, resume, report
         self.journal, self.stop_flag, self.lock = Journal(folder / "journal.jsonl"), folder / "stop", threading.Lock()
         self.results, self.button_fixes, self.waiting, self.started, self.halted = {}, [], [], {}, False
+        self.working = 0                                                 # slots in the middle of a case
         for case, recipe in cases:
             state = home.read_json(session.state_file(folder, case["id"]))
             if state and state["status"] not in (RUNNING, PAUSED):
                 self.results[case["id"]] = home.read_json(folder / "results" / f"{case['id']}.json")
+            elif waits_elsewhere(folder, case["id"], state, resume):
+                self.results[case["id"]] = result_of(case, state)
             else:
                 self.waiting.append((case, recipe, state))
         # Only cases with an agent patch can teach a correction. Most sessions never have one.
@@ -100,27 +126,46 @@ class SessionRun:
 
     def slots(self, parallel):
         """The slots worth opening: those that hold a half-done case, slot 1, and as many more as there are independent cases for."""
-        held = {state.get("browser", 1) for _, _, state in self.waiting if state}
-        fresh = sum(state is None and independent(recipe) for _, recipe, state in self.waiting)
+        held = {state.get("browser", 1) for _, _, state in self.waiting if state and not state.get("aside")}
+        fresh = sum((state is None or bool(state.get("aside"))) and independent(recipe) for _, recipe, state in self.waiting)
         return sorted(held | set(range(1, min(parallel, max(fresh, 1)) + 1)))
 
     def take(self, slot):
         """The next case for this slot: one it left half done, else the first it may run."""
         with self.lock:
-            own = next((row for row in self.waiting if row[2] and row[2].get("browser", 1) == slot), None)
-            row = own or next((row for row in self.waiting if row[2] is None and (slot == 1 or independent(row[1]))), None)
-            if row is None or self.halted:
+            own = next((row for row in self.waiting if row[2] and not row[2].get("aside") and row[2].get("browser", 1) == slot), None)
+            row = own or next((row for row in self.waiting if (row[2] is None or row[2].get("aside")) and not alone(row[1])
+                               and (slot == 1 or independent(row[1]))), None)
+            if self.halted:
+                return None
+            if row is None and slot == 1 and self.waiting:                       # what is left may not run beside others
+                row = next((row for row in self.waiting if alone(row[1])), None)
+                if row and self.working:
+                    return WAIT
+            if row is None:
                 return None
             self.waiting.remove(row)
+            self.working += 1
             return row
+
+    def halt(self):
+        """The slots end after their current case."""
+        self.halted = True
 
     def work(self, slot):
         try:
             while row := self.take(slot):
-                if not self.run_case(slot, *row):
-                    return
+                if row is WAIT:
+                    time.sleep(0.2)
+                    continue
+                try:
+                    if not self.run_case(slot, *row):
+                        return
+                finally:
+                    with self.lock:
+                        self.working -= 1
         except BaseException:
-            self.halted = True                                       # the other slots end after their current case
+            self.halt()
             raise
 
     def executor(self, slot):
@@ -155,7 +200,13 @@ class SessionRun:
         if state["status"] == PAUSED and not self.repaired(case, run_case):
             self.results[case["id"]] = run_case.result()
             return False
-        if fresh and state["cursor"]:                                # a new browser has none of the screens a half-done case left open
+        if state.pop("aside", False):                                # its browser went on: a new attempt, with the repair
+            self.journal.add("restart", case=case["id"], reason="it was set aside", cursor=state["cursor"])
+            again = new_state(slot)
+            if again["run_key"] == state["run_key"]:                 # within the same second: its records need names of their own
+                again["run_key"] += "9"
+            state.update({**again, "patches": state["patches"], "repairs": state["repairs"]})
+        elif fresh and state["cursor"]:                              # a new browser has none of the screens a half-done case left open
             self.journal.add("restart", case=case["id"], reason="the browser was closed", cursor=state["cursor"])
             state.update({**new_state(slot), "patches": state["patches"], "repairs": state["repairs"]})
         run_case.save()
@@ -165,9 +216,18 @@ class SessionRun:
             self.button_fixes.extend(state.get("button_fixes", []))
         self.store(case, state, result)
         self.report(f"case {case['id']}: {result['status']}" + (f" ({result['reason']})" if result["reason"] and result["status"] != PASS else ""))
-        if result["status"] == PAUSED:
-            home.write_json(session.request_file(self.folder, case["id"]), result["paused"])
-        return result["status"] != PAUSED
+        if result["status"] != PAUSED:
+            return True
+        paused = result["paused"]
+        if paused.get("mode") == "look":
+            return True
+        aside = not paused.get("mode") and repeatable(recipe)
+        if aside:
+            state["aside"] = True
+            paused.update(aside=True, browser="")
+            run_case.save()
+        home.write_json(session.request_file(self.folder, case["id"]), paused)
+        return aside
 
     def hand_over(self, case, state, executor) -> bool:
         """A case without a script waits for the AI, on the browser as it is."""
@@ -216,5 +276,5 @@ def run(sid, folder, meta, analysis, only=None, headed=False, resume=False, para
                 for worker in workers:
                     worker.result()
             finally:
-                job.halted = True
+                job.halt()
     return {case["id"]: job.results[case["id"]] for case, _ in cases if case["id"] in job.results}, left_out

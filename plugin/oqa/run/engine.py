@@ -22,6 +22,9 @@ RUNNING, PAUSED, PASS, FAIL, BLOCKED, STOPPED = "RUNNING", "PAUSED", "PASS", "FA
 REPEATABLE = {"open", "menu", "reload"}                      # only show a screen: a slow Odoo gets a second chance
 
 
+LOOK = "LOOK"                                                 # step status: the picture is taken, the AI has not judged it yet
+
+
 def new_state(slot=1):
     """`slot` is the browser of the case. It is part of the run key, so two cases that start in the same second do not share names."""
     return {"status": RUNNING, "reason": "", "browser": slot, "run_key": time.strftime("%m%d%H%M%S") + str(slot), "cursor": 0, "outputs": {}, "steps": {}, "patches": {},
@@ -87,6 +90,9 @@ class CaseRun:
         self.save()
 
     def finish(self, status, reason=""):
+        if status not in (PASS, PAUSED):                       # the case failed elsewhere: its pictures are kept, nobody has to judge them
+            for step in self.state["steps"].values():
+                step["status"] = "NOT_RUN" if step["status"] == LOOK else step["status"]
         self.state.update(status=status, reason=reason)
         self.journal.add("case-end", case=self.case["id"], status=status, reason=reason)
         self.save()
@@ -142,6 +148,12 @@ class CaseRun:
             self.save()
             return self.result()
         self.close_step(last)
+        looks = [s["n"] for s in self.state["steps"].values() if s["status"] == LOOK]
+        if looks:                                              # nothing left to do in the browser: it takes the next case
+            reason = f"{len(looks)} picture(s) wait for the AI"
+            self.state["paused"] = {"case": self.case["id"], "command": "look", "mode": "look", "error": reason, "looks": looks}
+            self.journal.add("looks", case=self.case["id"], steps=looks)
+            return self.finish(PAUSED, reason)
         return self.finish(PASS)
 
     def split_steps(self, request, first):
@@ -163,8 +175,22 @@ class CaseRun:
             step.setdefault("checks", []).append({"op": command["op"], "args": resolve(command["args"], self.state),
                                                   "actual": result.get("actual"), "ok": ok})
 
+    def look(self, command):
+        """Take the picture a person would look at and go on. The step may also have checks by command: they stay."""
+        step = self.step(command["step"])
+        shot = self.executor.snapshot(f"{self.case['id']}/look-{command['id']}")
+        if not shot:
+            return BLOCKED, f"{command['id']}: no picture could be taken"
+        step.setdefault("looks", []).append({"ask": command["args"]["ask"], "shot": shot})
+        step["shots"].append(shot)
+        step["commands"].append({"id": command["id"], "op": "look", "status": "ok"})
+        step["status"] = LOOK
+        return PASS, ""
+
     def execute(self, command):
         """Run one command. Returns (PASS|FAIL|BLOCKED|PAUSED, reason). A locator problem is retried once, then paused for a repair."""
+        if command["op"] == "look":
+            return self.look(command)
         write = ops.may_write(command["op"], command["args"])
         if write and self.state["writes_locked"]:
             return BLOCKED, "writes are locked after a command whose effect is unknown"
@@ -176,11 +202,11 @@ class CaseRun:
             step["commands"].append({"id": command["id"], "op": command["op"], "status": result["status"]})
             status = result["status"]
             if status == "ok":
-                if command["op"] == "read":
+                if command["op"] in ops.READS:
                     self.state["outputs"][command["id"]] = result["value"]
                 if command["id"] in self.checks:
                     self.add_check(step, command, result, True)
-                    step.update(actual=result.get("actual"), status="PASS")
+                    step.update(actual=result.get("actual"), status=LOOK if step["status"] == LOOK else "PASS")
                 return PASS, ""
             if status in ("mismatch", "refused"):
                 self.add_check(step, command, result, False)

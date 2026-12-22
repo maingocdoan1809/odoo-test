@@ -60,6 +60,7 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
  const sendButton=<Control tone={feedback.changes?'filled':'tonal'} startIcon={<SendRounded/>} disabled={!detail.analysed||!feedback.changes||feedback.busy||working} onClick={feedback.send}>
   Gửi yêu cầu cho AI{feedback.changes?' ('+feedback.skipped.length+' bỏ qua · '+feedback.filled+' trả lời)':''}</Control>;
  const blocked=working||Boolean(feedback.changes)||feedback.busy;
+ const full=(c:AnalysisCase)=>{const left=detail.scripts[c.id];return Boolean(left)&&!Object.keys(left!).length};
  const canRun=!session||session.phase==='ready';
  const hide=canRun&&<FormControlLabel control={<Switch size="small" checked={headless} onChange={(_,v)=>setHeadless(v)}/>} label="Ẩn cửa sổ browser"/>;
  const action=!canRun?<Control tone="filled" startIcon={<FactCheckRounded/>} disabled={blocked} onClick={open}>Mở phiên</Control>:
@@ -72,7 +73,8 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
    <LinearProgress aria-label="Tiến độ phân tích" variant="determinate" value={percent}/>
    <p className="muted">Bạn có thể chọn bỏ qua và điền câu trả lời ngay. Bấm “Gửi yêu cầu cho AI” sau khi phân tích xong.</p>
   </Paper>}
-  <div className="totals"><NumberTile kind="ok" label="Sẵn sàng" value={ready.length}/><NumberTile kind="info" value={info.length}/><NumberTile kind="idle" label="Bỏ qua" value={skipped.length}/></div>
+  <div className="totals"><NumberTile kind="ok" label="Sẵn sàng" value={ready.length}/><NumberTile kind="info" value={info.length}/><NumberTile kind="idle" label="Bỏ qua" value={skipped.length}/>
+   <NumberTile kind="ok" label="Script chạy hết" value={ready.filter(full).length}/><NumberTile kind="info" label="Cần AI làm tiếp" value={ready.filter(c=>!full(c)).length}/></div>
   <div className="plan-grid">
    <Paper elevation={0} className="product-card plan-list">
     <div className="product-card-top"><h2>Case theo sheet</h2><small>{shown.length} case</small></div>
@@ -81,7 +83,7 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
     </div>
     {sheets.map(sheet=><details className="sheet" key={sheet} open>
      <summary><span className="chevron"/><strong>Sheet {sheet}</strong><small>{shown.filter(c=>c.sheet===sheet).length} case</small></summary>
-     {shown.filter(c=>c.sheet===sheet).map(c=><CaseRow key={c.id} c={c} skipped={feedback.skipped.includes(c.id)} onToggle={feedback.toggleSkip}/>)}
+     {shown.filter(c=>c.sheet===sheet).map(c=><CaseRow key={c.id} c={c} script={detail.scripts[c.id]} skipped={feedback.skipped.includes(c.id)} onToggle={feedback.toggleSkip}/>)}
     </details>)}
     {!shown.length&&<p className="muted">Không có case trong bộ lọc này.</p>}
    </Paper>
@@ -94,12 +96,13 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
  </>;
 }
 // Drawn again only when its case or its skip changes. The steps of a closed case are not in the page at all.
-const CaseRow=memo(function CaseRow({c,skipped,onToggle}:{c:AnalysisCase;skipped:boolean;onToggle:(id:string)=>void}){
+const CaseRow=memo(function CaseRow({c,script,skipped,onToggle}:{c:AnalysisCase;script?:Record<string,string>|null;skipped:boolean;onToggle:(id:string)=>void}){
  const [open,setOpen]=useState(false);
  return <div className={'case-row'+(skipped?' skipped':'')}><details onToggle={event=>setOpen(event.currentTarget.open)}><summary><span className="chevron"/><code>{c.id}</code><strong>{c.title}</strong>
-  {c.verdict==='skip'?<State kind="idle">Đã bỏ qua</State>:skipped?<State kind="idle">Sẽ bỏ qua</State>:c.verdict==='needs_info'?<State kind="info"/>:<State kind="ok">{c.steps.length} bước · Sẵn sàng</State>}</summary>
+  {c.verdict==='skip'?<State kind="idle">Đã bỏ qua</State>:skipped?<State kind="idle">Sẽ bỏ qua</State>:c.verdict==='needs_info'?<State kind="info"/>:<State kind={script&&!Object.keys(script).length?'ok':'info'}>{c.steps.length} bước · {!script?'Script chưa xong':Object.keys(script).length?'AI làm bước '+Object.keys(script).join(', '):'Chạy hết'}</State>}</summary>
   {open&&<div className="expansion">{c.verdict==='skip'?<Alert severity="info">{c.skip_reason}</Alert>:<StepList steps={c.steps.map(s=>({n:s.n,action:s.action,expected:s.expected,resultLabel:'Trích từ file',source:s.expected?null:s.action_source,
    result:s.expected_source&&<span className="quote"><code>{s.expected_source.ref}</code> “{s.expected_source.quote}”</span>}))}/>}
+   {Object.entries(script??{}).map(([n,why])=><p key={n}>AI làm bước {n} · {why}</p>)}
    {c.role&&<p>Vai trò · {c.role}</p>}{c.precondition&&<p>Điều kiện · {c.precondition}</p>}{c.data&&<p>Dữ liệu · {c.data}</p>}
    {c.bd_note&&<p>Basic Design · {c.bd_note}</p>}
    {c.bd_refs?.map((b,i)=><div className="bd-ref" key={i}>

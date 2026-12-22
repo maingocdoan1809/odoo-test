@@ -7,7 +7,7 @@ from .. import home, session
 from ..browser import client
 from ..errors import BLOCKED, FAILED, INCOMPLETE, PAUSED, OqaError
 from .output import emit
-from ..run import drive, session_run
+from ..run import drive, looks, session_run
 from ..run.engine import BLOCKED as CASE_BLOCKED, FAIL, PAUSED as CASE_PAUSED, PASS, STOPPED
 
 
@@ -21,6 +21,8 @@ def add_parser(sub):
     parser.add_argument("--resume", action="store_true", help="continue a paused case with the repair written to repair/CASE.patch.json")
     parser.add_argument("--rerun", action="store_true", help="forget the result of --case (or of every case that did not PASS) and run it again")
     parser.add_argument("--record", metavar="FILE", help="hand in what the AI saw while driving --case itself (a case without a script)")
+    parser.add_argument("--looks", action="store_true", help="list the pictures that wait for the AI to judge them, after the run")
+    parser.add_argument("--judge", metavar="FILE", help="store the AI's answers to those pictures")
     parser.add_argument("--stop", action="store_true", help="stop a running session after the current command")
     parser.add_argument("--no-live", action="store_true", help="do not open the live command view")
     parser.set_defaults(run=run)
@@ -53,6 +55,15 @@ def run(args):
     if args.stop:
         (folder / "stop").write_text("stop", encoding="utf-8")
         emit(args, {"stop": True}, [f"Stop requested for {args.session}: the case ends after its current command."])
+        return 0
+    if args.looks:
+        rows = looks.pending(folder)
+        emit(args, rows, [f"{r['case']} step {r['step']}: {r['expected']}\n" + "\n".join(f"    {x['ask']}\n    {x['picture']}" for x in r["looks"]) for r in rows] or ["No picture waits."])
+        return 0
+    if args.judge:
+        done = looks.judge(folder, analysis, home.read_json(Path(args.judge)))
+        left = len(looks.pending(folder))
+        emit(args, {"done": done, "left": left}, [f"{case}: {status}" for case, status in done.items()] + [f"{left} step(s) still wait."])
         return 0
     if args.record:
         return record(args, folder, analysis)
@@ -89,9 +100,11 @@ def run(args):
     if left_out:
         lines.append(f"NOT TESTED ({len(left_out)}): {', '.join(sorted(left_out))}. Their recipes are not approved yet: the session is incomplete.")
     if code == PAUSED:
-        paused = next(r for r in results.values() if r["status"] == CASE_PAUSED)["paused"]
+        paused = looks.first_pause([r["paused"] for r in results.values() if r["status"] == CASE_PAUSED])
         request = f"Request: {session.request_file(folder, paused['case'])}"
-        if paused.get("mode") == "drive":
+        if paused.get("mode") == "look":
+            lines.append(f"{len(looks.pending(folder))} step(s) wait for the AI to judge a picture: oqa run {args.session} --looks, then --judge FILE")
+        elif paused.get("mode") == "drive":
             lines += [f"Paused at {paused['case']}: {paused['error']}", request,
                       f"Inspect with oqa browser snapshot --name {paused.get('browser') or session.browser_name(args.session)}, then: oqa run {args.session} --case {paused['case']} --record FILE"]
         else:

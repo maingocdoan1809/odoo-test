@@ -545,3 +545,24 @@ def test_search_on_a_plain_field_that_adds_its_facet_at_once_is_not_reported_as_
     root.locator.side_effect = lambda selector: facets if "facet" in selector else MagicMock(first=MagicMock())
     ListView(o)._search(root, "Subject", "AUTO_TEST")
     assert state["facets"] == ["Subject AUTO_TEST"]
+
+
+@pytest.mark.parametrize("pager, more", [("1-80 / 140", True), ("81-140 / 140", True), ("1-72 / 72", False), ("1-80 / 1,000+", True), ("1 / 1", False)])
+def test_one_page_of_a_longer_list_proves_neither_presence_nor_absence(monkeypatch, pager, more):
+    monkeypatch.setattr("oqa.ui.expect.FIND_S", 0.01)
+    row, counter = MagicMock(), MagicMock()
+    row.inner_text.return_value = "Consulting"
+    counter.locator.return_value.inner_text.return_value = pager
+    o = Expects()
+    o.scope, o._check, o.shot, o.diagnose = MagicMock(), MagicMock(), MagicMock(), MagicMock(return_value={})
+    o.visible = lambda selector, *a, **kw: [counter] if "o_pager_counter" in selector else [row]
+    assert o.expect_rows(contains=["Consulting"]) == ["Consulting"]
+    with pytest.raises(ToolError if more else ExpectFailed):
+        o.expect_rows(contains=["Hidden"])
+    if more:
+        with pytest.raises(ToolError, match="Search for the record first"):
+            o.expect_rows(absent=["Hidden"])
+    else:
+        o.expect_rows(absent=["Hidden"])
+    with pytest.raises(ExpectFailed):
+        o.expect_rows(absent=["Consulting"])

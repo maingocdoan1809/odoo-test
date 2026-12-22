@@ -120,9 +120,9 @@ def test_navigation_may_write_but_assertions_and_reads_do_not():
 
 
 def test_every_recipe_operation_has_a_ui_call_and_the_other_way_round():
-    """ops.OPS (what a recipe may say) and calls.CALLS (what it calls) are two views of one list; `read` is answered by the dispatcher itself."""
+    """ops.OPS (what a recipe may say) and calls.CALLS (what it calls) are two views of one list; `read` is answered by the dispatcher itself, `look` by the engine."""
     from oqa.recipe import calls
-    assert set(ops.OPS) - {"read"} == set(calls.CALLS)
+    assert set(ops.OPS) - {"read", "look"} == set(calls.CALLS)
 
 
 def test_the_new_operations_check_their_arguments():
@@ -165,6 +165,80 @@ def test_scripts_written_during_analysis_are_checked_and_start_the_session(start
     assert "unknown operation" in capsys.readouterr().err
     home.write_json(script, GOOD)
     assert main(["analyze", "submit", str(draft), "--ws", "rtd"]) == 0
-    assert "Scripts: 1 of 1 ready cases." in capsys.readouterr().out
+    assert "Scripts: 1 run to the end, 0 need the AI, 0 missing." in capsys.readouterr().out
     folder = session.create("rtd", analysis_id)
     assert home.read_json(folder / "recipes" / "TC-SO-01.json") == GOOD
+
+
+def test_a_record_of_the_run_is_searched_before_the_list_is_checked():
+    find = {"id": "s", "step": 1, "op": "search", "args": {"field": "name", "value": "A {run}"}}
+    opened, archived = ({"id": "o", "step": 1, "op": "open", "args": {"action": "sale.x"}}, {"id": "f", "step": 1, "op": "filter", "args": {"label": "Archived"}})
+    for args in ({"contains": ["A {run}"]}, {"absent": ["A {run}"]}):
+        rows = {"id": "r", "step": 1, "op": "expect.rows", "args": args}
+        assert "search for the record" in check._unsearched_rows([opened, archived, rows])[0]
+        assert check._unsearched_rows([opened, find, archived, rows]) == []
+        assert check._unsearched_rows([opened, find, {"id": "c", "step": 1, "op": "clear", "args": {}}, rows])
+
+
+def test_an_unfinished_script_is_refused_and_a_step_left_to_the_ai_needs_its_reason(started, tmp_path, capsys):
+    from oqa.dashboard import readmodel
+    from oqa.recipe import prepare
+    analysis_id, analysis = started
+    draft, script = tmp_path / "a.json", prepare.drafts("rtd", analysis_id) / "TC-SO-01.json"
+    home.write_json(draft, analysis)
+    submit = lambda: (main(["analyze", "submit", str(draft), "--ws", "rtd"]), capsys.readouterr())
+    code, said = submit()
+    assert code == 2 and "no script for 1 ready cases: TC-SO-01" in said.err
+    first = [c for c in GOOD["commands"] if c["step"] == 1]
+    part = {**GOOD, "commands": first, "expected": [e for e in GOOD["expected"] if e["step"] == 1]}
+    left = [str(s["n"]) for s in analysis["cases"][0]["steps"] if s["n"] > 1]
+    for handoff, why in ((True, "finish the script"), ({left[0]: "look at the layout"}, f"step {left[1]}: script it"),
+                         ({n: " " for n in left}, "the reason is empty"), ({**{n: "look" for n in left}, "1": "x"}, "already covers")):
+        home.write_json(script, {**part, "handoff": handoff})
+        code, said = submit()
+        assert code == 2 and why in said.err
+    home.write_json(script, {**part, "handoff": {n: "look at the layout" for n in left}})
+    code, said = submit()
+    assert code == 0 and "0 run to the end, 1 need the AI" in said.out and f"step {left[0]}: look at the layout" in said.out
+    assert readmodel.analysis_detail("rtd", analysis_id)["scripts"] == {"TC-SO-01": {n: "look at the layout" for n in left}}
+    home.write_json(script, GOOD)
+    assert submit()[0] == 0 and readmodel.analysis_detail("rtd", analysis_id)["scripts"] == {"TC-SO-01": {}}
+
+
+@pytest.mark.parametrize("op, args", [
+    ("expect.columns", {"labels": ["Code", "Name"]}), ("expect.sorted", {"field": "sequence", "direction": "descending"}),
+    ("expect.choices", {"source": "group", "contains": ["Code"], "unique": False}), ("expect.state", {"name": "code", "readonly": True}),
+    ("expect.control", {"label": "Next", "enabled": False}), ("expect.page", {"first": 1, "last": 2, "total": {"ref": "c4"}}),
+    ("expect.groups", {"counts": {"Manual": 5}}), ("expect.file", {"header": ["Code"], "rows": {"ref": "c4"}}), ("expect.file", {"rows": 0}), ("read.count", {})])
+def test_checks_of_whole_lists_are_accepted_by_the_recipe(op, args):
+    ops.check_args(op, args)
+
+
+@pytest.mark.parametrize("op, args", [
+    ("expect.columns", {"labels": []}), ("expect.sorted", {"field": "x", "direction": "up"}), ("expect.choices", {"source": "menu", "contains": ["x"]}),
+    ("expect.state", {"name": "code"}), ("expect.control", {"label": "Next"}), ("expect.groups", {"counts": ["x"]}), ("expect.file", {"rows": -1}), ("look", {"ask": " "})])
+def test_checks_that_compare_nothing_are_refused(op, args):
+    with pytest.raises(ValueError):
+        ops.check_args(op, args)
+
+
+def test_a_count_read_from_the_list_can_be_used_by_a_later_check(session_id):
+    case = session.load(session_id)[2]["cases"][0]
+    counted = mutate(lambda r: r["commands"].insert(1, {"id": "total", "step": 1, "op": "read.count", "args": {}}))
+    counted["commands"].insert(2, {"id": "file", "step": 1, "op": "expect.file", "args": {"rows": {"ref": "total"}}})
+    counted["expected"].insert(0, {"step": 1, "check": "file"})
+    assert check.problems(counted, case) == []
+
+
+def cases(**sheets):
+    return [{"id": f"{sheet}-{n}", "sheet": sheet} for sheet, count in sheets.items() for n in range(count)]
+
+
+@pytest.mark.parametrize("sheets, sizes", [({"A": 0}, []), ({"A": 40}, [40]), ({"A": 20, "B": 15}, [35]), ({"A": 45, "B": 15}, [23, 37]),
+                                           ({"A": 52, "B": 32, "C": 43}, [52, 32, 43]), ({"A": 300}, [100, 100, 100]), ({"A": 5, "B": 5, "C": 5, "D": 5}, [20])])
+def test_writers_follow_the_amount_of_work_and_are_three_at_most(sheets, sizes):
+    from oqa.recipe.split import split
+    rows = cases(**sheets)
+    groups = split(rows)
+    assert sorted(map(len, groups)) == sorted(sizes)
+    assert sorted(c["id"] for g in groups for c in g) == sorted(c["id"] for c in rows)

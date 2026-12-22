@@ -42,11 +42,25 @@ def _command_problems(commands, case):
             found.append(f"{where}: {error}")
             continue
         found += [f"{where}: ref {r!r} must name an earlier read command" for r in refs(args) if r not in reads]
-        if op == "read":
+        if op in ops.READS:
             reads.add(name)
         if ops.is_assertion(op, args):
             checks[name] = step
     return found, checks
+
+
+def _unsearched_rows(commands):
+    """A list shows one page. A record of this run is looked for with a search, or a full list hides it: a false FAIL, or a false PASS when it should be absent."""
+    found, whole_list = [], False
+    for command in commands:
+        op, args = command.get("op"), command.get("args", {})
+        if op in ("open", "menu", "clear"):
+            whole_list = True
+        elif op in ("search", "where", "favorite", "row.open", "new", "line.add"):
+            whole_list = False
+        elif op == "expect.rows" and whole_list and ops.RUN_KEY in json.dumps(args):
+            found.append(f"command {command.get('id')}: search for the record before expect.rows, the list may have more pages")
+    return found
 
 
 def _expected_problems(listed, checks, case, handoff_step=None):
@@ -77,20 +91,23 @@ def problems(recipe, case) -> list[str]:
 def _problems(recipe, case):
     if not isinstance(recipe, dict) or recipe.get("format") != FORMAT or recipe.get("case") != case["id"]:
         return [f"format must be {FORMAT!r} and case must be {case['id']!r}"]
-    unknown = recipe.keys() - {"format", "case", "commands", "expected", "handoff"}
+    unknown = recipe.keys() - {"format", "case", "commands", "expected", "handoff", "alone"}
     if unknown:
         return [f"unknown keys {sorted(unknown)}"]
-    if not isinstance(recipe.get("handoff", False), bool):
-        return ["handoff must be a boolean"]
+    if not isinstance(recipe.get("handoff", False), (bool, dict)):
+        return ['handoff must be {"<step>": "<why the tool cannot do it>"} (or true, for a script still being written)']
+    if "alone" in recipe and not (isinstance(recipe["alone"], str) and recipe["alone"].strip()):
+        return ["alone must say why no other case may run at the same time"]
     if case["verdict"] != "ready":
         return [f"case {case['id']} is {case['verdict']}, only ready cases get a recipe"]
     commands = recipe.get("commands")
     if not isinstance(commands, list) or not commands:
         return ["commands must be a non-empty list"]
     found, checks = _command_problems(commands, case)
+    found += [] if found else _unsearched_rows(commands)
     last = commands[-1].get("step") if recipe.get("handoff") and not found else None
     if last is not None:
-        found += _handoff_problems(commands, checks, case["steps"], last)
+        found += _handoff_problems(commands, checks, case["steps"], last) + _reason_problems(recipe["handoff"], checks, case["steps"], last)
     return found + _expected_problems(recipe.get("expected"), checks, case, last)
 
 
@@ -103,7 +120,17 @@ def _handoff_problems(commands, checks, steps, last):
     return found
 
 
+def _reason_problems(handoff, checks, steps, last):
+    """Every step left to the AI says why: a script that just stops early is unfinished, not handed over."""
+    if handoff is True:
+        return []
+    left = {str(s["n"]) for s in steps if s["n"] > last or (s["n"] == last and s["expected"] and last not in checks.values())}
+    found = [f"step {n}: script it, or say in handoff why the tool cannot do it" for n in sorted(left - handoff.keys(), key=int)]
+    found += [f"handoff {n}: the script already covers this step, or the case has no such step" for n in sorted(handoff.keys() - left)]
+    return found + [f"handoff {n}: the reason is empty" for n in sorted(handoff.keys() & left) if not isinstance(handoff[n], str) or not handoff[n].strip()]
+
+
 def summary(recipe) -> dict:
     commands = recipe["commands"]
-    return {"commands": len(commands), "handoff": recipe.get("handoff", False), "may_write": sum(ops.may_write(c["op"], c.get("args", {})) for c in commands),
+    return {"commands": len(commands), "handoff": recipe.get("handoff", False), "looks": sum(c["op"] == "look" for c in commands), "may_write": sum(ops.may_write(c["op"], c.get("args", {})) for c in commands),
             "digest": digest(recipe)}

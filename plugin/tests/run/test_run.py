@@ -489,18 +489,93 @@ def test_two_cases_run_at_the_same_time_with_different_names(side_by_side):
     assert client.running_in(folder) == []
 
 
-def test_a_paused_case_keeps_its_browser_while_the_other_finishes_then_resumes_there(side_by_side):
+MISSING = envelope(2, "TOOL_GAP", "TOOL", "Button 'x' is not visible here.")
+
+
+def test_a_stuck_case_is_set_aside_and_starts_over_once_repaired(side_by_side):
     sid, folder, prepare = side_by_side
-    missing = envelope(2, "TOOL_GAP", "TOOL", "Button 'x' is not visible here.")
-    opened = prepare({"expect": ok(actual="Đã xác nhận"), "snapshot": ok(data={"controls": []}),
-                      "click": lambda r: envelope(0) if r["args"].get("label") == "Đúng" else missing})
-    assert main(["run", sid, "--no-live", "--parallel", "2"]) == 20
+    prepare({"expect": ok(actual="Đã xác nhận"), "snapshot": ok(data={"controls": []}),
+             "click": lambda r: envelope(0) if r["args"].get("label") == "Đúng" else MISSING})
+    assert main(["run", sid, "--no-live", "--parallel", "1"]) == 20
     paused = {c: home.read_json(folder / "run-state" / f"{c}.json") for c in ("TC-SO-01", "TC-SO-02")}
-    assert {s["status"] for s in paused.values()} == {"PAUSED"} and {s["browser"] for s in paused.values()} == {1, 2}
-    assert {s["paused"]["browser"] for s in paused.values()} == {f"run-{sid}", f"run-{sid}.2"} == set(client.running_in(folder))
-    for case_id, code in (("TC-SO-01", 20), ("TC-SO-02", 0)):                                          # repaired one at a time
+    assert all(s["status"] == "PAUSED" and s["aside"] and s["paused"]["screenshot"] for s in paused.values())          # one browser reached both
+    for case_id, code in (("TC-SO-01", 20), ("TC-SO-02", 0)):
         home.write_json(folder / "repair" / f"{case_id}.patch.json", {"args": {"label": "Đúng"}})
-        assert main(["run", sid, "--no-live", "--parallel", "2", "--resume"]) == code
-        assert home.read_json(folder / "results" / f"{case_id}.json")["status"] == "PASS"
-    assert all(sum(r["command"] == "new" for r in live.dispatcher.received) == 1 for live, _ in opened.values())   # nothing was done twice
+        assert main(["run", sid, "--no-live", "--parallel", "1", "--resume"]) == code
+        state = home.read_json(folder / "run-state" / f"{case_id}.json")
+        assert state["status"] == "PASS" and state["run_key"] != paused[case_id]["run_key"]                              # a new attempt, new names
     assert client.running_in(folder) == []
+
+
+def test_a_case_with_fixed_names_still_keeps_its_browser(fake_browser, two_cases, monkeypatch):
+    folder = session.find(two_cases)
+    home.write_json(folder / "recipes" / "TC-SO-02.json", {**GOOD, "case": "TC-SO-02"})
+    assert main(["recipe", "approve", two_cases, "--offline"]) == 0
+    fake_browser(f"run-{two_cases}", {"expect": ok(actual="Đã xác nhận"), "snapshot": ok(data={"controls": []}), "click": lambda r: MISSING})
+    assert main(["run", two_cases, "--no-live", "--parallel", "1"]) == 20
+    assert not (folder / "run-state" / "TC-SO-02.json").exists() and client.running_in(folder) == [f"run-{two_cases}"]
+    client.call(f"run-{two_cases}", "close")
+
+
+def looking(case_id, step=2):
+    recipe = keyed(case_id)
+    at = next(i for i, c in enumerate(recipe["commands"]) if c["step"] == step + 1)
+    recipe["commands"].insert(at, {"id": "eye", "step": step, "op": "look", "args": {"ask": "Is the layout intact?"}})
+    recipe["expected"].append({"step": step, "check": "eye"})
+    return recipe
+
+
+def test_pictures_do_not_hold_the_browser_and_are_judged_after_the_run(side_by_side, tmp_path, capsys):
+    from oqa.dashboard import app, inbox
+    sid, folder, prepare = side_by_side
+    for case_id in ("TC-SO-01", "TC-SO-02"):
+        home.write_json(folder / "recipes" / f"{case_id}.json", looking(case_id))
+    assert main(["recipe", "approve", sid, "--offline"]) == 0
+    prepare({"expect": ok(actual="Đã xác nhận")})
+    assert main(["run", sid, "--no-live", "--parallel", "1"]) == 20
+    app.on_job_exit({"argv": ["run", sid], "exit": 20, "session": sid})
+    task = inbox.take_next()
+    assert (task["type"], task["params"]["steps"], task["params"]["cases"]) == ("look", 2, 2)                              # both cases ran, one request
+    assert main(["dashboard", "done", task["id"]]) == 2
+    capsys.readouterr()
+    assert main(["--json", "run", sid, "--looks"]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert [(r["case"], r["step"]) for r in rows] == [("TC-SO-01", 2), ("TC-SO-02", 2)] and Path(rows[0]["looks"][0]["picture"]).is_file()
+    answers = tmp_path / "answers.json"
+    home.write_json(answers, [{"case": "TC-SO-01", "step": 2, "status": "PASS", "actual": ""}, {"case": "TC-SO-01", "step": 1, "status": "PASS", "actual": "x"}])
+    assert main(["run", sid, "--judge", str(answers)]) == 2                                                                 # nothing seen, and a step nobody asked about
+    home.write_json(answers, [{"case": "TC-SO-01", "step": 2, "status": "PASS", "actual": "intact"},
+                              {"case": "TC-SO-02", "step": 2, "status": "FAIL", "actual": "the button covers the title"}])
+    assert main(["run", sid, "--judge", str(answers)]) == 0
+    results = {c: home.read_json(folder / "results" / f"{c}.json") for c in ("TC-SO-01", "TC-SO-02")}
+    assert [(r["status"], r["ai_judged"]) for r in results.values()] == [("PASS", [2]), ("FAIL", [2])]
+    assert "covers the title" in results["TC-SO-02"]["reason"]
+    assert main(["run", sid, "--no-live"]) == 10                                                                            # nothing left to run: the report is written
+    client.call(f"run-{sid}", "close") if client.running_in(folder) else None
+
+
+def test_a_case_that_must_run_alone_waits_for_the_others(side_by_side):
+    sid, folder, prepare = side_by_side
+    home.write_json(folder / "recipes" / "TC-SO-01.json", {**keyed("TC-SO-01"), "alone": "it changes the language"})
+    assert main(["recipe", "approve", sid, "--offline"]) == 0
+    prepare({"expect": ok(actual="Đã xác nhận")})
+    assert main(["run", sid, "--no-live", "--parallel", "3"]) == 0
+    order = [(e["event"], e["case"]) for e in home.read_journal(folder / "journal.jsonl")]
+    assert order.index(("case-end", "TC-SO-02")) < order.index(("intent", "TC-SO-01"))
+
+
+def test_a_script_is_tried_on_its_own_browser_before_the_analysis_is_handed_in(fake_browser, started, tmp_path, monkeypatch, capsys):
+    from oqa.recipe import prepare
+    analysis_id, analysis = started
+    draft = tmp_path / "draft.json"
+    home.write_json(draft, analysis)
+    where = prepare.drafts("rtd", analysis_id) / "TC-SO-01.json"
+    home.write_json(where, GOOD)
+    attempt = ["analyze", "try", str(draft), "--ws", "rtd", "--case", "TC-SO-01", "--name", "write-1"]
+    assert main(["analyze", "submit", str(draft), "--ws", "rtd"]) == 0 and "TC-SO-01 (not tried)" in capsys.readouterr().out
+    live = fake_browser("write-1", {"expect": ok(actual="Đã xác nhận"), "click": lambda r: MISSING, "snapshot": ok(data={"controls": []})})
+    assert main(attempt) == 10 and "TC-SO-01: STUCK" in capsys.readouterr().out
+    live.dispatcher.script.pop("click")
+    assert main(attempt) == 0
+    assert main(["analyze", "submit", str(draft), "--ws", "rtd"]) == 0 and "Never seen running" not in capsys.readouterr().out
+    client.call("write-1", "close")

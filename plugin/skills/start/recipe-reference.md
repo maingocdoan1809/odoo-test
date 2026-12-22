@@ -82,8 +82,17 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 | `label.fill` | `label`, `value` | - | có thể ghi |
 | `label.choose` | `label`, `option` | - | có thể ghi |
 | `download` | `label` | - | có thể ghi |
-| `expect.file` | - | `contains`, `absent`, `count`, `split` | chỉ đọc |
+| `expect.file` | - | `contains`, `absent`, `count`, `split`, `header`, `rows` | chỉ đọc |
+| `expect.columns` | `labels` | - | chỉ đọc |
+| `expect.sorted` | `field` | `direction` | chỉ đọc |
+| `expect.choices` | `source`, `contains` | `unique` | chỉ đọc |
+| `expect.state` | `name` | `visible`, `readonly`, `required` | chỉ đọc |
+| `expect.control` | `label` | `visible`, `enabled` | chỉ đọc |
+| `expect.page` | `first`, `last`, `total` | - | chỉ đọc |
+| `expect.groups` | `counts` | - | chỉ đọc |
+| `read.count` | - | - | chỉ đọc |
 | `shot` | `caption` | - | chỉ đọc |
+| `look` | `ask` | - | chỉ đọc |
 | `sort` | `field` | `direction` | chỉ đọc |
 | `pager` | `first` | `last` | chỉ đọc |
 | `group_by` | `field` | - | chỉ đọc |
@@ -120,6 +129,13 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 - **Tệp đính kèm**: `upload {"name": "attachment_ids", "file": "<đường dẫn tuyệt đối>"}`.
 - **Nút trong một dòng của danh sách** (Restore, Validate...): `row.click {"text": "<chữ của dòng>", "label": "<nút>"}`.
 - **Màn hình tự viết, không có field Odoo**: `label.fill` cho ô chữ và `label.choose` cho ô chọn bản ghi, danh sách xổ xuống hoặc nhóm nút tròn (ví dụ chọn màu trong hộp "Configure your product"), tìm theo nhãn đang hiện.
+- **Kiểm tra bản ghi trên list**: luôn `search {"field": "name", "value": "...{run}..."}` trước `expect.rows`, cả khi kiểm tra có lẫn không có. List chỉ hiện một trang, bản ghi mới thường nằm trang cuối. Script thiếu bước tìm bị từ chối. Sau `filter` vẫn phải tìm.
+- **Nhìn bằng mắt**: `look {"ask": "Layout list có bị vỡ không?"}` chụp màn hình đang mở rồi chạy tiếp. Tính như một lệnh kiểm tra, phải có trong `expected`. Mở đúng chỗ cần nhìn trước, vì AI chỉ thấy ảnh, không bấm thêm được.
+- **Kiểm tra cả danh sách**: `expect.columns {"labels": ["コード", "名称"]}` đúng tên và thứ tự cột. `expect.sorted {"field": "sequence"}` so giá trị thật, cần ít nhất 2 giá trị khác nhau. `expect.page {"first": 1, "last": 2, "total": 5}`. `expect.groups {"counts": {"手動": 5}}`. `expect.choices {"source": "filter", "contains": ["コード"]}` với `source` là `filter`, `group`, `export`, mặc định báo lỗi cả khi có label trùng.
+- **Trạng thái**: `expect.state {"name": "code", "readonly": true}`, thêm `required`, `visible`. `expect.control {"label": "次へ", "enabled": false}` cho nút bị disable.
+- **Độ dài tối đa**: `set` chuỗi 256 ký tự, `save`, rồi `expect.field {"name": "name", "matches": "^.{255}$"}`.
+- **File export**: `expect.file {"header": ["コード", "名称"], "rows": 5}`. Số dòng bằng tổng trên list: `read.count` trước với id `c4`, rồi `"rows": {"ref": "c4"}`.
+- **Chạy riêng**: khóa `"alone": "<lý do>"` ở ngoài cùng recipe, case chạy khi không còn case nào khác chạy cùng.
 - **Sắp xếp, phân trang, nhóm**: `sort {"field": "<cột>", "direction": "descending"}`, `pager {"first": 1, "last": 2}` đổi số record mỗi trang, `group_by {"field": "<field>"}` là "Custom Group". `group` chỉ dùng cho thẻ group có sẵn.
 - **Bộ lọc yêu thích**: `favorite.save {"label": "...", "default": true}`, `favorite {"label": "..."}` bật lại, `favorite.delete {"label": "..."}`.
 - **Bàn phím và tooltip**: `press {"key": "Tab", "times": 5}` trả về phần tử đang focus sau mỗi lần bấm. `expect.tooltip {"text": "<chữ để di chuột vào>", "contains": "<chữ trong tooltip>"}`.
@@ -130,13 +146,13 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 
 ## Script một phần
 
-Ví dụ bước 1 yêu cầu mở form báo giá mới, nhập khách hàng và kiểm tra điều kiện thanh toán. Biết cách nhập khách hàng nhưng chưa xác định được cách kiểm tra thì lưu phần đầu như sau.
+Ví dụ bước 1 yêu cầu mở form báo giá mới, nhập khách hàng và kiểm tra điều kiện thanh toán. Phần nhập làm được bằng lệnh, còn phần kiểm tra phải nhìn hình thì giao riêng bước đó cho AI.
 
 ```json
 {
   "format": "oqa.recipe/1",
   "case": "TC-SO-01",
-  "handoff": true,
+  "handoff": {"1": "nhìn xem khối điều kiện thanh toán có vỡ layout không"},
   "commands": [
     {"id": "open_sale", "step": 1, "op": "open", "args": {"action": "sale.action_quotations"}},
     {"id": "create", "step": 1, "op": "new", "args": {}},
@@ -146,4 +162,4 @@ Ví dụ bước 1 yêu cầu mở form báo giá mới, nhập khách hàng và
 }
 ```
 
-Dùng action và dữ liệu của testcase thực tế. Các bước trước bước cuối của script phải đủ lệnh và assertion tương ứng. AI tiếp tục từ bước cuối còn dang dở, hoặc từ bước kế tiếp nếu assertion của bước cuối đã chạy thành công. Không đặt `handoff` khi toàn bộ case đã kiểm tra xong.
+Dùng action và dữ liệu của testcase thực tế. Các bước trước bước cuối của script phải đủ lệnh và assertion tương ứng. AI tiếp tục từ bước cuối còn dang dở, hoặc từ bước kế tiếp nếu assertion của bước cuối đã chạy thành công. `handoff` phải có đủ các bước còn lại, mỗi bước một lý do. `true` chỉ dùng cho script đang soạn dở, `oqa analyze submit` không nhận. Không đặt `handoff` khi toàn bộ case đã kiểm tra xong.
