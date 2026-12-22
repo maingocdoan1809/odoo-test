@@ -25,9 +25,14 @@ REPEATABLE = {"open", "menu", "reload"}                      # only show a scree
 LOOK = "LOOK"                                                 # step status: the picture is taken, the AI has not judged it yet
 
 
+def attempt_number(slot):
+    """A number no other attempt uses, with room for a few neighbours ({num-2} .. {num+7}), far below the 2,000,000,000 an integer field holds."""
+    return int(time.time()) % 10_000_000 * 100 + slot % 10 * 10
+
+
 def new_state(slot=1):
     """`slot` is the browser of the case. It is part of the run key, so two cases that start in the same second do not share names."""
-    return {"status": RUNNING, "reason": "", "browser": slot, "run_key": time.strftime("%m%d%H%M%S") + str(slot), "cursor": 0, "outputs": {}, "steps": {}, "patches": {},
+    return {"status": RUNNING, "reason": "", "browser": slot, "run_key": time.strftime("%m%d%H%M%S") + str(slot), "num": attempt_number(slot), "cursor": 0, "outputs": {}, "steps": {}, "patches": {},
             "repairs": {}, "writes_locked": False, "paused": None}
 
 
@@ -44,12 +49,14 @@ def drive_request(case, executor, why="no approved script: the AI drives this ca
 
 
 def resolve(value, state):
-    """The arguments a command really runs with: {"ref": id} is a value read earlier, {run} the key of this attempt."""
+    """The arguments a command really runs with: {"ref": id} is a value read earlier, {run} the key of this attempt, {num} its number."""
     if isinstance(value, dict):
         return state["outputs"][value["ref"]] if set(value) == {"ref"} else {k: resolve(v, state) for k, v in value.items()}
     if isinstance(value, list):
         return [resolve(v, state) for v in value]
-    return value.replace(ops.RUN_KEY, state.get("run_key", "")) if isinstance(value, str) else value
+    if not isinstance(value, str):
+        return value
+    return ops.NUM_KEY.sub(lambda found: str(state.get("num", 0) + int(found[1] or 0)), value.replace(ops.RUN_KEY, state.get("run_key", "")))
 
 
 class CaseRun:

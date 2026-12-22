@@ -33,6 +33,7 @@ Thử từng lệnh trước bằng `oqa browser do OP --args '{...}'`: tên tha
 - Giá trị đọc ở lệnh trước dùng lại bằng `{"ref": "c8"}` (chỉ ref tới lệnh `read` đứng trước).
 - Không CSS, id kỹ thuật, số action, sleep. Dữ liệu tạo ra có tiền tố `AUTO_TEST_`.
 - `{run}` trong chữ của tham số được thay bằng khóa của lượt chạy: `AUTO_TEST_KH_{run}`. Mọi bản ghi recipe tự tạo đều đặt tên như vậy để chạy lại không trùng. Case ghi dữ liệu mà không dùng `{run}` không được chạy song song với case khác.
+- `{num}` là số nguyên riêng của lượt chạy, dùng cho field số phải duy nhất (thứ tự hiển thị): `{"sequence": "{num}"}`. Cần số liền kề thì `{num+1}`, `{num-2}` (từ -2 đến +7). Đừng để giá trị mặc định khi tạo bản ghi, hai browser cùng tạo sẽ trùng số. So lại bằng `expect.field {"name": "sequence", "equals": "{num}"}`.
 - Analysis tách mỗi step thành một thao tác, nên thường mỗi step ứng với một lệnh.
 - Xóa hết thẻ của field many2many (ví dụ thuế mặc định): `set {"values": {"taxes_id": ""}}`.
 
