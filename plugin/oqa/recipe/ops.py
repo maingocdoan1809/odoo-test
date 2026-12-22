@@ -44,7 +44,7 @@ OPS = {
     "label.choose": (("label", "option"), ()),
     "row.click": (("text", "label"), ()),
     "download": (("label",), ()),
-    "expect.file": ((), ("contains", "absent", "count", "split", "header", "rows")),
+    "expect.file": ((), ("contains", "absent", "count", "split", "header", "rows", "filename")),
     "expect.columns": (("labels",), ()),
     "expect.sorted": (("field",), ("direction",)),
     "expect.choices": (("source", "contains"), ("unique",)),
@@ -91,7 +91,7 @@ def check_text_lists(op, args):
     """The checks that take lists of texts need at least one, and only texts in it."""
     keys = TEXT_LISTS[op]
     given = [args[key] for key in keys if args.get(key)]
-    if not given and type(args.get("count")) is not int and "rows" not in args:
+    if not given and type(args.get("count")) is not int and "rows" not in args and not args.get("filename"):
         raise ValueError(f"{op} needs one of {', '.join(keys)}")
     if any(not isinstance(texts, list) or not all(isinstance(t, str) and t for t in texts) for texts in given):
         raise ValueError(f"{op}: {', '.join(keys)} are lists of texts")

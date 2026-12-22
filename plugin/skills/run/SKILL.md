@@ -40,10 +40,20 @@ Một lệnh không tìm thấy control (đã thử lại một lần) thì case
 1. Đọc request và ảnh. Tìm control đúng trong danh sách.
 2. Ghi `repair/CASE.patch.json` dạng `{"args": {...}}` với **toàn bộ args mới** của lệnh đó. Chỉ được đổi tham số định vị: `name`, `label`, `text`, `field`, `section`, `control`, `option`, `row`, `notebook`, `path`, `action`, `model`.
    Control không có vì **thiếu dữ liệu** (ví dụ list 0 dòng nên không có thanh phân trang): tạo dữ liệu bằng browser khác (`oqa browser open --headless`), rồi ghi `{"restart": true}`. Case chạy lại từ đầu với cùng khóa `{run}` (`run_key` trong `run-state/CASE.json`). Case đã lưu gì đó thì không chạy lại kiểu này được.
+   **Script sai hoặc thiếu bước** (thiếu search, thiếu mở menu, hộp thoại chưa đóng): sửa `recipes/CASE.json` của phiên, dùng `id` mới cho lệnh mới, giữ nguyên điều testcase yêu cầu. Rồi `oqa recipe approve SESSION --case CASE` và ghi `{"restart": true}`. Cùng lỗi có ở case khác chưa chạy thì sửa luôn các case đó.
 3. Không được đổi giá trị, kết quả mong đợi hay thêm lệnh. Assertion không sửa được: đó là kết quả đã duyệt.
 4. Yêu cầu đến từ dashboard thì `oqa dashboard done ID`, phiên tự chạy tiếp. Chạy bằng chat thì `oqa run SESSION --resume`. Patch sai bị từ chối kèm lý do ở `repair/CASE.rejected.json`. Tối đa 2 lần sửa mỗi lệnh, sau đó case BLOCKED.
 
 Với `click` và `dialog.click`, ưu tiên sửa bằng tên kỹ thuật ổn định hoặc đúng nhãn trên màn hình. Sau khi case PASS, runner tự dùng lại cách sửa cho các case cùng phiên có cùng lỗi nếu đúng màn hình, nút cũ không có và chỉ một nút thay thế khớp. Xem sự kiện `patch-reused` trong `journal.jsonl` để biết case nguồn. Giữ nguyên recipe đã duyệt và mọi kỳ vọng, kể cả khi testcase kiểm tra chính tả của nhãn.
+
+## Xem lại case không PASS (yêu cầu `review`)
+
+Script chạy lần đầu có thể sai, nên FAIL và BLOCKED chưa chắc là lỗi màn hình. Với từng case: xem ảnh và lệnh cuối, tự hỏi người test làm tay có ra kết quả đó không.
+
+- **Màn hình sai thật**: giữ nguyên kết quả.
+- **Script sai** (nhìn nhầm trang, thiếu dữ liệu, so sai chỗ): sửa `recipes/CASE.json` của phiên, `oqa recipe approve SESSION --case CASE`, `oqa run SESSION --case CASE --rerun --headless --no-live`. Không đổi kỳ vọng của testcase để được PASS.
+
+Xong thì `oqa dashboard done ID`, báo số lỗi thật và số script đã sửa. Script sửa đúng thì chép về `analyses/ID/recipes/` để lần sau dùng.
 
 ## Chấm ảnh (yêu cầu `look`)
 

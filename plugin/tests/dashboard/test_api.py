@@ -367,3 +367,21 @@ def test_a_refused_repair_is_told_at_once_and_prepared_data_starts_the_case_agai
         assert main(["dashboard", "done", task["id"]]) == 2 and why in capsys.readouterr().err
     home.write_json(patch, {"restart": True})
     assert main(["dashboard", "done", task["id"]]) == 0 and runs[0][-1] == "--resume"
+
+
+def test_what_did_not_pass_is_reviewed_once_per_attempt(two_cases):
+    from oqa.cli import main
+    from oqa.run.engine import new_state
+    folder = session.find(two_cases)
+    ended = {"argv": ["run", two_cases], "exit": 10, "session": two_cases}
+    home.write_json(folder / "run-state/TC-SO-01.json", {**new_state(), "status": "FAIL", "run_key": "1"})
+    home.write_json(folder / "run-state/TC-SO-02.json", {**new_state(), "status": "PASS"})
+    app.on_job_exit(ended)
+    task = inbox.take_next()
+    assert (task["type"], task["params"]["cases"]) == ("review", 1)
+    assert main(["dashboard", "done", task["id"]]) == 0
+    app.on_job_exit(ended)
+    assert inbox.take_next() is None                                                                    # the agent already looked at this result
+    home.write_json(folder / "run-state/TC-SO-01.json", {**new_state(), "status": "FAIL", "run_key": "2"})
+    app.on_job_exit(ended)
+    assert inbox.take_next()["type"] == "review"

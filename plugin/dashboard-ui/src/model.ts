@@ -11,7 +11,7 @@ export type WorkspaceInfo={
  sitemap:{builtAt:string;actions:number}|null;sessions:SessionInfo[];analyses:AnalysisInfo[];
 };
 export type RequestInfo={
- id:string;type:'bd'|'analyze'|'answer'|'start'|'repair'|'look';skill:string;params:Record<string,string>;status:'pending'|'running'|'done'|'failed';
+ id:string;type:'bd'|'analyze'|'answer'|'start'|'repair'|'look'|'review';skill:string;params:Record<string,string>;status:'pending'|'running'|'done'|'failed';
  created:number;updated:number;messages:{at:number;text:string;kind?:'step'|'thought'}[];result:unknown;
 };
 // The agent has not finished this request yet.

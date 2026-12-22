@@ -20,9 +20,10 @@ from .output import emit
 
 INSTRUCTIONS = {
     "bd": "Run /odoo-test:bd for workspace {workspace}. Check oqa bd status --ws {workspace}, process new, changed and pending sheets. Check every Ref. Report pages, exclusions and open questions with oqa dashboard done {id}.",
-    "analyze": "Run /odoo-test:analyze on {file} for workspace {workspace} (the file is already on disk). After the first case and every 5 cases publish all completed cases: oqa analyze progress DRAFT --ws {workspace} --total N. After final submit: oqa dashboard done {id} --result '{{\"analysis\": \"<analysis id>\"}}'.",
+    "analyze": "Run /odoo-test:analyze on {file} for workspace {workspace} (the file is already on disk). Sub-agents the user allows for writing scripts: {agents} (0 or missing: none). After the first case and every 5 cases publish all completed cases: oqa analyze progress DRAFT --ws {workspace} --total N. After final submit: oqa dashboard done {id} --result '{{\"analysis\": \"<analysis id>\"}}'.",
     "answer": "The user sent feedback on analysis {analysis} (workspace {workspace}): {answers} answer(s) and {skipped} skipped case(s). Read it all: oqa analyze answers {analysis} --ws {workspace}. Analyse again in one pass. A skipped case gets verdict skip with skip_reason \"Người dùng bỏ qua\". A case whose questions are all answered can become ready: put what the answers say into its steps, precondition and data (quotes still come from the workbook cells). Questions left unanswered stay needs_info. Then oqa analyze submit with the same id, and: oqa dashboard done {id} --result '{{\"analysis\": \"{analysis}\"}}'.",
     "start": "Run /odoo-test:start for {workspace}, analysis {analysis}. Use the existing session and only params.cases when supplied. For each case first save the reliable opening and data entry commands with handoff=true, then extend to a full recipe where possible. Check each case separately. For confirmed cases approve valid scripts yourself; if unconfirmed ask before approval. Leave unsupported cases to AI drive and report why. Do not block the other cases. Then: oqa dashboard done {id}.",
+    "review": "Session {session}: {cases} case(s) did not pass, in scripts that may never have run before. For each FAIL and BLOCKED (oqa session show {session}) open the pictures and decide: the screen is wrong (keep the result) or the script is wrong. A wrong script: correct recipes/CASE.json of the session without changing what the testcase expects, then oqa recipe approve {session} --case CASE and oqa run {session} --case CASE --rerun --headless --no-live. Then: oqa dashboard done {id} --message \"<n> real failures, <n> scripts corrected\".",
     "look": "Session {session}: {steps} step(s) of {cases} case(s) wait for your eyes. The scripts already ran. List them: oqa run {session} --looks. Open every picture, compare it with the expected result, write the answers to a JSON file and store them: oqa run {session} --judge FILE. Judge only what the picture shows, BLOCKED when it does not show it. Then: oqa dashboard done {id}.",
     "repair": "Session {session}, case {case}, command {command}. Follow /odoo-test:run. Read repair/CASE.request.json. For mode drive use the same browser, continue from the current screen without repeating executed actions, record the remaining steps with --record, then oqa dashboard done {id} (continues automatically). Otherwise write repair/CASE.patch.json: new locating arguments, or {{\"restart\": true}} after you prepared data the script was missing. Then oqa dashboard done {id}: the run continues by itself. If you cannot get past it: oqa dashboard fail {id} --message REASON marks the case BLOCKED and the run goes on with the next one.",
 }
@@ -164,6 +165,8 @@ def run_done(args):
         left = looks.pending(folder)
         if left:
             raise OqaError(f"{len(left)} step(s) still wait for an answer: oqa run {params['session']} --looks")
+    if request["type"] == "review":
+        session.review(session.find(params["session"]))
     going = request["type"] in ("repair", "look") and not (folder / "stop").exists()
     if going:
         app.continue_run(params)

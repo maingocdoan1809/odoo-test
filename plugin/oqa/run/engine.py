@@ -83,12 +83,15 @@ class CaseRun:
         paused = self.state["paused"]
         if not paused:
             raise ValueError("this case is not waiting for a repair")
-        command = next(c for c in map(self.command, range(len(self.commands))) if c["id"] == paused["command"])
-        if repair.restarts(self.state, patch):
-            self.journal.add("restart", case=self.case["id"], reason="the agent prepared the data", command=command["id"])
-            self.state["repairs"][command["id"]] = self.state["repairs"].get(command["id"], 0) + 1
+        if repair.restarts(self.state, patch):                # the script itself may have been corrected and approved meanwhile
+            stuck = paused["command"]
+            self.journal.add("restart", case=self.case["id"], reason="the agent prepared the data or corrected the script", command=stuck)
+            self.state["repairs"][stuck] = self.state["repairs"].get(stuck, 0) + 1
             self.state.update(paused=None, status=RUNNING, cursor=0, steps={}, outputs={})
             return self.save()
+        command = next((c for c in map(self.command, range(len(self.commands))) if c["id"] == paused["command"]), None)
+        if command is None:
+            raise ValueError('the script no longer has this command. When you corrected the script, answer {"restart": true}')
         new_args = repair.validate(command, patch)
         self.journal.add("patch", case=self.case["id"], command=command["id"], before=command["args"], after=new_args)
         self.state["patches"][command["id"]] = new_args

@@ -137,11 +137,14 @@ function AccountsCard({workspace}:{workspace:WorkspaceInfo}){
    <div className="toolbar"><Control tone="tonal" startIcon={<AddRounded/>} onClick={()=>setOpen('')}>Tài khoản</Control></div>}
  </Paper>;
 }
+const agentsKey='oqa-analyze-agents';
 function UploadCard({workspace,agent,request,onAnalysis}:{workspace:WorkspaceInfo;agent:boolean;request?:RequestInfo;onAnalysis:(id:string)=>void}){
  const [drag,setDrag]=useState(false);
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
  const [dismissed,setDismissed]=useState<string[]>([]);
+ const [agents,setAgents]=useState(()=>localStorage.getItem(agentsKey)??'0');
+ const chooseAgents=(value:string)=>{setAgents(value);localStorage.setItem(agentsKey,value)};
  const input=useRef<HTMLInputElement>(null);
  const refresh=useRefresh();
  const shown=request&&(isActive(request)||!dismissed.includes(request.id))?request:undefined;
@@ -150,7 +153,7 @@ function UploadCard({workspace,agent,request,onAnalysis}:{workspace:WorkspaceInf
   setBusy(true);setError('');
   try{
    const saved=await actions.upload(file);
-   await actions.request('analyze',{workspace:workspace.name,file:saved.path,name:saved.name});
+   await actions.request('analyze',{workspace:workspace.name,file:saved.path,name:saved.name,agents});
    await refresh();
   }catch(failure){setError(errorText(failure))}finally{setBusy(false)}
  };
@@ -168,6 +171,11 @@ function UploadCard({workspace,agent,request,onAnalysis}:{workspace:WorkspaceInf
    <Control tone="tonal" disabled={busy} onClick={()=>input.current?.click()}>{busy?'Đang tải lên':'Chọn file .xlsx'}</Control>
    <input ref={input} type="file" accept=".xlsx,.xlsm" hidden onChange={event=>{void send(event.target.files?.[0]);event.target.value=''}}/>
   </div>
+  <TextField select size="small" label="Sub-agent soạn script" value={agents} disabled={busy} onChange={event=>chooseAgents(event.target.value)}
+   helperText={agents==='0'?'Một AI làm hết. Chậm hơn, ít tốn token hơn.':'Nhanh hơn với file nhiều case, tốn token hơn. File ít case thì AI vẫn tự làm.'}
+   slotProps={{select:{native:true},inputLabel:{shrink:true}}} sx={{maxWidth:420}}>
+   <option value="0">Không dùng</option><option value="2">Tối đa 2</option><option value="3">Tối đa 3</option>
+  </TextField>
   {error&&<Alert severity="error">{error}</Alert>}
   <small>File được lưu trong ~/.odoo-test/uploads. Agent đọc cả file rồi viết analysis theo skill /odoo-test:analyze.</small>
  </Paper>;

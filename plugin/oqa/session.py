@@ -71,6 +71,21 @@ def patch_file(folder, case_id) -> Path:
     return folder / "repair" / f"{case_id}.patch.json"
 
 
+def unreviewed(folder) -> list[str]:
+    """Cases that did not pass and that no agent looked at since. A script runs for the first time in a real run, so the script may be what is wrong."""
+    seen = home.read_json(folder / "reviewed.json", {}) or {}
+    states = {p.stem: home.read_json(p) or {} for p in sorted((folder / "run-state").glob("*.json"))}
+    return [case for case, s in states.items() if s.get("status") in ("FAIL", "BLOCKED") and seen.get(case) != s.get("run_key")]
+
+
+def review(folder):
+    """What did not pass is a result of the screen, not of the script: the agent looked at every one."""
+    seen = home.read_json(folder / "reviewed.json", {}) or {}
+    for case in unreviewed(folder):
+        seen[case] = (home.read_json(state_file(folder, case)) or {}).get("run_key")
+    home.write_json(folder / "reviewed.json", seen)
+
+
 def confirmed(folder) -> list[str] | None:
     """The case ids the user confirmed for testing, or None when they have not chosen (then every ready case counts)."""
     return home.read_json(folder / "confirmed.json")

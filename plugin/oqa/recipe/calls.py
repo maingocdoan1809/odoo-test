@@ -45,7 +45,7 @@ CALLS = {
     "label.choose": ("o.control.label_choose", ("label", "option"), ()),
     "row.click": ("o.list.click_in_row", ("text", "label"), ()),
     "download": ("o.download_file", ("label",), ()),
-    "expect.file": ("o.expect_file", (), ("contains", "absent", "count", "split", "header", "rows")),
+    "expect.file": ("o.expect_file", (), ("contains", "absent", "count", "split", "header", "rows", "filename")),
     "shot": ("o.shot", ("caption",), ()),
     "expect.columns": ("o.expect_columns", ("labels",), ()),
     "expect.sorted": ("o.expect_sorted", ("field",), ("direction",)),

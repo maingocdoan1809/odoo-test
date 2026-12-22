@@ -83,10 +83,12 @@ def test_uploading_a_workbook_asks_the_agent_and_the_page_shows_when_an_agent_an
     workspace.create("rtd", odoo.url, "demo", "admin", "secret")
     page.goto(page.base + "/w/rtd")
     page.get_by_text("Chưa có agent").first.wait_for()
+    page.get_by_label("Sub-agent soạn script").select_option("3")
     page.set_input_files(".upload-card input[type=file]", str(sample(tmp_path / "ban-hang.xlsx")))
     page.get_by_text("gọi /odoo-test:dashboard để agent nhận việc").wait_for()
     request = inbox.all_requests()[0]
     assert (request["type"], request["params"]["workspace"], request["params"]["name"]) == ("analyze", "rtd", "ban-hang.xlsx")
+    assert request["params"]["agents"] == "3"
     assert request["params"]["file"].endswith("ban-hang.xlsx") and (home.root() / "uploads").is_dir()
     inbox.take_next()                                                                                  # an agent takes the request
     page.get_by_text("Agent sẵn sàng").first.wait_for()

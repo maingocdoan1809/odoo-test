@@ -20,11 +20,13 @@ def add_parser(sub):
     read.add_argument("--ws", required=True)
     read.set_defaults(run=run_read)
 
-    parts = group.add_parser("split", help="who writes which scripts: groups of cases, one for a small workbook and three at most")
+    parts = group.add_parser("split", help="who writes which scripts: the main agent, or up to three sub-agents when the user allows them")
     once = group.add_parser("try", help="run the script of one case once, on a browser of its own, before handing the analysis in")
     for parser in (parts, once):
         parser.add_argument("file", help="the draft or final analysis JSON")
         parser.add_argument("--ws", required=True)
+    parts.add_argument("--agents", type=int, choices=range(split.MAX_WRITERS + 1), default=0,
+                       help="how many sub-agents the user allows (default 0: the main agent writes every script itself)")
     parts.set_defaults(run=run_split)
     once.add_argument("--case", required=True)
     once.add_argument("--name", default="try", help="browser to use: every writer has its own")
@@ -143,8 +145,9 @@ def run_split(args):
         recipe, wrong = prepare.written(args.ws, data, case)
         if not recipe or wrong or recipe.get("handoff") is True:
             left.append(case)
-    groups = split.split(left)
-    lines = [f"{len(left)} scripts to write, {len(groups)} writer(s)."]
+    groups = split.split(left, args.agents)
+    alone = len(groups) < 2
+    lines = [f"{len(left)} scripts to write, " + ("no sub-agent: write them yourself." if alone else f"{len(groups)} sub-agents.")]
     for n, group in enumerate(groups, 1):
         lines.append(f"writer {n}, browser write-{n}, {len(group)} cases of {', '.join(dict.fromkeys(c['sheet'] for c in group))}: {' '.join(c['id'] for c in group)}")
     emit(args, [{"writer": n, "browser": f"write-{n}", "cases": [c["id"] for c in g]} for n, g in enumerate(groups, 1)], lines)
@@ -190,7 +193,7 @@ def check_scripts(ws, analysis, later=False):
 def script_lines(scripts):
     lines = [f"Scripts: {len(scripts['full'])} run to the end, {len(scripts['ai'])} need the AI, {len(scripts['missing'])} missing."]
     lines += [f"{scripts['looks']} picture(s) for the AI to judge after a run."] if scripts["looks"] else []
-    lines += [f"Never seen running to the end ({len(scripts['untried'])}): {', '.join(scripts['untried'])}. Try them: oqa analyze try FILE --ws NAME --case CASE"] if scripts["untried"] else []
+    lines += [f"Not tried yet ({len(scripts['untried'])}): {', '.join(scripts['untried'])}. Their first run tests them: a stuck case is set aside and repaired"] if scripts["untried"] else []
     lines += [f"  {case}: " + "; ".join(f"step {n}: {why}" for n, why in steps.items()) for case, steps in scripts["ai"].items()]
     return lines
 

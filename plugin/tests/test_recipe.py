@@ -242,3 +242,14 @@ def test_writers_follow_the_amount_of_work_and_are_three_at_most(sheets, sizes):
     groups = split(rows)
     assert sorted(map(len, groups)) == sorted(sizes)
     assert sorted(c["id"] for g in groups for c in g) == sorted(c["id"] for c in rows)
+    assert len(split(rows, 0)) == min(1, len(rows)) and len(split(rows, 2)) <= 2                        # never more than the user allows
+
+
+def test_sub_agents_are_used_only_when_the_user_allows_them(started, tmp_path, capsys):
+    import copy
+    _, analysis = started
+    analysis["cases"] = [{**copy.deepcopy(analysis["cases"][0]), "id": f"TC-{n}", "sheet": f"S{n % 2}"} for n in range(90)]
+    home.write_json(tmp_path / "big.json", analysis)
+    split_it = ["analyze", "split", str(tmp_path / "big.json"), "--ws", "rtd"]
+    assert main(split_it) == 0 and "no sub-agent: write them yourself" in capsys.readouterr().out
+    assert main([*split_it, "--agents", "2"]) == 0 and "2 sub-agents" in capsys.readouterr().out
