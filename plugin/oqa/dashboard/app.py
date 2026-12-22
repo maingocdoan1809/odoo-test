@@ -14,6 +14,7 @@ from .. import home, session, workspace
 from ..browser import process
 from ..browser import client
 from ..errors import PAUSED, OqaError
+from ..run import looks
 from ..run import report as report_file
 from ..testcase import bd_store, reader, store
 from . import inbox, jobs, readmodel
@@ -51,7 +52,7 @@ def on_job_exit(job):
     if job["argv"][:1] != ["run"] or job["exit"] != PAUSED:
         return
     sid = job["session"]
-    if any(r["type"] == "repair" and r["params"].get("session") == sid and r["status"] in ("pending", "running") for r in inbox.all_requests(50)):
+    if any(r["type"] in ("repair", "look") and r["params"].get("session") == sid and r["status"] in ("pending", "running") for r in inbox.all_requests(50)):
         return
     detail = readmodel.session_detail(sid)
     paused = detail["run"]["paused"] or {}
@@ -61,6 +62,10 @@ def on_job_exit(job):
         params["mode"] = "drive"
     if "--parallel" in job["argv"]:
         params["parallel"] = job["argv"][job["argv"].index("--parallel") + 1]
+    if paused.get("mode") == "look":
+        waiting = looks.pending(session.find(sid))
+        inbox.create("look", {**{k: v for k, v in params.items() if k not in ("case", "command")}, "steps": len(waiting), "cases": len({row["case"] for row in waiting})})
+        return
     inbox.create("repair", params)
 
 

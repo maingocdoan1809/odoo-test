@@ -12,7 +12,7 @@ import time
 from .. import home, session
 from ..errors import OqaError
 from ..recipe import ops
-from .engine import BLOCKED, FAIL, PASS, PAUSED, new_state, result_of
+from .engine import BLOCKED, FAIL, LOOK, PASS, PAUSED, new_state, result_of
 from .executor import typed_args
 
 STEP_STATUS = (PASS, FAIL, BLOCKED)
@@ -130,7 +130,14 @@ def record(folder, case, data):
     status = FAIL if FAIL in statuses else BLOCKED if BLOCKED in statuses else PASS
     first = next((r for r in rows if r["status"] == status), None)
     reason = "" if status == PASS else str(data.get("reason") or (first and f"step {first['n']}: {first['actual'] or 'not tested'}") or "")
-    state = {**state, "status": status, "reason": reason, "paused": None, "driven": True,
+    looks = [r["n"] for r in rows if r["status"] == LOOK]
+    pause = None
+    if looks and status == PASS:
+        status, reason = PAUSED, f"{len(looks)} picture(s) wait for the AI"
+        pause = {"case": case["id"], "command": "look", "mode": "look", "error": reason, "looks": looks}
+    elif looks:
+        rows = [{**r, "status": "NOT_RUN"} if r["status"] == LOOK else r for r in rows]
+    state = {**state, "status": status, "reason": reason, "paused": pause, "driven": True,
              "steps": {str(r["n"]): r for r in rows}}
     home.write_json(state_path, state)
     result = result_of(case, state)

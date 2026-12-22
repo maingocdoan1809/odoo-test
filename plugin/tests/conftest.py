@@ -77,7 +77,7 @@ def session_id(started, tmp_path, capsys):
     analysis_id, analysis = started
     target = tmp_path / "analysis.json"
     target.write_text(json.dumps(analysis, ensure_ascii=False), encoding="utf-8")
-    assert main(["analyze", "submit", str(target), "--ws", "rtd"]) == 0
+    assert main(["analyze", "submit", "--without-scripts", str(target), "--ws", "rtd"]) == 0
     capsys.readouterr()
     assert main(["--json", "start", "rtd", "--analysis", analysis_id]) == 0
     return json.loads(capsys.readouterr().out)["session"]
@@ -93,7 +93,7 @@ def two_cases(started, ready_home, tmp_path, capsys):
     analysis["cases"].append(second)
     draft = tmp_path / "two.json"
     draft.write_text(json.dumps(analysis, ensure_ascii=False), encoding="utf-8")
-    assert main(["analyze", "submit", str(draft), "--ws", "rtd"]) == 0
+    assert main(["analyze", "submit", "--without-scripts", str(draft), "--ws", "rtd"]) == 0
     capsys.readouterr()
     assert main(["--json", "start", "rtd", "--analysis", analysis_id]) == 0
     sid = json.loads(capsys.readouterr().out)["session"]

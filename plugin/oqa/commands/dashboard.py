@@ -15,7 +15,7 @@ import time
 from .. import home, session
 from ..dashboard import app, inbox, watch
 from ..errors import OqaError
-from ..run import drive, repair
+from ..run import drive, looks, repair
 from .output import emit
 
 INSTRUCTIONS = {
@@ -23,6 +23,7 @@ INSTRUCTIONS = {
     "analyze": "Run /odoo-test:analyze on {file} for workspace {workspace} (the file is already on disk). After the first case and every 5 cases publish all completed cases: oqa analyze progress DRAFT --ws {workspace} --total N. After final submit: oqa dashboard done {id} --result '{{\"analysis\": \"<analysis id>\"}}'.",
     "answer": "The user sent feedback on analysis {analysis} (workspace {workspace}): {answers} answer(s) and {skipped} skipped case(s). Read it all: oqa analyze answers {analysis} --ws {workspace}. Analyse again in one pass. A skipped case gets verdict skip with skip_reason \"Người dùng bỏ qua\". A case whose questions are all answered can become ready: put what the answers say into its steps, precondition and data (quotes still come from the workbook cells). Questions left unanswered stay needs_info. Then oqa analyze submit with the same id, and: oqa dashboard done {id} --result '{{\"analysis\": \"{analysis}\"}}'.",
     "start": "Run /odoo-test:start for {workspace}, analysis {analysis}. Use the existing session and only params.cases when supplied. For each case first save the reliable opening and data entry commands with handoff=true, then extend to a full recipe where possible. Check each case separately. For confirmed cases approve valid scripts yourself; if unconfirmed ask before approval. Leave unsupported cases to AI drive and report why. Do not block the other cases. Then: oqa dashboard done {id}.",
+    "look": "Session {session}: {steps} step(s) of {cases} case(s) wait for your eyes. The scripts already ran. List them: oqa run {session} --looks. Open every picture, compare it with the expected result, write the answers to a JSON file and store them: oqa run {session} --judge FILE. Judge only what the picture shows, BLOCKED when it does not show it. Then: oqa dashboard done {id}.",
     "repair": "Session {session}, case {case}, command {command}. Follow /odoo-test:run. Read repair/CASE.request.json. For mode drive use the same browser, continue from the current screen without repeating executed actions, record the remaining steps with --record, then oqa dashboard done {id} (continues automatically). Otherwise write repair/CASE.patch.json: new locating arguments, or {{\"restart\": true}} after you prepared data the script was missing. Then oqa dashboard done {id}: the run continues by itself. If you cannot get past it: oqa dashboard fail {id} --message REASON marks the case BLOCKED and the run goes on with the next one.",
 }
 
@@ -158,7 +159,12 @@ def run_done(args):
             raise OqaError(f"Write {session.patch_file(folder, params['case'])} first, or give up with: oqa dashboard fail {args.request} --message REASON")
         check_patch(folder, params["case"])
     inbox.finish(args.request, True, args.message, result)
-    going = repairing and not (folder / "stop").exists()
+    if request["type"] == "look":
+        folder = session.find(params["session"])
+        left = looks.pending(folder)
+        if left:
+            raise OqaError(f"{len(left)} step(s) still wait for an answer: oqa run {params['session']} --looks")
+    going = request["type"] in ("repair", "look") and not (folder / "stop").exists()
     if going:
         app.continue_run(params)
     emit(args, {"request": args.request}, [f"{args.request} done." + (" The run continues." if going else "")])
@@ -187,7 +193,12 @@ def run_fail(args):
         folder, _, analysis = session.load(params["session"])
         case = next((c for c in analysis["cases"] if c["id"] == params.get("case")), None)
         going = bool(case) and not (folder / "stop").exists() and drive.give_up(folder, case, args.message)
+    if request["type"] == "look" and request["status"] in watch.ACTIVE:
+        folder, _, analysis = session.load(params["session"])
+        going = not (folder / "stop").exists()
+        if going:
+            looks.give_up(folder, analysis, args.message)
     inbox.finish(args.request, False, args.message)
     if going:
         app.continue_run(params)
-    emit(args, {"request": args.request}, [f"{args.request} marked failed." + (f" {params['case']} is BLOCKED, the run continues." if going else "")])
+    emit(args, {"request": args.request}, [f"{args.request} marked failed." + (f" {params.get('case', 'What was not judged')} is BLOCKED, the run continues." if going else "")])

@@ -17,6 +17,8 @@ def restarts(state, patch):
         raise ValueError('a restart is exactly {"restart": true}: the script and its values stay as they are')
     ran = [c["op"] for step in state["steps"].values() for c in step["commands"] if c["status"] == "ok"]
     wrote = [op for op in ran if op not in ops.SHOWS and ops.may_write(op, {})]
+    if state.get("aside"):                                    # it starts over anyway, with records of its own
+        return True
     if wrote or state["writes_locked"]:
         raise ValueError(f"the case already wrote ({', '.join(wrote) or 'effect unknown'}), so it cannot start again")
     return True

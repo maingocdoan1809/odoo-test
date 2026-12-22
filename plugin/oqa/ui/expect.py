@@ -307,6 +307,15 @@ class Expects(ViewChecks, FileChecks):
                 raise ExpectFailed(f"Expected {'a new' if new else 'an existing'} record form.", new, actual)
         self._check("form", "Form visible" if new is None else ("New record form" if new else "Existing record form"), forms[:1])
 
+    def _other_pages(self, root):
+        """True when the main pager says records exist beyond the ones on this page (`1-80 / 140`, `1-80 / 1000+`)."""
+        pager = self.visible(".o_control_panel .o_pager_counter:not(.o_form_view *, .o_field_x2many *)", root, timeout=0)
+        found = re.search(r"([\d,.]+)(?:\s*[-–]\s*([\d,.]+))?\s*/\s*([\d,.]+)", norm(pager[0].locator("xpath=..").inner_text())) if pager else None
+        if not found:
+            return False
+        first, last, total = (int(re.sub(r"\D", "", part or found[1])) for part in found.groups())
+        return total > last - first + 1
+
     def expect_rows(self, contains=(), absent=()):
         root = self.scope()
         deadline = time.time() + min(2.0, FIND_S)
@@ -332,6 +341,10 @@ class Expects(ViewChecks, FileChecks):
             if (missing is None and present is None) or time.time() >= deadline:
                 break
             time.sleep(0.1)
+        if present is None and (missing is not None or absent) and self._other_pages(root):
+            wanted = missing if missing is not None else absent[0]
+            raise ToolError(f"The list has more pages, so this page does not prove whether {wanted!r} is in it. Search for the record first, then check.",
+                            {**self.diagnose(), "code": "MORE_PAGES"})
         if missing is not None:
             raise ExpectFailed(f"No row contains {missing!r}. Rows: {texts[:8]}", missing, texts[:8])
         if present is not None:

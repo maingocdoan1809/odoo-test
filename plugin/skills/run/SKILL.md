@@ -26,7 +26,8 @@ Khi `repair/CASE.request.json` có `mode: drive`, AI điều khiển trình duy�
 
 1. Đọc `testcase` trong request, kèm context workspace (`oqa survey`, `oqa sitemap find`, Basic Design nếu có). Dùng đúng browser ghi ở `browser` trong request (gọi là BROWSER bên dưới), vì mỗi case chạy song song có browser riêng.
 2. Làm từng step bằng `oqa browser do OP --args '{...}' --name BROWSER` (cùng thao tác như recipe), xem màn hình bằng `oqa browser snapshot`.
-3. Ngay khi tới màn hình cần kiểm tra, để tool so kỳ vọng thay vì tự đọc rồi kết luận: `oqa browser do expect.field --args '{"name": "state", "equals": "Draft"}' --name BROWSER --case CASE --step N`. Dùng `expect.*` cho mọi kỳ vọng kiểm tra được bằng lệnh, giá trị lấy từ testcase. Tool đối chiếu bản ghi kết quả với log lệnh này: check cuối cùng sai thì step không thể PASS. Còn đang dò màn hình thì bỏ `--case` và `--step`. Chỉ khi không có lệnh phù hợp (nội dung file, hình ảnh, bố cục) mới tự đánh giá, và step đó được ghi "AI đánh giá" trong báo cáo.
+3. Kiểm tra một bản ghi có trên list hay không thì tìm theo tên trước, không nhìn mỗi trang 1. Tiền đề về dữ liệu chưa đạt (ví dụ cần list không quá 80 dòng) thì tự chuẩn bị trên giao diện bằng dữ liệu `AUTO_TEST_`, xong khôi phục lại. Chỉ ghi `BLOCKED` khi không chuẩn bị được.
+   Ngay khi tới màn hình cần kiểm tra, để tool so kỳ vọng thay vì tự đọc rồi kết luận: `oqa browser do expect.field --args '{"name": "state", "equals": "Draft"}' --name BROWSER --case CASE --step N`. Dùng `expect.*` cho mọi kỳ vọng kiểm tra được bằng lệnh, giá trị lấy từ testcase. Tool đối chiếu bản ghi kết quả với log lệnh này: check cuối cùng sai thì step không thể PASS. Còn đang dò màn hình thì bỏ `--case` và `--step`. Chỉ khi không có lệnh phù hợp (nội dung file, hình ảnh, bố cục) mới tự đánh giá, và step đó được ghi "AI đánh giá" trong báo cáo.
 4. Mỗi step PASS hoặc FAIL phải có ảnh chụp tại màn hình chứng minh: `oqa browser shot --name BROWSER`. Thiếu ảnh thì tool từ chối bản ghi.
 5. Giá trị thực đọc từ màn hình, kỳ vọng lấy nguyên từ testcase, không sửa. Lệnh ghi dùng giá trị có tiền tố `AUTO_TEST_`. Không tự gửi lại lệnh ghi khi không rõ kết quả: ghi step đó `BLOCKED`.
 6. Ghi file JSON `{"steps": [{"n": 1, "status": "PASS|FAIL|BLOCKED", "actual": "<đọc từ màn hình>", "shots": ["evidence/..."]}], "reason": ""}` đủ các bước trong `remaining` (nếu thiếu danh sách thì ghi mọi bước của case), rồi `oqa run SESSION --case CASE --record FILE`.
@@ -43,6 +44,16 @@ Một lệnh không tìm thấy control (đã thử lại một lần) thì case
 4. Yêu cầu đến từ dashboard thì `oqa dashboard done ID`, phiên tự chạy tiếp. Chạy bằng chat thì `oqa run SESSION --resume`. Patch sai bị từ chối kèm lý do ở `repair/CASE.rejected.json`. Tối đa 2 lần sửa mỗi lệnh, sau đó case BLOCKED.
 
 Với `click` và `dialog.click`, ưu tiên sửa bằng tên kỹ thuật ổn định hoặc đúng nhãn trên màn hình. Sau khi case PASS, runner tự dùng lại cách sửa cho các case cùng phiên có cùng lỗi nếu đúng màn hình, nút cũ không có và chỉ một nút thay thế khớp. Xem sự kiện `patch-reused` trong `journal.jsonl` để biết case nguồn. Giữ nguyên recipe đã duyệt và mọi kỳ vọng, kể cả khi testcase kiểm tra chính tả của nhãn.
+
+## Chấm ảnh (yêu cầu `look`)
+
+Script chụp ảnh ở bước phải nhìn bằng mắt rồi chạy tiếp, không giữ browser. Chạy xong hết thì AI chấm một lượt:
+
+1. `oqa run SESSION --looks` liệt kê từng bước: kỳ vọng, câu hỏi, đường dẫn ảnh.
+2. Mở từng ảnh, so với kỳ vọng. Ghi `[{"case": "TC-1", "step": 3, "status": "PASS|FAIL|BLOCKED", "actual": "<ảnh cho thấy gì>"}]`. Ảnh không cho thấy điều cần biết thì `BLOCKED`, không đoán.
+3. `oqa run SESSION --judge FILE`, rồi `oqa dashboard done ID`.
+
+Case vướng một lệnh mà script chạy lại được thì được để sang một bên (`aside`), browser đi làm case khác. Sửa theo ảnh và danh sách control trong request, hoặc mở browser riêng để xem. Case đó chạy lại từ đầu với dữ liệu mới.
 
 ## Kết quả
 

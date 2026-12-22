@@ -11,7 +11,7 @@ from oqa.cli import main
 def submit(tmp_path, analysis):
     target = tmp_path / "analysis.json"
     target.write_text(json.dumps(analysis, ensure_ascii=False), encoding="utf-8")
-    return main(["analyze", "submit", str(target), "--ws", "rtd"])
+    return main(["analyze", "submit", "--without-scripts", str(target), "--ws", "rtd"])
 
 
 def test_read_prints_cells_and_the_context(ready_home, odoo, tmp_path, capsys):

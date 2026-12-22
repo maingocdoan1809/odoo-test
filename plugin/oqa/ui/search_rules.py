@@ -254,6 +254,18 @@ class SearchRules:
             if toggle.get_attribute("aria-expanded") == "true":
                 o._click_target(toggle)
 
+    def group_fields(self):
+        """Labels offered by the Custom Group picker."""
+        o = self.o
+        self._ensure_list()
+        toggle = self._open_search_menu()
+        try:
+            picker = only_visible(o, "select.o_add_custom_group_menu", o.page, "custom group picker")
+            return [norm(text) for text in picker.locator("option:not([disabled])").all_text_contents()]
+        finally:
+            if toggle.get_attribute("aria-expanded") == "true":
+                o._click_target(toggle)
+
     def filter_fields(self):
         """Labels offered by the field picker of a custom filter rule. Opens the dialog, reads them and closes it again."""
         o = self.o

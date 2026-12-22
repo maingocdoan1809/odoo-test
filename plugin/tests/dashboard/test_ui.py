@@ -58,7 +58,7 @@ def test_upload_design_then_view_its_sources_and_the_case_conflict(page, started
                                       "conflict": "BD yêu cầu nhập khách hàng"}])
     target = tmp_path / "draft.json"
     home.write_json(target, data)
-    assert main(["analyze", "submit", str(target), "--ws", "rtd"]) == 0
+    assert main(["analyze", "submit", "--without-scripts", str(target), "--ws", "rtd"]) == 0
     page.goto(page.base + f"/w/rtd/a/{aid}")
     page.get_by_text("Xác nhận báo giá").first.click()
     page.get_by_text("BD yêu cầu nhập khách hàng", exact=True).wait_for()
@@ -185,7 +185,7 @@ def test_live_analysis_shows_cases_and_keeps_skip_draft_until_submission(page, s
     assert send.is_disabled()
     analysis["cases"].append({**analysis["cases"][0], "id": "TC-SO-02"})
     home.write_json(draft, analysis)
-    assert main(["analyze", "submit", str(draft), "--ws", "rtd"]) == 0
+    assert main(["analyze", "submit", "--without-scripts", str(draft), "--ws", "rtd"]) == 0
     page.get_by_text("Đã phân tích 1/2 case").wait_for(state="hidden")
     page.get_by_text("TC-SO-02").first.wait_for()
     assert send.is_enabled()
@@ -226,7 +226,7 @@ def test_run_on_the_analysis_opens_the_session_starts_it_and_a_finished_run_goes
     from oqa.dashboard import jobs
     analysis_id, analysis = started
     home.write_json(tmp_path / "final.json", analysis)
-    assert main(["analyze", "submit", str(tmp_path / "final.json"), "--ws", "rtd"]) == 0
+    assert main(["analyze", "submit", "--without-scripts", str(tmp_path / "final.json"), "--ws", "rtd"]) == 0
     ran = []
     monkeypatch.setattr(jobs, "run", lambda argv, *a, **kw: ran.append(argv) or {"id": "job"})
     page.goto(page.base + f"/w/rtd/a/{analysis_id}")
@@ -262,7 +262,7 @@ def open_question(started, session_id, tmp_path):
     analysis["cases"][0].update(verdict="needs_info", questions=[{"ref": "TC!B5", "quote": "TC-SO-01", "text": "Dữ liệu mẫu là gì?"}])
     draft = tmp_path / "again.json"
     draft.write_text(json.dumps(analysis, ensure_ascii=False), encoding="utf-8")
-    assert main(["analyze", "submit", str(draft), "--ws", "rtd"]) == 0
+    assert main(["analyze", "submit", "--without-scripts", str(draft), "--ws", "rtd"]) == 0
     return analysis_id
 
 

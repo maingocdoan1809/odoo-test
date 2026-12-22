@@ -141,7 +141,7 @@ def test_analysis_binds_original_design_text_and_detects_unresolved_conflict(sta
 
     def submit():
         home.write_json(target, data)
-        return main(["analyze", "submit", str(target), "--ws", "rtd"])
+        return main(["analyze", "submit", "--without-scripts", str(target), "--ws", "rtd"])
 
     assert submit() == 2
     assert "bd_refs" in capsys.readouterr().err

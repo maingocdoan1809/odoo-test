@@ -35,7 +35,7 @@ Không đoán tên field, nút hay giá trị. Với mỗi action mà case đi q
 Chuẩn bị theo hai lượt để case khó không làm những case sau mất script.
 
 1. Lưu ngay phần chắc chắn cho từng case vào `recipes/CASE.json` với `"handoff": true`. Mở đúng màn hình, tìm bản ghi hoặc mở form mới theo testcase, nhập từng field đã xác định bằng `set` hoặc `line.add`. Dừng trước thao tác chưa chắc, không đoán dữ liệu, nút ghi hoặc kết quả mong đợi. Nếu chưa xác định được cả màn hình, ghi lý do trong ghi chú của case và để AI điều khiển từ đầu.
-2. Hoàn thiện từng script. Phải kiểm tra kỳ vọng của bước trước khi chuyển sang bước sau. Nếu đã bao phủ toàn bộ case, bỏ `handoff`. Nếu còn thiếu, giữ phần chạy được và `handoff` để AI làm tiếp trên cùng màn hình. Đừng thêm assertion cho đủ số lượng. Mỗi assertion phải kiểm tra đúng nội dung, giá trị và điều kiện của expected gốc. Xem ví dụ trong [recipe-reference.md](recipe-reference.md).
+2. Hoàn thiện từng script. Phải kiểm tra kỳ vọng của bước trước khi chuyển sang bước sau. Nếu đã bao phủ toàn bộ case, bỏ `handoff`. Bước còn lại thì đổi `true` thành lý do từng bước `{"4": "..."}`. Nếu còn thiếu, giữ phần chạy được và `handoff` để AI làm tiếp trên cùng màn hình. Đừng thêm assertion cho đủ số lượng. Mỗi assertion phải kiểm tra đúng nội dung, giá trị và điều kiện của expected gốc. Xem ví dụ trong [recipe-reference.md](recipe-reference.md).
 
 ## 4. Kiểm tra và duyệt
 

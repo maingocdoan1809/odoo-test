@@ -5,7 +5,8 @@ from pathlib import Path
 
 from .. import home, session, workspace
 from ..browser import client
-from ..recipe import check, ops
+from ..recipe import check, ops, prepare
+from ..run import looks
 from ..run.executor import typed_args
 from . import inbox, jobs
 
@@ -112,11 +113,21 @@ def matching_session(ws, data):
                  and home.read_json(s / "analysis.json") == data), None)
 
 
+def script_states(ws, analysis) -> dict:
+    """{case id: steps left to the AI with the reason}. Empty: the script runs to the end. None: no usable script, the AI does the whole case."""
+    states = {}
+    for case in (c for c in analysis["cases"] if c["verdict"] == "ready"):
+        recipe, wrong = prepare.written(ws, analysis, case)
+        handoff = (recipe or {}).get("handoff") or {}
+        states[case["id"]] = None if not recipe or wrong else {} if not handoff else handoff if isinstance(handoff, dict) else None
+    return states
+
+
 def analysis_detail(ws, analysis_id) -> dict:
     folder = home.workspace_dir(ws) / "analyses" / home.valid_name(analysis_id)
     data, final, total = analysis_snapshot(folder)
     current = matching_session(ws, data) if final else None
-    return {"id": analysis_id, "workspace": ws, "analysed": final, "total": total, "analysis": data, "currentSession": current.name if current else None,
+    return {"id": analysis_id, "workspace": ws, "analysed": final, "scripts": script_states(ws, data) if data else {}, "total": total, "analysis": data, "currentSession": current.name if current else None,
             "answers": home.read_json(folder / "answers.json", []) or [], "skipped": home.read_json(folder / "skipped.json", []) or [],
             "sheets": [{"name": s["name"], "hidden": s["hidden"], "cells": len(s["cells"])} for s in (home.read_json(folder / "cells.json") or {}).get("sheets", [])]}
 
@@ -131,7 +142,7 @@ def recipe_row(folder: Path, case: dict, approval: dict) -> dict:
     unchanged = approved == check.digest(recipe)
     return {"recipe": True, "commands": len(commands), "writes": sum(ops.may_write(c["op"], c.get("args", {})) for c in commands),
             "checks": [{"step": c["step"], "op": c["op"], "args": c.get("args", {})} for c in commands if ops.is_assertion(c["op"], c.get("args", {}))],
-            "handoff": not problems and recipe.get("handoff", False),
+            "handoff": not problems and bool(recipe.get("handoff")),
             "problems": problems, "approved": bool(approved) and unchanged, "changed": bool(approved) and not unchanged}
 
 
@@ -162,7 +173,7 @@ def run_block(folder: Path, analysis: dict, recipes: dict, states: dict[str, dic
         state, size = states[c["id"]], recipes[c["id"]]["commands"]
         done += size if state.get("status") in FINAL else state.get("cursor", 0)
     stamps = [e["at"] for e in events if e.get("at")]
-    paused = next((s["paused"] for s in states.values() if s.get("paused")), None)
+    paused = looks.first_pause([s["paused"] for s in states.values() if s.get("paused")])
     started = at_epoch(stamps[0]) if stamps else None
     ended = at_epoch(stamps[-1]) if stamps and current_phase in ("done", "paused") else time.time()
     job = jobs.running_for(folder.name)

@@ -46,14 +46,15 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
  const activeStep=current?detail.cases.find(c=>c.id===current)?.steps.find(s=>s.n===live[0]?.step):undefined;
  const paused=run.paused;
  const driving=paused?.mode==='drive';
- const driveRequest=detail.requests.find(r=>r.type==='repair'&&r.params.case===paused?.case);
+ const looking=paused?.mode==='look';
+ const driveRequest=detail.requests.find(r=>looking?r.type==='look':r.type==='repair'&&r.params.case===paused?.case);
  const driveActive=isActive(driveRequest);
  const left=untested(detail);
  const partial=kind==='idle'&&Object.keys(detail.results).length>0;                 // some cases ran, some did not
  const waiting=detail.runnable.filter(id=>!detail.results[id]).length;
- const title=kind==='live'?live.length>1?'Đang chạy '+live.length+' case cùng lúc':active?.title??'Đang chạy':driving?'AI điều khiển · '+paused.case:kind==='pause'?(paused?'Tạm dừng ở '+paused.case+' · '+paused.command:'Phiên đã tạm dừng'):kind==='ok'?'Phiên đã hoàn tất':
+ const title=kind==='live'?live.length>1?'Đang chạy '+live.length+' case cùng lúc':active?.title??'Đang chạy':looking?'Chờ AI chấm ảnh':driving?'AI điều khiển · '+paused.case:kind==='pause'?(paused?'Tạm dừng ở '+paused.case+' · '+paused.command:'Phiên đã tạm dừng'):kind==='ok'?'Phiên đã hoàn tất':
   partial?'Đã chạy '+Object.keys(detail.results).length+'/'+scope.length+' case, còn '+left+' chưa test':'Phiên đang chờ chạy';
- const activity=kind==='live'?live.length>1?'Mỗi case dùng một browser riêng. Bấm vào case để xem trực tiếp.':activeStep?.action??'Đang thao tác trên '+workspace.name+'.':driving?(driveActive?(agent?'AI tiếp tục trên màn hình hiện tại.':'Đang chờ agent. Mở skill dashboard để nhận case.'):'Bấm Tiếp tục để gửi lại yêu cầu cho AI.'):kind==='pause'?(paused?.error??'Một lệnh không tìm thấy control. Agent sửa xong thì phiên tự chạy tiếp.'):
+ const activity=kind==='live'?live.length>1?'Mỗi case dùng một browser riêng. Bấm vào case để xem trực tiếp.':activeStep?.action??'Đang thao tác trên '+workspace.name+'.':looking?'Các script đã chạy xong. AI xem ảnh những bước máy không so được, rồi phiên tự hoàn tất.':driving?(driveActive?(agent?'AI tiếp tục trên màn hình hiện tại.':'Đang chờ agent. Mở skill dashboard để nhận case.'):'Bấm Tiếp tục để gửi lại yêu cầu cho AI.'):kind==='pause'?(paused?.error??'Một lệnh không tìm thấy control. Agent sửa xong thì phiên tự chạy tiếp.'):
   kind==='ok'?'Xem kết quả và bằng chứng trong báo cáo.':partial?(waiting?'Bấm Chạy tiếp để chạy '+waiting+' case còn lại.':'Kiểm tra các script đã thay đổi sau khi duyệt.'):
   'Bấm Chạy test. AI sẽ tiếp tục nếu thiếu một phần hoặc toàn bộ script.';
  const startRequest=detail.requests.find(r=>r.type==='start');
