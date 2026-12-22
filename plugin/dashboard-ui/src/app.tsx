@@ -5,7 +5,6 @@ import MonitorHeartRounded from '@mui/icons-material/MonitorHeartRounded';
 import SmartToyRounded from '@mui/icons-material/SmartToyRounded';
 import WebAssetRounded from '@mui/icons-material/WebAssetRounded';
 import ManageSearchRounded from '@mui/icons-material/ManageSearchRounded';
-import FactCheckRounded from '@mui/icons-material/FactCheckRounded';
 import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded';
 import AssessmentRounded from '@mui/icons-material/AssessmentRounded';
 import FolderRounded from '@mui/icons-material/FolderRounded';
@@ -21,7 +20,6 @@ import { RunView } from './run';
 import { Home } from './screens/home';
 import { AnalyzeView } from './screens/plan';
 import { Report } from './screens/report';
-import { ReviewView } from './screens/review';
 import { Empty } from './screens/shared';
 import { NewWorkspace, WorkspaceView } from './screens/workspace';
 import { theme } from './ui';
@@ -38,13 +36,12 @@ class Guard extends Component<{children:ReactNode;resetKey:string},{error:Error|
   return this.state.error?<Alert severity="error" action={<ButtonBase onClick={()=>location.reload()}>Tải lại</ButtonBase>}>Màn hình này gặp lỗi khi hiển thị: {this.state.error.message}</Alert>:this.props.children;
  }
 }
-type Step='workspace'|'analyze'|'review'|'run'|'report';
-const steps=[['workspace','Workspace',WebAssetRounded],['analyze','Analyze',ManageSearchRounded],['review','Duyệt',FactCheckRounded],
- ['run','Chạy',PlayArrowRounded],['report','Báo cáo',AssessmentRounded]] as const;
+type Step='workspace'|'analyze'|'run'|'report';
+const steps=[['workspace','Workspace',WebAssetRounded],['analyze','Analyze',ManageSearchRounded],['run','Chạy',PlayArrowRounded],['report','Báo cáo',AssessmentRounded]] as const;
 
 // Which step a session belongs on right now.
-function stepFor(phase:Phase,approved:boolean):Step{
- return phase==='done'?'report':phase==='running'||phase==='paused'?'run':approved?'run':'review';
+function stepFor(phase:Phase):Step{
+ return phase==='done'?'report':'run';
 }
 const path={
  home:'/',new:'/new',workspace:(ws:string)=>'/w/'+ws,analysis:(ws:string,id:string)=>'/w/'+ws+'/a/'+id,
@@ -101,7 +98,7 @@ function App(){
  const done:Step[]=useMemo(()=>{
   const out:Step[]=[];
   if(workspace?.sitemap)out.push('workspace');
-  if(detail){out.push('analyze');if(detail.approved)out.push('review');if(detail.phase==='done')out.push('run','report')}
+  if(detail){out.push('analyze');if(detail.phase==='done')out.push('run','report')}
   return out;
  },[workspace,detail]);
  const openWorkspace=(name:string,id?:string)=>{
@@ -109,7 +106,7 @@ function App(){
   const target=workspaces.find(w=>w.name===name);
   const chosen=id??target?.sessions[0]?.id;
   const phase=target?.sessions.find(s=>s.id===chosen)?.phase;
-  go(chosen?path.session(name,chosen,stepFor(phase??'ready',phase==='running'||phase==='paused'||phase==='done')):path.workspace(name));
+  go(chosen?path.session(name,chosen,stepFor(phase??'ready')):path.workspace(name));
  };
  const onStep=(next:Step)=>{
   if(!workspace)return;
@@ -119,7 +116,7 @@ function App(){
    return id?go(path.analysis(workspace.name,id)):go(path.workspace(workspace.name));
   }
   const current=sid??(analysisParams?analysis?.currentSession:workspace.sessions[0]?.id);
-  if(!current){setNotice('Chưa có session. Phân tích testcase và soạn recipe trước.');return}
+  if(!current){setNotice('Chưa có session. Phân tích testcase rồi bấm Run.');return}
   go(path.session(workspace.name,current,next));
  };
  const copy=async(command:string)=>{
@@ -142,10 +139,9 @@ function App(){
  else if(isHome||(!isNew&&!wsName))screen=<Home workspaces={workspaces} onCreate={()=>go(path.new)} onOpen={openWorkspace}/>;
  else if(isNew)screen=<NewWorkspace onBack={()=>go(path.home)} onOpen={name=>go(path.workspace(name))}/>;
  else if(!workspace)screen=<Empty title="Workspace" text={'Không có workspace '+wsName+'.'} command="oqa workspace list" onCopy={copy}/>;
- else if(analysisParams)screen=<AnalyzeView key={analysisParams.aid} workspace={workspace} detail={analysis} requests={requests} agent={agentReady} onCopy={copy} onSession={id=>openWorkspace(workspace.name,id)}/>;
+ else if(analysisParams)screen=<AnalyzeView key={analysisParams.aid} workspace={workspace} detail={analysis} requests={requests} agent={agentReady} onCopy={copy} onSession={id=>openWorkspace(workspace.name,id)} onRun={id=>go(path.session(workspace.name,id,'run'))}/>;
  else if(sessionParams){
   if(!detail)screen=<p className="panel">Đang tải phiên {sessionParams.sid}.</p>;
-  else if(sessionParams.step==='review')screen=<ReviewView detail={detail} agent={agentReady} onRun={()=>go(path.session(workspace.name,detail.id,'run'))} onCopy={copy} onNotice={setNotice}/>;
   else if(sessionParams.step==='report')screen=<Report detail={detail} onRun={()=>go(path.session(workspace.name,detail.id,'run'))} onCopy={copy} onNotice={setNotice}/>;
   else screen=<RunView key={detail.id} detail={detail} workspace={workspace} agent={agentReady} onNavigate={s=>go(path.session(workspace.name,detail.id,s))} onCopy={copy} onNotice={setNotice}/>;
  }else screen=<WorkspaceView workspace={workspace} requests={requests} agent={agentReady} onCopy={copy}

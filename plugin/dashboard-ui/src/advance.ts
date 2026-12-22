@@ -1,8 +1,7 @@
 // When a step finishes, the page moves on to the next one by itself.
-//   analysis done  -> Analyze     prepared (confirmed) -> Chạy     prepare-and-run -> Chạy and starts it     run finished -> Báo cáo
+//   analysis done  -> Analyze     run finished -> Báo cáo
 // Only a change seen while the page is open counts: loading the page with old results never jumps anywhere.
 import { useEffect, useRef } from 'react';
-import { actions, errorText } from './api';
 import { isActive, type Overview, type RequestInfo, type SessionDetail, type WorkspaceInfo } from './model';
 
 type Go=(to:string)=>void;
@@ -36,15 +35,6 @@ export function useAdvance({overview,workspace,detail,step,go,notify}:{
    }else if(request.type==='answer'){
     const id=request.params.analysis;
     if(id&&!location.hash.includes('/a/'+id)){notify('Đã phân tích lại theo câu trả lời. Chuyển sang bước Analyze.');go('/w/'+owner.name+'/a/'+id)}
-   }else if(request.type==='start'){
-    const id=result.session??request.params.session??owner.sessions.find(s=>s.analysis===request.params.analysis)?.id;
-    if(!id)continue;
-    if(request.params.autorun==='true'){
-     notify('Đã chuẩn bị xong. Bắt đầu chạy.');
-     actions.session(id,'run',{}).catch(error=>notify(errorText(error)));
-     go('/w/'+owner.name+'/s/'+id+'/run');
-    }else if(request.params.confirmed==='true'){notify('Đã chuẩn bị xong. Chuyển sang bước Chạy.');go('/w/'+owner.name+'/s/'+id+'/run')}
-    else{notify('Đã soạn recipe xong. Chuyển sang bước Xác nhận.');go('/w/'+owner.name+'/s/'+id+'/review')}
    }
   }
  },[overview,workspace,step,go,notify]);

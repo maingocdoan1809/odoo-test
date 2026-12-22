@@ -9,7 +9,7 @@ import MyLocationRounded from '@mui/icons-material/MyLocationRounded';
 import { actions, errorText, evidenceUrl, liveUrl, useJob, useRefresh } from './api';
 import { caseStatus, clock, commandLine, inScope, isActive, labels, stepStatus, totals, untested, type RecipeCase, type SessionDetail, type Status, type WorkspaceInfo } from './model';
 import { StepList, resultOf } from './steps';
-import { AgentWork, Heading, MissingRecipes } from './screens/shared';
+import { AgentWork, Heading } from './screens/shared';
 import { Control, Disc, Evidence, FilterChips, Gallery, Next, NumberTile, State, type Photo, type Shot } from './ui';
 
 type ViewProps={detail:SessionDetail;workspace:WorkspaceInfo;agent:boolean;onNavigate:(step:string)=>void;onCopy:(command:string)=>void;onNotice:(text:string)=>void};
@@ -56,9 +56,6 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
  const activity=kind==='live'?live.length>1?'Mỗi case dùng một browser riêng. Bấm vào case để xem trực tiếp.':activeStep?.action??'Đang thao tác trên '+workspace.name+'.':driving?(driveActive?(agent?'AI tiếp tục trên màn hình hiện tại.':'Đang chờ agent. Mở skill dashboard để nhận case.'):'Bấm Tiếp tục để gửi lại yêu cầu cho AI.'):kind==='pause'?(paused?.error??'Một lệnh không tìm thấy control. Agent sửa cách định vị, rồi bấm Tiếp tục.'):
   kind==='ok'?'Xem kết quả và bằng chứng trong báo cáo.':partial?(waiting?'Bấm Chạy tiếp để chạy '+waiting+' case còn lại.':'Kiểm tra các script đã thay đổi sau khi duyệt.'):
   'Bấm Chạy test. AI sẽ tiếp tục nếu thiếu một phần hoặc toàn bộ script.';
- const askRecipes=async()=>{
-  try{await actions.confirm(detail.id,detail.scope,false);await refresh()}catch(error){onNotice(errorText(error))}
- };
  const startRequest=detail.requests.find(r=>r.type==='start');
  const start=async(action:'run'|'resume'|'rerun')=>{
   try{setJob((await actions.session(detail.id,action,{headless,parallel})).id)}catch(error){onNotice(errorText(error))}
@@ -111,7 +108,6 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
    <div className="totals"><NumberTile kind="ok" value={count.ok}/><NumberTile kind="fail" value={count.fail}/>
     <NumberTile kind="block" value={count.block}/><NumberTile kind="idle" label="Chưa xong" value={count.idle}/></div>
   </Paper>
-  {kind==='idle'&&!isActive(startRequest)&&<MissingRecipes detail={detail} onAsk={askRecipes}/>}
   {selected?<div className="run-board">
    <Paper component="aside" elevation={0} className="case-rail" aria-label="Danh sách case">
     <div className="rail-tools"><div className="product-card-top"><h2>Danh sách case</h2><small>{visible.length}/{scope.length}</small></div>

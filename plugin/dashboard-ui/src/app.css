@@ -227,7 +227,6 @@ details[open]>summary>.chevron{transform:rotate(45deg)}
 .case-title h2{flex-basis:100%;font-size:19px}
 .case-columns,.report-detail{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--gap);align-items:start}
 .report-list{gap:10px!important}
-.missing-recipes{margin-bottom:var(--gap)}
 .download-link{text-decoration:none}
 
 /* ---- the agent's work: loading bar, steps and thoughts ---- */
