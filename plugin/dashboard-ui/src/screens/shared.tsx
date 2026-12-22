@@ -78,12 +78,3 @@ export function AgentWork({request,agent,children,compact}:{request:RequestInfo;
   {!active&&children&&<div className="work-actions">{children}</div>}
  </Paper>;
 }
-
-// The cases of a session that are ready but have no approved recipe are not tested yet: this asks the agent to write them.
-export function MissingRecipes({detail,onAsk}:{detail:SessionDetail;onAsk:()=>void}){
- const left=detail.cases.filter(c=>detail.unapproved.includes(c.id)&&!c.changed&&(!c.recipe||c.problems.length>0)).length;
- if(!left)return null;
- return <Alert className="missing-recipes" severity="warning" action={<Control tone="tonal" onClick={onAsk}>Chuẩn bị script cho các case còn lại</Control>}>
-  <strong>{left} case chưa có script.</strong> Vẫn chạy được: khi chạy, AI tự điều khiển các case này. Chuẩn bị trước để chạy ổn định hơn.
- </Alert>;
-}

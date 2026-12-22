@@ -152,3 +152,19 @@ def test_a_tag_field_takes_a_list_of_names():
     for tags in ([], [""], [1]):
         with pytest.raises(ValueError, match="list of tag names"):
             ops.check_args("set", {"values": {"category_id": tags}})
+
+
+def test_scripts_written_during_analysis_are_checked_and_start_the_session(started, tmp_path, capsys):
+    from oqa.recipe import prepare
+    analysis_id, analysis = started
+    draft = tmp_path / "with-script.json"
+    home.write_json(draft, analysis)
+    script = prepare.drafts("rtd", analysis_id) / "TC-SO-01.json"
+    home.write_json(script, mutate(lambda r: r["commands"][0].update(op="teleport")))
+    assert main(["analyze", "submit", str(draft), "--ws", "rtd"]) == 2
+    assert "unknown operation" in capsys.readouterr().err
+    home.write_json(script, GOOD)
+    assert main(["analyze", "submit", str(draft), "--ws", "rtd"]) == 0
+    assert "Scripts: 1 of 1 ready cases." in capsys.readouterr().out
+    folder = session.create("rtd", analysis_id)
+    assert home.read_json(folder / "recipes" / "TC-SO-01.json") == GOOD

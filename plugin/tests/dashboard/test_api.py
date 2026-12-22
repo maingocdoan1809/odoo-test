@@ -297,16 +297,13 @@ def test_dashboard_continues_once_after_agent_records_drive(dash, session_id, mo
     assert runs == [["run", session_id, "--no-live", "--headless"]]
 
 
-def test_confirming_testcases_asks_the_agent_only_for_the_ones_not_prepared_and_narrows_the_scope(dash, two_cases):
+def test_choosing_cases_narrows_the_scope_and_asks_the_agent_for_nothing(dash, two_cases):
     from oqa.dashboard import inbox as box
     assert dash.post(f"/api/sessions/{two_cases}/confirm", {"cases": ["TC-NOPE"]})[0] == 400
     status, made = dash.post(f"/api/sessions/{two_cases}/confirm", {"cases": ["TC-SO-01"]})
-    assert status == 200 and made == {"confirmed": ["TC-SO-01"], "prepare": None}                    # TC-SO-01 is already approved: nothing to prepare
-    assert dash.call(f"/api/sessions/{two_cases}")[1]["scope"] == ["TC-SO-01"] and box.all_requests() == []
-    status, made = dash.post(f"/api/sessions/{two_cases}/confirm", {"cases": ["TC-SO-01", "TC-SO-02"], "autorun": True})
-    prepare = made["prepare"]
-    assert prepare["type"] == "start" and prepare["params"]["cases"] == ["TC-SO-02"]                  # only the missing one
-    assert (prepare["params"]["confirmed"], prepare["params"]["autorun"], prepare["params"]["session"]) == ("true", "true", two_cases)
+    assert status == 200 and made == {"confirmed": ["TC-SO-01"]}
+    assert dash.call(f"/api/sessions/{two_cases}")[1]["scope"] == ["TC-SO-01"]
+    assert dash.post(f"/api/sessions/{two_cases}/confirm", {"cases": ["TC-SO-01", "TC-SO-02"]})[0] == 200 and box.all_requests() == []
 
 
 def test_a_run_covers_only_the_confirmed_cases(dash, two_cases, capsys):

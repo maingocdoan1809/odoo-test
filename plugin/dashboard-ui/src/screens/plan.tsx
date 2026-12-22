@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Alert, LinearProgress, Paper, TextField } from '@mui/material';
+import { Alert, FormControlLabel, LinearProgress, Paper, Switch, TextField } from '@mui/material';
 import FactCheckRounded from '@mui/icons-material/FactCheckRounded';
+import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded';
 import SendRounded from '@mui/icons-material/SendRounded';
 import BlockRounded from '@mui/icons-material/BlockRounded';
 import UndoRounded from '@mui/icons-material/UndoRounded';
@@ -13,9 +14,11 @@ import { QuestionCard } from './questions';
 import { useFeedback } from './feedback';
 
 const filters=[['all','Tất cả'],['ready','Sẵn sàng'],['info','Cần thông tin'],['skip','Bỏ qua']] as const;
-type Props={workspace:WorkspaceInfo;detail:AnalysisDetail|undefined;requests:RequestInfo[];agent:boolean;onCopy:(command:string)=>void;onSession:(id:string)=>void};
+type Props={workspace:WorkspaceInfo;detail:AnalysisDetail|undefined;requests:RequestInfo[];agent:boolean;onCopy:(command:string)=>void;onSession:(id:string)=>void;onRun:(id:string)=>void};
 // The result of analysing a workbook: cases by sheet, their steps with the cell each statement comes from, and the questions.
-export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession}:Props){
+export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,onRun}:Props){
+ const [headless,setHeadless]=useState(false);
+ const [starting,setStarting]=useState(false);
  const [filter,setFilter]=useState<(typeof filters)[number][0]>('all');
  const [query,setQuery]=useState('');
  const [error,setError]=useState('');
@@ -41,12 +44,25 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession}:P
  const open=async()=>{
   try{const made=await actions.openSession(workspace.name,detail.id);await refresh();onSession(made.session)}catch(failure){setError(errorText(failure))}
  };
+ // Run is the go-ahead: the session is opened, the ready cases are chosen and the run starts.
+ const run=async()=>{
+  setStarting(true);setError('');
+  try{
+   const made=await actions.openSession(workspace.name,detail.id);
+   await actions.confirm(made.session,ready.map(c=>c.id));
+   await actions.session(made.session,'run',{headless});
+   await refresh();
+   onRun(made.session);
+  }catch(failure){setError(errorText(failure));setStarting(false)}
+ };
  const sending=requests.find(r=>r.type==='answer'&&r.params.analysis===detail.id);
  const working=isActive(sending);
  const sendButton=<Control tone={feedback.changes?'filled':'tonal'} startIcon={<SendRounded/>} disabled={!detail.analysed||!feedback.changes||feedback.busy||working} onClick={feedback.send}>
   Gửi yêu cầu cho AI{feedback.changes?' ('+feedback.skipped.length+' bỏ qua · '+feedback.filled+' trả lời)':''}</Control>;
- const action=session?<Control tone="filled" startIcon={<FactCheckRounded/>} disabled={working||Boolean(feedback.changes)||feedback.busy} onClick={open}>Mở phiên</Control>:
-  <Control tone="filled" startIcon={<FactCheckRounded/>} disabled={!detail.analysed||!ready.length||working||Boolean(feedback.changes)||feedback.busy} onClick={open}>Xác nhận và chuẩn bị</Control>;
+ const blocked=working||Boolean(feedback.changes)||feedback.busy;
+ const action=session&&session.phase!=='ready'?<Control tone="filled" startIcon={<FactCheckRounded/>} disabled={blocked} onClick={open}>Mở phiên</Control>:<>
+  <FormControlLabel control={<Switch size="small" checked={headless} onChange={(_,v)=>setHeadless(v)}/>} label="Ẩn cửa sổ browser"/>
+  <Control tone="filled" startIcon={<PlayArrowRounded/>} disabled={!detail.analysed||!ready.length||blocked||starting} onClick={run}>Run ({ready.length} case)</Control></>;
  return <>
   <Heading title="Phân tích testcase" sub={<><code>{analysis.source.file}</code> · {new Set(cases.map(c=>c.sheet)).size} sheet · {cases.length} case</>} action={<div className="heading-actions">{sendButton}{action}</div>}/>
   {error&&<Alert severity="error" sx={{mb:2}}>{error}</Alert>}
@@ -73,7 +89,7 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession}:P
     <QuestionCard feedback={feedback} request={sending} agent={agent}/>
    </aside>
   </div>
-  {detail.analysed&&<Next text={session?'Mở phiên để xác nhận testcase.':'Xác nhận danh sách case, hệ thống chuẩn bị tài nguyên.'} command={'oqa start '+workspace.name+' --analysis '+detail.id} onCopy={onCopy}/>}
+  {detail.analysed&&<Next text="Trả lời các câu còn thiếu rồi bấm Run." command={'oqa start '+workspace.name+' --analysis '+detail.id} onCopy={onCopy}/>}
  </>;
 }
 function CaseRow({c,skipped,onToggle}:{c:AnalysisCase;skipped:boolean;onToggle:()=>void}){

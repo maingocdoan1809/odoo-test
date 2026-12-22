@@ -223,22 +223,14 @@ class Handler(BaseHTTPRequestHandler):
         return {"session": folder.name, "created": existing is None}
 
     def confirm_cases(self, sid, body):
-        """The user confirms which testcases to test. The system then prepares what they need: any confirmed case without an approved recipe
-        goes to the agent, who writes it (and approves it: the confirmation is the user's go-ahead). Nothing to prepare means nothing is asked."""
-        folder, meta, analysis = session.load(sid)
+        """The cases the user runs. Scripts were written during analysis; a case without one is driven by the AI while it runs."""
+        folder, _, analysis = session.load(sid)
         ready = {c["id"] for c in analysis["cases"] if c["verdict"] == "ready"}
         chosen = [c for c in body.get("cases") or [] if c in ready]
         if not chosen:
             raise OqaError("Choose at least one ready case to test.")
         session.confirm(folder, chosen)
-        detail = readmodel.session_detail(sid)
-        missing = [c for c in chosen if c in detail["unapproved"]]
-        if not missing:
-            return {"confirmed": chosen, "prepare": None}
-        params = {"workspace": meta["workspace"], "analysis": meta["analysis"], "session": sid, "confirmed": "true", "cases": missing}
-        if body.get("autorun"):
-            params["autorun"] = "true"
-        return {"confirmed": chosen, "prepare": inbox.create("start", params)}
+        return {"confirmed": chosen}
 
     def answer_questions(self, ws, analysis_id, body):
         """Keep the user's answers and the cases to skip with the analysis, and ask the agent to analyse again with all of them at once."""

@@ -1,4 +1,4 @@
-"""Seed an editable opening command only when the first screen is known for this profile."""
+"""Give a new session its scripts: the ones written during analysis, else the opening command when the first screen is known."""
 import re
 
 from .. import home
@@ -24,10 +24,30 @@ def opening(case, actions):
     return None if check.problems(recipe, case) else recipe
 
 
+def drafts(ws, analysis_id):
+    """The folder where analysing writes one CASE.json per case."""
+    return home.workspace_dir(ws) / "analyses" / analysis_id / "recipes"
+
+
+def written(ws, analysis, case):
+    """(script written during analysis or None, what is wrong with it)."""
+    path = drafts(ws, analysis["id"]) / (case["id"] + ".json")
+    if not path.is_file():
+        return None, []
+    try:
+        recipe = home.read_json(path)
+    except ValueError as error:
+        return None, [f"not valid JSON: {error}"]
+    return recipe, check.problems(recipe, case)
+
+
 def seed(folder, analysis, ws, env, profile):
     actions = (sitemap.load(ws, env, profile) or {}).get("actions", [])
     for case in analysis["cases"]:
-        if case["verdict"] == "ready" and actions and home.NAME.fullmatch(case["id"]):
-            recipe = opening(case, actions)
-            if recipe:
-                home.write_json(folder / "recipes" / (case["id"] + ".json"), recipe)
+        if case["verdict"] != "ready" or not home.NAME.fullmatch(case["id"]):
+            continue
+        recipe, wrong = written(ws, analysis, case)
+        if not recipe or wrong:
+            recipe = opening(case, actions) if actions else None
+        if recipe:
+            home.write_json(folder / "recipes" / (case["id"] + ".json"), recipe)

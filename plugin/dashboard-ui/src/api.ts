@@ -43,7 +43,7 @@ export const actions={
  session:(id:string,action:'approve'|'check'|'run'|'resume'|'rerun'|'stop'|'report',body:Record<string,unknown>={})=>post<Job>('sessions/'+id+'/'+action,body),
  sendFeedback:(workspace:string,analysis:string,answers:{case:string;question:string;ref:string;answer:string}[],skipped:string[])=>post<RequestInfo>('analyses/'+workspace+'/'+analysis+'/answers',{answers,skipped}),
  openSession:(workspace:string,analysis:string)=>post<{session:string;created:boolean}>('analyses/'+workspace+'/'+analysis+'/session'),
- confirm:(session:string,cases:string[],autorun=false)=>post<{confirmed:string[];prepare:RequestInfo|null}>('sessions/'+session+'/confirm',{cases,autorun}),
+ confirm:(session:string,cases:string[])=>post<{confirmed:string[]}>('sessions/'+session+'/confirm',{cases}),
  job:(id:string)=>call<Job>('jobs/'+id),
 };
 // Run an action, then refresh what the screens show.

@@ -5,7 +5,7 @@ description: Mở dashboard web của plugin (cổng cố định 8787) và nh�
 
 # /odoo-test:dashboard
 
-Dashboard là cái vỏ để thao tác với plugin: tạo workspace, tải file Excel, xem phân tích, duyệt recipe, chạy test và xem từng lệnh với ảnh trực tiếp. Phần cần AI thì trang gửi một yêu cầu vào hàng đợi và bạn, agent trong phiên này, làm nốt bằng skill tương ứng.
+Dashboard là cái vỏ để thao tác với plugin: tạo workspace, tải file Excel, xem phân tích, trả lời chỗ chưa rõ, bấm Run và và xem từng lệnh với ảnh trực tiếp. Phần cần AI thì trang gửi một yêu cầu vào hàng đợi và bạn, agent trong phiên này, làm nốt bằng skill tương ứng.
 
 ## 1. Mở
 
@@ -30,14 +30,14 @@ Lặp lại cho đến khi người dùng bảo dừng. **Không bao giờ kết
 | Loại | Skill | Việc |
 |---|---|---|
 | `bd` | `/odoo-test:bd` | Workspace đã nhận tài liệu. Kiểm tra trạng thái, đọc các sheet mới hoặc thay đổi, gửi trang có dẫn nguồn, báo số màn hình và câu hỏi còn mở. |
-| `analyze` | `/odoo-test:analyze` | `params.file` là file đã tải lên máy này, `params.workspace` là workspace. Chạy analyze trên file đó. Sau case đầu và sau mỗi nhóm tối đa 5 case, gửi toàn bộ case đã phân tích bằng `oqa analyze progress DRAFT --ws W --total N`. Chỉ đánh dấu xong sau khi submit thành công. Kết quả: id analysis, số case sẵn sàng, cần thông tin, bị loại. |
-| `answer` | `/odoo-test:analyze` | `params.workspace`, `params.analysis`. Người dùng đã trả lời các câu hỏi và chọn case bỏ qua trên trang, gửi một lần. Đọc hết bằng `oqa analyze answers ANALYSIS --ws W` (có `answers` và `skipped`), phân tích lại một lượt: case bỏ qua có `verdict` `skip` và `skip_reason` "Người dùng bỏ qua", case đã trả lời đủ thì thành `ready` (đưa nội dung câu trả lời vào step, precondition, data, quote vẫn trích từ ô gốc), câu chưa trả lời vẫn `needs_info`. `oqa analyze submit` cùng id rồi `done` với `--result '{"analysis": "<id>"}'`. |
+| `analyze` | `/odoo-test:analyze` | `params.file` là file đã tải lên máy này, `params.workspace` là workspace. Chạy analyze trên file đó. Sau case đầu và sau mỗi nhóm tối đa 5 case, gửi toàn bộ case đã phân tích bằng `oqa analyze progress DRAFT --ws W --total N`. Soạn luôn script cho mọi case `ready` trước khi submit, vì người dùng bấm Run là chạy ngay. Chỉ đánh dấu xong sau khi submit thành công. Kết quả: id analysis, số case sẵn sàng, cần thông tin, bị loại. |
+| `answer` | `/odoo-test:analyze` | `params.workspace`, `params.analysis`. Người dùng đã trả lời các câu hỏi và chọn case bỏ qua trên trang, gửi một lần. Đọc hết bằng `oqa analyze answers ANALYSIS --ws W` (có `answers` và `skipped`), phân tích lại một lượt: case bỏ qua có `verdict` `skip` và `skip_reason` "Người dùng bỏ qua", case đã trả lời đủ thì thành `ready` (đưa nội dung câu trả lời vào step, precondition, data, quote vẫn trích từ ô gốc), câu chưa trả lời vẫn `needs_info`. Soạn luôn script cho các case vừa thành `ready` vào `analyses/ID/recipes/`. `oqa analyze submit` cùng id rồi `done` với `--result '{"analysis": "<id>"}'`. |
 | `start` | `/odoo-test:start` | `params.workspace`, `params.analysis`, và `params.session` nếu có (phiên đã mở, còn case thiếu recipe: chỉ soạn cho các case đó, không mở phiên mới). Làm theo skill start cho từng case được chọn. Lưu phần mở màn hình và nhập liệu trước, bổ sung những bước chắc chắn. Nếu `params.confirmed` là `true`, tự duyệt từng script hợp lệ, kể cả script một phần có `handoff`. Báo rõ case nào AI sẽ điều khiển từ đầu. Thiếu script không làm cả yêu cầu thất bại. |
 | `repair` | `/odoo-test:run`, mục "Tạm dừng" | `params.session`, `params.case`, `params.command`. Đọc `repair/CASE.request.json`. Với `mode: drive`, AI tiếp tục trên cùng browser theo mục Case chưa có script, ghi kết quả bằng `--record`, rồi gọi `oqa dashboard done ID` để phiên tự chạy tiếp. Với lỗi định vị, chỉ viết patch định vị rồi chờ người dùng bấm Tiếp tục. |
 
 ## 4. Việc trang tự làm, không cần agent
 
-Tạo workspace, kiểm tra kết nối, dựng sitemap, mở phiên từ analysis, xác nhận testcase, chạy, dừng, tiếp tục, chạy lại, xuất báo cáo. Trang gọi thẳng các lệnh `oqa` tương ứng. Chỉ khi một lần chạy dừng để sửa thì trang mới nhờ agent.
+Tạo workspace, kiểm tra kết nối, dựng sitemap, mở phiên từ analysis, chạy, dừng, tiếp tục, chạy lại, xuất báo cáo. Trang gọi thẳng các lệnh `oqa` tương ứng. Chỉ khi một lần chạy dừng để sửa thì trang mới nhờ agent.
 
 ## 5. Kiểm tra
 

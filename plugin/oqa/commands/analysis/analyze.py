@@ -5,6 +5,7 @@ from pathlib import Path
 
 from ... import home, workspace
 from ...errors import OqaError
+from ...recipe import prepare
 from ...testcase import bd_context, reader, store
 from ...testcase.validate import validate
 from ..output import emit
@@ -105,11 +106,30 @@ def run_submit(args):
                     [f"Analysis {analysis_id}: {len(ids)}/{args.total} cases."])
     if previous and len(ids) != previous["total"]:
         raise OqaError(f"Expected {previous['total']} cases, got {len(ids)}. Publish progress again if the total changed.")
-    home.write_json(final, analysis.model_dump(mode="json"))
+    stored = analysis.model_dump(mode="json")
+    scripts = check_scripts(args.ws, stored)
+    home.write_json(final, stored)
     progress.unlink(missing_ok=True)
     counts = {v: sum(c.verdict == v for c in analysis.cases) for v in ("ready", "needs_info", "skip")}
-    emit(args, {"id": analysis_id, "counts": counts},
-         [f"Analysis {analysis_id} stored: {len(analysis.cases)} cases ({counts['ready']} ready, {counts['needs_info']} need info, {counts['skip']} skipped)."])
+    emit(args, {"id": analysis_id, "counts": counts, "scripts": scripts},
+         [f"Analysis {analysis_id} stored: {len(analysis.cases)} cases ({counts['ready']} ready, {counts['needs_info']} need info, {counts['skip']} skipped).",
+          f"Scripts: {scripts['written']} of {counts['ready']} ready cases." + (f" Without one, the AI drives from the start: {', '.join(scripts['missing'])}." if scripts["missing"] else "")])
+
+
+def check_scripts(ws, analysis):
+    """The scripts written with the analysis must be valid. A ready case may still have none: the AI then drives it."""
+    wrong, written, missing = [], 0, []
+    for case in analysis["cases"]:
+        if case["verdict"] != "ready":
+            continue
+        recipe, found = prepare.written(ws, analysis, case)
+        wrong += [f"recipes/{case['id']}.json: {problem}" for problem in found]
+        written += bool(recipe) and not found
+        if not recipe and not found:
+            missing.append(case["id"])
+    if wrong:
+        raise OqaError("Analysis rejected. Fix these scripts and submit again:\n" + "\n".join(wrong))
+    return {"written": written, "missing": missing}
 
 
 def run_show(args):

@@ -98,7 +98,7 @@ def test_an_analysis_a_session_and_a_finished_run_are_readable_on_their_pages(pa
     page.goto(page.base + f"/w/rtd/a/{analysis_id}")
     page.get_by_text("Xác nhận báo giá").first.wait_for()
     assert page.get_by_text("1 sheet · 1 case").count() == 1
-    page.get_by_role("button", name="Mở phiên", exact=True).wait_for()                                 # the analysis already has its session
+    page.get_by_role("button", name="Run (1 case)").wait_for()                                             # its session has not run yet
     folder = session.find(session_id)
     home.write_json(folder / "results" / "TC-SO-01.json", {"id": "TC-SO-01", "status": "FAIL", "reason": "Expected Done, the screen shows Draft", "paused": None,
                     "steps": [{"n": 1, "action": "Mở", "expected": "Danh sách báo giá hiển thị", "actual": "visible", "status": "PASS", "shots": [], "commands": []},
@@ -179,7 +179,7 @@ def test_live_analysis_shows_cases_and_keeps_skip_draft_until_submission(page, s
     home.write_json(draft, analysis)
     assert main(["analyze", "progress", str(draft), "--ws", "rtd", "--total", "2"]) == 0
     page.get_by_text("Đã phân tích 1/2 case").wait_for()
-    assert page.get_by_role("button", name="Xác nhận và chuẩn bị").is_disabled()
+    assert page.get_by_role("button", name="Run (1 case)").is_disabled()
     page.get_by_role("button", name="Bỏ qua TC-SO-01").click()
     send = page.get_by_role("button", name="Gửi yêu cầu cho AI")
     assert send.is_disabled()
@@ -221,28 +221,26 @@ def test_run_follows_the_running_case_between_commands_and_returns_in_one_click(
     assert "TC-SO-02" in page.locator(".rail-case").inner_text()
 
 
-def test_confirming_testcases_prepares_them_then_the_page_goes_to_run_and_a_finished_run_goes_to_the_report(page, session_id, started, tmp_path):
+def test_run_on_the_analysis_opens_the_session_starts_it_and_a_finished_run_goes_to_the_report(page, started, tmp_path, monkeypatch):
     from oqa.cli import main
-    analysis_id, _ = started
+    from oqa.dashboard import jobs
+    analysis_id, analysis = started
+    home.write_json(tmp_path / "final.json", analysis)
+    assert main(["analyze", "submit", str(tmp_path / "final.json"), "--ws", "rtd"]) == 0
+    ran = []
+    monkeypatch.setattr(jobs, "run", lambda argv, *a, **kw: ran.append(argv) or {"id": "job"})
     page.goto(page.base + f"/w/rtd/a/{analysis_id}")
-    page.get_by_role("button", name="Mở phiên", exact=True).wait_for()                               # this analysis already has a session
-    page.goto(page.base + f"/w/rtd/s/{session_id}/review")
-    page.get_by_role("heading", name="Xác nhận testcase").wait_for()
-    page.get_by_role("button", name="Xác nhận và chuẩn bị (1 case)").click()
-    page.get_by_role("heading", name="Đang soạn recipe").wait_for()                                     # the agent prepares what the case needs
-    request = inbox.all_requests()[0]
-    assert (request["type"], request["params"]["session"], request["params"]["confirmed"], request["params"]["cases"]) == ("start", session_id, "true", ["TC-SO-01"])
-    write_recipe(session_id, GOOD)
-    inbox.take_next()
-    assert main(["recipe", "approve", session_id, "--case", "TC-SO-01", "--offline"]) == 0             # what the agent does after its check is green
-    inbox.finish(request["id"], True, "Đã chuẩn bị 1 case", {"session": session_id})
-    page.wait_for_function("hash => location.hash === hash", arg=f"#/w/rtd/s/{session_id}/run")
-    folder = session.find(session_id)
+    page.get_by_label("Ẩn cửa sổ browser").check()
+    page.get_by_role("button", name="Run (1 case)").click()
+    page.wait_for_function("() => location.hash.endsWith('/run')")
+    sid = current(page).split("/s/")[1].split("/")[0]
+    folder = session.find(sid)
+    assert ran == [["run", sid, "--no-live", "--headless"]] and session.confirmed(folder) == ["TC-SO-01"] and inbox.all_requests() == []
     home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PAUSED", "cursor": 2, "steps": {}, "paused": {"case": "TC-SO-01", "command": "c3"}})
     page.get_by_text("Tạm dừng ở TC-SO-01 · c3").wait_for()
     home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PASS", "cursor": 4, "steps": {}, "paused": None})
     home.write_json(folder / "results" / "TC-SO-01.json", {"id": "TC-SO-01", "status": "PASS", "reason": "", "steps": [], "paused": None})
-    page.wait_for_function("hash => location.hash === hash", arg=f"#/w/rtd/s/{session_id}/report")
+    page.wait_for_function("hash => location.hash === hash", arg=f"#/w/rtd/s/{sid}/report")
 
 
 def test_opening_the_page_on_old_results_does_not_jump_anywhere(page, started, ready_home):
@@ -316,7 +314,7 @@ def test_no_script_still_has_a_run_button_and_an_ai_handoff(page, session_id):
     page.get_by_text("AI điều khiển · TC-SO-01").wait_for()
 
 
-def test_a_partial_run_says_what_is_not_tested_and_offers_to_write_the_missing_recipes(page, two_cases):
+def test_a_partial_run_says_what_is_not_tested(page, two_cases):
     folder = session.find(two_cases)
     home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PASS", "cursor": 4, "steps": {}, "paused": None})
     home.write_json(folder / "results" / "TC-SO-01.json", {"id": "TC-SO-01", "status": "PASS", "reason": "", "steps": [], "paused": None})
@@ -324,12 +322,6 @@ def test_a_partial_run_says_what_is_not_tested_and_offers_to_write_the_missing_r
     page.get_by_text("Đã chạy 1/2 case, còn 1 chưa test").wait_for()                                   # not "Phiên đã hoàn tất"
     assert page.get_by_text("Phiên đã hoàn tất").count() == 0
     assert page.get_by_role("button", name="Chạy tiếp 1 case").is_enabled()
-    page.get_by_text("1 case chưa có script.").wait_for()
-    page.get_by_role("button", name="Chuẩn bị script cho các case còn lại").click()
-    page.get_by_text("1 case chưa có script.").wait_for(state="hidden")                                 # the run screen does not show the agent card
-    assert page.get_by_role("heading", name="Đang soạn recipe").count() == 0
-    request = inbox.all_requests()[0]
-    assert (request["type"], request["params"]["session"]) == ("start", two_cases)                      # the same session, not a new one
     page.goto(page.base + f"/w/rtd/s/{two_cases}/report")
     page.get_by_text("Còn 1 case chưa test").wait_for()
     page.get_by_text("Tỷ lệ đạt 50%").wait_for()                                                         # over all ready cases, not only the ones that ran
