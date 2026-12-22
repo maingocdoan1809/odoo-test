@@ -16,11 +16,13 @@ from .errors import Blocked, ExpectFailed, SaveAccepted, ToolError, _num, norm  
 from .expect import Expects, FIND_S
 from .form_memory import FormMemory
 from .free import Free
+from .identity import Identity
 from .intent import Intent
 from .proof import Proof, forms
 from .shadow import Shadow
 from .location import describe, where as locate
 from .notebook import Notebook
+from .pointer import Pointer
 from .navigation import open_window_action
 
 VIEWPORT = {"width": 1920, "height": 1080}
@@ -28,7 +30,7 @@ SETTLE_S = 8.0          # max wait for Odoo to go quiet; then we act anyway and 
 STANDARD_VIEWS = ("form", "kanban", "list", "hierarchy", "calendar", "pivot", "graph", "activity")
 
 
-class Odoo(FormMemory, Expects, Proof):
+class Odoo(Identity, Pointer, FormMemory, Expects, Proof):
     intent = Intent()                                   # nothing required until a plan says so
     shadow = None                                       # the form simulation, set by __init__
     compact_evidence = False

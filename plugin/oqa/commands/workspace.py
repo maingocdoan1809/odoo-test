@@ -21,6 +21,16 @@ def add_parser(sub):
     create.add_argument("--no-browser", action="store_true", help="dashboard mode: print the URL only")
     create.set_defaults(run=run_create)
 
+    update = group.add_parser("update", help="change the URL, database or a login of a workspace, or add a login profile")
+    update.add_argument("name")
+    update.add_argument("--url", default="")
+    update.add_argument("--db", default="")
+    update.add_argument("--login", default="")
+    update.add_argument("--env", default="main")
+    update.add_argument("--profile", default="admin", help="an existing profile to change, or a new name to add")
+    update.add_argument("--password-stdin", action="store_true", help="read a new password from stdin; without it the saved one stays")
+    update.set_defaults(run=run_update)
+
     group.add_parser("list", help="list workspaces").set_defaults(run=run_list)
 
     check = group.add_parser("check", help="log in to every environment of a workspace")
@@ -61,6 +71,19 @@ def run_create(args):
     created = workspace.create(args.name, args.url, args.db, args.login, password)
     emit(args, {"workspace": created["name"], "odoo_version": created["odoo_version"]},
          [f"Workspace {created['name']} created. Login OK, Odoo {created['odoo_version']}."])
+
+
+def run_update(args):
+    home.require()
+    current = workspace.load(args.name)
+    password = sys.stdin.readline().rstrip("\r\n") if args.password_stdin else ""
+    if not password and args.profile not in current["profiles"]:
+        if not sys.stdin.isatty():
+            raise OqaError("A new profile needs a password. Use --password-stdin, or run the command yourself in a terminal.")
+        password = getpass.getpass(f"Password for {args.login}: ")
+    saved = workspace.update(args.name, args.url, args.db, args.login, password, args.env, args.profile)
+    emit(args, {"workspace": saved["name"], "odoo_version": saved["odoo_version"]},
+         [f"Workspace {saved['name']} updated. Login OK for {args.profile}, Odoo {saved['odoo_version']}."])
 
 
 def create_with_form(args):

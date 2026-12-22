@@ -23,6 +23,10 @@ Chưa biết mode thì hỏi người dùng chọn `ask` hay `dashboard`.
 2. Bảo người dùng điền form trên trang (tên, URL, database, login, mật khẩu). Trang kiểm tra đăng nhập, lưu workspace, dựng sitemap, rồi tự chuyển sang trang workspace.
 3. Form chỉ nghe ở 127.0.0.1, mật khẩu chỉ gửi tới máy này. Khi người dùng báo xong thì `oqa workspace list` để lấy tên.
 
+## Sửa workspace
+
+`oqa workspace update NAME [--url URL] [--db DB] [--login LOGIN] [--profile TÊN]`. Giá trị không truyền thì giữ nguyên. `--profile` tên mới thì thêm một tài khoản đăng nhập, người dùng tự gõ mật khẩu trong terminal. Đổi mật khẩu thì thêm `--password-stdin`. Trên dashboard là nút "Sửa" ở thẻ "Thông tin kết nối". Lệnh đăng nhập thử trước, sai thì không đổi gì.
+
 ## Sau khi tạo
 
 1. `oqa workspace check NAME`: đăng nhập từng môi trường và profile, in phiên bản Odoo.

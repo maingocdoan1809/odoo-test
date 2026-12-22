@@ -4,7 +4,8 @@ import json
 import time
 from pathlib import Path
 
-from .. import home, process
+from .. import home
+from . import process
 from ..errors import MISSING, OqaError
 
 

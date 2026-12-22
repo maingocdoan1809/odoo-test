@@ -3,7 +3,8 @@ import subprocess
 import threading
 import time
 
-from .. import home, process
+from .. import home
+from ..browser import process
 
 _jobs: dict[str, dict] = {}
 _lock = threading.Lock()

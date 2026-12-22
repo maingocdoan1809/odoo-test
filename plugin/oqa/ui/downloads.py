@@ -73,6 +73,32 @@ class FileChecks:
     """Download a file with a visible button, then check what is inside it."""
     last_download = None
 
+    def export_fields(self):
+        """Labels in the export dialog: the fields available on the left and the ones chosen on the right."""
+        dialog = self._export_dialog()
+        read = lambda selector: [item.inner_text().strip() for item in self.visible(selector, dialog, timeout=1)]
+        return {"available": read(".o_left_panel .o_tree_column > span.overflow-hidden"), "selected": read(".o_right_panel .o_export_field")}
+
+    def export_add_all(self):
+        """Move every top level field still on the left into the list of fields to export."""
+        dialog = self._export_dialog()
+        chosen = self.visible(".o_right_panel .o_export_field", dialog, timeout=1)
+        buttons = self.visible(".o_left_panel .o_add_field:not(.o_inactive)", dialog, timeout=1)
+        total = len(chosen) + len(buttons)
+        for _ in buttons:
+            self.visible(".o_left_panel .o_add_field:not(.o_inactive)", dialog, timeout=1)[0].click(timeout=3000)
+        self.settle()
+        labels = self.export_fields()["selected"]
+        if len(labels) != total:
+            raise ToolError(f"Expected {total} fields to export, the dialog lists {len(labels)}.", self.diagnose())
+        return labels
+
+    def _export_dialog(self):
+        found = self.visible(".o_export_data_dialog", self.page)
+        if len(found) != 1:
+            raise ToolError("The export dialog is not open. Run action-menu with the Export item first.", self.diagnose())
+        return found[0]
+
     def download_file(self, label):
         role = "button" if self.control.state(label)["visible"] else "menuitem"          # an entry of the open Print menu
         self.last_download = self.control.download(label, role=role)

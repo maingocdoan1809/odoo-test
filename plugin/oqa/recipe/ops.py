@@ -45,11 +45,26 @@ OPS = {
     "row.click": (("text", "label"), ()),
     "download": (("label",), ()),
     "expect.file": ((), ("contains", "absent", "count", "split")),
+    "sort": (("field",), ("direction",)),
+    "pager": (("first",), ("last",)),
+    "group_by": (("field",), ()),
+    "filter.fields": ((), ()),
+    "favorite": (("label",), ("enabled",)),
+    "favorite.save": (("label",), ("default", "shared")),
+    "favorite.delete": (("label",), ()),
+    "press": (("key",), ("times",)),
+    "expect.tooltip": (("text", "contains"), ()),
+    "export.fields": ((), ()),
+    "export.add_all": ((), ()),
+    "window": (("number",), ()),
+    "account": (("profile",), ()),
     "shot": (("caption",), ()),
 }
 RUN_KEY = "{run}"                                          # in any text argument: replaced by the key of the attempt, so names never repeat
-NO_WRITE = {"read", "shot", "tab", "search", "where", "filter", "group", "clear"}
-BOOLEAN = {"enabled", "selected", "open_unique", "current_page", "expect_error", "empty", "confirm", "accepted"}
+NO_WRITE = {"read", "shot", "tab", "search", "where", "filter", "group", "clear", "sort", "pager", "group_by", "filter.fields", "export.fields", "export.add_all", "window", "account"}
+KEYS = ("Tab", "Shift+Tab", "Enter", "Escape")
+NUMBERS = ("first", "last", "times", "number")
+BOOLEAN = {"enabled", "selected", "open_unique", "current_page", "expect_error", "empty", "confirm", "accepted", "default", "shared"}
 ONE_OF = {"expect.field": {"equals", "contains", "matches", "empty"}, "expect.visible": {"button", "field", "view"},
           "expect.absent": {"button", "field", "text"}}
 TEXT_LISTS = {"expect.rows": ("contains", "absent"), "expect.file": ("contains", "absent", "split")}
@@ -102,7 +117,20 @@ def check_args(op, args):
         raise ValueError("expect.count: n must be a whole number, 0 or more")
     if op in TEXT_LISTS:
         check_text_lists(op, args)
+    check_new_args(op, args)
     _check_values(op, args)
+
+
+def check_new_args(op, args):
+    """Arguments with a closed set of values: keys, sort directions, positions."""
+    if op == "press" and args["key"] not in KEYS:
+        raise ValueError(f"press: key must be one of {', '.join(KEYS)}")
+    if op == "account" and not (isinstance(args["profile"], str) and IDENT.fullmatch(args["profile"].replace("-", "_"))):
+        raise ValueError("account: profile is the name of a profile of the workspace, never a login or a password")
+    if op == "sort" and args.get("direction", "ascending") not in ("ascending", "descending"):
+        raise ValueError("sort: direction must be ascending or descending")
+    if any(key in args and (type(args[key]) is not int or args[key] < 1) for key in NUMBERS):
+        raise ValueError(f"{op}: {', '.join(NUMBERS)} must be whole numbers from 1")
 
 
 def _check_types(op, args):

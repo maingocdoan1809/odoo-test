@@ -30,13 +30,16 @@ def serve(live, out: Path, name):
         if method == "close":
             state["stop"] = True
             return {"closed": name}
+        if method == "reset":                                       # a new case starts on the first account and tab
+            getattr(getattr(live, "o", None), "home_identity", lambda: None)()
+            return {"reset": name}
         if method == "button_context":
             from ..ui.controls import button_context
             return button_context(live.o, params["op"], params["before"], params["after"])
         if method == "capture":
             target = out / "evidence" / f"{params['name']}.png"
             target.parent.mkdir(parents=True, exist_ok=True)
-            live.page.screenshot(path=str(target))
+            getattr(live, "o", live).page.screenshot(path=str(target))          # the tab and account now shown
             return {"path": str(target)}
         if method == "do":
             meta, request = params.get("meta") or {}, {"command": params["command"], "args": params.get("args") or {}}

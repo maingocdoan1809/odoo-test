@@ -333,3 +333,21 @@ def test_a_partial_run_says_what_is_not_tested_and_offers_to_write_the_missing_r
     page.goto(page.base + f"/w/rtd/s/{two_cases}/report")
     page.get_by_text("Còn 1 case chưa test").wait_for()
     page.get_by_text("Tỷ lệ đạt 50%").wait_for()                                                         # over all ready cases, not only the ones that ran
+
+
+def test_a_workspace_is_edited_and_a_second_account_is_added(page, odoo):
+    from oqa import workspace
+    workspace.create("rtd", odoo.url, "demo", "admin", "secret")
+    page.goto(page.base + "/w/rtd")
+    page.get_by_role("button", name="Sửa", exact=True).click()
+    page.get_by_label("Tài khoản").select_option("")
+    page.fill("input[name=newProfile]", "english")
+    page.fill("input[name=login]", "admin")
+    page.fill("input[name=password]", "wrong")
+    page.get_by_role("button", name="Lưu", exact=True).click()
+    page.get_by_text("refused").wait_for()
+    assert list(workspace.load("rtd")["profiles"]) == ["admin"]
+    page.fill("input[name=password]", "secret")
+    page.get_by_role("button", name="Lưu", exact=True).click()
+    page.get_by_text("admin: admin, english: admin").wait_for()
+    assert set(workspace.load("rtd")["profiles"]) == {"admin", "english"} and "secret" not in page.content()

@@ -4,9 +4,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import home
+from .. import home
 
-PLUGIN = Path(__file__).resolve().parents[1]
+PLUGIN = Path(__file__).resolve().parents[2]
 
 
 def python() -> str:

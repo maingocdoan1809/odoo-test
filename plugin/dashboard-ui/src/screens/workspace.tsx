@@ -61,6 +61,43 @@ export function NewWorkspace({onBack,onOpen}:{onBack:()=>void;onOpen:(name:strin
   </div>
  </>;
 }
+// Change the connection or a login, or add another login. The server checks the login first; an empty password keeps the saved one.
+function EditConnection({workspace,onDone}:{workspace:WorkspaceInfo;onDone:()=>void}){
+ const names=Object.keys(workspace.logins);
+ const [profile,setProfile]=useState(names.includes('admin')?'admin':names[0]??'');
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState('');
+ const refresh=useRefresh();
+ const added=profile==='';
+ const submit=async(event:FormEvent<HTMLFormElement>)=>{
+  event.preventDefault();
+  const form=new FormData(event.currentTarget);
+  const read=(key:string)=>String(form.get(key)??'').trim();
+  const body={url:read('url'),db:read('db'),profile:profile||read('newProfile'),login:read('login'),password:String(form.get('password')??'')};
+  setBusy(true);setError('');
+  try{
+   await actions.updateWorkspace(workspace.name,body);
+   if(body.url!==workspace.url||body.db!==workspace.db)await actions.buildSitemap(workspace.name).catch(()=>undefined);
+   await refresh();
+   onDone();
+  }catch(failure){setError(errorText(failure));setBusy(false)}
+ };
+ return <form className="connection-form" onSubmit={submit}>
+  <TextField name="url" label="URL" type="url" defaultValue={workspace.url} variant="filled" required disabled={busy}/>
+  <TextField name="db" label="Database" defaultValue={workspace.db} variant="filled" required disabled={busy}/>
+  <TextField select label="Tài khoản" value={profile} onChange={event=>setProfile(event.target.value)} variant="filled" disabled={busy}
+   slotProps={{select:{native:true},inputLabel:{shrink:true}}}>
+   {names.map(name=><option key={name} value={name}>{name}</option>)}
+   <option value="">Thêm tài khoản mới</option>
+  </TextField>
+  {added&&<TextField name="newProfile" label="Tên tài khoản mới" placeholder="english" variant="filled" required disabled={busy} slotProps={{htmlInput:{pattern:'[A-Za-z0-9][A-Za-z0-9._-]*'}}}/>}
+  <TextField key={'login-'+profile} name="login" label="Login" defaultValue={workspace.logins[profile]??''} variant="filled" required disabled={busy}/>
+  <TextField key={'password-'+profile} name="password" label="Mật khẩu" type="password" autoComplete="new-password" variant="filled" required={added} disabled={busy}
+   helperText={added?undefined:'Để trống nếu giữ mật khẩu cũ'}/>
+  {error&&<Alert severity="error">{error}</Alert>}
+  <div className="toolbar"><Control tone="filled" type="submit" disabled={busy}>{busy?'Đang kiểm tra':'Lưu'}</Control><Control onClick={onDone} disabled={busy}>Hủy</Control></div>
+ </form>;
+}
 function UploadCard({workspace,agent,request,onAnalysis}:{workspace:WorkspaceInfo;agent:boolean;request?:RequestInfo;onAnalysis:(id:string)=>void}){
  const [drag,setDrag]=useState(false);
  const [busy,setBusy]=useState(false);
@@ -102,13 +139,14 @@ export function WorkspaceView({workspace,requests,agent,onCopy,onSession,onAnaly
  const [checks,setChecks]=useState<Check[]|null>(null);
  const [busy,setBusy]=useState('');
  const [error,setError]=useState('');
+ const [editing,setEditing]=useState(false);
  const refresh=useRefresh();
  const run=async(label:string,work:()=>Promise<void>)=>{
   setBusy(label);setError('');
   try{await work();await refresh()}catch(failure){setError(errorText(failure))}finally{setBusy('')}
  };
  const lastAnalyze=requests.find(r=>r.type==='analyze'&&r.params.workspace===workspace.name);
- const rows:[string,string][]=[['URL',workspace.url],['Database',workspace.db],['Login',workspace.login],
+ const rows:[string,string][]=[['URL',workspace.url],['Database',workspace.db],['Login',Object.entries(workspace.logins).map(([name,login])=>name+': '+login).join(', ')],
   ['Sitemap',workspace.sitemap?workspace.sitemap.actions+' action · '+workspace.sitemap.builtAt:'chưa dựng'],['Source Odoo',workspace.sourceDir||'chưa đăng ký']];
  return <>
   <Heading title={workspace.name} sub={workspace.url+' · '+workspace.db}/>
@@ -132,9 +170,10 @@ export function WorkspaceView({workspace,requests,agent,onCopy,onSession,onAnaly
    <div className="workspace-col" aria-label="Cấu hình">
     <Paper elevation={0} className="product-card connection-card">
      <div className="product-card-top"><h2>Thông tin kết nối</h2><DnsRounded className="mi"/></div>
-     <dl className="connection-values">{rows.map(([label,value])=><div key={label}><dt>{label}</dt><dd><code>{value}</code></dd></div>)}</dl>
+     {editing?<EditConnection key={workspace.name} workspace={workspace} onDone={()=>{setEditing(false);setChecks(null)}}/>
+      :<dl className="connection-values">{rows.map(([label,value])=><div key={label}><dt>{label}</dt><dd><code>{value}</code></dd></div>)}</dl>}
      {checks?.map(check=><div className="verification-row" key={check.name}><Disc kind={check.ok?'ok':'fail'}/><span>{check.name}</span><small>{check.detail}</small></div>)}
-     <div className="toolbar"><Control tone="tonal" disabled={busy!==''} onClick={()=>run('check',async()=>setChecks((await actions.checkWorkspace(workspace.name)).checks))}>{busy==='check'?'Đang kiểm tra':'Kiểm tra kết nối'}</Control>
+     <div className="toolbar">{!editing&&<Control tone="tonal" disabled={busy!==''} onClick={()=>setEditing(true)}>Sửa</Control>}<Control tone="tonal" disabled={busy!==''} onClick={()=>run('check',async()=>setChecks((await actions.checkWorkspace(workspace.name)).checks))}>{busy==='check'?'Đang kiểm tra':'Kiểm tra kết nối'}</Control>
       <Control disabled={busy!==''} onClick={()=>run('sitemap',async()=>{await actions.buildSitemap(workspace.name)})}>{busy==='sitemap'?'Đang dựng sitemap':'Dựng lại sitemap'}</Control></div>
     </Paper>
     <DesignCard key={workspace.name} workspace={workspace} agent={agent} request={requests.find(r=>r.type==='bd'&&r.params.workspace===workspace.name)}/>

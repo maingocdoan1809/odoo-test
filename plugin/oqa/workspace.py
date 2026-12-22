@@ -51,6 +51,27 @@ def create(name, url, db, login, password, env="main", profile="admin"):
     return {**data, "odoo_version": version}
 
 
+def update(name, url="", db="", login="", password="", env="main", profile="admin"):
+    """Change a workspace: URL and database of an environment, login and password of a profile, or add a profile.
+
+    Empty values keep what is saved. The login is checked first, so a wrong value changes nothing."""
+    data = load(name)
+    home.valid_name(profile)
+    target = env_of(data, env)
+    url, db = (url or target["url"]).rstrip("/"), db or target["db"]
+    login = login or (data["profiles"].get(profile) or {}).get("login", "")
+    password = password or (home.read_json(_secrets(), {}) or {}).get(secret_key(name, env, profile), "")
+    if not (login and password):
+        raise OqaError(f"Profile {profile} needs a login and a password.")
+    version = verify_login(url, db, login, password)
+    stored = home.read_json(path(name))
+    stored["envs"] = {**stored["envs"], env: {"url": url, "db": db}}
+    stored["profiles"] = {**stored["profiles"], profile: {**stored["profiles"].get(profile, {}), "login": login}}
+    home.write_json(path(name), stored)
+    set_secret(secret_key(name, env, profile), password)
+    return {**stored, "name": name, "odoo_version": version}
+
+
 def env_of(data, name="main"):
     """{name, url, db} of one environment of a loaded workspace."""
     target = (data.get("envs") or {}).get(name)
