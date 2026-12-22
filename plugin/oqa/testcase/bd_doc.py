@@ -117,11 +117,11 @@ def problems(text, book, meta_expected=None) -> list[str]:
         lines = parts.get(heading)
         if lines is None:
             continue
-        found += _check_section(heading, shape, lines, meta.get("sheet", ""), cells)
+        found += _check_section(heading, shape, lines, cells)
     return found
 
 
-def _check_section(heading, shape, lines, sheet, cells):
+def _check_section(heading, shape, lines, cells):
     found = []
     content = [line for line in lines if line.strip()]
     if shape == "text":

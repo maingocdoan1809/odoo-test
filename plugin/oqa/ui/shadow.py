@@ -6,9 +6,9 @@ domain, and does the screen show what Odoo's onchange computed (a value read bef
 by the client on its own). Findings go to the step and to result.json; they never raise, never change the verdict and
 never reach the agent as a failure. Any error stops the simulation for the rest of the run (one `shadow_stopped`).
 """
-import ast
 import os
 
+from ..odoo import meta
 from ..odoo.formsim import FormSim, finding
 
 
@@ -18,18 +18,9 @@ def action_defaults(rpc, xmlid):
     if not xmlid:
         return {}
     try:
-        text = ((rpc.action(xmlid) or {}).get("context") or "").strip()
-        node = ast.parse(text, mode="eval").body if text else None
+        return meta.action_defaults(rpc.action(xmlid) or {})
     except Exception:                                   # noqa: BLE001 - a context the tool cannot read is no context
         return {}
-    found = {}
-    for key, value in zip(node.keys, node.values) if isinstance(node, ast.Dict) else ():
-        try:
-            if str(ast.literal_eval(key)).startswith("default_"):
-                found[ast.literal_eval(key)] = ast.literal_eval(value)
-        except Exception:                               # noqa: BLE001 - e.g. {'default_user': uid}: not a literal, left out
-            continue
-    return found
 
 
 class Shadow:

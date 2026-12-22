@@ -1,13 +1,13 @@
-import { useState, type MouseEvent } from 'react';
-import { Alert, Chip, LinearProgress, Paper, TextField } from '@mui/material';
-import DocumentScannerRounded from '@mui/icons-material/DocumentScannerRounded';
+import { useState } from 'react';
+import { Alert, LinearProgress, Paper, TextField } from '@mui/material';
 import FactCheckRounded from '@mui/icons-material/FactCheckRounded';
 import SendRounded from '@mui/icons-material/SendRounded';
 import BlockRounded from '@mui/icons-material/BlockRounded';
 import UndoRounded from '@mui/icons-material/UndoRounded';
-import { actions, useRefresh } from '../api';
-import type { AnalysisCase, AnalysisDetail, RequestInfo, SessionInfo, WorkspaceInfo } from '../model';
-import { Control, Next, NumberTile, State } from '../ui';
+import { actions, errorText, useRefresh } from '../api';
+import { isActive, type AnalysisCase, type AnalysisDetail, type RequestInfo, type SessionInfo, type WorkspaceInfo } from '../model';
+import { Control, FilterChips, Next, NumberTile, State } from '../ui';
+import { StepList } from '../steps';
 import { AgentWork, Empty, Heading } from './shared';
 import { QuestionCard } from './questions';
 import { useFeedback } from './feedback';
@@ -39,27 +39,28 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession}:P
  const sheets=[...new Set(shown.map(c=>c.sheet))];
  const session:SessionInfo|undefined=workspace.sessions.find(s=>s.id===detail.currentSession);
  const open=async()=>{
-  try{const made=await actions.openSession(workspace.name,detail.id);await refresh();onSession(made.session)}catch(failure){setError(failure instanceof Error?failure.message:String(failure))}
+  try{const made=await actions.openSession(workspace.name,detail.id);await refresh();onSession(made.session)}catch(failure){setError(errorText(failure))}
  };
  const sending=requests.find(r=>r.type==='answer'&&r.params.analysis===detail.id);
- const working=sending&&(sending.status==='pending'||sending.status==='running');
- const sendButton=<Control tone={feedback.changes?'filled':'tonal'} startIcon={<SendRounded/>} disabled={!detail.analysed||!feedback.changes||feedback.busy||Boolean(working)} onClick={feedback.send}>
+ const working=isActive(sending);
+ const sendButton=<Control tone={feedback.changes?'filled':'tonal'} startIcon={<SendRounded/>} disabled={!detail.analysed||!feedback.changes||feedback.busy||working} onClick={feedback.send}>
   Gửi yêu cầu cho AI{feedback.changes?' ('+feedback.skipped.length+' bỏ qua · '+feedback.filled+' trả lời)':''}</Control>;
- const action=session?<Control tone="filled" startIcon={<FactCheckRounded/>} disabled={Boolean(working||feedback.changes||feedback.busy)} onClick={open}>Mở phiên {session.id}</Control>:
-  <Control tone="filled" startIcon={<FactCheckRounded/>} disabled={!detail.analysed||!ready.length||Boolean(working||feedback.changes||feedback.busy)} onClick={open}>Xác nhận và chuẩn bị</Control>;
+ const action=session?<Control tone="filled" startIcon={<FactCheckRounded/>} disabled={working||Boolean(feedback.changes)||feedback.busy} onClick={open}>Mở phiên</Control>:
+  <Control tone="filled" startIcon={<FactCheckRounded/>} disabled={!detail.analysed||!ready.length||working||Boolean(feedback.changes)||feedback.busy} onClick={open}>Xác nhận và chuẩn bị</Control>;
  return <>
   <Heading title="Phân tích testcase" sub={<><code>{analysis.source.file}</code> · {new Set(cases.map(c=>c.sheet)).size} sheet · {cases.length} case</>} action={<div className="heading-actions">{sendButton}{action}</div>}/>
   {error&&<Alert severity="error" sx={{mb:2}}>{error}</Alert>}
-  <Paper elevation={0} className="product-card analysis-progress">
+  {!detail.analysed&&<Paper elevation={0} className="product-card">
    <div className="product-card-top"><h2 aria-live="polite">Đã phân tích {cases.length}/{total} case</h2><strong>{percent}%</strong></div>
    <LinearProgress aria-label="Tiến độ phân tích" variant="determinate" value={percent}/>
-   {!detail.analysed&&<p className="muted">Bạn có thể chọn bỏ qua và điền câu trả lời ngay. Bấm “Gửi yêu cầu cho AI” sau khi phân tích xong.</p>}
-  </Paper>
-  <div className="product-grid plan-grid">
+   <p className="muted">Bạn có thể chọn bỏ qua và điền câu trả lời ngay. Bấm “Gửi yêu cầu cho AI” sau khi phân tích xong.</p>
+  </Paper>}
+  <div className="totals"><NumberTile kind="ok" label="Sẵn sàng" value={ready.length}/><NumberTile kind="info" value={info.length}/><NumberTile kind="idle" label="Bỏ qua" value={skipped.length}/></div>
+  <div className="plan-grid">
    <Paper elevation={0} className="product-card plan-list">
     <div className="product-card-top"><h2>Case theo sheet</h2><small>{shown.length} case</small></div>
-    <div className="plan-toolbar case-tools"><div className="filters">{filters.map(([key,label])=><Chip key={key} label={label} clickable aria-pressed={filter===key} color={filter===key?'primary':'default'} onClick={()=>setFilter(key)}/>)}</div>
-     <TextField size="small" type="search" label="Tìm mã, tên case hoặc sheet" value={query} onChange={e=>setQuery(e.target.value)}/>
+    <div className="plan-toolbar"><FilterChips options={filters} value={filter} onChange={setFilter}/>
+     <TextField size="small" type="search" placeholder="Tìm mã, tên case hoặc sheet" value={query} onChange={e=>setQuery(e.target.value)} slotProps={{htmlInput:{'aria-label':'Tìm mã, tên case hoặc sheet'}}}/>
     </div>
     {sheets.map(sheet=><details className="sheet" key={sheet} open>
      <summary><span className="chevron"/><strong>Sheet {sheet}</strong><small>{shown.filter(c=>c.sheet===sheet).length} case</small></summary>
@@ -67,11 +68,7 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession}:P
     </details>)}
     {!shown.length&&<p className="muted">Không có case trong bộ lọc này.</p>}
    </Paper>
-   <aside className="plan-aside" aria-label="Kết quả phân tích">
-    <Paper elevation={0} className="product-card plan-summary">
-     <div className="product-card-top"><h2>Kết quả phân tích</h2><DocumentScannerRounded className="mi"/></div>
-     <div className="plan-totals"><NumberTile kind="ok" label="Sẵn sàng" value={ready.length}/><NumberTile kind="info" value={info.length}/><NumberTile kind="idle" label="Bỏ qua" value={skipped.length}/></div>
-    </Paper>
+   <aside className="plan-aside" aria-label="Việc cần xử lý">
     {!detail.analysed&&request&&<AgentWork request={request} agent={agent}/>}
     <QuestionCard feedback={feedback} request={sending} agent={agent}/>
    </aside>
@@ -80,21 +77,17 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession}:P
  </>;
 }
 function CaseRow({c,skipped,onToggle}:{c:AnalysisCase;skipped:boolean;onToggle:()=>void}){
- const toggle=(event:MouseEvent)=>{event.preventDefault();event.stopPropagation();onToggle()};
- return <div className={'case-row'+(skipped?' skipped':'')+' has-skip'}><details><summary><span className="chevron"/><code>{c.id}</code><strong>{c.title}</strong>
-  {c.verdict==='skip'?<State kind="idle">Đã bỏ qua</State>:skipped?<State kind="idle">Sẽ bỏ qua</State>:c.verdict==='needs_info'?<State kind="info"/>:<State kind="ok">{c.steps.length} bước · Sẵn sàng</State>}
-  {c.verdict==='skip'?<span/>:<Control size="small" startIcon={skipped?<UndoRounded/>:<BlockRounded/>} onClick={toggle} aria-label={(skipped?'Không bỏ qua ':'Bỏ qua ')+c.id}>{skipped?'Không bỏ qua':'Bỏ qua case'}</Control>}</summary>
-  <div className="expansion">{c.verdict==='skip'?<Alert severity="info">{c.skip_reason}</Alert>:c.steps.map(s=><div key={s.n} className="plan-step"><strong>{s.n}. {s.action}</strong>
-   {s.expected&&<p className="muted">Mong đợi: {s.expected}</p>}
-   <code className="quote muted">{s.action_source.ref} · “{s.action_source.quote}”</code>
-   {s.expected_source&&<code className="quote muted">{s.expected_source.ref} · “{s.expected_source.quote}”</code>}</div>)}
+ return <div className={'case-row'+(skipped?' skipped':'')}><details><summary><span className="chevron"/><code>{c.id}</code><strong>{c.title}</strong>
+  {c.verdict==='skip'?<State kind="idle">Đã bỏ qua</State>:skipped?<State kind="idle">Sẽ bỏ qua</State>:c.verdict==='needs_info'?<State kind="info"/>:<State kind="ok">{c.steps.length} bước · Sẵn sàng</State>}</summary>
+  <div className="expansion">{c.verdict==='skip'?<Alert severity="info">{c.skip_reason}</Alert>:<StepList steps={c.steps.map(s=>({n:s.n,action:s.action,expected:s.expected,resultLabel:'Trích từ file',source:s.expected?null:s.action_source,
+   result:s.expected_source&&<span className="quote"><code>{s.expected_source.ref}</code> “{s.expected_source.quote}”</span>}))}/>}
    {c.role&&<p>Vai trò · {c.role}</p>}{c.precondition&&<p>Điều kiện · {c.precondition}</p>}{c.data&&<p>Dữ liệu · {c.data}</p>}
    {c.bd_note&&<p>Basic Design · {c.bd_note}</p>}
-   {c.bd_refs?.map((b,i)=><div className="plan-step" key={i}>
+   {c.bd_refs?.map((b,i)=><div className="bd-ref" key={i}>
     <strong>BD · {b.screen}{b.step?' · Bước '+b.step:''}</strong>
-    <code className="quote muted">{b.source} · {b.ref} · “{b.quote}”</code>
+    <code className="quote">{b.source} · {b.ref} · “{b.quote}”</code>
     {b.conflict&&<Alert severity={b.resolution?'info':'warning'}>{b.conflict}{b.resolution&&<p>Đã xác nhận · {b.resolution}</p>}</Alert>}
    </div>)}
    {c.questions.map(q=><Alert key={q.ref+q.text} severity="warning">{q.text}</Alert>)}</div>
- </details></div>;
+ </details>{c.verdict!=='skip'&&<Control size="small" startIcon={skipped?<UndoRounded/>:<BlockRounded/>} onClick={onToggle} aria-label={(skipped?'Không bỏ qua ':'Bỏ qua ')+c.id}>{skipped?'Không bỏ qua':'Bỏ qua'}</Control>}</div>;
 }

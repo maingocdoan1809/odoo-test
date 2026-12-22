@@ -76,6 +76,20 @@ class ListSelection:
             raise ToolError(f"{len(rows)} rows contain {text!r} (need one).", o.diagnose())
         self._select(".o_list_record_selector input[type=checkbox]", rows[0], selected)
 
+    def click_in_row(self, text, label):
+        """Press the button named `label` in the one list row that contains `text`."""
+        o = self.o
+        rows = [r for r in o.visible(LIST_RECORDS, o.scope()) if norm(text).casefold() in norm(r.inner_text()).casefold()]
+        if len(rows) != 1:
+            raise ToolError(f"{len(rows)} rows contain {text!r} (need one).", o.diagnose())
+        # The text, not the accessible name: an icon in the button adds its own character to that name.
+        buttons = [b for b in o.visible("button, a[role=button]", rows[0], timeout=0) if norm(label) in (norm(b.inner_text()), b.get_attribute("title"))]
+        if len(buttons) != 1:
+            raise ToolError(f"The row containing {text!r} has {len(buttons)} buttons named {label!r}.", o.diagnose())
+        o.shot(f"Click {label} in {text}", buttons)
+        o._click_target(buttons[0])
+        o.settle()
+
     def _select(self, selector, root, selected):
         o = self.o
         boxes = o.visible(selector, root, timeout=0)

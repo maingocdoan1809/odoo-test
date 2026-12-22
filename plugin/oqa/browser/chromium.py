@@ -16,15 +16,14 @@ HEADLESS_ARGS = [
 ]
 
 
-def launch(pw, headless=True, *, with_channel=False):
+def launch(pw, headless=True):
     """Chromium from Playwright; without it (proxy, offline) the Edge or Chrome already installed."""
     errors = []
     args = list(HEADLESS_ARGS) if headless else ["--start-maximized"]
     for channel in (None, "msedge", "chrome"):
         options = {"headless": headless, "args": args, **({"channel": channel} if channel else {})}
         try:
-            browser = pw.chromium.launch(**options)
-            return (browser, channel or "chromium") if with_channel else browser
+            return pw.chromium.launch(**options)
         except Exception as e:
             errors.append(f"{channel or 'chromium'}: {str(e).splitlines()[0]}")
     raise OqaError("No browser could start: " + " | ".join(errors) + ". Run: oqa init --fix")

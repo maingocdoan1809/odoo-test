@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AnalysisDetail, Job, Overview, RequestInfo, SessionDetail } from './model';
 
 export class ApiError extends Error {}
+export const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);
 
 async function call<T>(path:string,init?:RequestInit):Promise<T>{
  const write=init?.method==='POST';

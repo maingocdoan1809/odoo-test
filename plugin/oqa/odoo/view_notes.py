@@ -62,7 +62,7 @@ def _matches(name, label, focus):
     return False
 
 
-def _field_rows(views, visible, mentioned, *, full=False):
+def _field_rows(views, visible, mentioned):
     rows, controls = {}, {}
     main_names = {f["name"] for view in views.values() for f in view["fields"]}
     main_labels = {f["label"].casefold() for view in views.values() for f in view["fields"]}
@@ -122,15 +122,15 @@ def _field_rows(views, visible, mentioned, *, full=False):
     ordered = sorted(rows.items(), key=lambda item: item[1]["priority"])
     selected = []
     for key, item in ordered:
-        if not full and len(selected) >= (32 if mentioned else 55) and item["priority"] > 0:
+        if len(selected) >= (32 if mentioned else 55) and item["priority"] > 0:
             break
         name, label, type_, flags, full_flags = key
         selected.append((name, label, type_, ", ".join(item["places"]),
-                         full_flags if full or item["priority"] == 0 or not mentioned else flags))
+                         full_flags if item["priority"] == 0 or not mentioned else flags))
     return selected, list(controls.values())
 
 
-def describe(scr, mention=(), same_form_as=None, *, full=False):
+def describe(scr, mention=()):
     """Show one row per field and modifier set, with its UI locations."""
     lang = scr.get("lang")
     view_modes = scr.get("view_modes") or []
@@ -139,16 +139,15 @@ def describe(scr, mention=(), same_form_as=None, *, full=False):
                  + (f" ({', '.join(view_modes)})" if len(view_modes) > 1 else "")) if default_view else ""
     lines = [f"## Screen {scr['name']} (action {scr['xmlid']}, model {scr['model']}"
              + view_info
-             + (f", lang {lang}" if lang else "") + ")"
-             + (f"; form layout shared with {same_form_as!r}" if same_form_as else "")]
-    views = {name: view for name, view in scr["views"].items() if name != "form" or not same_form_as}
+             + (f", lang {lang}" if lang else "") + ")"]
+    views = scr["views"]
     restrictions = [f"{name.title()}: " + ", ".join(f"{k}={v}" for k, v in (view.get("attrs") or {}).items() if str(v).lower() in ("0", "false"))
                     for name, view in views.items() if any(str(v).lower() in ("0", "false") for v in (view.get("attrs") or {}).values())]
     if restrictions:
         lines.extend(["", "View restrictions: " + " | ".join(restrictions)])
     visible = scr.get("new_visible")
     rows, controls = _field_rows(views, set(visible) if visible is not None else None,
-                                  {m.casefold() for m in mention if m}, full=full)
+                                  {m.casefold() for m in mention if m})
     if rows:
         if visible is not None and "form" in views:
             lines.extend(["", "New marks fields visible in the cached initial form."])
@@ -158,9 +157,8 @@ def describe(scr, mention=(), same_form_as=None, *, full=False):
                          b["label"], name.title(),
                          f"hidden if `{b['invisible']}`" if b["invisible"] not in _FALSE else "-")
                         for b in view["buttons"] if b["name"])
-        flist = view["filters"] if full else view["filters"][:25]
         controls.extend((f["name"], f["label"], "Search", "Group by" if f["group_by"] else "Filter")
-                        for f in flist if f["label"])
+                        for f in view["filters"][:25] if f["label"])
     if controls:
         lines.extend(["", *table(("Control", "Label", "Location", "Condition / usage"), controls)])
     return "\n".join(lines)

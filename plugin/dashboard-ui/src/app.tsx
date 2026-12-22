@@ -16,7 +16,7 @@ import { Router, useLocation, useRoute } from 'wouter';
 import { useHashLocation } from 'wouter/use-hash-location';
 import { useAdvance } from './advance';
 import { useAnalysis, useOverview, useSession } from './api';
-import type { Overview, Phase, SessionDetail, WorkspaceInfo } from './model';
+import { dateTime, isActive, type Overview, type Phase, type WorkspaceInfo } from './model';
 import { RunView } from './run';
 import { Home } from './screens/home';
 import { AnalyzeView } from './screens/plan';
@@ -60,12 +60,12 @@ function Header({step,workspace,workspaces,sessionId,done,agent,waiting,onHome,o
    <ToolbarSelect label="Workspace" className="workspace-picker" value={workspace?.name??''} onChange={onWorkspace}
     choices={[{value:'',label:'Tất cả workspace',icon:WebAssetRounded},...workspaces.map(ws=>({value:ws.name,label:ws.name,icon:FolderRounded}))]}/>
    {workspace&&workspace.sessions.length>0&&<ToolbarSelect label="Session" className="session-picker" value={sessionId??''} onChange={onSession}
-     choices={[{value:'',label:'Chọn session',icon:HistoryRounded},...workspace.sessions.map(s=>({value:s.id,label:s.id,icon:HistoryRounded}))]}/>}
+     choices={[{value:'',label:'Chọn session',icon:HistoryRounded},...workspace.sessions.map(s=>({value:s.id,label:s.source.replace(/\.xls[xm]$/,'')+' · '+dateTime(s.created).slice(0,-5),icon:HistoryRounded}))]}/>}
   </div><Tooltip title={agent.connected?'Một phiên Claude, Codex hoặc agy đang nhận việc từ trang này.':'Gọi /odoo-test:dashboard trong Claude, Codex hoặc agy để agent nhận việc (phân tích, soạn recipe, sửa lệnh).'}>
    <div className={'conn '+(agent.connected?'on':'off')}><SmartToyRounded className="mi"/><span className="small">{conn}{waiting>0?' · '+waiting+' việc chờ':''}</span></div></Tooltip></div>
   {workspace&&<nav className="steps" aria-label="Các bước">
    <div className="cluster desktop-steps">{steps.map(([key,label,Icon])=><ButtonBase className="step" key={key} aria-current={step===key?'step':undefined}
-    onClick={()=>onStep(key)}><Icon className="mi"/>{label}{done.includes(key)&&step!==key&&<span className="stage-state ok"><CheckRounded className="mi"/></span>}</ButtonBase>)}</div>
+    onClick={()=>onStep(key)}>{done.includes(key)&&step!==key?<CheckRounded className="mi ok"/>:<Icon className="mi"/>}{label}</ButtonBase>)}</div>
    <ToolbarSelect label="Bước kiểm thử" className="mobile-step" value={step??'workspace'} onChange={value=>onStep(value as Step)}
     choices={steps.map(([key,label,icon],i)=>({value:key,label:(i+1)+'/5 · '+label,icon}))}/>
   </nav>}
@@ -93,7 +93,8 @@ function App(){
  const go=useCallback((to:string)=>{navigate(to);window.scrollTo(0,0)},[navigate]);
  const requests=data?.requests??[];
  const agent=data?.agent??{connected:false,busy:false,seen:null};
- const waiting=requests.filter(r=>r.status==='pending'||r.status==='running').length;
+ const agentReady=agent.connected||agent.busy;
+ const waiting=requests.filter(isActive).length;
  const step:Step|null=sessionParams?(sessionParams.step as Step):analysisParams?'analyze':workspaceParams?'workspace':null;
  useAdvance({overview:data,workspace,detail,step,go,notify:setNotice});
  const lastAnalysis=workspace?.analyses[0]?.id;
@@ -141,14 +142,13 @@ function App(){
  else if(isHome||(!isNew&&!wsName))screen=<Home workspaces={workspaces} onCreate={()=>go(path.new)} onOpen={openWorkspace}/>;
  else if(isNew)screen=<NewWorkspace onBack={()=>go(path.home)} onOpen={name=>go(path.workspace(name))}/>;
  else if(!workspace)screen=<Empty title="Workspace" text={'Không có workspace '+wsName+'.'} command="oqa workspace list" onCopy={copy}/>;
- else if(analysisParams)screen=<AnalyzeView key={analysisParams.aid} workspace={workspace} detail={analysis} requests={requests} agent={agent.connected||agent.busy} onCopy={copy} onSession={id=>openWorkspace(workspace.name,id)}/>;
+ else if(analysisParams)screen=<AnalyzeView key={analysisParams.aid} workspace={workspace} detail={analysis} requests={requests} agent={agentReady} onCopy={copy} onSession={id=>openWorkspace(workspace.name,id)}/>;
  else if(sessionParams){
-  const view:SessionDetail|undefined=detail;
-  if(!view)screen=<p className="panel">Đang tải phiên {sessionParams.sid}.</p>;
-  else if(sessionParams.step==='review')screen=<ReviewView detail={view} requests={requests} agent={agent.connected||agent.busy} onRun={()=>go(path.session(workspace.name,view.id,'run'))} onCopy={copy} onNotice={setNotice}/>;
-  else if(sessionParams.step==='report')screen=<Report detail={view} onRun={()=>go(path.session(workspace.name,view.id,'run'))} onCopy={copy} onNotice={setNotice}/>;
-  else screen=<RunView key={view.id} detail={view} workspace={workspace} agent={agent.connected||agent.busy} onNavigate={s=>go(path.session(workspace.name,view.id,s))} onCopy={copy} onNotice={setNotice}/>;
- }else screen=<WorkspaceView workspace={workspace} requests={requests} agent={agent.connected||agent.busy} onCopy={copy}
+  if(!detail)screen=<p className="panel">Đang tải phiên {sessionParams.sid}.</p>;
+  else if(sessionParams.step==='review')screen=<ReviewView detail={detail} agent={agentReady} onRun={()=>go(path.session(workspace.name,detail.id,'run'))} onCopy={copy} onNotice={setNotice}/>;
+  else if(sessionParams.step==='report')screen=<Report detail={detail} onRun={()=>go(path.session(workspace.name,detail.id,'run'))} onCopy={copy} onNotice={setNotice}/>;
+  else screen=<RunView key={detail.id} detail={detail} workspace={workspace} agent={agentReady} onNavigate={s=>go(path.session(workspace.name,detail.id,s))} onCopy={copy} onNotice={setNotice}/>;
+ }else screen=<WorkspaceView workspace={workspace} requests={requests} agent={agentReady} onCopy={copy}
   onSession={id=>openWorkspace(workspace.name,id)} onAnalysis={id=>go(path.analysis(workspace.name,id))}/>;
  return <>
   <Header step={step} workspace={workspace} workspaces={workspaces} sessionId={sid} done={done} agent={agent} waiting={waiting}

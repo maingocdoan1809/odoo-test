@@ -14,6 +14,8 @@ export type RequestInfo={
  id:string;type:'bd'|'analyze'|'answer'|'start'|'repair';skill:string;params:Record<string,string>;status:'pending'|'running'|'done'|'failed';
  created:number;updated:number;messages:{at:number;text:string;kind?:'step'|'thought'}[];result:unknown;
 };
+// The agent has not finished this request yet.
+export const isActive=(request?:RequestInfo|null)=>request?.status==='pending'||request?.status==='running';
 export type Overview={home:string;agent:{connected:boolean;busy:boolean;seen:number|null};requests:RequestInfo[];workspaces:WorkspaceInfo[]};
 
 export type Source={ref:string;quote:string};
@@ -24,11 +26,13 @@ export type AnalysisCase={bd_note?:string;bd_refs?:DesignReference[];id:string;t
 export type Answer={case:string;question:string;ref:string;answer:string;at:number};
 export type AnalysisDetail={currentSession:string|null;id:string;workspace:string;analysed:boolean;total:number|null;answers:Answer[];skipped:string[];analysis:{source:{file:string};cases:AnalysisCase[]}|null;sheets:{name:string;hidden:boolean;cells:number}[]};
 
-export type RecipeCase=AnalysisCase&{handoff?:boolean;index:number;recipe:boolean;commands:number;writes:number;problems:string[];approved:boolean;changed:boolean};
+export type RecipeCase=AnalysisCase&{handoff?:boolean;checks:Check[];index:number;recipe:boolean;commands:number;writes:number;problems:string[];approved:boolean;changed:boolean};
 export type Logged={case:string;step:number;command:string;op:string;input:unknown;at:number;running:boolean;ok?:boolean;message?:string|null;data?:unknown;actual?:unknown;ms?:number;evidence?:string[]};
-export type StepResult={n:number;action:string;expected:string;actual:string|null;status:'PASS'|'FAIL'|'DONE'|'NOT_RUN';shots:string[];commands:{id:string;op:string;status:string}[]};
+// One comparison made by the tool: an approved assertion of a recipe, or its outcome on screen.
+export type Check={op:string;args:Record<string,unknown>;step?:number;ok?:boolean;actual?:unknown};
+export type StepResult={judged_by?:'tool'|'ai';checks?:Check[];n:number;action:string;expected:string;actual:string|null;status:'PASS'|'FAIL'|'BLOCKED'|'DONE'|'NOT_RUN';shots:string[];commands:{id:string;op:string;status:string}[]};
 export type PausedInfo={mode?:'drive';remaining?:number[];case:string;command:string;op:string;args:unknown;error:string;controls:{ref?:string;name?:string;label?:string}[];screenshot:string};
-export type CaseResult={id:string;status:'PASS'|'FAIL'|'BLOCKED'|'STOPPED'|'RUNNING'|'PAUSED';reason:string;steps:StepResult[];paused:PausedInfo|null};
+export type CaseResult={id:string;status:'PASS'|'FAIL'|'BLOCKED'|'STOPPED'|'RUNNING'|'PAUSED';reason:string;steps:StepResult[];ai_judged?:number[];paused:PausedInfo|null};
 export type RunBlock={total:number;done:number;elapsed:number;startedAt:number|null;current:{case:string;step:number;command:string;op:string;input:unknown}|null;paused:PausedInfo|null;job:{id:string;status:string}|null};
 export type SessionDetail={
  id:string;workspace:string;env:string;profile:string;analysis:string;source:string;created:number;phase:Phase;approvedAt:string|null;approved:boolean;
@@ -48,6 +52,7 @@ export function stepStatus(result:CaseResult|undefined,n:number,live:boolean):St
  const step=result?.steps.find(s=>s.n===n);
  if(!step||step.status==='NOT_RUN')return 'idle';
  if(step.status==='FAIL')return 'fail';
+ if(step.status==='BLOCKED')return 'block';
  if(live&&result?.status==='PAUSED'&&n===Math.max(...result.steps.filter(s=>s.status!=='NOT_RUN').map(s=>s.n)))return 'pause';
  return 'ok';
 }
@@ -70,6 +75,26 @@ export function commandLine(op:string,input:unknown){
  const text=input&&typeof input==='object'&&Object.keys(input as object).length?JSON.stringify(input):'';
  return text?op+' '+text:op;
 }
+// A check in the words of a tester. Anything unusual falls back to the command itself.
+export function checkText({op,args}:Check){
+ const quoted=(value:unknown)=>Array.isArray(value)?value.map(v=>'“'+v+'”').join(', '):value&&typeof value==='object'?'giá trị đã đọc ở lệnh trước':'“'+value+'”';
+ const target=args.field?'trường '+args.field:args.button?'nút '+args.button:args.view?'dạng xem '+args.view:'chữ '+quoted(args.text);
+ if(op==='expect.text')return 'Màn hình có chữ '+quoted(args.text);
+ if(op==='expect.visible')return 'Có hiện '+target;
+ if(op==='expect.absent')return 'Không hiện '+target;
+ if(op==='expect.count')return 'Danh sách có đúng '+args.n+' bản ghi';
+ if(op==='expect.rows')return 'Danh sách '+[args.contains&&'có '+quoted(args.contains),args.absent&&'không có '+quoted(args.absent)].filter(Boolean).join(' và ');
+ if(op==='expect.field'){
+  const how=args.empty!==undefined?(args.empty?'để trống':'có giá trị'):args.equals!==undefined?'bằng '+quoted(args.equals):args.contains!==undefined?'có chứa '+quoted(args.contains):'khớp mẫu '+quoted(args.matches);
+  return 'Trường '+args.name+' '+how;
+ }
+ if(op==='expect.file')return 'Tệp tải về '+[args.count!==undefined&&'gồm '+args.count+' tệp',args.contains&&'có '+quoted(args.contains),args.absent&&'không có '+quoted(args.absent),args.split&&'mỗi tệp có đúng một trong '+quoted(args.split)].filter(Boolean).join(' và ');
+ if(op==='expect.chatter')return 'Chatter có '+quoted(args.text);
+ if(op==='save')return 'Odoo từ chối lưu';
+ return commandLine(op,args);
+}
+// The tool answers a visibility check with one English word.
+export const actualText=(actual:string)=>({visible:'Có hiển thị trên màn hình',absent:'Không xuất hiện trên màn hình'} as Record<string,string>)[actual]??actual;
 export const duration=(ms?:number|null)=>typeof ms==='number'?(ms>=1000?(ms/1000).toFixed(1)+' s':ms+' ms'):'';
 export function outputLine(entry:Logged){
  if(entry.running)return 'Đang thực hiện';

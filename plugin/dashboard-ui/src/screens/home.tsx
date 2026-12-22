@@ -19,7 +19,7 @@ export function Home({workspaces,onCreate,onOpen}:{workspaces:WorkspaceInfo[];on
  return <>
   <Heading title="Workspace" sub="Chọn môi trường và mở phiên kiểm thử." action={<Control tone="filled" startIcon={<AddRounded/>} onClick={onCreate}>Tạo workspace</Control>}/>
   {!workspaces.length&&<Paper elevation={0} className="product-card"><h2>Chưa có workspace</h2><p className="muted">Tạo workspace đầu tiên: nhập URL, database, login và mật khẩu của Odoo có sẵn.</p></Paper>}
-  <div className="product-grid">
+  <div className="home-grid">
    <section aria-label="Danh sách workspace" className="workspace-cards">
     {workspaces.map(ws=>{
      const last=ws.sessions[0];
@@ -28,14 +28,14 @@ export function Home({workspaces,onCreate,onOpen}:{workspaces:WorkspaceInfo[];on
       <div className="product-card-top"><span className="product-icon"><FolderRounded/></span>{last?<State kind={sessionState(last)}>{last.phase==='done'?passed:undefined}</State>:<State kind="idle">Chưa có session</State>}</div>
       <h2>{ws.name}</h2><code className="host-name">{ws.url}</code>
       <div className="workspace-meta"><span><DnsRounded className="mi"/>{ws.db}</span><span><HistoryRounded className="mi"/>{ws.sessions.length} phiên</span></div>
-      <div className="workspace-card-actions"><Control tone="tonal" onClick={()=>onOpen(ws.name,last?.id)}>{last?'Mở phiên '+last.id:'Xem cấu hình'}</Control></div>
+      <div className="workspace-card-actions"><Control tone="tonal" onClick={()=>onOpen(ws.name,last?.id)}>{last?'Mở phiên gần nhất':'Mở workspace'}</Control></div>
      </Paper>;
     })}
    </section>
    <Paper component="aside" elevation={0} className="product-card recent-card" aria-label="Phiên gần đây">
     <div className="product-card-top"><h2>Phiên gần đây</h2><HistoryRounded className="mi"/></div>
     {recent.map(({workspace,session})=><ButtonBase className="recent-row" key={session.id} aria-label={'Mở phiên '+session.id+' của '+workspace} onClick={()=>onOpen(workspace,session.id)}>
-     <Disc kind={sessionState(session)}/><span><strong>{session.id}</strong><small>{workspace} · {dateTime(session.created)}</small></span><ChevronRightRounded className="mi"/>
+     <Disc kind={sessionState(session)}/><span><strong>{session.source||session.id}</strong><small>{workspace} · {dateTime(session.created)}</small></span><ChevronRightRounded className="mi"/>
     </ButtonBase>)}
     {!recent.length&&<p className="muted">Chưa có phiên nào.</p>}
    </Paper>

@@ -142,3 +142,11 @@ def test_sitemap_and_bd_become_context(ready_home, odoo, tmp_path, capsys):
     main(["analyze", "read", str(sample(tmp_path / "x.xlsx")), "--ws", "rtd"])
     out = capsys.readouterr().out
     assert "sitemap.main.admin.json" in out and f"basic design: {tmp_path / 'bd'}" in out
+
+
+def test_a_step_is_one_operation_and_a_check_is_one_statement(started, tmp_path, capsys):
+    _, analysis = started
+    analysis["cases"][0]["steps"][0]["action"] = "Mở báo giá. Bấm New"
+    analysis["cases"][0]["steps"][1]["expected"] = "Khách hàng đúng. Trạng thái là Nháp"
+    err = problems(tmp_path, analysis, capsys)
+    assert "more than one operation" in err and "more than one statement" in err

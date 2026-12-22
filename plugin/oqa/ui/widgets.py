@@ -1,6 +1,7 @@
 import datetime as dt
 import time
 from . import js
+from .errors import SaveAccepted
 from .field_reasons import explain_absent, why_hidden
 from .totals import TOTALS, totals_cell
 from .lines import CARDS, Lines, row_values
@@ -165,6 +166,8 @@ class Form(Choices, SpecialFields):
         if relation:
             return self._pick(w, name, value)
         if ftype in ("many2many",) or "o_field_many2many_tags" in cls:
+            if value == "":                                # like emptying any other field: the default tags go away
+                return self.clear_tags(name, w)
             for v in (value if isinstance(value, (list, tuple)) else [value]):
                 self._pick(w, name, v)
             return
@@ -191,6 +194,19 @@ class Form(Choices, SpecialFields):
             raise ToolError(f"Field {name!r} ({ftype or 'unknown type'}) has no input to type in.", o.diagnose())
         inp.fill(str(value))
         inp.press("Tab")
+
+    def clear_tags(self, name, widget=None):
+        """Remove every tag of a many2many field, one × at a time."""
+        o = self.o
+        tags = (widget if widget is not None else self.widget(name)).locator(".o_tag:visible, .badge:visible")
+        remove = tags.locator(".o_delete:visible")
+        for _ in range(tags.count()):
+            if not remove.count():
+                raise ToolError(f"Cannot remove a tag from {name!r}.", o.diagnose())
+            remove.first.click(timeout=3000)
+            o.settle()
+        if tags.count():
+            raise ToolError(f"Could not clear all the tags from {name!r}.", o.diagnose())
 
     def fill_required(self, data, skip=()):
         """Fill every visible required field still empty with a valid value: first choice, or a run key for text. Returns what it set."""
@@ -277,14 +293,14 @@ class Form(Choices, SpecialFields):
                 invalid = [f"Invalid fields: {fields}" if fields else "Invalid fields are highlighted"] if problem["inv"] else []
                 text = " | ".join(dict.fromkeys(invalid + dialogs + notifications))
                 if expect_error:
-                    o.shot(f"Save refused: {text[:100]}", o.visible(".modal:not(.o_inactive_modal) .modal-content, .o_notification, .o_field_invalid", o.page, timeout=0)[:3])
+                    o.shot(f"Save refused: {text[:100]}", o.visible(f"{js.MODAL}, .o_notification, .o_field_invalid", o.page, timeout=0)[:3])
                     return text
                 raise ToolError(f"Save was refused: {norm(text)[:300]}", o.diagnose())
             if saved:
                 self._shadow("reset")
                 o.remember_saved_fixture(fixture)
                 if expect_error:
-                    raise ToolError("Save succeeded but the step expects it to be refused.", o.diagnose())
+                    raise SaveAccepted("Save succeeded but the step expects it to be refused.", o.diagnose())
                 return None
             time.sleep(0.15)
         diagnosis = o.diagnose()

@@ -6,7 +6,9 @@ from contextlib import contextmanager, suppress
 from datetime import date, datetime
 
 from . import vocab
-from .errors import ToolError, norm
+from .elements import only_visible
+from .errors import ToolError, exact_text, norm
+from .js import MODAL
 
 RULE = ".o_tree_editor_condition"
 FIELD = ".o_model_field_selector_popover_item"
@@ -20,17 +22,10 @@ PANEL_SECTIONS = ".o_search_panel section.o_search_panel_section"
 PANEL_VALUES = ".o_search_panel_category_value > header, .o_search_panel_filter_value > .form-check"
 
 
-def _unique(o, selector, root, description, *, timeout=1):
-    targets = o.visible(selector, root, timeout=timeout)
-    if len(targets) != 1:
-        raise ToolError(f"Expected one {description}, found {len(targets)}.", o.diagnose())
-    return targets[0]
-
-
 class SearchRules:
     def _open_search_menu(self):
         o = self.o
-        toggle = _unique(o, SEARCH_MENU, o.page, "control panel search menu")
+        toggle = only_visible(o, SEARCH_MENU, o.page, "control panel search menu")
         if toggle.get_attribute("aria-expanded") != "true":
             o._click_target(toggle)
         return toggle
@@ -43,7 +38,7 @@ class SearchRules:
         o = self.o
         toggle = self._open_search_menu()
         try:
-            yield _unique(o, SECTIONS[kind], o.page, f"{kind} section")
+            yield only_visible(o, SECTIONS[kind], o.page, f"{kind} section")
         finally:
             if toggle.count() and toggle.get_attribute("aria-expanded") == "true":
                 o._click_target(toggle)
@@ -120,7 +115,7 @@ class SearchRules:
         facets = self._facet_items(value)
         if len(facets) != 1:
             raise ToolError(f"Found {len(facets)} search facets containing {value!r}.", o.diagnose())
-        button = _unique(o, ".o_facet_remove", facets[0], "facet Remove control")
+        button = only_visible(o, ".o_facet_remove", facets[0], "facet Remove control")
         o.shot(f"Remove search facet {value}", [facets[0]])
         o._click_target(button)
         o.settle()
@@ -131,9 +126,9 @@ class SearchRules:
         if not norm(query):
             raise ToolError("A related-record search needs query text.")
         self._ensure_list()
-        box = _unique(o, ".o_searchview_input", o.scope(), "active search input")
+        box = only_visible(o, ".o_searchview_input", o.scope(), "active search input")
         box.fill(str(query), timeout=3000)
-        menu = _unique(o, ".o_searchview_autocomplete", o.page, "quick search suggestions")
+        menu = only_visible(o, ".o_searchview_autocomplete", o.page, "quick search suggestions")
         parents = o.visible(".o-dropdown-item:not(.o_indent):has(> .o_expand)", menu, timeout=0)
         matches = [item for item in parents if norm(item.locator("a:not(.o_expand) > b").first.inner_text()) == label]
         if len(matches) != 1:
@@ -144,7 +139,7 @@ class SearchRules:
         siblings = parent.locator(
             f"xpath=following-sibling::*[{indent}][count(preceding-sibling::*[not({indent})])={position}]"
         )
-        expand = _unique(o, ".o_expand", parent, "search suggestion Expand control")
+        expand = only_visible(o, ".o_expand", parent, "search suggestion Expand control")
         if expand.locator(".fa-caret-right").count():
             o._click_target(expand)
         return siblings, label
@@ -158,7 +153,7 @@ class SearchRules:
         if not record:
             raise ToolError("A related-record search needs an exact displayed record name.")
         siblings, label = self._expand_related_search(field, query, label)
-        pattern = re.compile(r"^\s*" + r"\s+".join(map(re.escape, record.split())) + r"\s*$")
+        pattern = exact_text(record)
         options = siblings.filter(has_text=pattern)
         for _ in range(6):
             try:
@@ -232,7 +227,7 @@ class SearchRules:
         """Expand or fold the child choices of a sidebar category."""
         o = self.o
         option = self._panel_option(section, label)
-        toggle = _unique(o, "button.o_toggle_fold:has(i)", option, "category expand control", timeout=0)
+        toggle = only_visible(o, "button.o_toggle_fold:has(i)", option, "category expand control", timeout=0)
         if bool(toggle.locator(".fa-caret-down").count()) != expanded:
             o.shot(f"{'Expand' if expanded else 'Fold'} search panel {section} / {label}", [option])
             o._click_target(toggle)
@@ -244,7 +239,7 @@ class SearchRules:
         self._ensure_list()
         toggle = self._open_search_menu()
         try:
-            picker = _unique(o, "select.o_add_custom_group_menu", o.page, "custom group picker")
+            picker = only_visible(o, "select.o_add_custom_group_menu", o.page, "custom group picker")
             options = picker.locator("option:not([disabled])").evaluate_all("items => items.map(item => item.value)")
             if field not in options:
                 raise ToolError(f"Custom grouping is unavailable for {field!r}. Available: {options}", o.diagnose())
@@ -269,18 +264,18 @@ class SearchRules:
         o = self.o
         self._ensure_list()
         self._open_search_menu()
-        o._click_target(_unique(o, ".o_add_custom_filter", o.page, "Custom Filter item"))
-        dialog = _unique(o, ".modal:not(.o_inactive_modal) .modal-content:has(.o_tree_editor_condition)",
+        o._click_target(only_visible(o, ".o_add_custom_filter", o.page, "Custom Filter item"))
+        dialog = only_visible(o, f"{MODAL}:has(.o_tree_editor_condition)",
                          o.page, "custom filter dialog", timeout=3)
-        rule = _unique(o, RULE, dialog, "custom filter rule")
+        rule = only_visible(o, RULE, dialog, "custom filter rule")
         self._edit_rule(rule, *rules[0])
         if len(rules) > 1:
-            connector = _unique(o, ".o_tree_editor_connector_value button", dialog, "rule connector")
+            connector = only_visible(o, ".o_tree_editor_connector_value button", dialog, "rule connector")
             if norm(connector.inner_text()).casefold() != norm(match).casefold():
                 o._click_target(connector)
                 if norm(connector.inner_text()).casefold() != norm(match).casefold():
                     raise ToolError(f"Custom filter has no connector labeled {match!r}.", o.diagnose())
-            add = _unique(o, ".o_tree_editor_row > a[role=button]", dialog, "New Rule control")
+            add = only_visible(o, ".o_tree_editor_row > a[role=button]", dialog, "New Rule control")
             for index, specification in enumerate(rules[1:], 2):
                 o._click_target(add)
                 active_rules = o.visible(RULE, dialog, timeout=0)
@@ -289,7 +284,7 @@ class SearchRules:
                 self._edit_rule(active_rules[-1], *specification)
         facets = o.page.locator(".o_searchview_facet")
         before = facets.count() if callable(getattr(facets, "count", None)) else None
-        apply = _unique(o, ".modal-footer .btn-primary", dialog, "custom filter Search button")
+        apply = only_visible(o, ".modal-footer .btn-primary", dialog, "custom filter Search button")
         from .search_stability import wait
 
         o.shot("Apply custom filter", [dialog, apply])
@@ -306,14 +301,14 @@ class SearchRules:
 
     def _edit_rule(self, rule, field, operator, value):
         o = self.o
-        o._click_target(_unique(o, ".o_model_field_selector_value", rule, "field selector"))
+        o._click_target(only_visible(o, ".o_model_field_selector_value", rule, "field selector"))
         path, model = field.split("."), o.model
         for index, part in enumerate(path):
             button = "name" if index == len(path) - 1 else "relation"
             choice = f"{FIELD}[data-name='{part}'] .o_model_field_selector_popover_item_{button}"
             description = f"field choice for {part!r} in {field!r}"
             try:
-                target = _unique(o, choice, o.page, description)
+                target = only_visible(o, choice, o.page, description)
             except ToolError:
                 # The popover lists only the first fields: type the field's label (or its technical name) into its search box.
                 spec = ((o.rpc.fields(model) or {}).get(part, {}) or {}) if model else {}
@@ -329,17 +324,17 @@ class SearchRules:
                     raise
                 box[0].fill(spec.get("string") or part, timeout=3000)
                 o.settle()
-                target = _unique(o, choice, o.page, description)
+                target = only_visible(o, choice, o.page, description)
             o._click_target(target)
             model = ((o.rpc.fields(model) or {}).get(part, {}) or {}).get("relation") if model and isinstance(model, str) else None
-        operations = _unique(o, f"{EDITOR}:nth-child(2) select", rule, "custom filter operator")
+        operations = only_visible(o, f"{EDITOR}:nth-child(2) select", rule, "custom filter operator")
         options = operations.locator("option").evaluate_all("items => items.map(item => item.value)")
         choice = json.dumps(operator)
         if choice not in options:
             raise ToolError(f"Operator {operator!r} is unavailable for {field!r}. Available: {options}", o.diagnose())
         operations.select_option(value=choice, timeout=3000)
         if value is not None:
-            control = _unique(o, f"{EDITOR}:nth-child(3) input:is([type=text], [type=number], [type=date], [type=datetime-local])",
+            control = only_visible(o, f"{EDITOR}:nth-child(3) input:is([type=text], [type=number], [type=date], [type=datetime-local])",
                               rule, "filter value input")
             if isinstance(value, date):
                 with_time = isinstance(value, datetime)
@@ -370,11 +365,11 @@ class SearchRules:
         with self._search_section("favorite") as menu:
             if not name or any(norm(row.inner_text()) == name for row in self._favorite_rows(menu)):
                 raise ToolError(f"Favorite name {name!r} is empty or already in use.", o.diagnose())
-            add = _unique(o, ".o_add_favorite", menu, "Save current search control")
+            add = only_visible(o, ".o_add_favorite", menu, "Save current search control")
             if add.get_attribute("aria-expanded") != "true":
                 o._click_target(add)
             editor = add.locator("xpath=..")
-            name_input = _unique(o, ".o_accordion_values input[type=text]", editor, "favorite name")
+            name_input = only_visible(o, ".o_accordion_values input[type=text]", editor, "favorite name")
             boxes = o.visible(".o_accordion_values input[type=checkbox]", editor, timeout=3)
             # Odoo 19 also offers "share with all users": pick the box whose label says default, else the first one (Odoo lists it first).
             named = [b for b in boxes if re.search(vocab.get("default_words"), norm(b.locator("xpath=..").inner_text()), re.I)]
@@ -386,7 +381,7 @@ class SearchRules:
                 raise ToolError("Expected one default filter checkbox, found 0.", o.diagnose())
             name_input.fill(name, timeout=3000)
             default_box.set_checked(default, timeout=3000)
-            save = _unique(o, ".o_save_favorite:enabled", editor, "Save favorite button")
+            save = only_visible(o, ".o_save_favorite:enabled", editor, "Save favorite button")
             o.shot(f"Save search favorite {name}", [name_input, default_box])
             o._click_target(save)
             o.settle()
@@ -403,7 +398,7 @@ class SearchRules:
         with self._search_section("favorite") as menu:
             row = self._named_search_item(self._favorite_rows(menu), name, "favorites")
             row.hover(timeout=3000)
-            trash = _unique(o, vocab.selector("favorite_delete"), row, "favorite delete icon")
+            trash = only_visible(o, vocab.selector("favorite_delete"), row, "favorite delete icon")
             o.shot(f"Delete search favorite {name}", [row])
             o._click_target(trash)
             o.settle()
@@ -418,7 +413,7 @@ class SearchRules:
             if not o.visible(vocab.selector("favorite_edit"), row, timeout=1):
                 raise ToolError(f"Favorite {name!r} has no edit icon: Odoo shows it only in developer mode (o.control.debug(True)); "
                                 f"to remove the favorite use o.list.delete_favorite({name!r}).", o.diagnose())
-            edit = _unique(o, vocab.selector("favorite_edit"), row, "favorite Edit control")
+            edit = only_visible(o, vocab.selector("favorite_edit"), row, "favorite Edit control")
             o.shot(f"Edit search favorite {name}", [row])
             o._click_target(edit)
             o._wait_view(".o_form_view")

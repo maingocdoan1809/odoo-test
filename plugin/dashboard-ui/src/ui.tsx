@@ -1,7 +1,7 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { SvgIconComponent } from '@mui/icons-material';
 import {
- Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, type ButtonProps,
+ Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, type ButtonProps,
  createTheme,
 } from '@mui/material';
 import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
@@ -13,7 +13,6 @@ import PauseRounded from '@mui/icons-material/PauseRounded';
 import HelpRounded from '@mui/icons-material/HelpRounded';
 import ChevronLeftRounded from '@mui/icons-material/ChevronLeftRounded';
 import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
-import CloseRounded from '@mui/icons-material/CloseRounded';
 import OpenInFullRounded from '@mui/icons-material/OpenInFullRounded';
 import FullscreenExitRounded from '@mui/icons-material/FullscreenExitRounded';
 import FiberManualRecordRounded from '@mui/icons-material/FiberManualRecordRounded';
@@ -28,7 +27,7 @@ export const symbols:Record<Status,SvgIconComponent>={
 export function theme(dark:boolean){
  const primary=dark?'#d0bcff':'#6750a4';
  return createTheme({
-  typography:{fontFamily:'OqaRoboto, Roboto, Arial, sans-serif',button:{fontWeight:700,textTransform:'none',fontSize:'0.875rem'}},
+  typography:{fontFamily:'OqaRoboto, Roboto, Arial, sans-serif',body1:{fontSize:'0.875rem',lineHeight:1.5},button:{fontWeight:700,textTransform:'none',fontSize:'0.875rem'}},
   palette:{mode:dark?'dark':'light',primary:{main:primary,contrastText:dark?'#381e72':'#fff'},
    secondary:{main:dark?'#ccc2dc':'#625b71'},background:{default:dark?'#141218':'#fffbfe',paper:dark?'#211f27':'#f7f2fa'}},
   shape:{borderRadius:16},
@@ -37,7 +36,7 @@ export function theme(dark:boolean){
    MuiButtonBase:{styleOverrides:{root:{'&.Mui-focusVisible':{outline:'2px solid var(--primary)',outlineOffset:2}}}},
    MuiChip:{styleOverrides:{root:{fontWeight:700}}},
    MuiDialog:{styleOverrides:{paper:{borderRadius:24,backgroundImage:'none'}}},
-   MuiFilledInput:{defaultProps:{disableUnderline:true},styleOverrides:{root:{borderRadius:12,backgroundColor:'var(--surface)'}}},
+   MuiFilledInput:{defaultProps:{disableUnderline:true},styleOverrides:{root:{borderRadius:12,backgroundColor:'var(--paper)'}}},
   },
  });
 }
@@ -57,11 +56,14 @@ export function State({kind,children}:{kind:Status;children?:ReactNode}){
  const Icon=symbols[kind];
  return <span className={'state-chip '+kind}><Icon className="mi" aria-hidden="true"/>{children??labels[kind]}</span>;
 }
+export function FilterChips<K extends string>({options,value,onChange}:{options:readonly (readonly [K,string])[];value:K;onChange:(key:K)=>void}){
+ return <div className="filters">{options.map(([key,label])=><Chip key={key} label={label} clickable aria-pressed={value===key} color={value===key?'primary':'default'} onClick={()=>onChange(key)}/>)}</div>;
+}
 export function NumberTile({kind,label,value}:{kind:Status;label?:string;value:number}){
- return <div className="run-stat"><Disc kind={kind}/><span>{label??labels[kind]}</span><b>{value}</b></div>;
+ return <div className="tile"><Disc kind={kind}/><span>{label??labels[kind]}</span><b>{value}</b></div>;
 }
 // One evidence picture. `live` marks the current screenshot of the running browser; the others are files saved by the run.
-export type Shot={src:string;label:string;live?:boolean};
+export type Shot={src:string;label:string;step?:number;live?:boolean};
 export type Photo={title:string;session:string;items:Shot[];index:number};
 
 // A picture that reloads itself once a second while it is the live one.
@@ -130,7 +132,7 @@ export function Gallery({photo,onChange,onClose}:{photo:Photo|null;onChange:(pho
   </>}
  </Dialog>;
 }
+// The CLI command that does the same as this screen. `text` says what it is for.
 export function Next({text,command,onCopy}:{text:string;command:string;onCopy:(command:string)=>void}){
- return <footer className="next"><div><strong>Bước tiếp theo</strong><p className="muted">{text}</p></div>
-  <div className="command"><code>{command}</code><Control onClick={()=>onCopy(command)}>Sao chép</Control></div></footer>;
+ return <footer className="next"><small>{text}</small><code>{command}</code><Control size="small" onClick={()=>onCopy(command)}>Sao chép</Control></footer>;
 }

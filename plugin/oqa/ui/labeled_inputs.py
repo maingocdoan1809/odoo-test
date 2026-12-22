@@ -1,7 +1,6 @@
 """Input controls on client actions and Odoo forms addressed by their labels."""
-import re
 
-from .errors import ToolError, norm
+from .errors import ToolError, exact_text, norm
 
 INPUT = "input:not([type=hidden], [type=file], [type=password], [type=checkbox], [type=radio]), textarea, select"
 RECORD_OPTIONS = ".o-autocomplete--dropdown-item:not(.o_m2o_dropdown_option) [role=option]"
@@ -23,8 +22,7 @@ class LabeledInputs:
         controls = root.locator(f":is({INPUT}):visible")
         matches = root.get_by_label(label, exact=True).and_(controls).all()
         if not matches and label:
-            pattern = re.compile(r"^\s*" + r"\s+".join(map(re.escape, label.split())) + r"\s*$")
-            for caption in root.locator("label:visible").filter(has_text=pattern).all():
+            for caption in root.locator("label:visible").filter(has_text=exact_text(label)).all():
                 sibling = caption.locator("xpath=following-sibling::*[1]")
                 matches.extend(sibling.and_(controls).all())
                 matches.extend(sibling.locator(f":is({INPUT}):visible").all())
@@ -69,8 +67,16 @@ class LabeledInputs:
             control.press("Escape", timeout=3000)
 
     def label_choose(self, label, option, *, scope="active"):
-        """Select an exact displayed record label from the input's autocomplete."""
-        self._choose_autocomplete(label, option, self._labeled_input(label, scope))
+        """Select an exact displayed option: of a plain drop-down, or a record of the input's autocomplete."""
+        control = self._labeled_input(label, scope)
+        if control.evaluate("el => el.tagName") != "SELECT":
+            return self._choose_autocomplete(label, option, control)
+        options = [norm(text) for text in control.locator("option").all_inner_texts()]
+        if options.count(norm(option)) != 1:
+            raise ToolError(f"Input {label!r} has no single option {option!r}. Options: {options}", self.o.diagnose())
+        self.o.shot(f"{label}: choose {option}", [control])
+        control.select_option(index=options.index(norm(option)))
+        self.o.settle()
 
     def _choose_autocomplete(self, label, option, control):
         from playwright.sync_api import TimeoutError as BrowserTimeout

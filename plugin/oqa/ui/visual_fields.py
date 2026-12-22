@@ -1,6 +1,7 @@
 """Read and operate Odoo's color, favorite and image widgets."""
 from urllib.parse import urlsplit
 
+from .elements import only_visible
 from .errors import ToolError, norm
 
 COLOR_BUTTON = ".o_colorlist button[data-color]"
@@ -24,11 +25,7 @@ class VisualFields:
                 return current.first.inner_text()
 
     def _visual_one(self, field, selector, widget, *, timeout=0):
-        o = self.o
-        matches = o.visible(selector, widget, timeout=timeout)
-        if len(matches) != 1:
-            raise ToolError(f"Expected one {field} control, found {len(matches)}.", o.diagnose())
-        return matches[0]
+        return only_visible(self.o, selector, widget, f"{field} control", timeout=timeout)
 
     def _favorite_state(self, widget):
         icon = self._visual_one("favorite icon", FAVORITE_ICON, widget)

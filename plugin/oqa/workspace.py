@@ -36,14 +36,14 @@ def verify_login(url, db, login, password):
         raise OqaError(str(error)) from error
 
 
-def create(name, url, db, login, password, env="main", profile="admin", verify=True):
+def create(name, url, db, login, password, env="main", profile="admin"):
     """Check the login, then write a new workspace and save its password. Never overwrites an existing one."""
     home.valid_name(name)
     if path(name).is_file():
         raise OqaError(f"Workspace {name} already exists. Choose another name.")
     if not (url and db and login and password):
         raise OqaError("A workspace needs a URL, a database, a login and a password.")
-    version = verify_login(url, db, login, password) if verify else None
+    version = verify_login(url, db, login, password)
     data = {**DEFAULT, "name": name, "envs": {env: {"url": url.rstrip("/"), "db": db}},
             "profiles": {profile: {"login": login}}}
     home.write_json(path(name), data)
@@ -108,12 +108,8 @@ def check(name):
 def sitemap(name, env="main", profile="admin"):
     """Log in as the profile and build the workspace's sitemap."""
     from .odoo import sitemap as build
-    from .odoo.rpc import Odoo
 
-    data = load(name)
-    target = data["envs"][env]
-    login, password = credentials(data, env, profile)
-    return build.build(Odoo(target["url"], target["db"]).login(login, password), name, env, profile)
+    return build.build(rpc(name, env, profile), name, env, profile)
 
 
 def rpc(name, env="main", profile="admin"):

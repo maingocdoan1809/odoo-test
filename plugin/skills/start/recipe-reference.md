@@ -32,6 +32,9 @@ Thử từng lệnh trước bằng `oqa browser do OP --args '{...}'`: tên tha
 - Mỗi lệnh `expect.*` (và `save` với `expect_error`) phải nằm trong `expected` đúng một lần, cùng step. Mỗi step mà script hoàn thành phải có ít nhất một mục `expected` nếu analysis có kỳ vọng. AI kiểm tra các bước còn lại khi có `handoff`.
 - Giá trị đọc ở lệnh trước dùng lại bằng `{"ref": "c8"}` (chỉ ref tới lệnh `read` đứng trước).
 - Không CSS, id kỹ thuật, số action, sleep. Dữ liệu tạo ra có tiền tố `AUTO_TEST_`.
+- `{run}` trong chữ của tham số được thay bằng khóa của lượt chạy: `AUTO_TEST_KH_{run}`. Mọi bản ghi recipe tự tạo đều đặt tên như vậy để chạy lại không trùng.
+- Analysis tách mỗi step thành một thao tác, nên thường mỗi step ứng với một lệnh.
+- Xóa hết thẻ của field many2many (ví dụ thuế mặc định): `set {"values": {"taxes_id": ""}}`.
 
 ## Thao tác
 
@@ -43,6 +46,7 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 | `menu` | `path` | `model` | có thể ghi |
 | `switch` | `mode` | - | có thể ghi |
 | `back` | - | `label` | có thể ghi |
+| `reload` | - | - | chỉ đọc |
 | `search` | `field`, `value` | `label`, `open_unique` | chỉ đọc |
 | `where` | `field`, `operator`, `value` | - | chỉ đọc |
 | `filter` | `label` | `enabled`, `option` | chỉ đọc |
@@ -74,6 +78,11 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 | `expect.text` | `text` | - | chỉ đọc |
 | `expect.absent` | - | `button`, `text`, `field` | chỉ đọc |
 | `expect.visible` | - | `button`, `field`, `view` | chỉ đọc |
+| `row.click` | `text`, `label` | - | có thể ghi |
+| `label.fill` | `label`, `value` | - | có thể ghi |
+| `label.choose` | `label`, `option` | - | có thể ghi |
+| `download` | `label` | - | có thể ghi |
+| `expect.file` | - | `contains`, `absent`, `count`, `split` | chỉ đọc |
 | `shot` | `caption` | - | chỉ đọc |
 
 ## Giá trị khi điền (`set`, `line.set`)
@@ -95,6 +104,9 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 - **Tìm nhiều field**: nhiều lệnh `search`, mỗi lệnh một facet. Field selection và many2one chọn đúng lựa chọn. Search không tạo bộ lọc nào thì lệnh báo lỗi.
 - **Chatter**: `chatter.note {"text": "..."}` (ghi chú nội bộ), kiểm bằng `expect.chatter {"text": "..."}`.
 - **Tệp đính kèm**: `upload {"name": "attachment_ids", "file": "<đường dẫn tuyệt đối>"}`.
+- **Nút trong một dòng của danh sách** (Restore, Validate...): `row.click {"text": "<chữ của dòng>", "label": "<nút>"}`.
+- **Màn hình tự viết, không có field Odoo**: `label.fill` cho ô chữ và `label.choose` cho ô chọn bản ghi, tìm theo nhãn đang hiện.
+- **File tải về**: `download {"label": "<nút>"}` rồi `expect.file {"contains": ["..."], "absent": ["..."]}`. Đọc được `.xlsx`, `.csv`, `.docx` và `.zip`. Với `.zip`: `count` là số file, `split` là danh sách chữ mà mỗi file chứa đúng một.
 - **Tab ẩn**: `tab {"name": "<tên tab>"}`. Danh sách con trong tab đóng được mở tự động khi thao tác.
 
 ## Script một phần

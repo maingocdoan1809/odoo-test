@@ -405,7 +405,7 @@ class FormSim:
             want, text = self._display(name), shown[name]
             if want is None or text is None or isinstance(text, bool) != isinstance(want, bool):
                 continue
-            if not self._same(name, want, text):
+            if not same_display(want, text):
                 out.append(finding("onchange_drift", name, f"After the onchange of the form, Odoo says {name} is {want!r} "
                                    f"but the screen shows {text!r}. Either the screen was read before the onchange finished, "
                                    "or the client changed the value on its own.", expected=want, actual=text))
@@ -421,7 +421,3 @@ class FormSim:
         if kind == "selection":
             return next((label for key, label in self.fields[name].get("selection") or [] if key == value), "" if not value else None)
         return value if value not in (False, None) or kind == "boolean" else ""
-
-    @staticmethod
-    def _same(name, want, text):
-        return same_display(want, text)

@@ -1,9 +1,9 @@
 """Controls scoped to the top Odoo dialog."""
 from .controls import DIALOG_SECTIONS, matching_buttons
 from .errors import ToolError, norm
+from .js import MODAL
 from .transfers import ExportConfiguration
 
-MODAL = ".modal:not(.o_inactive_modal) .modal-content"
 
 
 class Dialog(ExportConfiguration):

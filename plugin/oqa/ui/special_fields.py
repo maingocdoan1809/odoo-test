@@ -4,7 +4,7 @@ import re
 from .. import OqaError
 from .date_ranges import DateRanges
 from .downloads import capture_download
-from .errors import ToolError, norm
+from .errors import ToolError, exact_text, norm
 from .properties import Properties
 from .relations import Relations
 from .smart_buttons import SmartButtons
@@ -220,8 +220,7 @@ class SpecialFields(DateRanges, Relations, SmartButtons, VisualFields, Propertie
             from playwright.sync_api import TimeoutError as BrowserTimeout
 
             toggle.fill(wanted)
-            pattern = r"^\s*" + r"\s+".join(re.escape(word) for word in wanted.split()) + r"\s*$"
-            filtered = o.page.locator(f"{selector}:visible").filter(has_text=re.compile(pattern, re.I))
+            filtered = o.page.locator(f"{selector}:visible").filter(has_text=exact_text(wanted, re.I))
             try:
                 filtered.first.wait_for(state="visible", timeout=2500)
                 matches = [(norm(option.inner_text()), option) for option in filtered.all()]

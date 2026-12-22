@@ -10,6 +10,11 @@ CHANGES_DATA = {"save", "click", "dialog.confirm", "dialog.click", "action-menu"
 REFUSED = "refused by Odoo"
 
 
+def typed_args(sent):
+    """The arguments of a logged command as they were written: without the `op` key that splits `expect.text` into verb and leaf."""
+    return {k: v for k, v in sent.items() if k != "op"} if isinstance(sent, dict) else sent
+
+
 def translate(op, reply):
     """The engine status of a dispatcher envelope (exit 0 ok, 1 assertion failed, 2 tool error)."""
     message = reply.get("message") or ""

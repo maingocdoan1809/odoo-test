@@ -22,7 +22,12 @@ Khóa lạ hoặc thiếu khóa đều bị `oqa analyze submit` từ chối.
         {
           "n": 1,
           "action": "Mở menu Bán hàng > Báo giá",
-          "action_source": {"ref": "TC!E5:E7", "quote": "1. Mở Bán hàng > Báo giá"},
+          "action_source": {"ref": "TC!E5:E7", "quote": "1. Mở Bán hàng > Báo giá"}
+        },
+        {
+          "n": 2,
+          "action": "Xác nhận: danh sách báo giá hiển thị",
+          "action_source": {"ref": "TC!F5:F7", "quote": "1. Danh sách báo giá hiện"},
           "expected": "Danh sách báo giá hiển thị",
           "expected_source": {"ref": "TC!F5:F7", "quote": "1. Danh sách báo giá hiện"}
         }
@@ -58,7 +63,8 @@ Bỏ `step` nếu quy tắc áp dụng cho cả case. Lệnh submit lưu tên m�
 - `verdict`: `ready` (đủ để chạy), `needs_info` (còn điều cần người xác nhận, bắt buộc có `questions`), `skip` (bắt buộc có `skip_reason`).
 - `entry_action` là XML ID tùy chọn của action mở màn hình ở bước đầu tiên, lấy từ sitemap. Bỏ trống khi chưa rõ.
 - `ready` không còn câu hỏi và cần ít nhất một step có `expected`.
-- `n` của step duy nhất và tăng dần trong một case. Một step chỉ chứa một dòng đánh số.
+- `n` của step duy nhất và tăng dần trong một case. Một step chỉ chứa một dòng đánh số và một thao tác. `submit` từ chối `action` hoặc `expected` gồm nhiều câu.
+- Step thao tác không có `expected`. Step kiểm tra bắt đầu bằng `Xác nhận:`, có `expected` và lấy `action_source` cùng ô với `expected_source`.
 - `ref` là ô (`TC!D5`) hoặc khoảng (`TC!D5:D9`). Ref nằm trong ô gộp vẫn đúng.
 - `quote` phải xuất hiện trong chữ của ô `ref`, so sánh sau khi gộp khoảng trắng. Mỗi `expected` phải có `expected_source`.
 - `questions`: `{"ref": "TC!B5", "quote": "<chữ gây nghi ngờ>", "text": "<câu hỏi>"}`.

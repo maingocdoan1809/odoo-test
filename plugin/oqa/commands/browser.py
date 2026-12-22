@@ -4,7 +4,7 @@ import sys
 
 from .. import workspace
 from ..browser import client
-from ..errors import OqaError
+from ..errors import FAILED, OK, USAGE, OqaError
 from .output import emit
 from ..recipe import calls
 
@@ -22,6 +22,8 @@ def add_parser(sub):
     do = group.add_parser("do", help="run one operation, with the same name and arguments as a recipe command")
     do.add_argument("op", help="menu, open, set, click, save, expect.field, ...")
     do.add_argument("--args", default="{}", help='JSON arguments, for example \'{"path": "Sales > Quotations"}\' ("-" reads stdin)')
+    do.add_argument("--case", default="", help="the case being tested, so an expect.* counts as the check of its step")
+    do.add_argument("--step", type=int, help="the step number of --case")
     do.set_defaults(run=run_do)
 
     for name, handler, extra in (("snapshot", run_snapshot, ()), ("state", run_state, ()), ("close", run_close, ()), ("shot", run_shot, ("--caption",))):
@@ -47,6 +49,8 @@ def run_open(args):
 
 
 def run_do(args):
+    if bool(args.case) != (args.step is not None):
+        raise OqaError("--case and --step go together")
     raw = sys.stdin.read() if args.args == "-" else args.args
     try:
         arguments = json.loads(raw)
@@ -56,7 +60,7 @@ def run_do(args):
     if not isinstance(arguments, dict) or args.op not in calls.CALLS and args.op not in ("read",):
         raise OqaError(f"Unknown operation {args.op!r}. Operations: {', '.join(sorted(calls.CALLS))}, read")
     sent = {**arguments, "op": leaf} if leaf else arguments
-    reply = client.call(args.name, "do", {"command": verb, "args": sent, "op": args.op, "meta": {"case": "", "command": args.op}}, timeout=180)
+    reply = client.call(args.name, "do", {"command": verb, "args": sent, "op": args.op, "meta": {"case": args.case, "step": args.step, "command": args.op, "by": "agent"}}, timeout=180)
     lines = [f"{'ok' if reply['ok'] else 'FAILED'}  {args.op}" + (f"  {reply['message']}" if reply["message"] else "")]
     if reply["data"] is not None:
         lines.append(f"output: {json.dumps(reply['data'], ensure_ascii=False)}")
@@ -64,7 +68,7 @@ def run_do(args):
         lines.append(f"actual: {json.dumps(reply['actual'], ensure_ascii=False)}")
     lines += [f"evidence: {path}" for path in reply["evidence"]]
     emit(args, reply, lines)
-    return 0 if reply["ok"] else (10 if reply["exit_code"] == 1 else 2)
+    return OK if reply["ok"] else (FAILED if reply["exit_code"] == 1 else USAGE)
 
 
 def _simple(args, command, params=None):

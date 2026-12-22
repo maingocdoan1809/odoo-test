@@ -174,3 +174,16 @@ def test_a_torn_last_journal_line_is_ignored(tmp_path):
     with journal.path.open("a") as stream:
         stream.write('{"seq": 2, "event": "res')
     assert [e["event"] for e in Journal(journal.path).events()] == ["intent"]
+
+
+def test_the_run_key_makes_names_unique_and_is_the_same_for_the_whole_attempt(make):
+    recipe = {"commands": [
+        {"id": "c1", "step": 1, "op": "set", "args": {"values": {"name": "AUTO_TEST_A_{run}"}}},
+        {"id": "c2", "step": 1, "op": "expect.rows", "args": {"contains": ["AUTO_TEST_A_{run}"]}}],
+        "expected": [{"step": 1, "check": "c2"}]}
+    run, state = make(recipe=recipe)
+    run.case = {**CASE, "steps": CASE["steps"][:1]}
+    run.analysis_steps = {1: run.case["steps"][0]}
+    state["run_key"] = "K1"
+    assert run.run()["status"] == "PASS"
+    assert run.executor.asked == [("c1", {"values": {"name": "AUTO_TEST_A_K1"}}), ("c2", {"contains": ["AUTO_TEST_A_K1"]})]

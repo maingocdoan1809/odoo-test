@@ -1,5 +1,7 @@
 """Odoo's native chatter activity workflows and activity grid."""
+from .elements import only_visible, press_enabled
 from .errors import ToolError, norm
+from .js import MODAL
 
 CHATTER = ".o-mail-Chatter"
 ITEM = ".o-mail-Activity"
@@ -13,11 +15,7 @@ class Activity:
         self.o = o
 
     def _one(self, selector, root, target, *, timeout=2):
-        o = self.o
-        items = o.visible(selector, root, timeout=timeout)
-        if len(items) != 1:
-            raise ToolError(f"Expected one {target}, found {len(items)}.", o.diagnose())
-        return items[0]
+        return only_visible(self.o, selector, root, target, timeout=timeout)
 
     def _chatter(self):
         return self._one(CHATTER, self.o.scope(), "active chatter panel")
@@ -39,12 +37,7 @@ class Activity:
         return [norm(text).strip('“”"') for text in root.locator(f"{ITEM} {LABEL}:visible").all_inner_texts()]
 
     def _click(self, target, caption):
-        o = self.o
-        if not target.is_enabled():
-            raise ToolError(f"{caption} is disabled.", o.diagnose())
-        o.shot(caption, [target])
-        o._click_target(target)
-        o.settle()
+        press_enabled(self.o, target, caption)
 
     def open_schedule(self):
         """Open the schedule wizard on the current chatter record."""
@@ -53,7 +46,7 @@ class Activity:
 
     def _wizard(self):
         o = self.o
-        return self._one(".modal:not(.o_inactive_modal) .modal-content:has(.o_field_widget[name='date_deadline'])",
+        return self._one(f"{MODAL}:has(.o_field_widget[name='date_deadline'])",
                          o.page, "active activity editor", timeout=4)
 
     def _date(self, due):

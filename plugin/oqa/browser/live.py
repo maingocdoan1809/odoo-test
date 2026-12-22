@@ -31,7 +31,7 @@ def open_live(playwright, ws, env, profile, headed, out):
         o.ui_vocab = config.get("ui_vocab")
         o.profile, o.ws, o.env_name = profile, ws, env
         return SimpleNamespace(browser=browser, context=context, page=page, rpc=rpc, o=o, dispatcher=Dispatcher(o),
-                               ws=ws, env=env, profile=profile, vocab=config.get("ui_vocab"))
+                               ws=ws, env=env, profile=profile)
     except BaseException:
         context.close()
         browser.close()

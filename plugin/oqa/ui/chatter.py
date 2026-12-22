@@ -4,7 +4,8 @@ import re
 from pathlib import Path
 
 from .downloads import capture_download
-from .errors import ToolError, norm
+from .elements import only_visible, press_enabled
+from .errors import ToolError, exact_text, norm
 
 CHATTER = ".o-mail-Chatter:not(.o-chatter-disabled)"
 BODY = ".o-mail-Message-body"
@@ -25,21 +26,13 @@ class Chatter:
         self.o = o
 
     def _one(self, selector, root, label):
-        items = self.o.visible(selector, root, timeout=2)
-        if len(items) != 1:
-            raise ToolError(f"Expected one {label}, found {len(items)}.", self.o.diagnose())
-        return items[0]
+        return only_visible(self.o, selector, root, label, timeout=2)
 
     def _root(self):
         return self._one(CHATTER, self.o.scope(), "active saved record's Chatter")
 
     def _click(self, target, label):
-        o = self.o
-        if not target.is_enabled():
-            raise ToolError(f"{label} is disabled.", o.diagnose())
-        o.shot(label, [target])
-        o._click_target(target)
-        o.settle()
+        press_enabled(self.o, target, label)
 
     def _messages(self, *, search=False, note=None):
         surface = RESULTS if search else THREAD
@@ -56,10 +49,8 @@ class Chatter:
         words = norm(text).split()
         if not words:
             raise ToolError("Provide distinctive Chatter text.")
-        pattern = r"\s+".join(map(re.escape, words))
-        if exact:
-            pattern = rf"^\s*{pattern}\s*$"
-        return self._messages(search=search, note=note).filter(has_text=re.compile(pattern, re.I))
+        pattern = exact_text(text, re.I) if exact else re.compile(r"\s+".join(map(re.escape, words)), re.I)
+        return self._messages(search=search, note=note).filter(has_text=pattern)
 
     def log_note(self, text):
         """Post plain text through the active record's Log note composer."""

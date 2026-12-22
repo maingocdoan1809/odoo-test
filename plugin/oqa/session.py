@@ -37,6 +37,15 @@ def load(sid):
     return folder, home.read_json(folder / "session.json"), home.read_json(folder / "analysis.json")
 
 
+def state_file(folder, case_id) -> Path:
+    return folder / "run-state" / f"{case_id}.json"
+
+
+def request_file(folder, case_id) -> Path:
+    """What a paused case asks of the agent."""
+    return folder / "repair" / f"{case_id}.request.json"
+
+
 def confirmed(folder) -> list[str] | None:
     """The case ids the user confirmed for testing, or None when they have not chosen (then every ready case counts)."""
     return home.read_json(folder / "confirmed.json")

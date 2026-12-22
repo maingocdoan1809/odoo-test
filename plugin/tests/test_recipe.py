@@ -137,3 +137,11 @@ def test_the_new_operations_check_their_arguments():
         calls.call_for("upload", {"name": "attachment_ids", "file": "relative.txt"})
     with pytest.raises(ValueError, match="list of record texts"):
         calls.call_for("dialog.choose_many", {"texts": "PRB1"})
+
+
+def test_file_checks_need_a_list_of_texts_or_a_count():
+    ops.check_args("expect.file", {"count": 2})
+    ops.check_args("expect.file", {"contains": ["A"], "absent": ["B"]})
+    for args in ({}, {"contains": "A"}, {"split": [1]}):
+        with pytest.raises(ValueError):
+            ops.check_args("expect.file", args)

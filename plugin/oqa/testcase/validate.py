@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from .schema import Analysis
 
 NUMBERED = re.compile(r"^\s*\d+\s*[.)]\s", re.M)
+SENTENCES = re.compile(r"[^\W\d_][.;]\s+(?=[^\W\d_])")     # a full stop or semicolon between two statements, not "1. " or "10.5"
 MAX_PROBLEMS = 25
 
 
@@ -106,6 +107,10 @@ def _case_problems(case, cells):
         where = f"{label} step {step.n}"
         if len(NUMBERED.findall(step.action)) > 1:
             problems.append(f"{where}: action holds {len(NUMBERED.findall(step.action))} numbered lines. Submit one step per numbered line, each with its own n")
+        elif SENTENCES.search(step.action):
+            problems.append(f"{where}: action describes more than one operation. Write one step per operation: open a screen, fill one field, press one button")
+        if SENTENCES.search(step.expected):
+            problems.append(f"{where}: expected holds more than one statement. Write one check step per statement (\"Xác nhận: A = B\"), all quoting the same cell")
         _check_source(problems, f"{where} action_source", step.action_source, cells)
         if step.expected and not step.expected_source:
             problems.append(f"{where}: expected needs expected_source (the cell and the words it comes from)")

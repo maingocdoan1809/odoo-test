@@ -3,7 +3,7 @@ import datetime as dt
 import re
 import time
 
-from .downloads import DownloadedFile
+from .downloads import DownloadedFile, FileChecks
 from .errors import ExpectFailed, ToolError, _num, norm
 from .field_reasons import impossible_value, missing_column
 from .js import CALENDAR_POPOVER, CELL_VALUE, IMPORT_PREVIEW, IMPORT_READY, RECORDS, RECORD_VIEWS, TOP_LEVEL
@@ -16,7 +16,7 @@ VIEWS.update({mode: f".o_{mode}_view{TOP_LEVEL}" for mode in ("list", "kanban", 
 PAGE_VIEWS = {"form", "records", "list", "kanban", "calendar", "graph", "pivot", "activity", "hierarchy"}
 
 
-class Expects(ViewChecks):
+class Expects(ViewChecks, FileChecks):
     def expect_menu(self, path, *, visible=True):
         """Check a live Odoo menu path in the current profile and mode."""
         matches = self.control._menu_path(path)
@@ -213,9 +213,9 @@ class Expects(ViewChecks):
         while time.time() < end:
             for root, where in roots:
                 loc = root.get_by_text(text, exact=False)
-                vis = [loc.nth(i) for i in range(min(loc.count(), 10)) if loc.nth(i).is_visible()]
-                if vis:
-                    self._check("text", f"shows {text!r}{where}", vis[:1], expected=text if isinstance(text, str) else None)
+                shown = next((loc.nth(i) for i in range(min(loc.count(), 10)) if loc.nth(i).is_visible()), None)
+                if shown:
+                    self._check("text", f"shows {text!r}{where}", [shown], expected=text if isinstance(text, str) else None)
                     return
             self.page.wait_for_timeout(100)
         raise ExpectFailed(f"Text {text!r} is not visible", text, self.diagnose())

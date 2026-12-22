@@ -2,7 +2,6 @@
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 import urllib.error
@@ -11,9 +10,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .. import home, session, workspace
+from .. import home, process, session, workspace
 from ..browser import client
-from ..errors import OqaError
+from ..errors import PAUSED, OqaError
 from ..run import report as report_file
 from ..run import session_run
 from ..testcase import bd_store, reader, store
@@ -39,8 +38,8 @@ def ping(timeout=1.0) -> bool:
 
 
 def on_job_exit(job):
-    """A run that stopped with exit 20 is paused for a repair: ask the agent for it."""
-    if job["argv"][:1] != ["run"] or job["exit"] != 20:
+    """A run that stopped with exit PAUSED is paused for a repair: ask the agent for it."""
+    if job["argv"][:1] != ["run"] or job["exit"] != PAUSED:
         return
     sid = job["session"]
     if any(r["type"] == "repair" and r["params"].get("session") == sid and r["status"] in ("pending", "running") for r in inbox.all_requests(50)):
@@ -169,7 +168,7 @@ class Handler(BaseHTTPRequestHandler):
             return readmodel.session_detail(sid)
         folder = session.find(sid)
         if rest == ["live.png"]:
-            return self.live_picture(sid, folder)
+            return self.live_picture(sid)
         if rest == ["file"]:
             return self.evidence_file(folder, (query.get("path") or [""])[0])
         if rest == ["report.xlsx"]:
@@ -177,7 +176,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_bytes(200, target.read_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         return self.fail("Not found", 404)
 
-    def live_picture(self, sid, folder):
+    def live_picture(self, sid):
         """A screenshot of the browser as it is now: what the evidence panel shows while a case runs."""
         try:
             path = client.call(session_run.browser_name(sid), "capture", {"name": "live"}, timeout=15)["path"]
@@ -257,7 +256,7 @@ class Handler(BaseHTTPRequestHandler):
             workspace.load(name)
             if self.headers.get("X-Filename"):
                 filename = safe_name(unquote(self.headers["X-Filename"]))
-                if Path(filename).suffix.lower() not in bd_store.EXCEL:
+                if Path(filename).suffix.lower() not in reader.EXCEL:
                     raise OqaError("Only .xlsx and .xlsm files can be analysed.")
                 uploads = bd_store.folder(name) / "uploads"
                 uploads.mkdir(exist_ok=True)
@@ -286,7 +285,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def upload(self, name, data):
         name = safe_name(name)
-        if Path(name).suffix.lower() not in (".xlsx", ".xlsm"):
+        if Path(name).suffix.lower() not in reader.EXCEL:
             raise OqaError("Only .xlsx and .xlsm files can be analysed.")
         target = home.require() / "uploads" / f"{home.new_id()}-{name}"
         target.parent.mkdir(exist_ok=True)
@@ -339,12 +338,7 @@ def serve(open_path=None, announce=print):
 def ensure_running(open_path=None, wait=15) -> str:
     """Make sure the dashboard is up (start it in the background if not) and optionally open a page. Returns its URL."""
     if not ping():
-        plugin = str(Path(__file__).resolve().parents[2])
-        python = jobs.python()
-        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS if os.name == "nt" else 0
-        log = (home.require() / "dashboard.log").open("ab")
-        subprocess.Popen([python, "-m", "oqa.dashboard.app"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=flags,
-                         start_new_session=os.name != "nt", env={**os.environ, "PYTHONPATH": plugin + os.pathsep + os.environ.get("PYTHONPATH", ""), "PYTHONUTF8": "1"})
+        process.spawn_detached("oqa.dashboard.app", log=(home.require() / "dashboard.log").open("ab"))
         end = time.time() + wait
         while time.time() < end and not ping():
             time.sleep(0.2)

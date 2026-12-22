@@ -82,3 +82,12 @@ def test_a_date_in_a_wrong_format_is_an_error_not_a_crash():
     findings = sim.set("due", "d")
     assert findings and findings[0]["code"] == "bad_date" and "%m/%d/%Y" in findings[0]["message"]
     assert dt.date(2026, 12, 28).isoformat() == "2026-12-28"
+
+
+def test_a_record_the_recipe_creates_itself_counts_as_filled(monkeypatch):
+    view = {"fields": [{"name": "partner_id", "type": "many2one", "relation": "res.partner", "invisible": False, "readonly": False, "required": True}]}
+    monkeypatch.setattr("oqa.commands.simulate.sitemap.screen", lambda *a, **k: {"model": "x.order", "views": {"form": view}})
+    monkeypatch.setattr("oqa.commands.simulate.action_defaults", lambda rpc, xmlid: {})
+    errors, warnings, _ = run([{"op": "open", "args": {"action": "x.action"}}, {"op": "new", "args": {}},
+                               {"op": "set", "args": {"values": {"partner_id": "AUTO_TEST_KH_{run}"}}}, {"op": "save", "args": {}}])
+    assert errors == [] and warnings == []

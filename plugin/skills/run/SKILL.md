@@ -21,10 +21,12 @@ Mã thoát: 0 tất cả PASS, 10 có case FAIL, 11 có case BLOCKED hoặc bị
 Khi `repair/CASE.request.json` có `mode: drive`, AI điều khiển trình duyệt của phiên. Thiếu script thì bắt đầu từ bước đầu. Với script một phần, xem `executed`, `completed` và `remaining` rồi tiếp tục từ màn hình hiện tại. Không thực hiện lại các thao tác đã xong, kể cả phần đã nhập của bước dang dở. Nếu kết quả ghi chưa rõ, chỉ kiểm tra trạng thái trên UI, không gửi lại lệnh ghi.
 
 1. Đọc `testcase` trong request, kèm context workspace (`oqa survey`, `oqa sitemap find`, Basic Design nếu có). Browser của phiên là `--name run-SESSION`.
-2. Làm từng step bằng `oqa browser do OP --args '{...}' --name run-SESSION` (cùng thao tác như recipe), xem màn hình bằng `oqa browser snapshot`. Mỗi step chụp một ảnh: `oqa browser shot --name run-SESSION`, lấy đường dẫn ảnh trong thư mục session.
-3. Giá trị thực đọc từ màn hình, kỳ vọng lấy nguyên từ testcase, không sửa. Lệnh ghi dùng giá trị có tiền tố `AUTO_TEST_`. Không tự gửi lại lệnh ghi khi không rõ kết quả: ghi step đó `BLOCKED`.
-4. Ghi file JSON `{"steps": [{"n": 1, "status": "PASS|FAIL|BLOCKED", "actual": "<đọc từ màn hình>", "shots": ["evidence/..."]}], "reason": ""}` đủ các bước trong `remaining` (nếu thiếu danh sách thì ghi mọi bước của case), rồi `oqa run SESSION --case CASE --record FILE`.
-5. Với yêu cầu dashboard, sau khi ghi thành công gọi `oqa dashboard done ID`. Dashboard tự chuyển sang case tiếp theo hoặc kết thúc. Nếu chạy bằng chat, gọi lại `oqa run SESSION` và giữ `--case CASE` nếu người dùng chỉ chọn một case.
+2. Làm từng step bằng `oqa browser do OP --args '{...}' --name run-SESSION` (cùng thao tác như recipe), xem màn hình bằng `oqa browser snapshot`.
+3. Ngay khi tới màn hình cần kiểm tra, để tool so kỳ vọng thay vì tự đọc rồi kết luận: `oqa browser do expect.field --args '{"name": "state", "equals": "Draft"}' --name run-SESSION --case CASE --step N`. Dùng `expect.*` cho mọi kỳ vọng kiểm tra được bằng lệnh, giá trị lấy từ testcase. Tool đối chiếu bản ghi kết quả với log lệnh này: check cuối cùng sai thì step không thể PASS. Còn đang dò màn hình thì bỏ `--case` và `--step`. Chỉ khi không có lệnh phù hợp (nội dung file, hình ảnh, bố cục) mới tự đánh giá, và step đó được ghi "AI đánh giá" trong báo cáo.
+4. Mỗi step PASS hoặc FAIL phải có ảnh chụp tại màn hình chứng minh: `oqa browser shot --name run-SESSION`. Thiếu ảnh thì tool từ chối bản ghi.
+5. Giá trị thực đọc từ màn hình, kỳ vọng lấy nguyên từ testcase, không sửa. Lệnh ghi dùng giá trị có tiền tố `AUTO_TEST_`. Không tự gửi lại lệnh ghi khi không rõ kết quả: ghi step đó `BLOCKED`.
+6. Ghi file JSON `{"steps": [{"n": 1, "status": "PASS|FAIL|BLOCKED", "actual": "<đọc từ màn hình>", "shots": ["evidence/..."]}], "reason": ""}` đủ các bước trong `remaining` (nếu thiếu danh sách thì ghi mọi bước của case), rồi `oqa run SESSION --case CASE --record FILE`.
+7. Với yêu cầu dashboard, sau khi ghi thành công gọi `oqa dashboard done ID`. Dashboard tự chuyển sang case tiếp theo hoặc kết thúc. Nếu chạy bằng chat, gọi lại `oqa run SESSION` và giữ `--case CASE` nếu người dùng chỉ chọn một case.
 
 ## Tạm dừng (mã 20)
 
@@ -47,4 +49,4 @@ Với `click` và `dialog.click`, ưu tiên sửa bằng tên kỹ thuật ổn 
 
 ## Báo cáo cho người dùng
 
-Nêu từng case: trạng thái, và với FAIL thì step, giá trị mong đợi, giá trị thực, đường dẫn ảnh. Với BLOCKED nêu lý do và việc người dùng cần làm. Chỉ nói PASS khi `result.json` ghi PASS. Dữ liệu đã tạo trên Odoo có tiền tố `AUTO_TEST_`, nói rõ để người dùng biết cần dọn.
+Nêu từng case: trạng thái, và với FAIL thì step, giá trị mong đợi, giá trị thực, đường dẫn ảnh. Với BLOCKED nêu lý do và việc người dùng cần làm. Chỉ nói PASS khi `result.json` ghi PASS. Case có `ai_judged` thì nêu rõ step nào do AI đánh giá để người dùng xem lại ảnh. Dữ liệu đã tạo trên Odoo có tiền tố `AUTO_TEST_`, nói rõ để người dùng biết cần dọn.

@@ -7,10 +7,10 @@ import json
 import re
 
 from .errors import ExpectFailed, ToolError, norm
+from .js import MODAL as DIALOG
 
 MANAGER = ".o_debug_manager"
 ITEM = ".o-dropdown--menu .dropdown-item"
-DIALOG = ".modal:not(.o_inactive_modal) .modal-content"
 _MISSING = object()
 LABELS = {"data": r"(?:View )?(?:Raw )?Data|データを表示|データ|Xem dữ liệu|Dữ liệu",
           "metadata": r"(?:View )?Metadata|メタデータを表示|メタデータ|Xem siêu dữ liệu|Siêu dữ liệu"}

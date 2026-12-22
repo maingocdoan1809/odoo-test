@@ -1,5 +1,25 @@
 # Ghi chú kiểm thử OQA v3
 
+## 22/12/2026 · 20 case nhiều module trên `rtd_dev`
+
+**17 PASS, 2 BLOCKED, 1 case chưa chạy.** Bộ case có bán hàng, hóa đơn, thanh toán, mua hàng, danh bạ, nhân sự và module thiết kế báo cáo. Mỗi case tự tạo dữ liệu riêng với tiền tố `AUTO_TEST_`.
+
+| Chỉ số | Kết quả |
+| --- | ---: |
+| Case có recipe chạy hết, không cần AI | 17/19 |
+| Lần AI phải sửa lệnh hoặc điều khiển thay | 0 ở lượt cuối |
+| Tổng thời gian 19 case | 475 giây |
+| Thời gian mỗi case PASS | 9–42 giây |
+| Thời gian mỗi lệnh UI | khoảng 0,86 giây |
+
+Thời gian tính từ lệnh đầu đến khi ghi kết quả của lượt cuối, không gồm lúc soạn recipe, sửa tool và chạy lại. Recipe đã được chỉnh qua các lần chạy thử trên cùng database, nên con số 0 lần nhờ AI chưa đại diện cho một file testcase mới. Khi đối chiếu kỳ vọng với giá trị đọc được của 17 case PASS, chưa thấy PASS sai. Chưa có người kiểm tra lại độc lập trên Odoo.
+
+- **O19-11** dừng vì Odoo đang tắt tùy chọn Discounts, **O19-17** dừng vì tắt Variants.
+- **O19-15** cần hai tài khoản: trưởng phòng nhân sự và nhân viên thường.
+- **Menu Print giữ dữ liệu cũ.** Mẫu báo cáo vừa Publish chỉ hiện trong menu Print của danh sách đã mở trước đó sau khi tải lại trang. Recipe dùng lệnh `reload`.
+- **Ghi file trên Windows.** Phiên chạy từng dừng đột ngột vì dashboard đang đọc file trạng thái đúng lúc engine ghi đè. Hàm ghi JSON giờ thử lại trong tối đa một giây.
+- **Browser bị đóng giữa case.** Lượt chạy sau làm lại case đó từ lệnh đầu với dữ liệu mới, thay vì chạy tiếp trên màn hình trống.
+
 ## 21/12/2026 · Odoo 19 trên Windows
 
 **Cả 12 case Sales đều PASS sau khi chạy lại hai case bị chặn.** Bộ này kiểm tra chuyển dạng xem, tìm kiếm và cách runner xử lý nhãn nút sai. Các case chỉ đọc dữ liệu nghiệp vụ.

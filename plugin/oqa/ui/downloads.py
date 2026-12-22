@@ -2,11 +2,12 @@
 import hashlib
 import html
 import re
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory, mkdtemp
 
-from .errors import ToolError
+from .errors import ExpectFailed, ToolError
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,63 @@ def read_table(path):
         with open(path, encoding="utf-8-sig", newline="") as fh:
             return [[_cell(c) for c in row] for row in csv.reader(fh) if any(c.strip() for c in row)]
     raise ToolError(f"Cannot read the content of a .{suffix} download: only .xlsx and .csv.")
+
+
+def file_texts(path, name=None):
+    """[(file name, every text in it)] of a downloaded .xlsx, .csv or .docx; a .zip answers with one entry per file inside."""
+    path = Path(path)
+    name = name or path.name
+    suffix = name.casefold().rpartition(".")[2]
+    if suffix == "zip":
+        with zipfile.ZipFile(path) as archive, TemporaryDirectory() as folder:
+            return [found for i, member in enumerate(m for m in archive.infolist() if not m.is_dir())
+                    for found in file_texts(_unpacked(archive, member, Path(folder) / f"{i}-{Path(member.filename).name}"), member.filename)]
+    if suffix == "docx":
+        with zipfile.ZipFile(path) as document:
+            body = document.read("word/document.xml").decode("utf-8")
+        return [(name, html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", body))))]
+    if suffix == "xlsx":
+        from openpyxl import load_workbook
+        book = load_workbook(path, data_only=True)
+        return [(name, "\n".join(_cell(c) for sheet in book.worksheets for row in sheet.iter_rows(values_only=True) for c in row if _cell(c)))]
+    return [(name, "\n".join(" ".join(row) for row in read_table(path)))]
+
+
+def _unpacked(archive, member, target):
+    target.write_bytes(archive.read(member))
+    return target
+
+
+class FileChecks:
+    """Download a file with a visible button, then check what is inside it."""
+    last_download = None
+
+    def download_file(self, label):
+        role = "button" if self.control.state(label)["visible"] else "menuitem"          # an entry of the open Print menu
+        self.last_download = self.control.download(label, role=role)
+        self.settle()
+        return self.last_download.filename
+
+    def expect_file(self, *, contains=None, absent=None, count=None, split=None):
+        """The last downloaded file: texts that must be in it, texts that must not, how many files a .zip holds, and `split`:
+        each of these texts is in exactly one file, and each file has exactly one of them."""
+        if self.last_download is None:
+            raise ToolError("Download a file first, then check it.")
+        found = file_texts(self.last_download.path, self.last_download.filename)
+        text = "\n".join(body for _, body in found)
+        wrong = [f"missing {t!r}" for t in contains or [] if t not in text] + [f"unexpected {t!r}" for t in absent or [] if t in text]
+        if count is not None and len(found) != count:
+            wrong.append(f"{len(found)} files, expected {count}")
+        if split:
+            owners = [[t for t in split if t in body] for _, body in found]
+            if sorted(t for own in owners for t in own) != sorted(split) or any(len(own) != 1 for own in owners):
+                wrong.append("each file must hold exactly one of the texts")
+        actual = "; ".join(f"{name}: {' | '.join(body.split(chr(10)))[:300]}" for name, body in found)
+        file_shot(self, self.last_download.path, f"Content of {self.last_download.filename}", ok=not wrong, table=[["File", "Content"], *map(list, found)])
+        if wrong:
+            raise ExpectFailed(f"{self.last_download.filename}: {', '.join(wrong)}", {"contains": contains, "absent": absent, "count": count, "split": split}, actual)
+        self._check("file", f"{self.last_download.filename}: {actual}", screenshot=False)
+        return actual
 
 
 def check_table(path, *, header=None, rows=None, contains=None):
@@ -79,12 +137,12 @@ def capture_download(o, target, caption):
 MAX_ROWS, MAX_COLS = 60, 14
 
 
-def file_shot(o, path, caption, ok=True):
+def file_shot(o, path, caption, ok=True, table=None):
     """Evidence picture of a file's content (the rows of an .xlsx/.csv, as a table): what was imported or what Odoo exported.
     Drawn in a throw-away page of the same browser, saved with the step's other evidence. None for formats it cannot read."""
     path = Path(path)
     try:
-        table = read_table(path)
+        table = table or read_table(path)
     except Exception:                  # evidence is best effort: a file it cannot read must never fail the check that called it
         return None
     cut = len(table) > MAX_ROWS
@@ -100,12 +158,12 @@ def file_shot(o, path, caption, ok=True):
         page.close()
     digest = hashlib.sha1(data).hexdigest()
     if digest in o._shot_hashes:
-        return None
-    o._shot_hashes.add(digest)
+        return o._shot_hashes[digest]
     n = o.current["n"] if o.current else 0
-    target = o.evidence_dir / f"s{n:02d}_{len(o._shot_hashes):03d}_file.png"
+    target = o.evidence_dir / f"s{n:02d}_{len(o._shot_hashes) + 1:03d}_file.png"
     target.write_bytes(data)
     item = {"path": str(target), "caption": caption, "ok": ok, "framed": False, "at": "file " + path.name}
+    o._shot_hashes[digest] = item
     if o.current is not None:
         o.current["evidence"].append(item)
     return item

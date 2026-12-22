@@ -12,28 +12,39 @@ Executor contract: `perform(command) -> {"status", "actual", "value", "message"}
 
 The state (cursor, outputs, steps, patches) is saved after every command. A paused case resumes from it in a new process.
 """
+import time
+
 from ..recipe import ops
 from . import repair
-from ..home import Journal
+from ..home import STAMP, Journal
 
 RUNNING, PAUSED, PASS, FAIL, BLOCKED, STOPPED = "RUNNING", "PAUSED", "PASS", "FAIL", "BLOCKED", "STOPPED"
 
 
 def new_state():
-    return {"status": RUNNING, "reason": "", "cursor": 0, "outputs": {}, "steps": {}, "patches": {},
+    return {"status": RUNNING, "reason": "", "run_key": time.strftime("%m%d%H%M%S"), "cursor": 0, "outputs": {}, "steps": {}, "patches": {},
             "repairs": {}, "writes_locked": False, "paused": None}
+
+
+def result_of(case, state):
+    steps = [state["steps"][k] for k in sorted(state["steps"], key=int)]
+    return {"id": case["id"], "title": case["title"], "status": state["status"], "reason": state["reason"], "steps": steps,
+            "ai_judged": [s["n"] for s in steps if s.get("judged_by") == "ai"], "paused": state.get("paused")}
 
 
 def drive_request(case, executor, why="no approved script: the AI drives this case"):
     """Keep the live screen and the frozen testcase together for the agent."""
-    return {"case": case["id"], "command": "drive", "mode": "drive", "error": why, "testcase": case,
+    return {"case": case["id"], "command": "drive", "mode": "drive", "error": why, "testcase": case, "since": time.strftime(STAMP),
             "controls": executor.controls(), "screenshot": executor.snapshot(f"{case['id']}/drive-start")}
 
 
-def resolve(value, outputs):
+def resolve(value, state):
+    """The arguments a command really runs with: {"ref": id} is a value read earlier, {run} the key of this attempt."""
     if isinstance(value, dict):
-        return outputs[value["ref"]] if set(value) == {"ref"} else {k: resolve(v, outputs) for k, v in value.items()}
-    return value
+        return state["outputs"][value["ref"]] if set(value) == {"ref"} else {k: resolve(v, state) for k, v in value.items()}
+    if isinstance(value, list):
+        return [resolve(v, state) for v in value]
+    return value.replace(ops.RUN_KEY, state.get("run_key", "")) if isinstance(value, str) else value
 
 
 class CaseRun:
@@ -77,8 +88,7 @@ class CaseRun:
     def result(self):
         for item in self.recipe["expected"]:
             self.step(item["step"])
-        return {"id": self.case["id"], "title": self.case["title"], "status": self.state["status"], "reason": self.state["reason"],
-                "steps": [self.state["steps"][k] for k in sorted(self.state["steps"], key=int)], "paused": self.state["paused"]}
+        return result_of(self.case, self.state)
 
     def run(self) -> dict:
         if self.state["status"] != RUNNING:
@@ -105,7 +115,7 @@ class CaseRun:
                 self.save()
                 return self.result()
             if outcome != PASS:
-                self.close_step(command["step"], failed=True)
+                self.close_step(command["step"], outcome)
                 return self.finish(outcome, reason)
             if fix:
                 self.state.setdefault("button_fixes", []).append(fix)
@@ -119,8 +129,7 @@ class CaseRun:
                 self.close_step(last)
             request = drive_request(self.case, self.executor, "script finished its prepared actions; continue from the current screen")
             request["executed"] = [self.command(i) for i in range(len(self.commands))]
-            request["remaining"] = [n for n in self.analysis_steps if n > last or (n == last and last not in self.checks.values())]
-            request["completed"] = [s for s in self.state["steps"].values() if s["n"] not in request["remaining"]]
+            self.split_steps(request, last + 1 if last in self.checks.values() else last)
             self.state.update(status=PAUSED, reason=request["error"], paused=request, driven=True)
             self.journal.add("paused", case=self.case["id"], command="drive", mode="drive", remaining=request["remaining"])
             self.save()
@@ -128,11 +137,24 @@ class CaseRun:
         self.close_step(last)
         return self.finish(PASS)
 
-    def close_step(self, n, failed=False):
+    def split_steps(self, request, first):
+        """The agent takes over at step `first`. What the script already checked is kept and cannot be recorded again."""
+        request["remaining"] = [n for n in self.analysis_steps if n >= first]
+        request["completed"] = [s for s in self.state["steps"].values() if s["n"] < first]
+
+    def close_step(self, n, outcome=PASS):
         step = self.step(n)
-        if step["status"] == "NOT_RUN":
-            step["status"] = "FAIL" if failed else ("PASS" if step["expected"] else "DONE")
+        if step["status"] == "NOT_RUN" or outcome == BLOCKED:
+            step["status"] = outcome if outcome != PASS or step["expected"] else "DONE"
+        if step["expected"] and step["status"] in (PASS, FAIL):
+            step["judged_by"] = "tool"
         step["shots"].append(self.executor.snapshot(f"{self.case['id']}/step-{n}-{len(step['shots']) + 1}"))
+
+    def add_check(self, step, command, result, ok):
+        """What was compared, so a reader can judge whether it proves the expected result."""
+        if command["id"] in self.checks:
+            step.setdefault("checks", []).append({"op": command["op"], "args": resolve(command["args"], self.state),
+                                                  "actual": result.get("actual"), "ok": ok})
 
     def execute(self, command):
         """Run one command. Returns (PASS|FAIL|BLOCKED|PAUSED, reason). A locator problem is retried once, then paused for a repair."""
@@ -141,7 +163,7 @@ class CaseRun:
             return BLOCKED, "writes are locked after a command whose effect is unknown"
         for attempt in (1, 2):
             self.journal.add("intent", case=self.case["id"], command=command["id"], op=command["op"], attempt=attempt)
-            result = self.executor.perform({**command, "args": resolve(command["args"], self.state["outputs"])})
+            result = self.executor.perform({**command, "args": resolve(command["args"], self.state)})
             self.journal.add("result", case=self.case["id"], command=command["id"], status=result["status"], message=result.get("message", ""))
             step = self.step(command["step"])
             step["commands"].append({"id": command["id"], "op": command["op"], "status": result["status"]})
@@ -150,9 +172,11 @@ class CaseRun:
                 if command["op"] == "read":
                     self.state["outputs"][command["id"]] = result["value"]
                 if command["id"] in self.checks:
+                    self.add_check(step, command, result, True)
                     step.update(actual=result.get("actual"), status="PASS")
                 return PASS, ""
             if status in ("mismatch", "refused"):
+                self.add_check(step, command, result, False)
                 step.update(actual=result.get("actual") if status == "mismatch" else result.get("message"), status="FAIL")
                 return FAIL, result.get("message") or f"{command['id']}: the screen does not show the expected result"
             if status == "blocked":
@@ -161,10 +185,11 @@ class CaseRun:
                 self.state["writes_locked"] = True
                 reason = f"{command['id']}: effect unknown ({result.get('message', '')}). Check the record in Odoo before retrying any write."
                 request = {"case": self.case["id"], "command": command["id"], "mode": "drive", "op": command["op"],
-                           "args": command["args"], "error": reason, "testcase": self.case,
+                           "args": command["args"], "error": reason, "testcase": self.case, "since": time.strftime(STAMP),
                            "controls": self.executor.controls(),
                            "screenshot": self.executor.snapshot(f"{self.case['id']}/repair-{command['id']}")}
                 self.journal.add("paused", **{k: v for k, v in request.items() if k not in ("testcase", "controls")})
+                self.split_steps(request, command["step"])
                 self.state["paused"] = request
                 return PAUSED, reason
         if ops.is_assertion(command["op"], command["args"]) or self.state["repairs"].get(command["id"], 0) >= repair.MAX_REPAIRS:

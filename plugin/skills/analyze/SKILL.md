@@ -14,8 +14,8 @@ argument-hint: "<file.xlsx> --ws NAME"
 2. Đối chiếu từng màn hình với sitemap và `oqa survey ACTION --ws NAME`. Nếu có Basic Design, chạy `oqa bd status --ws NAME`. Với tài liệu mới, đã đổi hoặc còn thiếu sheet liên quan, xử lý theo [skill bd](../bd/SKILL.md) trong cùng yêu cầu. Dùng `oqa bd search --action ACTION --ws NAME`, hoặc `oqa bd search TEXT --model MODEL --ws NAME` rồi `oqa bd show PAGE --ws NAME`. Đọc điều kiện, field, nút và câu hỏi còn mở của đúng màn hình. Dùng lại trang đã kiểm tra cho các case cùng màn hình.
 3. Viết `analysis.json` vào `~/.odoo-test/workspaces/NAME/analyses/ID/draft.json` (không ghi vào thư mục dự án). Việc của bạn:
    - Đối chiếu số case, số bước và từng kỳ vọng với nội dung gốc. Ghi `entry_action` nếu bước đầu mở màn hình có XML ID xác định từ sitemap của đúng profile. Không xác định được thì để trống. Không gán màn hình của bước sau cho bước đầu.
-   - Tách case. Mỗi dòng đánh số (`1. ... 2. ...`) trong một ô là một step riêng.
-   - Gắn kết quả mong đợi đúng step của nó. Dòng con ("- Layout") thuộc dòng cha ngay trên nó.
+   - Tách case, rồi tách từng case thành các step nhỏ nhất. Một step thao tác là đúng một việc trên màn hình: mở một màn hình, nhập một field, bấm một nút, chọn một dòng. Một step kiểm tra so đúng một điều và viết là `Xác nhận: A = B`. Câu nghiệp vụ như "Công ty có thêm người đại diện mới" phải được viết ra thành chuỗi thao tác thật, kể cả bước chuẩn bị dữ liệu lấy từ cột điều kiện. Nhiều step được trích cùng một ô.
+   - Chỉ step kiểm tra mới có `expected`. Đặt nó ngay sau thao tác tạo ra kết quả đó. Dòng con ("- Layout") thuộc dòng cha ngay trên nó.
    - Viết lại câu viết tắt hoặc ngầm hiểu cho rõ nghĩa, dùng tên menu, model, field thật của Odoo.
    - `quote` phải trích đúng chữ trong ô `ref`. Phần viết lại nằm ở `action` và `expected`, không nằm ở `quote`.
    - Thiếu vai trò, dữ liệu mẫu hay tiền đề mà không suy ra được: không bịa. Ghi vào `questions`, `verdict` là `needs_info`.
@@ -27,4 +27,4 @@ argument-hint: "<file.xlsx> --ws NAME"
 7. `oqa analyze show ID --ws NAME` để xem lại. Có case `needs_info` thì hỏi người dùng các câu trong `questions`, cập nhật rồi gửi lại.
 8. Báo cho người dùng: id, số case `ready`, `needs_info`, `skip`. Bước tiếp theo: `/odoo-test:start NAME`.
 
-Không thêm step hay điểm kiểm tra mà file không có.
+Không thêm điểm kiểm tra mà file không có. Tách nhỏ thao tác để làm được điều file yêu cầu thì không phải là thêm.

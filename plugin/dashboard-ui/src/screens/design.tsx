@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Alert, Paper, TextField } from '@mui/material';
-import { actions, useDesign, useDesignPage, useRefresh } from '../api';
-import type { WorkspaceInfo, RequestInfo } from '../model';
+import { actions, errorText, useDesign, useDesignPage, useRefresh } from '../api';
+import { isActive, type RequestInfo, type WorkspaceInfo } from '../model';
 import { Control } from '../ui';
 import { AgentWork } from './shared';
 
@@ -12,7 +12,7 @@ export function DesignCard({workspace,request,agent}:Props){
  const [sending,setSending]=useState(false);
  const [page,setPage]=useState('');
  const input=useRef<HTMLInputElement>(null);
- const busy=sending||request?.status==='running'||request?.status==='pending';
+ const busy=sending||isActive(request);
  const version=busy?undefined:request?.updated;
  const catalog=useDesign(workspace.name,version);
  const detail=useDesignPage(workspace.name,page,version);
@@ -23,7 +23,7 @@ export function DesignCard({workspace,request,agent}:Props){
    await actions.analyzeDesign(workspace.name,path.trim(),file);
    setPage('');if(!file)setPath('');
    await refresh();
-  }catch(failure){setError(failure instanceof Error?failure.message:String(failure))}
+  }catch(failure){setError(errorText(failure))}
   finally{setSending(false)}
  };
  return <Paper elevation={0} className="product-card">

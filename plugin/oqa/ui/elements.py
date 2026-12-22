@@ -1,6 +1,24 @@
-"""Capture and describe visible DOM elements for evidence and observation."""
+"""Find, press and describe visible elements."""
 import json
 
+from .errors import ToolError
+
+
+def only_visible(o, selector, root, description, *, timeout=1):
+    """The one visible match of `selector` under `root`; ToolError when there is none or several."""
+    items = o.visible(selector, root, timeout=timeout)
+    if len(items) != 1:
+        raise ToolError(f"Expected one {description}, found {len(items)}.", o.diagnose())
+    return items[0]
+
+
+def press_enabled(o, target, caption):
+    """Picture, click and settle; ToolError when the control is disabled."""
+    if not target.is_enabled():
+        raise ToolError(f"{caption} is disabled.", o.diagnose())
+    o.shot(caption, [target])
+    o._click_target(target)
+    o.settle()
 
 ELEMENTS_JS = r"""(limit) => {
   const vis = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
@@ -34,6 +52,7 @@ ELEMENTS_JS = r"""(limit) => {
   }
   return {url: location.href, viewport: [innerWidth, innerHeight], elements: out, text: clean(document.body.innerText).slice(0, 6000)};
 }"""
+
 
 def element_line(e):
     box = f"[{e['x']},{e['y']} {e['w']}x{e['h']}]"
