@@ -36,6 +36,7 @@ OPS = {
     "read": (("field",), ()),
     "expect.count": (("n",), ("current_page",)),
     "expect.rows": ((), ("contains", "absent")),
+    "expect.record": (("text",), ("exists", "field", "filter", "domain")),
     "expect.field": (("name",), ("equals", "contains", "matches", "empty")),
     "expect.text": (("text",), ()),
     "expect.absent": ((), ("button", "text", "field")),
@@ -75,7 +76,7 @@ NO_WRITE = {"look", "read", "read.count", "shot", "tab", "search", "where", "fil
 SHOWS = {"back", "open", "menu", "new", "tab", "row.open"}         # may write by the rules of approval, but only move around
 KEYS = ("Tab", "Shift+Tab", "Enter", "Escape")
 NUMBERS = ("first", "last", "times", "number", "total", "rows")
-BOOLEAN = {"enabled", "selected", "open_unique", "current_page", "expect_error", "empty", "confirm", "accepted", "default", "shared", "visible", "readonly", "required", "unique"}
+BOOLEAN = {"exists", "enabled", "selected", "open_unique", "current_page", "expect_error", "empty", "confirm", "accepted", "default", "shared", "visible", "readonly", "required", "unique"}
 ONE_OF = {"expect.field": {"equals", "contains", "matches", "empty"}, "expect.visible": {"button", "field", "view"},
           "expect.absent": {"button", "field", "text"}}
 TEXT_LISTS = {"expect.rows": ("contains", "absent"), "expect.file": ("contains", "absent", "split", "header"), "expect.columns": ("labels",),
@@ -133,10 +134,17 @@ def check_args(op, args):
         raise ValueError("upload needs the absolute path of the file")
     if op == "expect.count" and (type(args["n"]) is not int or args["n"] < 0):
         raise ValueError("expect.count: n must be a whole number, 0 or more")
+    if "domain" in args and not _is_domain(args["domain"]):
+        raise ValueError(f'{op}: domain is an Odoo domain such as [["active", "=", false]]')
     if op in TEXT_LISTS:
         check_text_lists(op, args)
     check_new_args(op, args)
     _check_values(op, args)
+
+
+def _is_domain(value):
+    terms = [t for t in value if t not in ("&", "|", "!")] if isinstance(value, list) else []
+    return bool(terms) and all(isinstance(t, list) and len(t) == 3 and all(isinstance(part, str) and part for part in t[:2]) for t in terms)
 
 
 def check_new_args(op, args):

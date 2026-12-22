@@ -2,14 +2,16 @@
 import datetime as dt
 import re
 import time
+from contextlib import contextmanager, suppress
 
 from .downloads import DownloadedFile, FileChecks
 from .errors import ExpectFailed, ToolError, _num, norm
 from .field_reasons import impossible_value, missing_column
-from .js import CALENDAR_POPOVER, CELL_VALUE, IMPORT_PREVIEW, IMPORT_READY, RECORDS, RECORD_VIEWS, TOP_LEVEL
+from .js import CALENDAR_POPOVER, CELL_VALUE, IMPORT_PREVIEW, IMPORT_READY, QUIET, RECORDS, RECORD_VIEWS, TOP_LEVEL
 from .view_checks import ViewChecks
 
 FIND_S = 3.0
+LOAD_S = 30.0          # a list check waits this long for a slow Odoo: rows of the old list prove nothing
 VIEWS = {"form": ".o_form_view", "records": RECORD_VIEWS, "import_screen": IMPORT_READY, "import": IMPORT_PREVIEW, "calendar_popover": CALENDAR_POPOVER}
 VIEWS.update({mode: f".o_{mode}_view{TOP_LEVEL}" for mode in ("list", "kanban", "calendar", "graph", "pivot", "activity", "hierarchy")})
 
@@ -316,6 +318,20 @@ class Expects(ViewChecks, FileChecks):
         first, last, total = (int(re.sub(r"\D", "", part or found[1])) for part in found.groups())
         return total > last - first + 1
 
+    def _search_other_pages(self, contains, absent, texts):
+        """Search for each record this page does not show. Returns the first text that is still not proved, None when all are."""
+        hidden = [c for c in contains if not any(norm(c).lower() in t.lower() for t in texts)]
+        for text in [*hidden, *absent]:
+            if not self.list.search_row(text):
+                return text
+            rows = self.list.rows_showing(text)
+            if text not in hidden:
+                self.shot(f"row {text!r} should be absent", rows, ok=False)
+                raise ExpectFailed(f"A row contains {text!r}, which should be absent", "absent", text)
+            self._check("rows", f"rows has {text!r} (found by search) ✓", rows[:5])
+            self.list.undo_search()
+        return None
+
     def expect_rows(self, contains=(), absent=()):
         root = self.scope()
         deadline = time.time() + min(2.0, FIND_S)
@@ -342,7 +358,9 @@ class Expects(ViewChecks, FileChecks):
                 break
             time.sleep(0.1)
         if present is None and (missing is not None or absent) and self._other_pages(root):
-            wanted = missing if missing is not None else absent[0]
+            wanted = self._search_other_pages(contains, absent, texts)
+            if wanted is None:
+                return texts
             raise ToolError(f"The list has more pages, so this page does not prove whether {wanted!r} is in it. Search for the record first, then check.",
                             {**self.diagnose(), "code": "MORE_PAGES"})
         if missing is not None:
@@ -354,6 +372,61 @@ class Expects(ViewChecks, FileChecks):
         self._check("rows", "rows " + ", ".join([f"has {c!r}" for c in contains] + [f"no {a!r}" for a in absent]) + " ✓",
                     hits[:5] or rows[:1] or view[:1])
         return texts
+
+    def expect_record(self, text, *, exists=True, field="name", filter=None, domain=None):
+        """Check on the list of the current screen whether a record is there: from no filter at all, turn on the ready filter `filter` named
+        by the testcase, or apply `domain` when the screen has no such filter, search `field` for `text`, wait until Odoo has answered, then
+        compare. The list stays searched for the record, except after a domain: leaving developer mode loads the screen again."""
+        self._twice(self.list.clear)
+        if filter and any(norm(item["label"]) == norm(filter) for item in self.list.search_menu_items("filter")):
+            self._twice(lambda: self.list.filter(filter, enabled=True))
+        elif domain:
+            with self._developer_mode():
+                self.list.filter_domain(domain)
+                return self._compare_record(text, exists, field, f"domain {domain}")
+        elif filter:
+            raise ToolError(f"This screen has no ready filter {filter!r}. Give the same condition as domain.", self.diagnose())
+        return self._compare_record(text, exists, field, f"filter {filter!r}" if filter else "")
+
+    def _twice(self, prepare):
+        """A slow Odoo can miss the first try. `prepare` only sets a state, so doing it again is safe."""
+        try:
+            prepare()
+        except ToolError:
+            self.settle(LOAD_S)
+            prepare()
+
+    @contextmanager
+    def _developer_mode(self):
+        """On for the domain editor, then back to what the user sees. A check that failed is reported even when going back fails too."""
+        if self.debug_data.mode() == "debug":
+            yield
+            return
+        self.control.debug(True)
+        try:
+            yield
+        except Exception:
+            with suppress(ToolError):
+                self.control.debug(False)
+            raise
+        self.control.debug(False)
+
+    def _compare_record(self, text, exists, field, condition):
+        self.list.search(field, text)
+        self.settle(LOAD_S)
+        if not self.page.evaluate(QUIET):
+            raise ToolError(f"Odoo is still loading the list {LOAD_S:.0f} seconds after searching for {text!r}.", self.diagnose())
+        rows = self.list.rows_showing(text, timeout=1 if exists else 0)
+        if not rows and self._other_pages(self.scope()):
+            raise ToolError(f"The search for {text!r} still leaves several pages and none of the rows shown has it: use a longer text.", self.diagnose())
+        actual = "present" if rows else "absent"
+        detail = f"record {text!r} is {actual}" + (f" with {condition}" if condition else "")
+        pictured = rows[:5] or self.visible(RECORD_VIEWS, self.scope(), timeout=0)[:1]
+        if bool(rows) != exists:
+            self.shot(detail, pictured, ok=False)
+            raise ExpectFailed(detail, "present" if exists else "absent", actual)
+        self._check("record", detail, pictured)
+        return actual
 
     def expect_line(self, table, *, row=None, **fields):
         from .lines import CARDS, ROWS

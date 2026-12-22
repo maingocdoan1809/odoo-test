@@ -2,7 +2,7 @@ import json
 
 from oqa import home, workspace
 from oqa.cli import main
-from oqa.odoo import constraints, formplan
+from oqa.odoo import constraints, formplan, meta
 from oqa.commands import survey
 from tests.ui.forms.test_formsim import VIEW, Rpc
 
@@ -62,7 +62,7 @@ def test_survey_covers_every_view_type_the_action_has(ready_home, odoo, tmp_path
     monkeypatch.setattr("oqa.workspace.rpc", lambda *a, **k: Rpc())
     assert main(["survey", "x.action", "--ws", "rtd", "--source", str(tmp_path / "src")]) == 0
     out = capsys.readouterr().out
-    for expected in ("== calendar view", "date_start=start, mode=week", "== kanban view", "quick_create=false", "== search view", "by_kind (group by)",
+    for expected in ("== calendar view", "date_start=start, mode=week", "== kanban view", "quick_create=false", "== search view", "  filters:\n    mine  'Mine'", "  group by:\n    by_kind  'Kind'",
                      "button action_confirm", "tab lines", "always required: kind, urgent, line_ids", "required when partner_id",
                      "ref_unique", "_check_incident on kind, note", "A service order needs a note."):
         assert expected in out, expected
@@ -89,3 +89,39 @@ def test_form_required_prints_three_groups_and_json(ready_home, odoo, monkeypatc
     assert main(["--json", "form", "required", "x.action", "--ws", "rtd"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert {r["field"] for r in data["always"]} >= {"kind", "urgent"} and any(r["field"] == "partner_id" for r in data["conditional"])
+
+
+SEARCH = """<search><field name="name" string="{name}"/><filter string="{old}" name="inactive" domain="[('active', '=', False)]"/>
+<filter string="{mine}" domain="[('user_id', '=', uid)]"/><filter string="{kind}" name="by_kind" context="{{'group_by': 'kind'}}"/></search>"""
+WORDS = {"en_US": {"name": "Name", "old": "Archived", "mine": "Mine", "kind": "Kind"}, "ja_JP": {"name": "名称", "old": "アーカイブ済", "mine": "自分", "kind": "種類"}}
+
+
+class TwoLanguages:
+    def __init__(self, code="ja_JP"):
+        self.code = code
+
+    def in_lang(self, code):
+        return TwoLanguages(code)
+
+    def search_read(self, model, domain, fields):
+        return [{"code": "ja_JP"}, {"code": "en_US"}]
+
+
+def test_survey_names_filters_and_groups_in_every_active_language_with_their_condition(monkeypatch):
+    def screen(rpc, xmlid):
+        return {"views": {"search": meta.parse_arch(SEARCH.format(**WORDS[rpc.code]), {}, "search")}}
+
+    monkeypatch.setattr("oqa.commands.survey.meta.screen", screen)
+    view = survey._view_summary(screen(TwoLanguages(), "x")["views"]["search"])
+    assert survey._add_labels(TwoLanguages(), "x", {"search": view}) == ""
+    assert survey._search_lines(view) == [
+        "  filters:", "    inactive  en_US 'Archived' / ja_JP 'アーカイブ済'  domain [('active', '=', False)]",
+        "    (no name)  en_US 'Mine' / ja_JP '自分'  domain [('user_id', '=', uid)]",
+        "  group by:", "    by_kind  en_US 'Kind' / ja_JP '種類'  field kind",
+        "  search fields:", "    name  en_US 'Name' / ja_JP '名称'"]
+
+
+def test_survey_still_works_when_the_languages_cannot_be_read():
+    view = {"fields": [], "buttons": [], "filters": []}
+    assert "one language only" in survey._add_labels(object(), "x", {"search": view})
+    assert survey._search_lines(view) == ["  filters: none", "  group by: none (only Odoo's Custom Group)", "  search fields: none"]

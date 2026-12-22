@@ -84,6 +84,7 @@ export function checkText({op,args}:Check){
  if(op==='expect.absent')return 'Không hiện '+target;
  if(op==='expect.count')return 'Danh sách có đúng '+args.n+' bản ghi';
  if(op==='expect.rows')return 'Danh sách '+[args.contains&&'có '+quoted(args.contains),args.absent&&'không có '+quoted(args.absent)].filter(Boolean).join(' và ');
+ if(op==='expect.record')return (args.exists===false?'Danh sách không còn bản ghi ':'Danh sách có bản ghi ')+quoted(args.text)+(args.filter?' khi lọc '+quoted(args.filter):args.domain?' khi lọc theo domain '+JSON.stringify(args.domain):'');
  if(op==='expect.field'){
   const how=args.empty!==undefined?(args.empty?'để trống':'có giá trị'):args.equals!==undefined?'bằng '+quoted(args.equals):args.contains!==undefined?'có chứa '+quoted(args.contains):'khớp mẫu '+quoted(args.matches);
   return 'Trường '+args.name+' '+how;

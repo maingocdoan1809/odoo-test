@@ -37,6 +37,7 @@ CALLS = {
     "dialog.click": ("o.dialog.click", ("label",), ("section",)),
     "expect.count": ("o.expect_count", ("n",), ("current_page",)),
     "expect.rows": ("o.expect_rows", (), ("contains", "absent")),
+    "expect.record": ("o.expect_record", ("text",), ("exists", "field", "filter", "domain")),
     "expect.field": ("o.expect_field", ("name",), ("equals", "contains", "matches", "empty")),
     "expect.text": ("o.expect_text", ("text",), ()),
     "expect.absent": ("o.expect_absent", (), ("button", "text", "field")),
