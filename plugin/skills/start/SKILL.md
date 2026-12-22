@@ -25,7 +25,7 @@ Nếu có `params.session`, dùng phiên đó. Chỉ chuẩn bị các case tron
 Không đoán tên field, nút hay giá trị. Với mỗi action mà case đi qua:
 
 - `oqa sitemap find TEXT --ws NAME` để tìm action XML ID.
-- `oqa survey ACTION --ws NAME`: mọi loại view (form, list, search, kanban, calendar...), nút, tab, bộ lọc, field bắt buộc luôn luôn, field bắt buộc theo điều kiện kèm biểu thức, ràng buộc Python (cần source đã đăng ký). **Đọc đủ**, nhất là mục "required when" và "Python constraints". Không cắt đầu ra.
+- `oqa survey ACTION --ws NAME`: mọi loại view (form, list, search, kanban, calendar...), nút, tab, filter và group by có sẵn (nhãn theo từng ngôn ngữ, domain), field bắt buộc luôn luôn, field bắt buộc theo điều kiện kèm biểu thức, ràng buộc Python (cần source đã đăng ký). **Đọc đủ**, nhất là mục "required when" và "Python constraints". Không cắt đầu ra.
 - `oqa form required ACTION --ws NAME --set field=value ...`: field nào bắt buộc ngay với các giá trị bạn định nhập. Giá trị date phải theo định dạng hiển thị của user (`12/28/2026`).
 - Màn hình chưa rõ (danh sách con, hộp thoại, nút trùng tên): `oqa browser open --ws NAME`, rồi `oqa browser snapshot`, `oqa browser controls --field TÊN` (nút và cột của một danh sách con), `oqa browser do OP --args '{...}'` để thử từng lệnh. Browser mở cửa sổ phóng to và tab xem lệnh. `oqa browser state` cho biết đang có hộp thoại nào. Xong thì `oqa browser close`.
 - Thử lệnh trên Odoo chỉ để khảo sát. Lệnh ghi (save, click nút, dialog) tạo dữ liệu thật: giá trị phải có tiền tố `AUTO_TEST_` (xem `test_prefix` trong workspace).

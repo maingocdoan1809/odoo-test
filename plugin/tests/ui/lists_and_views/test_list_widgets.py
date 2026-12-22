@@ -556,6 +556,7 @@ def test_one_page_of_a_longer_list_proves_neither_presence_nor_absence(monkeypat
     o = Expects()
     o.scope, o._check, o.shot, o.diagnose = MagicMock(), MagicMock(), MagicMock(), MagicMock(return_value={})
     o.visible = lambda selector, *a, **kw: [counter] if "o_pager_counter" in selector else [row]
+    o.list = MagicMock(search_row=MagicMock(return_value=False))
     assert o.expect_rows(contains=["Consulting"]) == ["Consulting"]
     with pytest.raises(ToolError if more else ExpectFailed):
         o.expect_rows(contains=["Hidden"])

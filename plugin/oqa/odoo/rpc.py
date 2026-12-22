@@ -1,4 +1,5 @@
 """JSON-RPC to Odoo with a session cookie, as one user (a profile). Used for metadata, setup data and lookups, never to judge a verdict."""
+import copy
 import datetime as dt
 import http.client
 import http.cookiejar
@@ -129,6 +130,12 @@ class Odoo:
         if self.version is None:
             self.server_version()
         return self
+
+    def in_lang(self, code):
+        """The same signed-in session, answering in another language. Nothing changes for the user."""
+        other = copy.copy(self)
+        other.user_context, other._fields = {**self.user_context, "lang": code}, {}
+        return other
 
     def call(self, model, method, args=None, kwargs=None, write=False):
         if method not in READ_METHODS and (model, method) != ("ir.ui.menu", "load_menus") and not write:

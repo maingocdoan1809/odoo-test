@@ -56,10 +56,10 @@ def _unsearched_rows(commands):
         op, args = command.get("op"), command.get("args", {})
         if op in ("open", "menu", "clear"):
             whole_list = True
-        elif op in ("search", "where", "favorite", "row.open", "new", "line.add"):
+        elif op in ("search", "where", "favorite", "expect.record", "row.open", "new", "line.add"):
             whole_list = False
         elif op == "expect.rows" and whole_list and ops.RUN_KEY in json.dumps(args):
-            found.append(f"command {command.get('id')}: search for the record before expect.rows, the list may have more pages")
+            found.append(f"command {command.get('id')}: use expect.record, or search for the record before expect.rows: the list may have more pages")
     return found
 
 

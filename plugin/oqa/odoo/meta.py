@@ -229,6 +229,9 @@ VIEW_ATTRS = ("create", "edit", "delete", "duplicate", "can_open", "date_start",
               "default_order", "type", "disable_linking")
 
 
+GROUP_FIELD = re.compile(r"""["']group_by["']\s*:\s*\[?\s*["']([^"']+)["']""")
+
+
 def parse_arch(arch, fields_info=None, view_type="form", *, related_fields=None):
     """{fields: [{name, label, type, required, readonly, invisible, widget, relation, selection}], buttons: [...], filters: [...]}"""
     fields_info = fields_info or {}
@@ -302,7 +305,12 @@ def parse_arch(arch, fields_info=None, view_type="form", *, related_fields=None)
             buttons.append({"name": el.get("name", ""), "type": el.get("type", ""), "label": el.get("string") or el.get("title") or "",
                             "invisible": combine(el.get("invisible", _legacy_attrs(el).get("invisible", False)), hidden_by(parents))})
         elif el.tag == "filter":
-            filters.append({"name": el.get("name", ""), "label": el.get("string", ""), "group_by": "group_by" in (el.get("context") or "")})
+            context = el.get("context") or ""
+            grouped = GROUP_FIELD.search(context)
+            filters.append({"name": el.get("name", ""), "label": el.get("string", ""), "group_by": "group_by" in context,
+                            **({"domain": el.get("domain")} if el.get("domain") not in (None, "", "[]") else {}),
+                            **({"date": el.get("date")} if el.get("date") else {}),
+                            **({"group_field": grouped[1]} if grouped else {})})
         if el.tag != "field":
             for child in el:
                 walk(child, parents + [el])

@@ -294,6 +294,8 @@ class ListView(SearchRules, ListGroups, ListSelection, ImportMapping, CalendarVi
             if self._switch_to_records_view(optional=True):
                 rows = o.visible(RECORDS, o.scope())
         hits = [r for r in rows if norm(text).lower() in norm(r.inner_text()).lower()]
+        if rows and not hits and self.search_row(text):
+            hits = self.rows_showing(text)
         if len(hits) != 1:
             raise ToolError(f"{len(hits)} rows contain {text!r} (need exactly one). Rows: {[norm(r.inner_text())[:80] for r in rows[:8]]}", o.diagnose())
         row = hits[0]

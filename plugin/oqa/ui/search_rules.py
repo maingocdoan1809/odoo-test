@@ -13,6 +13,7 @@ from .js import MODAL
 RULE = ".o_tree_editor_condition"
 FIELD = ".o_model_field_selector_popover_item"
 EDITOR = ".o_tree_editor_editor"
+CODE_EDITOR = ".o_domain_selector_debug_container textarea"
 FAVORITES = ".o_favorite_menu"
 SECTIONS = {"filter": ".o_filter_menu", "group": ".o_group_by_menu", "favorite": FAVORITES}
 SEARCH_MENU = ".o_searchview_dropdown_toggler, .o_control_panel .o_dropdown_toggler_btn"
@@ -297,11 +298,7 @@ class SearchRules:
             if not re.fullmatch(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*", field):
                 raise ToolError(f"Invalid technical field name {field!r}.")
         o = self.o
-        self._ensure_list()
-        self._open_search_menu()
-        o._click_target(only_visible(o, ".o_add_custom_filter", o.page, "Custom Filter item"))
-        dialog = only_visible(o, f"{MODAL}:has(.o_tree_editor_condition)",
-                         o.page, "custom filter dialog", timeout=3)
+        dialog = self._custom_filter_dialog()
         rule = only_visible(o, RULE, dialog, "custom filter rule")
         self._edit_rule(rule, *rules[0])
         if len(rules) > 1:
@@ -317,6 +314,26 @@ class SearchRules:
                 if len(active_rules) != index:
                     raise ToolError("Adding a filter rule did not create a new condition.", o.diagnose())
                 self._edit_rule(active_rules[-1], *specification)
+        self._apply_custom_filter(dialog)
+
+    def _custom_filter_dialog(self):
+        o = self.o
+        self._ensure_list()
+        self._open_search_menu()
+        o._click_target(only_visible(o, ".o_add_custom_filter", o.page, "Custom Filter item"))
+        return only_visible(o, f"{MODAL}:has(.o_tree_editor_condition)", o.page, "custom filter dialog", timeout=3)
+
+    def filter_domain(self, domain):
+        """Apply any Odoo domain through the code editor of the custom filter. Odoo shows that editor in developer mode only. The rule
+        editor cannot replace it: it does not offer every field, `active` for one."""
+        dialog = self._custom_filter_dialog()
+        editor = only_visible(self.o, CODE_EDITOR, dialog, "domain code editor (developer mode)")
+        editor.fill(repr(domain), timeout=3000)
+        editor.blur(timeout=3000)
+        self._apply_custom_filter(dialog)
+
+    def _apply_custom_filter(self, dialog):
+        o = self.o
         facets = o.page.locator(".o_searchview_facet")
         before = facets.count() if callable(getattr(facets, "count", None)) else None
         apply = only_visible(o, ".modal-footer .btn-primary", dialog, "custom filter Search button")

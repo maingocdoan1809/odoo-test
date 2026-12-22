@@ -253,3 +253,21 @@ def test_sub_agents_are_used_only_when_the_user_allows_them(started, tmp_path, c
     split_it = ["analyze", "split", str(tmp_path / "big.json"), "--ws", "rtd"]
     assert main(split_it) == 0 and "no sub-agent: write them yourself" in capsys.readouterr().out
     assert main([*split_it, "--agents", "2"]) == 0 and "2 sub-agents" in capsys.readouterr().out
+
+
+def test_expect_record_is_a_check_that_needs_no_search_before_it():
+    ops.check_args("expect.record", {"text": "AUTO_TEST_{run} X", "exists": False, "filter": "Archived"})
+    assert ops.is_assertion("expect.record", {}) and not ops.may_write("expect.record", {})
+    with pytest.raises(ValueError, match="exists must be true or false"):
+        ops.check_args("expect.record", {"text": "x", "exists": "no"})
+
+
+@pytest.mark.parametrize("domain, fine", [([["active", "=", False]], True), (["|", ["active", "=", False], ["sequence", ">", 5]], True),
+                                          ([], False), ("[('active', '=', False)]", False), ([["active", "="]], False)])
+def test_the_domain_of_expect_record_is_a_list_of_conditions(domain, fine):
+    args = {"text": "x", "domain": domain}
+    if fine:
+        ops.check_args("expect.record", args)
+    else:
+        with pytest.raises(ValueError, match="domain is an Odoo domain"):
+            ops.check_args("expect.record", args)

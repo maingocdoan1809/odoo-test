@@ -171,6 +171,8 @@ def _expected(name, args):
         return name.split(".")[1]
     if name in {"expect.rows", "expect.file"}:
         return {k: args[k] for k in ("contains", "absent", "count", "split", "header", "rows", "filename") if k in args}
+    if name == "expect.record":
+        return "present" if args.get("exists", True) else "absent"
     if name == "expect.tooltip":
         return args["contains"]
     if name.split(".")[1] in {"columns", "sorted", "choices", "state", "control", "page", "groups"}:
