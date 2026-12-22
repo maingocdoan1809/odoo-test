@@ -32,7 +32,7 @@ Thử từng lệnh trước bằng `oqa browser do OP --args '{...}'`: tên tha
 - Mỗi lệnh `expect.*` (và `save` với `expect_error`) phải nằm trong `expected` đúng một lần, cùng step. Mỗi step mà script hoàn thành phải có ít nhất một mục `expected` nếu analysis có kỳ vọng. AI kiểm tra các bước còn lại khi có `handoff`.
 - Giá trị đọc ở lệnh trước dùng lại bằng `{"ref": "c8"}` (chỉ ref tới lệnh `read` đứng trước).
 - Không CSS, id kỹ thuật, số action, sleep. Dữ liệu tạo ra có tiền tố `AUTO_TEST_`.
-- `{run}` trong chữ của tham số được thay bằng khóa của lượt chạy: `AUTO_TEST_KH_{run}`. Mọi bản ghi recipe tự tạo đều đặt tên như vậy để chạy lại không trùng.
+- `{run}` trong chữ của tham số được thay bằng khóa của lượt chạy: `AUTO_TEST_KH_{run}`. Mọi bản ghi recipe tự tạo đều đặt tên như vậy để chạy lại không trùng. Case ghi dữ liệu mà không dùng `{run}` không được chạy song song với case khác.
 - Analysis tách mỗi step thành một thao tác, nên thường mỗi step ứng với một lệnh.
 - Xóa hết thẻ của field many2many (ví dụ thuế mặc định): `set {"values": {"taxes_id": ""}}`.
 
@@ -89,6 +89,7 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 
 - Một field mỗi lệnh `set`, để lỗi chỉ ra đúng field.
 - `name` của field, nút phải là **tên kỹ thuật** (`partner_id`, `action_confirm`), không phải nhãn.
+- Many2many dạng thẻ: danh sách tên thẻ, ví dụ `{"value_ids": ["Đỏ", "Xanh"]}`. `""` xóa hết thẻ.
 - Selection: nhãn hiển thị (`Medium`) hoặc khóa. Many2one: tên hiển thị khớp đúng một bản ghi. Lỗi in ra danh sách lựa chọn hợp lệ.
 - Date và datetime theo định dạng hiển thị của user: `12/28/2026`, `12/21/2026 14:00`.
 - Field chỉ hiện sau khi điền field khác (ví dụ chọn loại bản ghi xong mới hiện các field còn lại): điền field điều khiển trước. `oqa form required` cho biết thứ tự.
@@ -105,7 +106,7 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 - **Chatter**: `chatter.note {"text": "..."}` (ghi chú nội bộ), kiểm bằng `expect.chatter {"text": "..."}`.
 - **Tệp đính kèm**: `upload {"name": "attachment_ids", "file": "<đường dẫn tuyệt đối>"}`.
 - **Nút trong một dòng của danh sách** (Restore, Validate...): `row.click {"text": "<chữ của dòng>", "label": "<nút>"}`.
-- **Màn hình tự viết, không có field Odoo**: `label.fill` cho ô chữ và `label.choose` cho ô chọn bản ghi, tìm theo nhãn đang hiện.
+- **Màn hình tự viết, không có field Odoo**: `label.fill` cho ô chữ và `label.choose` cho ô chọn bản ghi, danh sách xổ xuống hoặc nhóm nút tròn (ví dụ chọn màu trong hộp "Configure your product"), tìm theo nhãn đang hiện.
 - **File tải về**: `download {"label": "<nút>"}` rồi `expect.file {"contains": ["..."], "absent": ["..."]}`. Đọc được `.xlsx`, `.csv`, `.docx` và `.zip`. Với `.zip`: `count` là số file, `split` là danh sách chữ mà mỗi file chứa đúng một.
 - **Tab ẩn**: `tab {"name": "<tên tab>"}`. Danh sách con trong tab đóng được mở tự động khi thao tác.
 

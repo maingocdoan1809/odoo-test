@@ -20,7 +20,7 @@ def test_add_line_scopes_form_fields_and_restores_scope_on_error():
 
     def fill(**values):
         assert form.row is edit_row
-        assert values == {"product_template_id": "Laptop", "product_uom_qty": 2}
+        assert values == {"product_template_id": "Laptop"}                       # one field at a time, each checked to be on this row
         raise ToolError("invalid line")
 
     form.set.side_effect = fill
@@ -474,7 +474,7 @@ def test_line_fill_reapplies_numeric_column_overwritten_by_async_onchange():
     form.lines._fill("invoice_line_ids", row, {"product_id": "Service A", "quantity": 1, "price_unit": 70}, None, new=True)
 
     assert [call.kwargs for call in form.set.call_args_list] == [
-        {"product_id": "Service A", "quantity": 1, "price_unit": 70},
+        {"product_id": "Service A"}, {"quantity": 1}, {"price_unit": 70},
         {"price_unit": 70},
     ]
 

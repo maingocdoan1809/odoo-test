@@ -1,4 +1,5 @@
 """oqa run SESSION: run the cases. A case with a script runs it (hybrid), a case without one pauses for the AI to drive it. Exit 0 all PASS, 10 a FAIL, 11 BLOCKED or stopped, 12 all that ran passed but some ready cases are not tested, 20 paused for a repair."""
+import os
 import time
 from pathlib import Path
 
@@ -14,6 +15,8 @@ def add_parser(sub):
     parser = sub.add_parser("run", help="run the selected cases, handing unfinished steps to the AI")
     parser.add_argument("session")
     parser.add_argument("--case", help="run only this case")
+    parser.add_argument("--parallel", type=int, metavar="N", default=int(os.environ.get("ODOO_TEST_PARALLEL") or 3),
+                        help="how many browsers may run cases at the same time (default: 3). Only cases with a full script that name their records with {run} run beside others")
     parser.add_argument("--headless", action="store_true", help="no browser window (default: a window opens so you can watch)")
     parser.add_argument("--resume", action="store_true", help="continue a paused case with the repair written to repair/CASE.patch.json")
     parser.add_argument("--rerun", action="store_true", help="forget the result of --case (or of every case that did not PASS) and run it again")
@@ -64,7 +67,7 @@ def run(args):
         print(f"Live commands: {app.ensure_running(page)}{page}", flush=True)
     started = time.time()
     results, left_out = session_run.run(args.session, folder, meta, analysis, args.case, headed=not args.headless,
-                              resume=args.resume, report=lambda line: print(line, flush=True))
+                              resume=args.resume, parallel=max(1, args.parallel), report=lambda line: print(line, flush=True))
     code = exit_code(results, left_out)
     summary = {k: sum(1 for r in results.values() if r and r["status"] == k) for k in (PASS, FAIL, CASE_BLOCKED, CASE_PAUSED, STOPPED)}
     home.write_json(folder / "result.json", {"session": args.session, "workspace": meta["workspace"], "seconds": round(time.time() - started, 1),
@@ -75,10 +78,13 @@ def run(args):
             xlsx.write(folder)
         except Exception as error:      # a report problem never changes the result of the run
             print(f"report not written: {error}")
-        try:
-            client.call(session_run.browser_name(args.session), "close")
-        except OqaError:
-            pass
+    held = {r["paused"].get("browser") for r in results.values() if r and r.get("paused")}          # a paused case needs its screen
+    for name in client.running_in(folder):
+        if name not in held and (code != PAUSED or name != session.browser_name(args.session)):
+            try:
+                client.call(name, "close")
+            except OqaError:
+                pass
     lines = [f"{k}: {v}" for k, v in summary.items() if v]
     if left_out:
         lines.append(f"NOT TESTED ({len(left_out)}): {', '.join(sorted(left_out))}. Their recipes are not approved yet: the session is incomplete.")
@@ -87,7 +93,7 @@ def run(args):
         request = f"Request: {session.request_file(folder, paused['case'])}"
         if paused.get("mode") == "drive":
             lines += [f"Paused at {paused['case']}: {paused['error']}", request,
-                      f"Inspect with oqa browser snapshot --name run-{args.session}, then: oqa run {args.session} --case {paused['case']} --record FILE"]
+                      f"Inspect with oqa browser snapshot --name {paused.get('browser') or session.browser_name(args.session)}, then: oqa run {args.session} --case {paused['case']} --record FILE"]
         else:
             lines += [f"Paused at {paused['case']} {paused['command']}: {paused['error']}", request,
                       f"Write {{\"args\": {{...}}}} to {folder / 'repair' / (paused['case'] + '.patch.json')}, then: oqa run {args.session} --resume"]

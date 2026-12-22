@@ -6,7 +6,6 @@ from pathlib import Path
 from .. import home, session, workspace
 from ..browser import client
 from ..recipe import check, ops
-from ..run import session_run
 from ..run.executor import typed_args
 from . import inbox, jobs
 
@@ -38,11 +37,15 @@ def run_states(folder: Path) -> dict[str, dict]:
 
 def phase(folder: Path, analysis: dict, states: dict[str, dict]) -> str:
     statuses = {case_id: state.get("status") for case_id, state in states.items()}
-    if "PAUSED" in statuses.values():
-        return "paused"
-    sid = folder.name
-    if jobs.running_for(sid) or client.alive(client.meta(session_run.browser_name(sid))):
+    if jobs.running_for(folder.name):
         return "running"
+    paused = "PAUSED" in statuses.values()
+    if paused and "RUNNING" not in statuses.values():
+        return "paused"
+    if client.running_in(folder):                                             # started from a terminal; one paused case does not stop the others
+        return "running"
+    if paused:
+        return "paused"
     ready = session.scope(folder, analysis)                                   # complete only when every case in scope has a result
     if ready and all(statuses.get(c) in FINAL for c in ready):
         return "done"
@@ -131,25 +134,24 @@ def recipe_row(folder: Path, case: dict, approval: dict) -> dict:
             "problems": problems, "approved": bool(approved) and unchanged, "changed": bool(approved) and not unchanged}
 
 
-def step_log(events: list[dict]) -> tuple[dict, dict | None]:
-    """({case: {step: [last commands with their input and output]}}, the command still running) from the daemon's command log."""
-    open_commands, log = {}, {}
+def step_log(events: list[dict]) -> tuple[dict, dict[str, dict]]:
+    """({case: {step: [last commands with their input and output]}}, {case: its latest command}) from the command log of the browsers."""
+    open_commands, log, latest = {}, {}, {}
     for event in events:
         key = (event.get("case"), event.get("command"))
         if event["event"] == "command":
             entry = {"case": event.get("case"), "step": event.get("step"), "command": event.get("command"), "op": event.get("op"),
                      "input": typed_args(event.get("input")), "at": at_epoch(event["at"]), "running": True}
-            open_commands[key] = entry
+            open_commands[key] = latest[event.get("case")] = entry
             log.setdefault(event.get("case"), {}).setdefault(str(event.get("step")), []).append(entry)
         elif key in open_commands:
             entry = open_commands.pop(key)
             entry.update(running=False, ok=event.get("ok"), message=event.get("message"), data=event.get("data"), actual=event.get("actual"),
                          ms=event.get("ms"), evidence=event.get("evidence") or [])
-    still = max(open_commands.values(), key=lambda e: e["at"], default=None)
-    return {case: {step: rows[-6:] for step, rows in steps.items()} for case, steps in log.items()}, still
+    return {case: {step: rows[-6:] for step, rows in steps.items()} for case, steps in log.items()}, latest
 
 
-def run_block(folder: Path, analysis: dict, recipes: dict, states: dict[str, dict], events: list[dict], running: dict | None, current_phase: str) -> dict:
+def run_block(folder: Path, analysis: dict, recipes: dict, states: dict[str, dict], events: list[dict], latest: dict[str, dict], current_phase: str) -> dict:
     cases = analysis["cases"]
     states = {c["id"]: states.get(c["id"], {}) for c in cases}
     covered = session.scope(folder, analysis)
@@ -163,18 +165,18 @@ def run_block(folder: Path, analysis: dict, recipes: dict, states: dict[str, dic
     started = at_epoch(stamps[0]) if stamps else None
     ended = at_epoch(stamps[-1]) if stamps and current_phase in ("done", "paused") else time.time()
     job = jobs.running_for(folder.name)
+    active = [{"case": c, **{k: latest.get(c, {}).get(k) for k in ("step", "command", "op", "input")}}
+              for c, state in states.items() if state.get("status") == "RUNNING"] if current_phase == "running" else []
     return {"total": total, "done": done, "elapsed": round(ended - started) if started else 0, "startedAt": started,
-            "current": {"case": running.get("case"), "step": running.get("step"), "command": running.get("command"), "op": running.get("op"),
-                        "input": running.get("input")} if running and current_phase == "running" else None,
-            "paused": paused, "job": {"id": job["id"], "status": job["status"]} if job else None}
+            "active": active, "paused": paused if current_phase == "paused" else None, "job": {"id": job["id"], "status": job["status"]} if job else None}
 
 
 def session_detail(sid) -> dict:
     folder, meta, analysis = session.load(sid)
     approval = home.read_json(folder / "approval.json", {"digests": {}})
     recipes = {c["id"]: recipe_row(folder, c, approval) for c in analysis["cases"]}
-    events = home.read_journal(folder / "browser" / "commands.jsonl")
-    log, running = step_log(events)
+    events = session.command_events(folder)
+    log, latest = step_log(events)
     results = {p.stem: home.read_json(p) for p in (folder / "results").glob("*.json")}
     states = run_states(folder)
     current_phase = phase(folder, analysis, states)
@@ -190,5 +192,5 @@ def session_detail(sid) -> dict:
             "approvedAt": approval.get("approved_at"), "approved": any(recipes[c]["approved"] for c in ready_ids), "runnable": sorted(covered), "confirmed": session.confirmed(folder), "scope": ready_ids,
             "unapproved": [c for c in ready_ids if not recipes[c]["approved"] and c not in states],
             "cases": [{**c, "index": i, **recipes[c["id"]]} for i, c in enumerate(analysis["cases"])],
-            "results": results, "run": run_block(folder, analysis, recipes, states, events, running, current_phase), "stepLog": log,
+            "results": results, "run": run_block(folder, analysis, recipes, states, events, latest, current_phase), "stepLog": log,
             "report": (folder / "report.xlsx").is_file(), "requests": [r for r in inbox.all_requests(50) if r["params"].get("session") == sid][:5]}

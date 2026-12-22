@@ -114,6 +114,12 @@ def _check_types(op, args):
             raise ValueError(f"{op}: {key} must be a technical name such as partner_id, not a label or selector")
 
 
+def _is_value(value):
+    if isinstance(value, list):
+        return bool(value) and all(isinstance(tag, str) and tag for tag in value)
+    return isinstance(value, (str, int, float, bool)) or (isinstance(value, dict) and set(value) == {"ref"})
+
+
 def _check_values(op, args):
     if "values" in args:
         values = args["values"]
@@ -121,5 +127,5 @@ def _check_values(op, args):
             raise ValueError(f"{op}: values must be an object of technical field names")
         if op in {"set", "line.set"} and len(values) != 1:
             raise ValueError(f"{op}: one field per command, so a failure points at one field")
-        if any(not isinstance(v, (str, int, float, bool)) and not (isinstance(v, dict) and set(v) == {"ref"}) for v in values.values()):
-            raise ValueError(f"{op}: field values must be text, numbers, true/false or {{\"ref\": command id}}")
+        if not all(_is_value(v) for v in values.values()):
+            raise ValueError(f"{op}: field values must be text, numbers, true/false, a list of tag names or {{\"ref\": command id}}")

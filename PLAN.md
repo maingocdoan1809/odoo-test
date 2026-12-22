@@ -43,7 +43,7 @@ Một binary `oqa`, mỗi skill ứng với một nhóm lệnh. Mọi lệnh in 
 | | `oqa browser do OP --args '{…}' [--name N] [--case C --step N]` | Thực hiện một thao tác UI giống hệt một lệnh recipe (`menu`, `open`, `set`, `click`, `expect.field`…). In kết quả và cho phép dán nguyên lệnh vào recipe |
 | | `oqa browser snapshot [--name N]` | In màn hình hiện tại: model, view, field (widget, giá trị, có sửa được không), nút, dialog |
 | | `oqa browser shot --caption TEXT`, `oqa browser state`, `oqa browser close` | Chụp ảnh, xem URL/model/view, đóng browser |
-| `run` | `oqa run SID [--case C] [--headless]` | Chạy các case được chọn, giao AI những bước chưa có script |
+| `run` | `oqa run SID [--case C] [--headless] [--parallel N]` | Chạy các case được chọn trên tối đa N browser, giao AI những bước chưa có script |
 | | `oqa run SID --resume` | Chạy tiếp sau khi AI đã ghi bản sửa |
 | | `oqa run SID --stop` | Dừng sau lệnh đang chạy |
 | | `oqa run SID --rerun [--case C]` | Quên kết quả của case chưa PASS (hoặc case chỉ định) rồi chạy lại. Case PASS được giữ |
@@ -107,7 +107,7 @@ Agent dùng nhóm này để biết màn hình thật trước khi soạn recipe
 Theo cơ chế Hybrid hiện có (R1–R4 ở `studio-hybrid:docs/OQA-HYBRID-PLAN.md`), rút gọn còn những phần CLI cần.
 
 1. Chạy theo thứ tự trong analysis. Script đã duyệt mà digest thay đổi phải được duyệt lại. Với case thiếu script, hoặc khi script có `handoff` đã chạy xong phần chuẩn bị, engine lưu yêu cầu `mode: drive` và giữ nguyên trình duyệt. AI tiếp tục trên màn hình hiện tại và ghi các bước còn lại bằng `oqa run SESSION --case CASE --record FILE`. Khi agent báo `oqa dashboard done ID`, dashboard tự chạy tiếp.
-2. Mở (hoặc dùng lại) daemon giữ browser của session. Engine chạy trong tiến trình `oqa run`, gửi từng lệnh sang daemon. Tiến độ ghi vào `run-state.json` sau mỗi lệnh, nên tạm dừng rồi `--resume` ở một tiến trình mới vẫn tiếp tục đúng lệnh đang dừng. v3.0 chạy các case tuần tự trong một browser.
+2. Mở (hoặc dùng lại) daemon giữ browser của session. Engine chạy trong tiến trình `oqa run`, gửi từng lệnh sang daemon. Tiến độ ghi vào `run-state.json` sau mỗi lệnh, nên tạm dừng rồi `--resume` ở một tiến trình mới vẫn tiếp tục đúng lệnh đang dừng. Mặc định có 3 browser (`--parallel N`): browser chính nhận mọi case theo thứ tự, browser phụ chạy ẩn và chỉ nhận case có đủ script, không ghi dữ liệu hoặc đặt tên bản ghi bằng `{run}`. Browser phụ ghi vào `browser-2/`, `browser-3/`. Case tạm dừng giữ browser của nó (`browser` trong `run-state`), các case khác vẫn chạy hết.
 3. Với từng lệnh: ghi ý định vào journal (fsync) → daemon thực hiện một thao tác UI → ghi kết quả. Daemon ghi mỗi lệnh vào `browser/commands.jsonl` với input và output; đây là nguồn của màn hình lệnh trực tiếp. Cuối mỗi step có một ảnh `evidence/<case>/step-N`.
 
    **Mở browser để xem.** `oqa run` mặc định mở cửa sổ Chromium phóng to, ghim viewport theo cửa sổ thật để vừa màn hình, và mở thêm một tab màn hình lệnh trực tiếp (`oqa dashboard`) liệt kê từng lệnh đang chạy kèm input, output và ảnh. Tiến trình xem này sống tiếp sau khi `oqa run` thoát, tự tắt sau 30 phút không ai xem.
@@ -139,7 +139,7 @@ OK    PATH        đã thêm ...\.odoo-test\bin (mở terminal mới để dùng
 ```
 `.odoo-test` sau bước:
 ```
-config.json      {"version":"3.0.0-dev","plugin":"<đường dẫn plugin>"}
+config.json      {"version":"3.1.0-dev","plugin":"<đường dẫn plugin>"}
 venv/  bin/oqa  bin/oqa.cmd
 ```
 

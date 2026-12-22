@@ -24,7 +24,7 @@ from .notebook import Notebook
 from .navigation import open_window_action
 
 VIEWPORT = {"width": 1920, "height": 1080}
-SETTLE_S = 3.0          # max wait for Odoo to go quiet; then we act anyway and the next check decides
+SETTLE_S = 8.0          # max wait for Odoo to go quiet; then we act anyway and the next check decides
 STANDARD_VIEWS = ("form", "kanban", "list", "hierarchy", "calendar", "pivot", "graph", "activity")
 
 

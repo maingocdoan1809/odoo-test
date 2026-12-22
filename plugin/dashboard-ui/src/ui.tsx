@@ -17,7 +17,6 @@ import OpenInFullRounded from '@mui/icons-material/OpenInFullRounded';
 import FullscreenExitRounded from '@mui/icons-material/FullscreenExitRounded';
 import FiberManualRecordRounded from '@mui/icons-material/FiberManualRecordRounded';
 import ImageOutlined from '@mui/icons-material/ImageOutlined';
-import { liveUrl } from './api';
 import { labels, type Status } from './model';
 
 export const symbols:Record<Status,SvgIconComponent>={
@@ -62,40 +61,39 @@ export function FilterChips<K extends string>({options,value,onChange}:{options:
 export function NumberTile({kind,label,value}:{kind:Status;label?:string;value:number}){
  return <div className="tile"><Disc kind={kind}/><span>{label??labels[kind]}</span><b>{value}</b></div>;
 }
-// One evidence picture. `live` marks the current screenshot of the running browser; the others are files saved by the run.
+// One evidence picture. `live` marks the current screenshot of the browser of a running case; the others are files saved by the run.
 export type Shot={src:string;label:string;step?:number;live?:boolean};
-export type Photo={title:string;session:string;items:Shot[];index:number};
+export type Photo={title:string;items:Shot[];index:number};
 
 // A picture that reloads itself once a second while it is the live one.
-export function ShotImage({session,shot,className,alt}:{session:string;shot:Shot;className?:string;alt:string}){
+export function ShotImage({shot,className,alt}:{shot:Shot;className?:string;alt:string}){
  const [tick,setTick]=useState(0);
  useEffect(()=>{
   if(!shot.live)return;
   const timer=window.setInterval(()=>setTick(t=>t+1),1000);
   return ()=>window.clearInterval(timer);
  },[shot.live]);
- return <img className={className} loading={shot.live?'eager':'lazy'} src={shot.live?liveUrl(session,tick):shot.src} alt={alt}/>;
+ return <img className={className} loading={shot.live?'eager':'lazy'} src={shot.live?shot.src+'&t='+tick:shot.src} alt={alt}/>;
 }
-export function Evidence({title,session,items,index,live=false,onIndex,onOpen}:{
- title:string;session:string;items:Shot[];index:number;live?:boolean;onIndex:(value:number)=>void;onOpen:(index:number)=>void;
+export function Evidence({title,items,index,live=false,onIndex,onOpen}:{
+ title:string;items:Shot[];index:number;live?:boolean;onIndex:(value:number)=>void;onOpen:(index:number)=>void;
 }){
- const all:Shot[]=live?[...items,{src:'',label:'Trực tiếp',live:true}]:items;
- const at=Math.min(index,all.length-1);
- const shot=all[at];
- const latest=at===all.length-1;
+ const at=Math.min(index,items.length-1);
+ const shot=items[at];
+ const latest=at===items.length-1;
  return <section className="run-evidence" aria-label="Bằng chứng kiểm thử">
   <div className="evidence-heading"><h3><ImageOutlined className="mi"/>Bằng chứng</h3>
    {live?<span className="evidence-live"><FiberManualRecordRounded/>Trực tiếp</span>:<small>{items.length} ảnh</small>}</div>
   {shot?<>
    <button type="button" className="evidence-shot" onClick={()=>onOpen(at)} aria-label={'Phóng to ảnh '+shot.label+' của '+title}>
-    <ShotImage className="evidence-img" session={session} shot={shot} alt={shot.label+' · '+title}/>
+    <ShotImage className="evidence-img" shot={shot} alt={shot.label+' · '+title}/>
     <span className="evidence-full"><OpenInFullRounded className="mi"/></span>
    </button>
-   <div className="evidence-meta"><span aria-live={live?'polite':'off'}><code>{shot.label}</code><small>{latest?'Mới nhất':'Ảnh trước'} · {at+1}/{all.length}</small></span><div className="cluster">
+   <div className="evidence-meta"><span aria-live={live?'polite':'off'}><code>{shot.label}</code><small>{latest?'Mới nhất':'Ảnh trước'} · {at+1}/{items.length}</small></span><div className="cluster">
     <IconButton size="small" aria-label="Ảnh bằng chứng trước" disabled={at===0} onClick={()=>onIndex(at-1)}><ChevronLeftRounded fontSize="small"/></IconButton>
     <IconButton size="small" aria-label="Ảnh bằng chứng sau" disabled={latest} onClick={()=>onIndex(at+1)}><ChevronRightRounded fontSize="small"/></IconButton>
    </div></div>
-   {!latest&&<Control size="small" onClick={()=>onIndex(all.length-1)}>Về ảnh mới nhất</Control>}
+   {!latest&&<Control size="small" onClick={()=>onIndex(items.length-1)}>Về ảnh mới nhất</Control>}
   </>:<div className="evidence-null">{live?'Đang chờ ảnh đầu tiên của case.':'Chưa có ảnh cho case này.'}</div>}
  </section>;
 }
@@ -123,7 +121,7 @@ export function Gallery({photo,onChange,onClose}:{photo:Photo|null;onChange:(pho
    <DialogTitle id="gallery-title" sx={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:1}}>
     <span>{photo.title}</span><IconButton onClick={onClose} aria-label="Đóng toàn màn hình"><FullscreenExitRounded/></IconButton>
    </DialogTitle>
-   <DialogContent className="gallery-content"><ShotImage className="gallery-img" session={photo.session} shot={shot} alt={shot.label}/></DialogContent>
+   <DialogContent className="gallery-content"><ShotImage className="gallery-img" shot={shot} alt={shot.label}/></DialogContent>
    <DialogActions sx={{justifyContent:'space-between',px:3,pb:2}}>
     <IconButton onClick={()=>move(-1)} disabled={photo.items.length<2} aria-label="Ảnh trước"><ChevronLeftRounded/></IconButton>
     <code>{shot.label} · {photo.index+1}/{photo.items.length}</code>

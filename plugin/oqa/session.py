@@ -37,6 +37,26 @@ def load(sid):
     return folder, home.read_json(folder / "session.json"), home.read_json(folder / "analysis.json")
 
 
+def browser_name(sid, slot=1) -> str:
+    """The browser of a run. Slot 1 is the one the user watches and the AI takes over; the others only run cases beside it."""
+    return f"run-{sid}" if slot == 1 else f"run-{sid}.{slot}"
+
+
+def browser_dir(folder, slot=1) -> Path:
+    return folder / ("browser" if slot == 1 else f"browser-{slot}")
+
+
+def browser_slots(folder) -> list[int]:
+    """The slots that ever had a browser in this session."""
+    return [1] + sorted(int(p.name.partition("-")[2]) for p in folder.glob("browser-*") if p.name.partition("-")[2].isdigit())
+
+
+def command_events(folder) -> list[dict]:
+    """What every browser of the session was asked and answered, by time."""
+    rows = [e for slot in browser_slots(folder) for e in home.read_journal(browser_dir(folder, slot) / "commands.jsonl")]
+    return sorted(rows, key=lambda e: e["at"])
+
+
 def state_file(folder, case_id) -> Path:
     return folder / "run-state" / f"{case_id}.json"
 

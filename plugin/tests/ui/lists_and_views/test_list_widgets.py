@@ -24,7 +24,7 @@ def test_labeled_input_resolves_an_unassociated_label_and_blurs_after_fill():
 
     Controls(o).label_fill("Order Reference", "Example")
 
-    o.page.get_by_label.assert_called_once_with("Order Reference", exact=True)
+    o.page.get_by_label.assert_called_with("Order Reference", exact=True)
     textbox.fill.assert_called_once_with("Example", timeout=3000)
     textbox.blur.assert_called_once_with(timeout=3000)
 

@@ -27,7 +27,7 @@ Người dùng đi qua 5 skill, mỗi skill ứng với một nhóm lệnh `oqa`
 
 - Analyze do AI đọc file, không có script parse theo mẫu. Script duy nhất là bộ đọc ô gộp để AI không đọc sai dòng. AI viết lại câu cho rõ nghĩa dựa vào BD và context của workspace, nhưng `quote` phải trích đúng chữ trong file.
 - Start soạn toàn bộ recipe (danh sách lệnh UI) trước khi chạy, người dùng duyệt, hệ thống đóng băng bằng digest.
-- Run thực hiện từng lệnh, giữ một browser, ghi journal bền vững. Chỉ gặp lỗi kỹ thuật mới tạm dừng và nhờ AI sửa cách thao tác. Không bao giờ sửa kỳ vọng.
+- Run thực hiện từng lệnh, ghi journal bền vững. Mặc định chạy tối đa 3 case cùng lúc, mỗi case một browser. Case thiếu script hoặc không đặt tên dữ liệu bằng `{run}` chỉ chạy trên browser chính. Chỉ gặp lỗi kỹ thuật mới tạm dừng và nhờ AI sửa cách thao tác. Không bao giờ sửa kỳ vọng.
 - Kết quả đến từ màn hình. Giá trị kỳ vọng lấy từ testcase, giá trị thực tế đọc từ UI. RPC chỉ ghi dữ liệu trong bước setup đã duyệt.
 
 ## 3. Thư mục dữ liệu `~/.odoo-test`

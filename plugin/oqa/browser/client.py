@@ -12,8 +12,16 @@ def directory(name) -> Path:
     """Where a named browser keeps its files: inside the session for `run-<session>`, else `<home>/browsers/<name>`."""
     if name.startswith("run-s-"):
         from .. import session
-        return session.find(name[4:]) / "browser"
+        sid, _, slot = name[4:].partition(".")
+        return session.browser_dir(session.find(sid), int(slot or 1))
     return home.require() / "browsers" / home.valid_name(name)
+
+
+def running_in(folder) -> list[str]:
+    """The browsers of a session that are open now."""
+    from .. import session
+    names = [session.browser_name(folder.name, slot) for slot in session.browser_slots(folder)]
+    return [name for name in names if alive(meta(name))]
 
 
 def meta(name):

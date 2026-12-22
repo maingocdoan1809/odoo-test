@@ -434,3 +434,73 @@ def test_a_half_done_case_starts_over_when_its_browser_is_gone(fake_browser, ses
     assert len(live[0].dispatcher.received) >= len(GOOD["commands"])                                  # from the first command, not the third
     assert home.read_json(folder / "run-state" / "TC-SO-01.json")["run_key"] != "old"
     assert "restart" in [event["event"] for event in home.Journal(folder / "journal.jsonl").events()]
+
+
+def keyed(case_id):
+    """The sample recipe with a record named by the attempt: a case that may run beside others."""
+    from copy import deepcopy
+    recipe = deepcopy(GOOD)
+    recipe["case"] = case_id
+    next(c for c in recipe["commands"] if c["op"] == "set")["args"]["values"] = {"client_order_ref": "AUTO_TEST_{run}"}
+    return recipe
+
+
+def test_only_a_full_script_with_its_own_record_names_runs_beside_others():
+    from oqa.run.session_run import independent
+    assert independent(keyed("TC-SO-01"))
+    assert not independent(GOOD) and not independent(None)                                            # fixed names, no script
+    assert not independent({**keyed("TC-SO-01"), "handoff": True})
+    assert independent({"commands": [{"op": "open", "args": {}}, {"op": "expect.text", "args": {"text": "x"}}]})
+
+
+@pytest.fixture
+def side_by_side(fake_browser, two_cases, monkeypatch):
+    """Two independent approved cases. start(script) prepares the browsers, which open when the run asks for them."""
+    folder = session.find(two_cases)
+    for case_id in ("TC-SO-01", "TC-SO-02"):
+        home.write_json(folder / "recipes" / f"{case_id}.json", keyed(case_id))
+    assert main(["recipe", "approve", two_cases, "--offline"]) == 0
+    opened = {}
+
+    def prepare(script):
+        def start(name, ws, env, profile, headed):
+            if not client.alive(client.meta(name)):
+                opened[name] = (fake_browser(name, script), headed)
+        monkeypatch.setattr(client, "start", start)
+        return opened
+    return two_cases, folder, prepare
+
+
+def test_two_cases_run_at_the_same_time_with_different_names(side_by_side):
+    sid, folder, prepare = side_by_side
+    together = threading.Barrier(2, timeout=10)                                                       # breaks when the cases run one after the other
+
+    def meet(request):
+        together.wait()
+        return envelope(0)
+    opened = prepare({"expect": ok(actual="Đã xác nhận"), "new": meet})
+    assert main(["run", sid, "--no-live", "--parallel", "3"]) == 0
+    assert {name: headed for name, (_, headed) in opened.items()} == {f"run-{sid}": True, f"run-{sid}.2": False}
+    states = [home.read_json(folder / "run-state" / f"TC-SO-0{i}.json") for i in (1, 2)]
+    assert {s["status"] for s in states} == {"PASS"} and states[0]["run_key"] != states[1]["run_key"]
+    rows = home.read_journal(folder / "journal.jsonl")
+    assert [r["seq"] for r in rows] == list(range(1, len(rows) + 1))
+    assert {e["case"] for e in session.command_events(folder)} == {"TC-SO-01", "TC-SO-02"}
+    assert client.running_in(folder) == []
+
+
+def test_a_paused_case_keeps_its_browser_while_the_other_finishes_then_resumes_there(side_by_side):
+    sid, folder, prepare = side_by_side
+    missing = envelope(2, "TOOL_GAP", "TOOL", "Button 'x' is not visible here.")
+    opened = prepare({"expect": ok(actual="Đã xác nhận"), "snapshot": ok(data={"controls": []}),
+                      "click": lambda r: envelope(0) if r["args"].get("label") == "Đúng" else missing})
+    assert main(["run", sid, "--no-live", "--parallel", "2"]) == 20
+    paused = {c: home.read_json(folder / "run-state" / f"{c}.json") for c in ("TC-SO-01", "TC-SO-02")}
+    assert {s["status"] for s in paused.values()} == {"PAUSED"} and {s["browser"] for s in paused.values()} == {1, 2}
+    assert {s["paused"]["browser"] for s in paused.values()} == {f"run-{sid}", f"run-{sid}.2"} == set(client.running_in(folder))
+    for case_id, code in (("TC-SO-01", 20), ("TC-SO-02", 0)):                                          # repaired one at a time
+        home.write_json(folder / "repair" / f"{case_id}.patch.json", {"args": {"label": "Đúng"}})
+        assert main(["run", sid, "--no-live", "--parallel", "2", "--resume"]) == code
+        assert home.read_json(folder / "results" / f"{case_id}.json")["status"] == "PASS"
+    assert all(sum(r["command"] == "new" for r in live.dispatcher.received) == 1 for live, _ in opened.values())   # nothing was done twice
+    assert client.running_in(folder) == []

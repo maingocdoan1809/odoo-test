@@ -1,5 +1,21 @@
 # Ghi chú kiểm thử OQA v3
 
+## 22/12/2026 · Chạy song song trên `rtd_dev`
+
+**19/19 case PASS với 3 browser, 271 giây.** Sau khi bật Discounts và Variants, O19-11 và O19-17 cũng đạt. O19-15 vẫn chưa chạy vì cần hai tài khoản.
+
+| Số browser | Thời gian 19 case | Kết quả |
+| ---: | ---: | --- |
+| 1 | 475 giây | 17 PASS, 2 BLOCKED (chưa bật Discounts và Variants) |
+| 3 | 271 giây | 19 PASS |
+| 4 | 227 giây | 18 PASS, 1 FAIL sai do lỗi nhập dòng bên dưới |
+| 4, sau khi sửa | 235 giây | 19 PASS |
+
+Mặc định là 3. Ở lượt 4 browser đầu tiên, tiến trình Odoo dùng trung bình 0,68 nhân CPU. Chưa đo lại 3 browser sau khi sửa lỗi nhập dòng.
+
+- **FAIL sai ở O19-11.** Nhập xong cột cuối, phím Tab mở một dòng mới và tool gõ tiếp số lượng, chiết khấu vào dòng đó. Tool giờ bám đúng dòng đang nhập, quay lại dòng đó nếu bị nhảy đi.
+- **Hộp "Configure your product"** hiện khung trước, nội dung sau. `label.fill` và `label.choose` chờ nhãn xuất hiện tối đa 3 giây.
+
 ## 22/12/2026 · 20 case nhiều module trên `rtd_dev`
 
 **17 PASS, 2 BLOCKED, 1 case chưa chạy.** Bộ case có bán hàng, hóa đơn, thanh toán, mua hàng, danh bạ, nhân sự và module thiết kế báo cáo. Mỗi case tự tạo dữ liệu riêng với tiền tố `AUTO_TEST_`.

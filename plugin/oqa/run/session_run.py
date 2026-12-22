@@ -1,16 +1,18 @@
-"""Run selected cases in workbook order, keeping one browser for scripts and AI control."""
+"""Run the selected cases: one browser for the user and the AI, and more beside it for the cases that need neither."""
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 from .. import home, session
 from ..browser import client
 from ..errors import OqaError
-from ..recipe import check
+from ..recipe import check, ops
 from . import drive
 from .engine import PASS, PAUSED, RUNNING, STOPPED, CaseRun, drive_request, new_state, result_of
 from .executor import DaemonExecutor
 from ..home import Journal
 
-
-def browser_name(sid):
-    return f"run-{sid}"
+SHOWS = {"back", "open", "menu", "new", "tab", "row.open"}         # may write by the rules of approval, but only move around
 
 
 def approved(folder, analysis, only=None):
@@ -66,75 +68,152 @@ def reset(folder, case_id=None):
     return cleared
 
 
-def run(sid, folder, meta, analysis, only=None, headed=False, resume=False, report=print):
-    """Run every approved case that has no final result yet. Returns ({case_id: result}, {case id: why it was left out}).
-    Stops at the first paused case. A case left out is not tested: the session is not complete until it is."""
+def independent(recipe) -> bool:
+    """A case that may run beside others: a complete script that writes nothing, or only records named with the key of its own attempt."""
+    if recipe is None or recipe.get("handoff"):
+        return False
+    writes = any(ops.may_write(c["op"], c.get("args", {})) and c["op"] not in SHOWS for c in recipe["commands"])
+    return not writes or ops.RUN_KEY in json.dumps(recipe["commands"])
+
+
+class SessionRun:
+    """The cases of one `oqa run` and the browsers (slots) that share them.
+
+    Slot 1 takes the cases in workbook order. The other slots, without a window, take only independent cases. A case that pauses keeps its
+    browser on the screen where it stopped, so that slot takes no more cases, while the others finish theirs.
+    """
+
+    def __init__(self, sid, folder, meta, cases, headed, resume, report):
+        self.sid, self.folder, self.meta, self.headed, self.resume, self.report = sid, folder, meta, headed, resume, report
+        self.journal, self.stop_flag, self.lock = Journal(folder / "journal.jsonl"), folder / "stop", threading.Lock()
+        self.results, self.button_fixes, self.waiting, self.started, self.halted = {}, [], [], {}, False
+        for case, recipe in cases:
+            state = home.read_json(session.state_file(folder, case["id"]))
+            if state and state["status"] not in (RUNNING, PAUSED):
+                self.results[case["id"]] = home.read_json(folder / "results" / f"{case['id']}.json")
+            else:
+                self.waiting.append((case, recipe, state))
+        # Only cases with an agent patch can teach a correction. Most sessions never have one.
+        for path in (folder / "repair").glob("*.patch.applied.json"):
+            previous = home.read_json(session.state_file(folder, path.name.removesuffix(".patch.applied.json"))) or {}
+            if previous.get("status") == PASS:
+                self.button_fixes.extend(previous.get("button_fixes", []))
+
+    def slots(self, parallel):
+        """The slots worth opening: those that hold a half-done case, slot 1, and as many more as there are independent cases for."""
+        held = {state.get("browser", 1) for _, _, state in self.waiting if state}
+        fresh = sum(state is None and independent(recipe) for _, recipe, state in self.waiting)
+        return sorted(held | set(range(1, min(parallel, max(fresh, 1)) + 1)))
+
+    def take(self, slot):
+        """The next case for this slot: one it left half done, else the first it may run."""
+        with self.lock:
+            own = next((row for row in self.waiting if row[2] and row[2].get("browser", 1) == slot), None)
+            row = own or next((row for row in self.waiting if row[2] is None and (slot == 1 or independent(row[1]))), None)
+            if row is None or self.halted:
+                return None
+            self.waiting.remove(row)
+            return row
+
+    def work(self, slot):
+        try:
+            while row := self.take(slot):
+                if not self.run_case(slot, *row):
+                    return
+        except BaseException:
+            self.halted = True                                       # the other slots end after their current case
+            raise
+
+    def executor(self, slot):
+        """(executor, True when its browser was opened by this run)."""
+        if slot not in self.started:
+            name = session.browser_name(self.sid, slot)
+            fresh = not client.alive(client.meta(name))
+            client.start(name, self.meta["workspace"], self.meta["env"], self.meta["profile"], self.headed and slot == 1)
+            self.started[slot] = DaemonExecutor(name, self.folder), fresh
+        return self.started[slot]
+
+    def store(self, case, state, result):
+        home.write_json(session.state_file(self.folder, case["id"]), state)
+        home.write_json(self.folder / "results" / f"{case['id']}.json", result)
+        self.results[case["id"]] = result
+
+    def run_case(self, slot, case, recipe, state) -> bool:
+        """Run or continue one case. False when this slot can take no other case."""
+        executor, fresh = self.executor(slot)
+        executor.case = case["id"]
+        state = state or new_state(slot)
+        if (state.get("paused") or {}).get("mode") == "drive":
+            self.results[case["id"]] = result_of(case, state)
+            return False
+        if recipe is None:
+            return self.hand_over(case, state, executor)
+        path = session.state_file(self.folder, case["id"])
+        run_case = CaseRun(case, recipe, executor, self.journal, state, lambda: home.write_json(path, state), self.stop_flag.exists,
+                           button_fixes=self.button_fixes)
+        if state["status"] == PAUSED and not self.repaired(case, run_case):
+            self.results[case["id"]] = run_case.result()
+            return False
+        if fresh and state["cursor"]:                                # a new browser has none of the screens a half-done case left open
+            self.journal.add("restart", case=case["id"], reason="the browser was closed", cursor=state["cursor"])
+            state.update({**new_state(slot), "patches": state["patches"], "repairs": state["repairs"]})
+        run_case.save()
+        self.report(f"case {case['id']}: running")
+        result = run_case.run()
+        if result["status"] == PASS:
+            self.button_fixes.extend(state.get("button_fixes", []))
+        self.store(case, state, result)
+        self.report(f"case {case['id']}: {result['status']}" + (f" ({result['reason']})" if result["reason"] and result["status"] != PASS else ""))
+        if result["status"] == PAUSED:
+            home.write_json(session.request_file(self.folder, case["id"]), result["paused"])
+        return result["status"] != PAUSED
+
+    def hand_over(self, case, state, executor) -> bool:
+        """A case without a script waits for the AI, on the browser as it is."""
+        if self.stop_flag.exists():
+            state.update(status=STOPPED, reason="stopped by the user")
+            self.store(case, state, result_of(case, state))
+            return False
+        request = drive_request(case, executor)
+        state, result = drive.waiting(case, request)
+        home.write_json(session.state_file(self.folder, case["id"]), state)
+        home.write_json(session.request_file(self.folder, case["id"]), request)
+        self.journal.add("paused", case=case["id"], command="drive", mode="drive")
+        self.report(f"case {case['id']}: no script, waiting for the AI to drive it")
+        self.results[case["id"]] = result
+        return False
+
+    def repaired(self, case, run_case) -> bool:
+        """Apply the repair the agent wrote. False when there is none or it is not allowed."""
+        patch = take_patch(self.folder, case["id"]) if self.resume else None
+        if patch is None:
+            return False
+        try:
+            run_case.resume(patch)
+        except ValueError as error:
+            self.journal.add("patch-rejected", case=case["id"], reason=str(error))
+            home.write_json(self.folder / "repair" / f"{case['id']}.rejected.json", {"reason": str(error)})
+            return False
+        return True
+
+
+def run(sid, folder, meta, analysis, only=None, headed=False, resume=False, parallel=1, report=print):
+    """Run every approved case that has no final result yet, on up to `parallel` browsers. Returns ({case_id: result}, {case id: why it was
+    left out}). A paused case holds its browser. A case left out is not tested: the session is not complete until it is."""
     cases, left_out = approved(folder, analysis, only)
     if left_out:
         report(f"Not run ({len(left_out)}): " + ", ".join(left_out) + ". Their recipe changed after approval.")
-    name = browser_name(sid)
-    fresh = not client.alive(client.meta(name))                     # a new browser has none of the screens a half-done case left open
-    client.start(name, meta["workspace"], meta["env"], meta["profile"], headed)
-    executor = DaemonExecutor(name, folder)
-    journal = Journal(folder / "journal.jsonl")
-    stop_flag = folder / "stop"
-    results = {}
-    button_fixes = []
-    # Only cases with an agent patch can teach a correction. Most sessions never have one.
-    for path in (folder / "repair").glob("*.patch.applied.json"):
-        previous = home.read_json(session.state_file(folder, path.name.removesuffix(".patch.applied.json"))) or {}
-        if previous.get("status") == PASS:
-            button_fixes.extend(previous.get("button_fixes", []))
-    for case, recipe in cases:
-        path = session.state_file(folder, case["id"])
-        state = home.read_json(path) or new_state()
-        if state["status"] not in (RUNNING, PAUSED):
-            results[case["id"]] = home.read_json(folder / "results" / f"{case['id']}.json")
-            continue
-        executor.case = case["id"]
-        if (state.get("paused") or {}).get("mode") == "drive":
-            results[case["id"]] = result_of(case, state)
-            return results, left_out
-        if recipe is None:
-            if stop_flag.exists():
-                state.update(status=STOPPED, reason="stopped by the user")
-                results[case["id"]] = result_of(case, state)
-                home.write_json(path, state)
-                home.write_json(folder / "results" / f"{case['id']}.json", results[case["id"]])
-                break
-            request = drive_request(case, executor)
-            state, result = drive.waiting(case, request)
-            home.write_json(path, state)
-            home.write_json(session.request_file(folder, case["id"]), request)
-            journal.add("paused", case=case["id"], command="drive", mode="drive")
-            report(f"case {case['id']}: no script, waiting for the AI to drive it")
-            results[case["id"]] = result
-            return results, left_out
-        run_case = CaseRun(case, recipe, executor, journal, state, lambda s=state, p=path: home.write_json(p, s), stop_flag.exists,
-                           button_fixes=button_fixes)
-        if state["status"] == PAUSED:
-            patch = take_patch(folder, case["id"]) if resume else None
-            if patch is None:
-                results[case["id"]] = run_case.result()
-                return results, left_out
+    job = SessionRun(sid, folder, meta, cases, headed, resume, report)
+    slots = job.slots(parallel) if job.waiting else []
+    if len(slots) < 2:
+        for slot in slots:
+            job.work(slot)
+    else:
+        with ThreadPoolExecutor(len(slots)) as pool:
+            workers = [pool.submit(job.work, slot) for slot in slots]
             try:
-                run_case.resume(patch)
-            except ValueError as error:
-                journal.add("patch-rejected", case=case["id"], reason=str(error))
-                home.write_json(folder / "repair" / f"{case['id']}.rejected.json", {"reason": str(error)})
-                results[case["id"]] = run_case.result()
-                return results, left_out
-        if fresh and state["cursor"]:
-            journal.add("restart", case=case["id"], reason="the browser was closed", cursor=state["cursor"])
-            state.update({**new_state(), "patches": state["patches"], "repairs": state["repairs"]})
-        report(f"case {case['id']}: running")
-        result = run_case.run()
-        if result["status"] == PASS:
-            button_fixes.extend(state.get("button_fixes", []))
-        home.write_json(folder / "results" / f"{case['id']}.json", result)
-        results[case["id"]] = result
-        report(f"case {case['id']}: {result['status']}" + (f" ({result['reason']})" if result["reason"] and result["status"] != PASS else ""))
-        if result["status"] == PAUSED:
-            home.write_json(session.request_file(folder, case["id"]), result["paused"])
-            return results, left_out
-    return results, left_out
+                for worker in workers:
+                    worker.result()
+            finally:
+                job.halted = True
+    return {case["id"]: job.results[case["id"]] for case, _ in cases if case["id"] in job.results}, left_out

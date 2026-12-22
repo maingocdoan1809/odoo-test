@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -106,16 +107,18 @@ class Journal:
     def __init__(self, path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.Lock()                     # cases that run side by side share one journal
         self.seq = len(self.events())
 
     def events(self):
         return read_journal(self.path)
 
     def add(self, event, **details):
-        self.seq += 1
-        row = {"seq": self.seq, "at": time.strftime(STAMP), "event": event, **details}
-        with self.path.open("a", encoding="utf-8", newline="\n") as stream:
-            stream.write(json.dumps(row, ensure_ascii=False) + "\n")
-            stream.flush()
-            os.fsync(stream.fileno())
+        with self.lock:
+            self.seq += 1
+            row = {"seq": self.seq, "at": time.strftime(STAMP), "event": event, **details}
+            with self.path.open("a", encoding="utf-8", newline="\n") as stream:
+                stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
         return row
