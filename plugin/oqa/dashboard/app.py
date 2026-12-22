@@ -204,9 +204,12 @@ class Handler(BaseHTTPRequestHandler):
     def live_picture(self, folder, case_id):
         """A screenshot of the browser of a case as it is now: what the evidence panel shows while it runs."""
         state = home.read_json(session.state_file(folder, home.valid_name(case_id))) if case_id else None
+        name = session.browser_name(folder.name, (state or {}).get("browser", 1))
+        if not client.idle(client.meta(name)):                       # never queue pictures behind a long command: they would slow the run
+            return self.fail("No browser is open for this session, or it is busy", 404)
         try:
-            path = client.call(session.browser_name(folder.name, (state or {}).get("browser", 1)), "capture", {"name": "live"}, timeout=15)["path"]
-        except OqaError:
+            path = client.call(name, "capture", {"name": "live"}, timeout=15)["path"]
+        except (OqaError, OSError):
             return self.fail("No browser is open for this session", 404)
         self.send_bytes(200, Path(path).read_bytes(), "image/png")
 

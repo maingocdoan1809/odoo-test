@@ -9,6 +9,7 @@ import json
 import os
 import secrets
 import time
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -17,6 +18,20 @@ from ..home import Journal
 from .live import open_live
 
 IDLE_SECONDS = 2 * 60 * 60
+
+
+class Server(HTTPServer):
+    request_queue_size = 64                                          # callers wait here while an operation runs
+
+
+def window_closed(live) -> bool:
+    """The user closed the window, or Chromium crashed: this process has nothing left to drive."""
+    browser = getattr(live, "browser", None)
+    if browser is None:
+        return False
+    with suppress(Exception):
+        live.page.wait_for_timeout(1)                                # lets Playwright hear about it
+    return not browser.is_connected() or live.page.is_closed()
 
 
 def serve(live, out: Path, name):
@@ -31,6 +46,9 @@ def serve(live, out: Path, name):
             state["stop"] = True
             return {"closed": name}
         if method == "reset":                                       # a new case starts on the first account and tab
+            state["stop"] = window_closed(live)
+            if state["stop"]:
+                raise RuntimeError("the browser window was closed")
             getattr(getattr(live, "o", None), "home_identity", lambda: None)()
             return {"reset": name}
         if method == "button_context":
@@ -46,6 +64,7 @@ def serve(live, out: Path, name):
             commands.add("command", **meta, op=params.get("op") or params["command"], input=request["args"])
             started = time.monotonic()
             reply = live.dispatcher.execute(request)
+            state["stop"] = not reply["ok"] and window_closed(live)
             commands.add("output", **meta, ms=round((time.monotonic() - started) * 1000), ok=reply["ok"], code=reply["code"], message=reply["message"], data=reply["data"],
                          expected=reply["expected"], actual=reply["actual"], evidence=reply["evidence"])
             return reply
@@ -71,7 +90,7 @@ def serve(live, out: Path, name):
             self.wfile.write(data)
             state["last"] = time.time()
 
-    server = HTTPServer(("127.0.0.1", 0), Handler)
+    server = Server(("127.0.0.1", 0), Handler)
     server.timeout = 1
     home.write_json(out / "daemon.json", {"pid": os.getpid(), "port": server.server_port, "token": token, "name": name,
                                           "ws": live.ws, "env": live.env, "profile": live.profile, "out": str(out)}, private=True)
@@ -80,7 +99,8 @@ def serve(live, out: Path, name):
             server.handle_request()
     finally:
         server.server_close()
-        (out / "daemon.json").unlink(missing_ok=True)
+        if (home.read_json(out / "daemon.json") or {}).get("token") == token:          # another browser may have taken the name
+            (out / "daemon.json").unlink(missing_ok=True)
 
 
 def main(argv=None):

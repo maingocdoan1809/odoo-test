@@ -4,8 +4,9 @@ import re
 import time
 from contextlib import contextmanager, suppress
 
+from .. import OqaError
 from .downloads import DownloadedFile, FileChecks
-from .errors import ExpectFailed, ToolError, _num, norm
+from .errors import ExpectFailed, ToolError, norm, number_on_screen
 from .field_reasons import impossible_value, missing_column
 from .js import CALENDAR_POPOVER, CELL_VALUE, IMPORT_PREVIEW, IMPORT_READY, QUIET, RECORDS, RECORD_VIEWS, TOP_LEVEL
 from .view_checks import ViewChecks
@@ -165,8 +166,30 @@ class Expects(ViewChecks, FileChecks):
         self._check("field_state", f"{name}: {wanted}", targets)
         return actual
 
-    def _number(self, value):
-        return self.data._parse_number(value) if hasattr(self, "data") else _num(value, monetary=True)
+    def _separators(self):
+        """(decimal point, thousands separator) of the signed-in user's language, which is how Odoo writes every number on screen."""
+        code = (getattr(self.rpc, "user_context", None) or {}).get("lang") or "en_US"
+        known = self.__dict__.setdefault("_number_formats", {})
+        if code not in known:
+            try:
+                rows = self.rpc.search_read("res.lang", [["code", "=", code]], ["decimal_point", "thousands_sep"], limit=1)
+            except OqaError as error:
+                raise ToolError(f"Cannot read how {code} writes numbers: {error}", self.diagnose()) from error
+            row = rows[0] if rows else {}
+            known[code] = row.get("decimal_point") or ".", row.get("thousands_sep", ",") or ""
+        return known[code]
+
+    def _number(self, value, monetary=True):
+        if not re.search(r"\d", str(value)):
+            return None
+        return number_on_screen(value, *self._separators(), monetary=monetary)
+
+    def _same_number(self, actual, expected):
+        """A number is compared as a number: `1.500,00` on a Vietnamese screen is 1500."""
+        if type(expected) in (int, float):
+            return self._number(actual) == expected
+        wanted = self._number(expected, monetary=False)
+        return wanted is not None and self._number(actual, monetary=False) == wanted
 
     def expect_field(self, name, equals=None, contains=None, matches=None, empty=None, *, widget=None):
         deadline = time.time() + min(2.0, FIND_S)
@@ -184,8 +207,7 @@ class Expects(ViewChecks, FileChecks):
                     formatted = self.data.format_date(equals, with_time=isinstance(equals, dt.datetime))
                     ok = actual in (norm(formatted), norm(equals))
                 else:
-                    amount = self._number(actual) if type(equals) in (int, float) else _num(actual)
-                    ok = actual == norm(equals) or (amount is not None and amount == _num(equals))
+                    ok = actual == norm(equals) or self._same_number(actual, equals)
             elif contains is not None:
                 want = f"contains {contains!r}"
                 ok = norm(contains).lower() in actual.lower()
@@ -215,7 +237,7 @@ class Expects(ViewChecks, FileChecks):
         while time.time() < end:
             for root, where in roots:
                 loc = root.get_by_text(text, exact=False)
-                shown = next((loc.nth(i) for i in range(min(loc.count(), 10)) if loc.nth(i).is_visible()), None)
+                shown = next((loc.nth(i) for i in range(loc.count()) if loc.nth(i).is_visible()), None)
                 if shown:
                     self._check("text", f"shows {text!r}{where}", [shown], expected=text if isinstance(text, str) else None)
                     return
@@ -483,11 +505,10 @@ class Expects(ViewChecks, FileChecks):
         elif field:
             found = self.visible(f".o_field_widget[name='{field}']", self.scope(), timeout=0.5)
         else:
-            loc = self.page.get_by_text(text, exact=False)
-            found = [loc.nth(i) for i in range(min(loc.count(), 5)) if loc.nth(i).is_visible()]
+            found = self.page.get_by_text(text, exact=False).locator("visible=true").all()          # hidden copies may come first
         what = button or field or text
         if found:
-            self.shot(f"{what!r} is visible", found, ok=False)
+            self.shot(f"{what!r} is visible", found[:5], ok=False)
             raise ExpectFailed(f"{what!r} is visible but should not be", "absent", "visible")
         area = self.visible(".o_form_statusbar, .o_control_panel, .o_form_view, .o_content", self.page, timeout=0)[:1]
         self._check("absent", f"{what!r} not visible ✓", area)

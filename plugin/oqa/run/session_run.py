@@ -109,6 +109,7 @@ class SessionRun:
         self.sid, self.folder, self.meta, self.headed, self.resume, self.report = sid, folder, meta, headed, resume, report
         self.journal, self.stop_flag, self.lock = Journal(folder / "journal.jsonl"), folder / "stop", threading.Lock()
         self.results, self.button_fixes, self.waiting, self.started, self.halted = {}, [], [], {}, False
+        self.used = set()                                                # slots whose browser already ran a case
         self.working = 0                                                 # slots in the middle of a case
         for case, recipe in cases:
             state = home.read_json(session.state_file(folder, case["id"]))
@@ -169,13 +170,34 @@ class SessionRun:
             raise
 
     def executor(self, slot):
-        """(executor, True when its browser was opened by this run)."""
+        """(executor, True when its browser was opened by this run). A browser that closed since the last case is opened again, so losing it
+        costs one case and not all that follow."""
+        name = session.browser_name(self.sid, slot)
+        if slot in self.started and not client.alive(client.meta(name)):
+            self.reopen(slot)
         if slot not in self.started:
-            name = session.browser_name(self.sid, slot)
             fresh = not client.alive(client.meta(name))
             client.start(name, self.meta["workspace"], self.meta["env"], self.meta["profile"], self.headed and slot == 1)
             self.started[slot] = DaemonExecutor(name, self.folder), fresh
         return self.started[slot]
+
+    def reopen(self, slot):
+        self.report(f"browser {slot} was closed: opening a new one")
+        self.journal.add("browser-lost", browser=slot)
+        del self.started[slot]
+        self.used.discard(slot)
+
+    def ready(self, slot, new_case):
+        """The executor for a case. A new case starts on the first account and tab of a browser that was used before."""
+        executor, fresh = self.executor(slot)
+        if new_case and (slot in self.used or not fresh):
+            try:
+                executor.reset()
+            except (OqaError, OSError):                                  # the window is gone although its process still answered
+                self.reopen(slot)
+                executor, fresh = self.executor(slot)
+        self.used.add(slot)
+        return executor, fresh
 
     def store(self, case, state, result):
         home.write_json(session.state_file(self.folder, case["id"]), state)
@@ -184,10 +206,8 @@ class SessionRun:
 
     def run_case(self, slot, case, recipe, state) -> bool:
         """Run or continue one case. False when this slot can take no other case."""
-        executor, fresh = self.executor(slot)
+        executor, fresh = self.ready(slot, state is None)
         executor.case = case["id"]
-        if state is None and not fresh:
-            executor.reset()
         state = state or new_state(slot)
         if (state.get("paused") or {}).get("mode") == "drive":
             self.results[case["id"]] = result_of(case, state)
@@ -256,6 +276,19 @@ class SessionRun:
             home.write_json(self.folder / "repair" / f"{case['id']}.rejected.json", {"reason": str(error)})
             return False
         return True
+
+
+def whole_session(folder, analysis, results, left_out=()):
+    """Every result the session has, in workbook order: `results` of this run, and what earlier runs stored for the cases it did not touch."""
+    rows, covered = [], set(session.scope(folder, analysis)) - set(left_out)
+    for case in (c for c in analysis["cases"] if c["id"] in covered):
+        state = home.read_json(session.state_file(folder, case["id"])) or {}
+        result = results.get(case["id"])
+        if not result and state.get("status", RUNNING) != RUNNING:
+            result = home.read_json(folder / "results" / f"{case['id']}.json") if state["status"] != PAUSED else None
+            result = result or result_of(case, state)
+        rows += [result] if result else []
+    return rows
 
 
 def run(sid, folder, meta, analysis, only=None, headed=False, resume=False, parallel=1, report=print):

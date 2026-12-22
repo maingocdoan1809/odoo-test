@@ -45,7 +45,7 @@ def fake_browser(monkeypatch, ready_home):
         out = client.directory(name)
         out.mkdir(parents=True, exist_ok=True)
         live = type("Live", (), {"ws": "rtd", "env": "main", "profile": "admin", "page": FakePage(), "dispatcher": FakeDispatcher(script)})()
-        thread = threading.Thread(target=daemon.serve, args=(live, out, name), daemon=True)
+        thread = threading.Thread(target=daemon.serve, args=(live, out, name), name=name, daemon=True)
         thread.start()
         while not (out / "daemon.json").is_file():
             thread.join(0.02)

@@ -29,9 +29,20 @@ def meta(name):
     return home.read_json(directory(name) / "daemon.json")
 
 
-def alive(info) -> bool:
+def idle(info) -> bool:
+    """The browser answers now: it is not in the middle of an operation."""
     try:
         return bool(info) and send(info, "ping", {}, 2).get("pid") == info["pid"]
+    except (OSError, ValueError, http.client.HTTPException, OqaError):
+        return False
+
+
+def alive(info) -> bool:
+    """The browser is open. It does one thing at a time, so one that accepts the connection and does not answer yet is busy, not closed."""
+    try:
+        return bool(info) and send(info, "ping", {}, 2).get("pid") == info["pid"]
+    except TimeoutError:
+        return True
     except (OSError, ValueError, http.client.HTTPException, OqaError):
         return False
 
@@ -39,6 +50,10 @@ def alive(info) -> bool:
 def send(info, method, params, timeout):
     connection = http.client.HTTPConnection("127.0.0.1", info["port"], timeout=timeout)
     try:
+        try:
+            connection.connect()
+        except TimeoutError as error:                               # nobody listens (Windows is slow to say so): not the same as a slow answer
+            raise ConnectionRefusedError(f"port {info['port']} does not accept connections") from error
         connection.request("POST", "/call", json.dumps({"method": method, "params": params}).encode(),
                            {"X-OQA-Token": info["token"], "Content-Type": "application/json"})
         answer = json.loads(connection.getresponse().read())
