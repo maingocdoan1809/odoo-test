@@ -7,7 +7,7 @@ export type Counts={PASS:number;FAIL:number;BLOCKED:number;STOPPED:number};
 export type SessionInfo={id:string;workspace:string;source:string;analysis:string;created:number;phase:Phase;mode:'live'|'done'|'passed'|'ready';counts:Counts};
 export type AnalysisInfo={id:string;file:string;created:number;analysed:boolean;total:number|null;cases:number;ready:number;needsInfo:number};
 export type WorkspaceInfo={
- name:string;url:string;db:string;login:string;lang:string;envs:string[];profiles:string[];sourceDir:string;bdRoots:string[];
+ name:string;url:string;db:string;login:string;lang:string;envs:string[];profiles:string[];logins:Record<string,string>;sourceDir:string;bdRoots:string[];
  sitemap:{builtAt:string;actions:number}|null;sessions:SessionInfo[];analyses:AnalysisInfo[];
 };
 export type RequestInfo={

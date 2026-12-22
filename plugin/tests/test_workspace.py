@@ -65,3 +65,23 @@ def test_dashboard_mode_opens_the_dashboard_on_the_create_page_and_returns(ready
     assert opened == ["#/new"] and "http://127.0.0.1:8787/#/new" in out and "oqa workspace check" in out
     assert main(["workspace", "create", "--mode", "dashboard", "--no-browser"]) == 0
     assert opened[-1] is None                                                                          # --no-browser prints the URL only
+
+
+def test_update_keeps_the_password_and_adds_a_second_profile(ready_home, odoo):
+    workspace.create("rtd", odoo.url, odoo.db, odoo.login, "secret")
+    workspace.update("rtd", url=odoo.url + "/")
+    workspace.update("rtd", login=odoo.login, password="secret", profile="english")
+    data = workspace.load("rtd")
+    assert data["envs"]["main"]["url"] == odoo.url and set(data["profiles"]) == {"admin", "english"}
+    assert home.read_json(ready_home / "secrets.json") == {"rtd/main/admin": "secret", "rtd/main/english": "secret"}
+
+
+def test_update_with_a_wrong_password_changes_nothing(ready_home, odoo):
+    workspace.create("rtd", odoo.url, odoo.db, odoo.login, "secret")
+    before = (ready_home / "workspaces" / "rtd" / "workspace.json").read_text()
+    with pytest.raises(OqaError, match="refused"):
+        workspace.update("rtd", password="wrong")
+    with pytest.raises(OqaError, match="needs a login and a password"):
+        workspace.update("rtd", login="other", profile="english")
+    assert (ready_home / "workspaces" / "rtd" / "workspace.json").read_text() == before
+    assert home.read_json(ready_home / "secrets.json") == {"rtd/main/admin": "secret"}

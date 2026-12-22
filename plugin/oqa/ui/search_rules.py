@@ -41,7 +41,12 @@ class SearchRules:
             yield only_visible(o, SECTIONS[kind], o.page, f"{kind} section")
         finally:
             if toggle.count() and toggle.get_attribute("aria-expanded") == "true":
-                o._click_target(toggle)
+                try:
+                    o._click_target(toggle)
+                except Exception:
+                    # A dialog Odoo raised over the menu (the record is gone, say) stays for the check that follows.
+                    if not o.visible(MODAL, o.page, timeout=0):
+                        raise
 
     def _named_search_item(self, items, label, description):
         matches = [item for item in items if norm(item.inner_text()) == norm(label)]
@@ -249,6 +254,24 @@ class SearchRules:
             if toggle.get_attribute("aria-expanded") == "true":
                 o._click_target(toggle)
 
+    def filter_fields(self):
+        """Labels offered by the field picker of a custom filter rule. Opens the dialog, reads them and closes it again."""
+        o = self.o
+        self._ensure_list()
+        self._open_search_menu()
+        o._click_target(only_visible(o, ".o_add_custom_filter", o.page, "Custom Filter item"))
+        dialog = only_visible(o, f"{MODAL}:has({RULE})", o.page, "custom filter dialog", timeout=3)
+        o._click_target(only_visible(o, f"{RULE} .o_model_field_selector_value", dialog, "field selector"))
+        o.settle()
+        items = o.visible(f"{FIELD} .o_model_field_selector_popover_item_name", o.page)
+        labels = [norm(item.inner_text()) for item in items]
+        o.shot("Fields offered by the custom filter", items[:1])
+        o.page.keyboard.press("Escape")
+        o.settle()
+        o._click_target(only_visible(o, ".modal-header .btn-close", dialog, "close the dialog"))
+        o.settle()
+        return labels
+
     def where(self, field, operator, value):
         """Apply a single custom search rule with a text or numeric input."""
         self.where_rules([(field, operator, value)])
@@ -356,8 +379,8 @@ class SearchRules:
             return [{"label": norm(row.inner_text()), "selected": row.get_attribute("aria-checked") == "true"}
                     for row in self._favorite_rows(menu)]
 
-    def save_favorite(self, name, *, default=False):
-        """Save the current search as a private favorite, optionally as a default filter."""
+    def save_favorite(self, name, *, default=False, shared=False):
+        """Save the current search as a favorite: private unless shared, optionally as a default filter."""
         o = self.o
         name = norm(name)
         if type(default) is not bool:
@@ -381,6 +404,11 @@ class SearchRules:
                 raise ToolError("Expected one default filter checkbox, found 0.", o.diagnose())
             name_input.fill(name, timeout=3000)
             default_box.set_checked(default, timeout=3000)
+            if shared:                                                    # the other box of the two
+                others = [b for b in boxes if b is not default_box]
+                if len(others) != 1:
+                    raise ToolError(f"Expected one share checkbox, found {len(others)}.", o.diagnose())
+                others[0].set_checked(True, timeout=3000)
             save = only_visible(o, ".o_save_favorite:enabled", editor, "Save favorite button")
             o.shot(f"Save search favorite {name}", [name_input, default_box])
             o._click_target(save)

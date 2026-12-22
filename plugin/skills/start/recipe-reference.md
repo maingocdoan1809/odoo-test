@@ -84,6 +84,19 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 | `download` | `label` | - | có thể ghi |
 | `expect.file` | - | `contains`, `absent`, `count`, `split` | chỉ đọc |
 | `shot` | `caption` | - | chỉ đọc |
+| `sort` | `field` | `direction` | chỉ đọc |
+| `pager` | `first` | `last` | chỉ đọc |
+| `group_by` | `field` | - | chỉ đọc |
+| `filter.fields` | - | - | chỉ đọc |
+| `favorite` | `label` | `enabled` | có thể ghi |
+| `favorite.save` | `label` | `default`, `shared` | có thể ghi |
+| `favorite.delete` | `label` | - | có thể ghi |
+| `press` | `key` | `times` | có thể ghi |
+| `expect.tooltip` | `text`, `contains` | - | chỉ đọc |
+| `export.fields` | - | - | chỉ đọc |
+| `export.add_all` | - | - | chỉ đọc |
+| `window` | `number` | - | chỉ đọc |
+| `account` | `profile` | - | chỉ đọc |
 
 ## Giá trị khi điền (`set`, `line.set`)
 
@@ -107,7 +120,12 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 - **Tệp đính kèm**: `upload {"name": "attachment_ids", "file": "<đường dẫn tuyệt đối>"}`.
 - **Nút trong một dòng của danh sách** (Restore, Validate...): `row.click {"text": "<chữ của dòng>", "label": "<nút>"}`.
 - **Màn hình tự viết, không có field Odoo**: `label.fill` cho ô chữ và `label.choose` cho ô chọn bản ghi, danh sách xổ xuống hoặc nhóm nút tròn (ví dụ chọn màu trong hộp "Configure your product"), tìm theo nhãn đang hiện.
-- **File tải về**: `download {"label": "<nút>"}` rồi `expect.file {"contains": ["..."], "absent": ["..."]}`. Đọc được `.xlsx`, `.csv`, `.docx` và `.zip`. Với `.zip`: `count` là số file, `split` là danh sách chữ mà mỗi file chứa đúng một.
+- **Sắp xếp, phân trang, nhóm**: `sort {"field": "<cột>", "direction": "descending"}`, `pager {"first": 1, "last": 2}` đổi số record mỗi trang, `group_by {"field": "<field>"}` là "Custom Group". `group` chỉ dùng cho thẻ group có sẵn.
+- **Bộ lọc yêu thích**: `favorite.save {"label": "...", "default": true}`, `favorite {"label": "..."}` bật lại, `favorite.delete {"label": "..."}`.
+- **Bàn phím và tooltip**: `press {"key": "Tab", "times": 5}` trả về phần tử đang focus sau mỗi lần bấm. `expect.tooltip {"text": "<chữ để di chuột vào>", "contains": "<chữ trong tooltip>"}`.
+- **Hai tab, hai tài khoản**: `window {"number": 2}` mở tab thứ hai trên màn hình đang xem, `window {"number": 1}` quay lại. `account {"profile": "english"}` đăng nhập tài khoản khác của workspace (thêm bằng nút Sửa hoặc `oqa workspace update`), `account {"profile": "admin"}` quay về. Case mới luôn bắt đầu ở tài khoản và tab đầu.
+- **Hộp export**: mở bằng `action-menu`, `export.fields` đọc field bên trái và bên phải, `export.add_all` chuyển hết sang bên phải, rồi `download`.
+- **File tải về**: `download {"label": "<nút>"}` rồi `expect.file {"contains": ["..."], "absent": ["..."]}`. Đọc được `.xlsx`, `.csv`, `.docx` và `.zip`. `count` luôn là số file, không phải số dòng. Với `.zip`: `split` là danh sách chữ mà mỗi file chứa đúng một.
 - **Tab ẩn**: `tab {"name": "<tên tab>"}`. Danh sách con trong tab đóng được mở tự động khi thao tác.
 
 ## Script một phần

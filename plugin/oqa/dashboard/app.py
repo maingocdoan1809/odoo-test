@@ -10,7 +10,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .. import home, process, session, workspace
+from .. import home, session, workspace
+from ..browser import process
 from ..browser import client
 from ..errors import PAUSED, OqaError
 from ..run import report as report_file
@@ -278,6 +279,11 @@ class Handler(BaseHTTPRequestHandler):
             if not bd_store.roots(name):
                 raise OqaError("Register a Basic Design file or folder first.")
             return inbox.create("bd", {"workspace": name})
+        if action == "update":
+            body = self.json_body()
+            data = workspace.update(name, body.get("url", ""), body.get("db", ""), body.get("login", ""), body.get("password", ""),
+                                    profile=body.get("profile") or "admin")
+            return {"workspace": data["name"], "odooVersion": data["odoo_version"]}
         if action == "check":
             return {"checks": workspace.check(name)}
         if action == "sitemap":

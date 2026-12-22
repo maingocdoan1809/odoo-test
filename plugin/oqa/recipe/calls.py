@@ -1,7 +1,7 @@
 """How each recipe operation calls the Odoo UI library (`o.*`), and the argument checks done before it is called."""
 import os
 
-from .ops import BOOLEAN, FIELD, IDENT, ONE_OF, TECHNICAL, TEXT_LISTS, check_text_lists
+from .ops import BOOLEAN, FIELD, IDENT, ONE_OF, TECHNICAL, TEXT_LISTS, check_new_args, check_text_lists
 
 # Each leaf is a fixed OQA API method, its positional argument names, and its
 # allowed keyword arguments. Neither the HTTP caller nor JSONL can choose a method.
@@ -47,6 +47,19 @@ CALLS = {
     "download": ("o.download_file", ("label",), ()),
     "expect.file": ("o.expect_file", (), ("contains", "absent", "count", "split")),
     "shot": ("o.shot", ("caption",), ()),
+    "sort": ("o.list.sort", ("field",), ("direction",)),
+    "pager": ("o.list.page_to", ("first",), ("last",)),
+    "group_by": ("o.list.group_by", ("field",), ()),
+    "filter.fields": ("o.list.filter_fields", (), ()),
+    "favorite": ("o.list.favorite", ("label",), ("enabled",)),
+    "favorite.save": ("o.list.save_favorite", ("label",), ("default", "shared")),
+    "favorite.delete": ("o.list.delete_favorite", ("label",), ()),
+    "press": ("o.press", ("key",), ("times",)),
+    "expect.tooltip": ("o.expect_tooltip", ("text", "contains"), ()),
+    "export.fields": ("o.export_fields", (), ()),
+    "export.add_all": ("o.export_add_all", (), ()),
+    "window": ("o.window", ("number",), ()),
+    "account": ("o.account", ("profile",), ()),
 }
 _VALUES = {"set", "line.set", "line.add"}
 
@@ -82,6 +95,7 @@ def call_for(name, args):
         raise ValueError(f"{name} requires exactly one of {', '.join(sorted(ONE_OF[name]))}")
     if name in TEXT_LISTS:
         check_text_lists(name, args)
+    check_new_args(name, args)
     values = args.get("values", {})
     if name in _VALUES and (not isinstance(values, dict) or ("values" not in args and name == "set") or
                             any(not FIELD.fullmatch(key) or key in {*positional, *optional} for key in values)):

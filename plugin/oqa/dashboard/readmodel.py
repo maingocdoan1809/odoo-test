@@ -95,7 +95,8 @@ def workspace_summary(name) -> dict:
     maps = sorted(home.workspace_dir(name).glob("sitemap.*.json"))
     built = home.read_json(maps[0]) if maps else None
     return {"name": name, "url": target["url"], "db": target["db"], "login": login, "lang": data["lang"], "envs": list(data["envs"]),
-            "profiles": list(data["profiles"]), "sourceDir": data.get("source_dir", ""), "bdRoots": data["bd_roots"],
+            "profiles": list(data["profiles"]),
+            "logins": {key: value.get("login", "") for key, value in data["profiles"].items()}, "sourceDir": data.get("source_dir", ""), "bdRoots": data["bd_roots"],
             "sitemap": {"builtAt": built["built"], "actions": len(built["actions"])} if built else None,
             "sessions": [session_summary(f) for f in session_dirs(name)], "analyses": analysis_summaries(name)}
 

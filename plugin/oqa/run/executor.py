@@ -6,7 +6,7 @@ from ..errors import OqaError
 from ..ui.errors import norm
 
 FINDING = re.compile(r"is not visible|visible \w+ match|No unique|Expected one|Found \d+ |not found|no such|has no |cannot find", re.I)
-CHANGES_DATA = {"save", "click", "dialog.confirm", "dialog.click", "action-menu"}
+CHANGES_DATA = {"save", "click", "dialog.confirm", "dialog.click", "action-menu", "favorite.save", "favorite.delete", "press"}
 REFUSED = "refused by Odoo"
 
 
@@ -45,6 +45,9 @@ class DaemonExecutor:
         except (OqaError, OSError) as error:
             return {"status": "unknown" if op in CHANGES_DATA else "blocked", "message": f"the browser did not answer: {error}"}
         return translate(op, reply)
+
+    def reset(self):
+        client.call(self.name, "reset", timeout=60)
 
     def button_context(self, op, before, after):
         try:

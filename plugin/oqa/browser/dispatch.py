@@ -21,7 +21,7 @@ def _json_value(value):
 def command_name(command, args):
     """`row` with op `open` is the operation `row.open`."""
     leaf = args.get("op")
-    return f"{command}.{leaf}" if command in {"row", "line", "dialog", "expect", "chatter", "label"} and isinstance(leaf, str) else command
+    return f"{command}.{leaf}" if command in {"row", "line", "dialog", "expect", "chatter", "label", "filter", "favorite", "export"} and isinstance(leaf, str) else command
 
 
 class Dispatcher:
@@ -171,4 +171,6 @@ def _expected(name, args):
         return name.split(".")[1]
     if name in {"expect.rows", "expect.file"}:
         return {k: args[k] for k in ("contains", "absent", "count", "split") if k in args}
+    if name == "expect.tooltip":
+        return args["contains"]
     return next((args[k] for k in ("equals", "n", "text", "contains", "matches", "empty") if k in args), None)

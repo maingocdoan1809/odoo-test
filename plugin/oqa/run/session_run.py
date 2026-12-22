@@ -142,6 +142,8 @@ class SessionRun:
         """Run or continue one case. False when this slot can take no other case."""
         executor, fresh = self.executor(slot)
         executor.case = case["id"]
+        if state is None and not fresh:
+            executor.reset()
         state = state or new_state(slot)
         if (state.get("paused") or {}).get("mode") == "drive":
             self.results[case["id"]] = result_of(case, state)
