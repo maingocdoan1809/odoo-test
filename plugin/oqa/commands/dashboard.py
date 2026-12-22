@@ -8,12 +8,13 @@
     oqa dashboard status          is it running, is an agent listening, what waits
     oqa dashboard --browser NAME  the old live view of an exploration browser
 """
+import contextlib
 import json
 import sys
 import time
 
 from .. import home, session
-from ..dashboard import app, inbox, watch
+from ..dashboard import activity, app, inbox, watch
 from ..errors import OqaError
 from ..run import drive, looks, repair
 from .output import emit
@@ -47,6 +48,7 @@ def add_parser(sub):
     follow.add_argument("--every", type=int, default=60, help="seconds between two full comparisons of the state (default 60)")
     follow.add_argument("--take-over", action="store_true", help="listen instead of the agent that does now")
     follow.set_defaults(run=run_watch)
+    group.add_parser("hook", help="Claude Code reports a tool call here (JSON on stdin)").set_defaults(run=run_hook)
     for name, handler in (("note", run_note), ("done", run_done), ("fail", run_fail)):
         step = group.add_parser(name, help=f"report on a request: {name}")
         step.add_argument("request", nargs="?" if name == "note" else None, help="the id of the request" + (" (none: work no request asked for)" if name == "note" else ""))
@@ -130,6 +132,12 @@ def run_next(args):
 class _Missing(dict):
     def __missing__(self, key):
         return f"<{key}>"
+
+
+def run_hook(args):
+    """It runs beside every tool call of every session, so whatever is wrong stays silent."""
+    with contextlib.suppress(Exception):
+        activity.record(json.load(sys.stdin))
 
 
 def run_note(args):

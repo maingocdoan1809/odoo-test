@@ -4,6 +4,7 @@ A button that needs the AI (analyse a workbook, write recipes, repair a paused c
 Claude, Codex or agy session takes it with `oqa dashboard next`, runs the matching skill, and answers with `done` or `fail`.
 Buttons that need no AI (create a workspace, run, stop, report) never go through here.
 """
+import json
 import os
 import time
 from pathlib import Path
@@ -14,7 +15,8 @@ from .. import home
 SKILLS = {"bd": "odoo-test:bd", "analyze": "odoo-test:analyze", "answer": "odoo-test:analyze", "start": "odoo-test:start", "repair": "odoo-test:run", "look": "odoo-test:run", "review": "odoo-test:run",
           "chat": "odoo-test:dashboard"}
 CHAT_LENGTH = 4000
-KEPT_NOTES = 60
+KEPT_NOTES = 150
+NOTES_BYTES = 400_000                                   # the file is cut back to the kept notes when it is larger
 AGENT_SEEN_SECONDS = 45
 BUSY_SECONDS = 600
 
@@ -95,12 +97,22 @@ NOTE_KINDS = ("step", "thought")
 
 
 def notes_file() -> Path:
-    return home.require() / "agent-notes.json"
+    return home.require() / "agent-notes.jsonl"
 
 
 def notes() -> list[dict]:
     """What the agent said it is doing outside any request, oldest first."""
-    return home.read_json(notes_file()) or []
+    return home.read_journal(notes_file())[-KEPT_NOTES:]
+
+
+def keep_note(text, kind):
+    """One line is added at a time, because several tool calls can report at once."""
+    path = notes_file()
+    if path.is_file() and path.stat().st_size > NOTES_BYTES:
+        kept = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in notes())
+        path.write_text(kept, encoding="utf-8", newline="\n")
+    with path.open("a", encoding="utf-8", newline="\n") as stream:
+        stream.write(json.dumps({"at": time.time(), "text": text, "kind": kind}, ensure_ascii=False) + "\n")
 
 
 def note(request_id, text, kind="step"):
@@ -110,7 +122,7 @@ def note(request_id, text, kind="step"):
         raise ValueError(f"A note is one of {', '.join(NOTE_KINDS)}")
     beat()              # an agent writing notes is alive
     if not request_id:
-        home.write_json(notes_file(), [*notes(), {"at": time.time(), "text": text, "kind": kind}][-KEPT_NOTES:])
+        keep_note(text, kind)
         return None
     request = load(request_id)
     request["messages"].append({"at": time.time(), "text": text, "kind": kind})

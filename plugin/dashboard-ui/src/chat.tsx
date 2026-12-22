@@ -7,12 +7,12 @@ import CloseRounded from '@mui/icons-material/CloseRounded';
 import PsychologyRounded from '@mui/icons-material/PsychologyRounded';
 import SendRounded from '@mui/icons-material/SendRounded';
 import SmartToyRounded from '@mui/icons-material/SmartToyRounded';
-import { actions, errorText, useRefresh } from './api';
+import { actions, errorText, useShowRequest } from './api';
 import { isActive, shortTime, type Overview } from './model';
 import { titles } from './screens/shared';
 
 type Line={key:string;at:number;kind:'user'|'title'|'step'|'thought'|'answer'|'error';text:string};
-const RECENT_SECONDS=600;
+const RECENT_SECONDS=600,WORKING_SECONDS=45;
 
 // Everything said between the user and the AI, oldest first.
 function conversation(data?:Overview):Line[]{
@@ -41,19 +41,19 @@ export function AgentChat({data,about,open,onOpen}:{data?:Overview;about:string;
  const [sending,setSending]=useState(false);
  const [seen,setSeen]=useState(()=>Date.now()/1000);
  const feed=useRef<HTMLDivElement>(null);
- const refresh=useRefresh();
+ const show=useShowRequest();
  const lines=useMemo(()=>conversation(data),[data]);
- const working=data?.requests.some(r=>r.status==='running')??false;
+ const last=lines.at(-1);
+ const working=(data?.requests.some(r=>r.status==='running')??false)||(last?.kind==='step'||last?.kind==='thought')&&Date.now()/1000-last.at<WORKING_SECONDS;
  const waiting=data?.requests.some(r=>r.type==='chat'&&r.status==='pending')??false;
  const agent=data?.agent;
- const last=lines.at(-1);
- const unread=lines.filter(line=>line.at>seen&&line.kind!=='user').length;
+ const unread=lines.filter(line=>line.at>seen&&(line.kind==='answer'||line.kind==='error')).length;      // steps are too many to count
  useEffect(()=>{if(open){feed.current?.scrollTo({top:feed.current.scrollHeight});setSeen(Date.now()/1000)}},[open,last?.key]);
  const send=async()=>{
   const message=text.trim();
   if(!message||sending)return;
   setSending(true);setError('');
-  try{await actions.request('chat',{text:message,about});setText('');await refresh()}
+  try{show(await actions.request('chat',{text:message,about}));setText('')}
   catch(failure){setError(errorText(failure))}
   finally{setSending(false)}
  };
@@ -72,7 +72,7 @@ export function AgentChat({data,about,open,onOpen}:{data?:Overview;about:string;
    {working&&<p className="thought-line typing" aria-hidden="true"><span/><span/><span/></p>}
   </div>
   {agent&&!agent.connected&&!agent.busy?<Alert severity="warning">Chưa có agent. Gọi <code>/odoo-test:dashboard</code> trong Claude, Codex hoặc agy, tin nhắn sẽ chờ ở đây.</Alert>
-   :waiting&&<p className="chat-hint">{working?'AI đang làm việc khác, đọc tin của bạn ngay khi xong.':'Đang chờ AI đọc tin.'}</p>}
+   :waiting&&<p className="chat-hint">{working?'Đã gửi. AI đang làm việc khác, đọc tin của bạn ngay khi xong.':'Đã gửi. Đang chờ AI đọc tin.'}</p>}
   {error&&<Alert severity="error">{error}</Alert>}
   <form className="chat-form" onSubmit={event=>{event.preventDefault();void send()}}>
    <TextField fullWidth multiline maxRows={5} size="small" autoFocus placeholder="Nhắn cho AI" value={text} onChange={event=>setText(event.target.value)}
