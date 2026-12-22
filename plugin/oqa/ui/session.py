@@ -12,7 +12,7 @@ from . import js
 from .diagnostics import expression_values, hidden_button_reason  # noqa: F401
 from .controls import Controls, click_target, matching_buttons, matching_labels
 from .dialog import Dialog
-from .errors import NO_ANSWER, Blocked, ExpectFailed, SaveAccepted, ToolError, _num, norm  # noqa: F401 - re-exported
+from .errors import ANSWER_S, NO_ANSWER, Blocked, ExpectFailed, SaveAccepted, ToolError, _num, norm  # noqa: F401 - re-exported
 from .expect import Expects, FIND_S
 from .form_memory import FormMemory
 from .free import Free
@@ -170,6 +170,13 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
             self.page.wait_for_function(js.QUIET, timeout=timeout * 1000, polling=100)
         except Exception:
             pass
+
+    def quiet(self):
+        """Odoo is not loading anything now."""
+        try:
+            return bool(self.page.evaluate(js.QUIET))
+        except Exception:
+            return True
 
     def diagnose(self):
         try:
@@ -493,7 +500,7 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
         self.sent = True
         self._click_target(found[0])
         self.page.wait_for_timeout(150)
-        self.settle()
+        self.settle(ANSWER_S)
         if confirm is not None:
             self._answer_dialog(confirm)
         try:
@@ -586,7 +593,7 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
         copied_since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()) if original else None
         self.sent = True
         item[0].click()
-        self.settle()
+        self.settle(ANSWER_S)
         if original and original[1] is not None:
             self.remember_saved_fixture(original, copied_since=copied_since)
         if confirm is not None:

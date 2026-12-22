@@ -145,6 +145,15 @@ class CaseRun:
         self.save()
         return self.result()
 
+    def clean_up(self):
+        """Put back what other cases depend on. It says nothing about the result: a group that cannot be done (its record was never made) is left."""
+        for number, group in enumerate(self.recipe.get("cleanup", []), 1):
+            for command in group:
+                done = self.executor.perform({"id": f"cleanup{number}", "step": 0, "op": command["op"], "args": resolve(command["args"], self.state)})
+                if done["status"] != "ok":
+                    self.journal.add("cleanup-left", case=self.case["id"], group=number, op=command["op"], message=done.get("message", ""))
+                    break
+
     def result(self):
         for item in self.recipe["expected"]:
             self.step(item["step"])

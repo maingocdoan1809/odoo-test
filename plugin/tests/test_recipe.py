@@ -271,3 +271,13 @@ def test_the_domain_of_expect_record_is_a_list_of_conditions(domain, fine):
     else:
         with pytest.raises(ValueError, match="domain is an Odoo domain"):
             ops.check_args("expect.record", args)
+
+
+@pytest.mark.parametrize("cleanup,wrong", [
+    ([[{"op": "discard", "args": {}}]], ""), ("x", "list of lists"), ([[]], "list of lists"), ([[{"op": "discard"}]], "keys must be"),
+    ([[{"op": "teleport", "args": {}}]], "unknown operation"), ([[{"op": "expect.text", "args": {"text": "a"}}]], "no checks"),
+    ([[{"op": "row.open", "args": {"text": {"ref": "c1"}}}]], "no refs")])
+def test_a_cleanup_is_checked_like_the_script(cleanup, wrong):
+    from oqa.recipe import check
+    found = check._cleanup_problems(cleanup)
+    assert (wrong in found[0]) if wrong else found == []

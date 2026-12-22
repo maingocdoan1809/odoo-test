@@ -91,7 +91,7 @@ class SearchRules:
     def _set_search_item(self, item, enabled, description):
         o = self.o
         state = item.get_attribute("aria-checked")
-        if enabled is not None and state not in {"true", "false"}:
+        if enabled is False and state not in {"true", "false"}:
             raise ToolError(f"{description} has no checked state.", o.diagnose())
         if enabled is None or (state == "true") != enabled:
             from .search_stability import fingerprint, wait

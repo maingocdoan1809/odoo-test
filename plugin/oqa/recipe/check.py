@@ -91,7 +91,7 @@ def problems(recipe, case) -> list[str]:
 def _problems(recipe, case):
     if not isinstance(recipe, dict) or recipe.get("format") != FORMAT or recipe.get("case") != case["id"]:
         return [f"format must be {FORMAT!r} and case must be {case['id']!r}"]
-    unknown = recipe.keys() - {"format", "case", "commands", "expected", "handoff", "alone"}
+    unknown = recipe.keys() - {"format", "case", "commands", "expected", "handoff", "alone", "cleanup"}
     if unknown:
         return [f"unknown keys {sorted(unknown)}"]
     if not isinstance(recipe.get("handoff", False), (bool, dict)):
@@ -100,6 +100,9 @@ def _problems(recipe, case):
         return ["alone must say why no other case may run at the same time"]
     if case["verdict"] != "ready":
         return [f"case {case['id']} is {case['verdict']}, only ready cases get a recipe"]
+    wrong = _cleanup_problems(recipe.get("cleanup", []))
+    if wrong:
+        return wrong
     commands = recipe.get("commands")
     if not isinstance(commands, list) or not commands:
         return ["commands must be a non-empty list"]
@@ -109,6 +112,24 @@ def _problems(recipe, case):
     if last is not None:
         found += _handoff_problems(commands, checks, case["steps"], last) + _reason_problems(recipe["handoff"], checks, case["steps"], last)
     return found + _expected_problems(recipe.get("expected"), checks, case, last)
+
+
+def _cleanup_problems(groups):
+    """`cleanup` puts shared data back, whatever became of the case: lists of {op, args}, each tried on its own."""
+    if not isinstance(groups, list) or not all(isinstance(group, list) and group for group in groups):
+        return ["cleanup must be a list of lists of commands {op, args}"]
+    found = []
+    for position, command in enumerate((c for group in groups for c in group), 1):
+        if not isinstance(command, dict) or set(command) != {"op", "args"}:
+            found.append(f"cleanup command {position}: keys must be op, args")
+            continue
+        try:
+            ops.check_args(command["op"], command["args"])
+        except ValueError as error:
+            found.append(f"cleanup command {position}: {error}")
+        if ops.is_assertion(command["op"], command["args"]) or list(refs(command["args"])):
+            found.append(f"cleanup command {position}: no checks and no refs, the case is over")
+    return found
 
 
 def _handoff_problems(commands, checks, steps, last):
