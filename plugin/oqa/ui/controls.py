@@ -125,8 +125,6 @@ class Controls(LabeledInputs, Navigation):
 
     def action_items(self):
         """Read labels and availability from the active form or list Actions menu."""
-        from .js import ACTIONS_TOGGLE
-
         o = self.o
         toggles = o._actions_toggle()
         if len(toggles) != 1:

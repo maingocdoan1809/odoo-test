@@ -1,16 +1,11 @@
 """Start, find and talk to the browser daemon of a named session. No Playwright here: this runs in the CLI process."""
 import http.client
 import json
-import os
-import subprocess
-import sys
 import time
 from pathlib import Path
 
-from .. import home
+from .. import home, process
 from ..errors import MISSING, OqaError
-
-PLUGIN = Path(__file__).resolve().parents[2]
 
 
 def directory(name) -> Path:
@@ -54,13 +49,8 @@ def start(name, ws, env, profile, headed, out: Path | None = None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     for stale in ("daemon.json", "daemon-error.json"):
         (out / stale).unlink(missing_ok=True)
-    command = [str(home.venv_python()) if home.venv_python().is_file() else sys.executable, "-m", "oqa.browser.daemon",
-               "--name", name, "--ws", ws, "--env", env, "--profile", profile, "--out", str(out)] + (["--headed"] if headed else [])
-    env_vars = {**os.environ, "PYTHONPATH": os.pathsep.join([str(PLUGIN), os.environ.get("PYTHONPATH", "")]), "PYTHONUTF8": "1"}
-    flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS if os.name == "nt" else 0
-    log = (out / "daemon.log").open("ab")
-    child = subprocess.Popen(command, env=env_vars, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                             creationflags=flags, start_new_session=os.name != "nt")
+    child = process.spawn_detached("oqa.browser.daemon", "--name", name, "--ws", ws, "--env", env, "--profile", profile, "--out", str(out),
+                                   *(["--headed"] if headed else []), log=(out / "daemon.log").open("ab"))
     deadline = time.time() + 90
     while time.time() < deadline:
         info = home.read_json(out / "daemon.json")

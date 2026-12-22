@@ -54,7 +54,7 @@ plugin/
   plugin.json  bootstrap.py  bin/oqa, oqa.cmd
   skills/<tên>/SKILL.md                        (chưa viết)
   oqa/
-    cli.py  home.py  errors.py  session.py  workspace.py
+    cli.py  home.py  errors.py  process.py  session.py  workspace.py
     commands/    mỗi nhóm lệnh một file, chỉ đọc đối số rồi gọi module khác
     testcase/    đọc Excel (ô gộp), schema và kiểm tra analysis.json
     recipe/      thao tác cho phép, kiểm tra recipe, digest

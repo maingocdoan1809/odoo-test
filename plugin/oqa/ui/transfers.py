@@ -2,7 +2,8 @@
 import re
 
 from .downloads import capture_download
-from .errors import ToolError, norm
+from .elements import only_visible
+from .errors import ToolError, exact_text, norm
 from .js import IMPORT_PREVIEW
 
 IMPORT_COLUMN = ".o_import_file_column_cell > .fw-bold"
@@ -10,16 +11,9 @@ EXPORT = ".o_export_data_dialog"
 EXPORT_ROWS = ".o_right_field_panel .o_export_field"
 
 
-def _one(o, selector, root, description, *, timeout=1):
-    items = o.visible(selector, root, timeout=timeout)
-    if len(items) != 1:
-        raise ToolError(f"Expected one {description}, found {len(items)}.", o.diagnose())
-    return items[0]
-
-
 class ImportMapping:
     def _import_preview(self):
-        return _one(self.o, IMPORT_PREVIEW, self.o.page, "import preview")
+        return only_visible(self.o, IMPORT_PREVIEW, self.o.page, "import preview")
 
     def _import_rows(self):
         return self.o.visible(f"tbody tr:has({IMPORT_COLUMN})", self._import_preview(), timeout=0)
@@ -46,7 +40,7 @@ class ImportMapping:
         """Map a file header or zero-based column index to a visible Odoo field label."""
         o = self.o
         row = self._import_column(column)
-        toggle = _one(o, ".o_select_menu_toggler", row, "import mapping control")
+        toggle = only_visible(o, ".o_select_menu_toggler", row, "import mapping control")
         if field is None:
             clear = o.visible(".o_select_menu_toggler_clear", toggle, timeout=0)
             if clear:
@@ -61,14 +55,13 @@ class ImportMapping:
         menu_id = row.locator(".o_select_menu").get_attribute("data-id")
         if not str(menu_id).isdecimal():
             raise ToolError(f"Import column {column!r} has no identifiable menu.", o.diagnose())
-        menu = _one(o, f'.o_select_menu_menu:has(.o_select_menu_searchbox[data-id="{menu_id}"])',
+        menu = only_visible(o, f'.o_select_menu_menu:has(.o_select_menu_searchbox[data-id="{menu_id}"])',
                     o.page, "import field menu")
-        search = _one(o, "input", menu, "import field search")
+        search = only_visible(o, "input", menu, "import field search")
         search.fill(str(field), timeout=3000)
         from playwright.sync_api import TimeoutError as BrowserTimeout
 
-        option_set = menu.locator(".o_select_menu_item:visible").filter(
-            has_text=re.compile(r"^\s*" + r"\s+".join(map(re.escape, norm(field).split())) + r"\s*$"))
+        option_set = menu.locator(".o_select_menu_item:visible").filter(has_text=exact_text(field))
         try:
             option_set.first.wait_for(timeout=3000)
         except BrowserTimeout:
@@ -110,7 +103,7 @@ class ImportMapping:
 
 class ExportConfiguration:
     def _export_root(self):
-        return _one(self.o, f".modal:not(.o_inactive_modal) {EXPORT}", self.o.page, "export dialog body")
+        return only_visible(self.o, f".modal:not(.o_inactive_modal) {EXPORT}", self.o.page, "export dialog body")
 
     def export_columns(self):
         """Read the technical field paths in export order."""
@@ -122,12 +115,12 @@ class ExportConfiguration:
         parts = field.split("/")
         for index in range(1, len(parts)):
             parent = "/".join(parts[:index])
-            item = _one(o, f'.o_left_field_panel [data-field_id="{parent}"]', root, f"export field {parent!r}")
+            item = only_visible(o, f'.o_left_field_panel [data-field_id="{parent}"]', root, f"export field {parent!r}")
             collapsed = o.visible(":scope > .o_tree_column .o_expand_parent.oi-chevron-right", item, timeout=0)
             if collapsed:
                 o._click_target(collapsed[0])
                 o.settle()
-        return _one(o, f'.o_left_field_panel [data-field_id="{field}"]', root, f"export field {field!r}")
+        return only_visible(o, f'.o_left_field_panel [data-field_id="{field}"]', root, f"export field {field!r}")
 
     def export_configure(self, fields, *, format="xlsx"):
         """Choose exactly these export fields in order and select the file format."""
@@ -138,16 +131,16 @@ class ExportConfiguration:
             raise ToolError("Invalid export format.")
         o = self.o
         root = self._export_root()
-        radio = _one(o, f'.o_export_format input[value="{format}"]', root, f"export format {format!r}")
+        radio = only_visible(o, f'.o_export_format input[value="{format}"]', root, f"export format {format!r}")
         radio.set_checked(True, timeout=3000)
         existing = self.export_columns()
         if existing != fields:
             available = [self._available_export(root, field) for field in fields]
             for field in existing:
-                remove = _one(o, f'{EXPORT_ROWS}[data-field_id="{field}"] .o_remove_field', root, f"Remove export field {field!r}")
+                remove = only_visible(o, f'{EXPORT_ROWS}[data-field_id="{field}"] .o_remove_field', root, f"Remove export field {field!r}")
                 o._click_target(remove)
             for field, item in zip(fields, available):
-                add = _one(o, ":scope > .o_tree_column .o_add_field:not(.o_inactive)", item, f"Add export field {field!r}")
+                add = only_visible(o, ":scope > .o_tree_column .o_add_field:not(.o_inactive)", item, f"Add export field {field!r}")
                 o._click_target(add)
             if self.export_columns() != fields:
                 raise ToolError("The export dialog does not show the requested field order.", o.diagnose())
@@ -156,5 +149,5 @@ class ExportConfiguration:
         """Download the file configured in the active export dialog."""
         o = self.o
         self._export_root()
-        button = _one(o, ".modal-footer .o_select_button:enabled", o.scope(), "enabled Export button")
+        button = only_visible(o, ".modal-footer .o_select_button:enabled", o.scope(), "enabled Export button")
         return capture_download(o, button, "Download configured export")

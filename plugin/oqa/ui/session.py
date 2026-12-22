@@ -12,7 +12,7 @@ from . import js
 from .diagnostics import expression_values, hidden_button_reason  # noqa: F401
 from .controls import Controls, click_target, matching_buttons, matching_labels
 from .dialog import Dialog
-from .errors import Blocked, ExpectFailed, ToolError, _num, norm  # noqa: F401 - re-exported
+from .errors import Blocked, ExpectFailed, SaveAccepted, ToolError, _num, norm  # noqa: F401 - re-exported
 from .expect import Expects, FIND_S
 from .form_memory import FormMemory
 from .free import Free
@@ -53,7 +53,7 @@ class Odoo(FormMemory, Expects, Proof):
         self.action_view_modes = []                    # ordered view modes of the opened window action
         self.default_view = None                       # initial view type the opened action displays first
         self._action_models = {}
-        self._shot_hashes = set()
+        self._shot_hashes = {}                                # digest of a picture -> its evidence item
         from .listview import ListView
         from .widgets import Form
         self.form, self.list = Form(self), ListView(self)
@@ -292,12 +292,12 @@ class Odoo(FormMemory, Expects, Proof):
                     pass
         digest = hashlib.sha1(data).hexdigest()
         if digest in self._shot_hashes:
-            return None
-        self._shot_hashes.add(digest)
+            return self._shot_hashes[digest]
         n = self.current["n"] if self.current else 0
-        path = self.evidence_dir / f"s{n:02d}_{len(self._shot_hashes):03d}.png"
+        path = self.evidence_dir / f"s{n:02d}_{len(self._shot_hashes) + 1:03d}.png"
         path.write_bytes(data)
         item = {"path": str(path), "caption": caption, "ok": ok, "framed": bool(handles), "at": describe(self.where())}
+        self._shot_hashes[digest] = item
         if regions:
             item["regions"], item["viewport"] = regions, self.page.viewport_size and [self.page.viewport_size["width"], self.page.viewport_size["height"]]
         if self.current is not None:
@@ -321,10 +321,8 @@ class Odoo(FormMemory, Expects, Proof):
         """Assert a visible refusal after actually submitting the form."""
         try:
             message = self.form.save(expect_error=True, retry_obscured=False)
-        except ToolError as exc:
-            if str(exc).startswith("Save succeeded but"):
-                raise ExpectFailed(str(exc), "save refused", "save succeeded") from exc
-            raise
+        except SaveAccepted as exc:
+            raise ExpectFailed(str(exc), "save refused", "save succeeded") from exc
         self._check("save_refused", str(message), expected="save refused")
         return message
 
@@ -445,6 +443,12 @@ class Odoo(FormMemory, Expects, Proof):
     def back(self, label=None):
         self.control.back(label)
 
+    def reload(self):
+        """Load the page again, as F5: Odoo keeps menus such as Print from the first time it opened a screen."""
+        self.page.reload(wait_until="domcontentloaded", timeout=30000)
+        self._wait_view()
+        self.settle()
+
     def _click_target(self, target):
         click_target(self.page, target)
 
@@ -497,7 +501,7 @@ class Odoo(FormMemory, Expects, Proof):
         return f"{selector}, [role=tab][name='{name}']" if tabs else selector
 
     def _answer_dialog(self, confirm, *, required=True):
-        dialogs = self.visible(".modal:not(.o_inactive_modal) .modal-content", self.page, timeout=2)
+        dialogs = self.visible(js.MODAL, self.page, timeout=2)
         if not dialogs:
             if required:
                 raise ToolError("No confirmation dialog appeared.", self.diagnose())
@@ -578,7 +582,7 @@ class Odoo(FormMemory, Expects, Proof):
     def _refuse_if_error_dialog(self, action):
         """Odoo answered the action with an error dialog (validation error, access error, server error): the action did not take effect.
         Take the picture of it and say what it says, instead of letting the script go on as if the action had worked."""
-        dialogs = self.visible(".modal:not(.o_inactive_modal) .modal-content", self.page, timeout=1)
+        dialogs = self.visible(js.MODAL, self.page, timeout=1)
         for dialog in dialogs[-1:]:
             title = norm((dialog.locator(".modal-title").first.inner_text() if dialog.locator(".modal-title").count() else ""))
             if re.search(r"error|エラー|lỗi|invalid|warning|警告|cảnh báo", title, re.I):

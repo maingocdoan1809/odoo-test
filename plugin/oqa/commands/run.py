@@ -84,7 +84,7 @@ def run(args):
         lines.append(f"NOT TESTED ({len(left_out)}): {', '.join(sorted(left_out))}. Their recipes are not approved yet: the session is incomplete.")
     if code == PAUSED:
         paused = next(r for r in results.values() if r["status"] == CASE_PAUSED)["paused"]
-        request = f"Request: {folder / 'repair' / (paused['case'] + '.request.json')}"
+        request = f"Request: {session.request_file(folder, paused['case'])}"
         if paused.get("mode") == "drive":
             lines += [f"Paused at {paused['case']}: {paused['error']}", request,
                       f"Inspect with oqa browser snapshot --name run-{args.session}, then: oqa run {args.session} --case {paused['case']} --record FILE"]

@@ -73,7 +73,7 @@ class EmbeddedControls:
     def _require_line_pager(self, field):
         pager = self._line_pager(self._field(field))
         if pager is None:
-            raise ToolError(f"{field!r} has no visible pager.", o.diagnose())
+            raise ToolError(f"{field!r} has no visible pager.", self.form.o.diagnose())
         return pager
 
     def reorder(self, field, record, *, before=None, after=None):

@@ -9,6 +9,8 @@ from pathlib import Path
 
 from ..errors import OqaError
 
+EXCEL = (".xlsx", ".xlsm")
+
 
 def sha256(path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -29,7 +31,7 @@ def read(path) -> dict:
     path = Path(path)
     if not path.is_file():
         raise OqaError(f"Workbook not found: {path}")
-    if path.suffix.lower() not in (".xlsx", ".xlsm"):
+    if path.suffix.lower() not in EXCEL:
         raise OqaError(f"{path.name}: only .xlsx and .xlsm are supported. Save the file as .xlsx and try again.")
     try:
         book = openpyxl.load_workbook(path, data_only=True)

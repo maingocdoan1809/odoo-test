@@ -5,6 +5,7 @@ fields with widget kind, required/editable state and value; buttons, links, tabs
 `html=True` adds the raw HTML of the region. Failures of o.* commands attach the same snapshot (see gap.enrich), so a repair starts
 from what the screen had, not from a guess. For investigation: a finished script should not contain it (lint warns)."""
 from .errors import ToolError
+from .js import MODAL
 
 _JS = r"""([root, html, limit]) => {
   const box = root || document;
@@ -59,7 +60,7 @@ def snapshot(o, within=None, selector=None, html=0, limit=60):
             raise ToolError(f"o.inspect(within={within!r}): no dialog, tab or block with that text is visible.", o.diagnose())
         scope = scope.last
     else:
-        modals = page.locator(".modal:not(.o_inactive_modal) .modal-content")
+        modals = page.locator(MODAL)
         scope = modals.last if modals.count() else None
     handle = scope.element_handle() if scope is not None else None
     data = page.evaluate(_JS, [handle, int(html), int(limit)])

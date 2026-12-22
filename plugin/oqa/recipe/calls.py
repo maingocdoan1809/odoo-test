@@ -1,7 +1,7 @@
 """How each recipe operation calls the Odoo UI library (`o.*`), and the argument checks done before it is called."""
 import os
-import re
 
+from .ops import BOOLEAN, FIELD, IDENT, ONE_OF, TECHNICAL, TEXT_LISTS, check_text_lists
 
 # Each leaf is a fixed OQA API method, its positional argument names, and its
 # allowed keyword arguments. Neither the HTTP caller nor JSONL can choose a method.
@@ -10,6 +10,7 @@ CALLS = {
     "menu": ("o.menu", ("path",), ("model",)),
     "switch": ("o.list.switch", ("mode",), ()),
     "back": ("o.back", (), ("label",)),
+    "reload": ("o.reload", (), ()),
     "search": ("o.list.search", ("field", "value"), ("label", "open_unique")),
     "where": ("o.list.where", ("field", "operator", "value"), ()),
     "filter": ("o.list.filter", ("label",), ("enabled", "option")),
@@ -40,13 +41,14 @@ CALLS = {
     "expect.text": ("o.expect_text", ("text",), ()),
     "expect.absent": ("o.expect_absent", (), ("button", "text", "field")),
     "expect.visible": ("o.expect_visible", (), ("button", "field", "view")),
+    "label.fill": ("o.control.label_fill", ("label", "value"), ()),
+    "label.choose": ("o.control.label_choose", ("label", "option"), ()),
+    "row.click": ("o.list.click_in_row", ("text", "label"), ()),
+    "download": ("o.download_file", ("label",), ()),
+    "expect.file": ("o.expect_file", (), ("contains", "absent", "count", "split")),
     "shot": ("o.shot", ("caption",), ()),
 }
 _VALUES = {"set", "line.set", "line.add"}
-_FIELD = re.compile(r"[a-zA-Z][a-zA-Z_0-9]*\Z")
-_IDENT = re.compile(r"[a-zA-Z][a-zA-Z_0-9.]*\Z")
-_TRUE_FALSE = {"enabled", "selected", "open_unique", "current_page", "expect_error", "empty", "confirm",
-               "accepted", "relation_id"}
 
 
 def call_for(name, args):
@@ -60,33 +62,29 @@ def call_for(name, args):
     missing = [key for key in positional if key not in args and not (name == "line.remove" and key == "record")]
     if unknown or missing:
         raise ValueError(f"{name}: unknown arguments {sorted(unknown)}; missing arguments {missing}")
-    for key in _TRUE_FALSE & args.keys():
+    for key in BOOLEAN & args.keys():
         if args[key] is not None and type(args[key]) is not bool:
             raise ValueError(f"{key} must be a JSON boolean")
-    for key in ("name", "field", "model", "button"):
-        if key in args and (not isinstance(args[key], str) or not _IDENT.fullmatch(args[key])):
+    for key in TECHNICAL:
+        if key in args and (not isinstance(args[key], str) or not IDENT.fullmatch(args[key])):
             raise ValueError(f"Invalid technical identifier for {key}")
     if name == "dialog.choose_many" and (not isinstance(args["texts"], list) or not args["texts"] or not all(isinstance(t, str) and t for t in args["texts"])):
         raise ValueError("dialog.choose_many needs a list of record texts")
     if name == "upload" and (not isinstance(args["file"], str) or not os.path.isabs(args["file"])):
         raise ValueError("upload needs the absolute path of the file")
-    if name == "open" and (not isinstance(args["action"], str) or not _IDENT.fullmatch(args["action"]) or "." not in args["action"]):
+    if name == "open" and (not isinstance(args["action"], str) or not IDENT.fullmatch(args["action"]) or "." not in args["action"]):
         raise ValueError("open requires an Odoo action XML ID")
     if name in {"click", "tab"} and bool(args.get("name")) == bool(args.get("label")):
         raise ValueError(f"{name} requires exactly one name or label")
     if name == "expect.count" and (type(args["n"]) is not int or args["n"] < 0):
         raise ValueError("n must be a nonnegative integer")
-    choices = {"expect.field": {"equals", "contains", "matches", "empty"},
-               "expect.visible": {"button", "field", "view"}, "expect.absent": {"button", "field", "text"}}
-    if name in choices and len(choices[name] & args.keys()) != 1:
-        raise ValueError(f"{name} requires exactly one of {', '.join(sorted(choices[name]))}")
-    if name == "expect.rows" and (not any(args.get(key) for key in ("contains", "absent")) or any(
-            not isinstance(args[key], list) or not all(isinstance(value, str) and value for value in args[key])
-            for key in ("contains", "absent") if key in args)):
-        raise ValueError("expect rows needs a contains or absent array of text")
+    if name in ONE_OF and len(ONE_OF[name] & args.keys()) != 1:
+        raise ValueError(f"{name} requires exactly one of {', '.join(sorted(ONE_OF[name]))}")
+    if name in TEXT_LISTS:
+        check_text_lists(name, args)
     values = args.get("values", {})
     if name in _VALUES and (not isinstance(values, dict) or ("values" not in args and name == "set") or
-                            any(not _FIELD.fullmatch(key) or key in {*positional, *optional} for key in values)):
+                            any(not FIELD.fullmatch(key) or key in {*positional, *optional} for key in values)):
         raise ValueError(f"{name} requires a nonempty values object with technical field names")
     if name == "save" and args.get("expect_error"):
         return "o.expect_save_refused", [], {}

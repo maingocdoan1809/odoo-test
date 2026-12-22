@@ -4,7 +4,7 @@ from ..browser import client
 from ..errors import OqaError
 from ..recipe import check
 from . import drive
-from .engine import PASS, PAUSED, RUNNING, STOPPED, CaseRun, drive_request, new_state
+from .engine import PASS, PAUSED, RUNNING, STOPPED, CaseRun, drive_request, new_state, result_of
 from .executor import DaemonExecutor
 from ..home import Journal
 
@@ -45,10 +45,6 @@ def approved(folder, analysis, only=None):
     return rows, left_out
 
 
-def state_file(folder, case_id):
-    return folder / "run-state" / f"{case_id}.json"
-
-
 def take_patch(folder, case_id):
     """The repair the agent wrote for the paused case, or None. The file is renamed once read."""
     path = folder / "repair" / f"{case_id}.patch.json"
@@ -64,7 +60,7 @@ def reset(folder, case_id=None):
     for path in sorted((folder / "run-state").glob("*.json")):
         state = home.read_json(path) or {}
         if (case_id and path.stem == case_id) or (not case_id and state.get("status") in ("FAIL", "BLOCKED", "STOPPED")):
-            for target in (path, folder / "results" / path.name, folder / "repair" / f"{path.stem}.request.json"):
+            for target in (path, folder / "results" / path.name, session.request_file(folder, path.stem)):
                 target.unlink(missing_ok=True)
             cleared.append(path.stem)
     return cleared
@@ -77,6 +73,7 @@ def run(sid, folder, meta, analysis, only=None, headed=False, resume=False, repo
     if left_out:
         report(f"Not run ({len(left_out)}): " + ", ".join(left_out) + ". Their recipe changed after approval.")
     name = browser_name(sid)
+    fresh = not client.alive(client.meta(name))                     # a new browser has none of the screens a half-done case left open
     client.start(name, meta["workspace"], meta["env"], meta["profile"], headed)
     executor = DaemonExecutor(name, folder)
     journal = Journal(folder / "journal.jsonl")
@@ -85,30 +82,30 @@ def run(sid, folder, meta, analysis, only=None, headed=False, resume=False, repo
     button_fixes = []
     # Only cases with an agent patch can teach a correction. Most sessions never have one.
     for path in (folder / "repair").glob("*.patch.applied.json"):
-        previous = home.read_json(state_file(folder, path.name.removesuffix(".patch.applied.json"))) or {}
+        previous = home.read_json(session.state_file(folder, path.name.removesuffix(".patch.applied.json"))) or {}
         if previous.get("status") == PASS:
             button_fixes.extend(previous.get("button_fixes", []))
     for case, recipe in cases:
-        path = state_file(folder, case["id"])
+        path = session.state_file(folder, case["id"])
         state = home.read_json(path) or new_state()
         if state["status"] not in (RUNNING, PAUSED):
             results[case["id"]] = home.read_json(folder / "results" / f"{case['id']}.json")
             continue
         executor.case = case["id"]
         if (state.get("paused") or {}).get("mode") == "drive":
-            results[case["id"]] = drive.result_of(case, state)
+            results[case["id"]] = result_of(case, state)
             return results, left_out
         if recipe is None:
             if stop_flag.exists():
                 state.update(status=STOPPED, reason="stopped by the user")
-                results[case["id"]] = drive.result_of(case, state)
+                results[case["id"]] = result_of(case, state)
                 home.write_json(path, state)
                 home.write_json(folder / "results" / f"{case['id']}.json", results[case["id"]])
                 break
             request = drive_request(case, executor)
             state, result = drive.waiting(case, request)
             home.write_json(path, state)
-            home.write_json(folder / "repair" / f"{case['id']}.request.json", request)
+            home.write_json(session.request_file(folder, case["id"]), request)
             journal.add("paused", case=case["id"], command="drive", mode="drive")
             report(f"case {case['id']}: no script, waiting for the AI to drive it")
             results[case["id"]] = result
@@ -127,6 +124,9 @@ def run(sid, folder, meta, analysis, only=None, headed=False, resume=False, repo
                 home.write_json(folder / "repair" / f"{case['id']}.rejected.json", {"reason": str(error)})
                 results[case["id"]] = run_case.result()
                 return results, left_out
+        if fresh and state["cursor"]:
+            journal.add("restart", case=case["id"], reason="the browser was closed", cursor=state["cursor"])
+            state.update({**new_state(), "patches": state["patches"], "repairs": state["repairs"]})
         report(f"case {case['id']}: running")
         result = run_case.run()
         if result["status"] == PASS:
@@ -135,6 +135,6 @@ def run(sid, folder, meta, analysis, only=None, headed=False, resume=False, repo
         results[case["id"]] = result
         report(f"case {case['id']}: {result['status']}" + (f" ({result['reason']})" if result["reason"] and result["status"] != PASS else ""))
         if result["status"] == PAUSED:
-            home.write_json(folder / "repair" / f"{case['id']}.request.json", result["paused"])
+            home.write_json(session.request_file(folder, case["id"]), result["paused"])
             return results, left_out
     return results, left_out

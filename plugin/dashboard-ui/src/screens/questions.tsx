@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Alert, Paper, TextField } from '@mui/material';
-import type { RequestInfo } from '../model';
+import { isActive, type RequestInfo } from '../model';
 import { Control, State } from '../ui';
 import type { Feedback } from './feedback';
 import { AgentWork } from './shared';
@@ -9,8 +9,7 @@ import { AgentWork } from './shared';
 // the answers and the skipped cases together.
 export function QuestionCard({feedback,request,agent}:{feedback:Feedback;request?:RequestInfo;agent:boolean}){
  const [dismissed,setDismissed]=useState<string[]>([]);
- const active=request&&(request.status==='pending'||request.status==='running');
- if(request&&(active||!dismissed.includes(request.id)))return <AgentWork request={request} agent={agent}>
+ if(request&&(isActive(request)||!dismissed.includes(request.id)))return <AgentWork request={request} agent={agent}>
   <Control tone="tonal" onClick={()=>setDismissed([...dismissed,request.id])}>Đóng</Control>
  </AgentWork>;
  const {questions,answers,filled}=feedback;

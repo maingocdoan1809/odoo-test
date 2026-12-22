@@ -98,7 +98,7 @@ def test_an_analysis_a_session_and_a_finished_run_are_readable_on_their_pages(pa
     page.goto(page.base + f"/w/rtd/a/{analysis_id}")
     page.get_by_text("Xác nhận báo giá").first.wait_for()
     assert page.get_by_text("1 sheet · 1 case").count() == 1
-    page.get_by_role("button", name="Mở phiên " + session_id).wait_for()                                 # the analysis already has its session
+    page.get_by_role("button", name="Mở phiên", exact=True).wait_for()                                 # the analysis already has its session
     folder = session.find(session_id)
     home.write_json(folder / "results" / "TC-SO-01.json", {"id": "TC-SO-01", "status": "FAIL", "reason": "Expected Done, the screen shows Draft", "paused": None,
                     "steps": [{"n": 1, "action": "Mở", "expected": "Danh sách báo giá hiển thị", "actual": "visible", "status": "PASS", "shots": [], "commands": []},
@@ -186,7 +186,8 @@ def test_live_analysis_shows_cases_and_keeps_skip_draft_until_submission(page, s
     analysis["cases"].append({**analysis["cases"][0], "id": "TC-SO-02"})
     home.write_json(draft, analysis)
     assert main(["analyze", "submit", str(draft), "--ws", "rtd"]) == 0
-    page.get_by_text("Đã phân tích 2/2 case").wait_for()
+    page.get_by_text("Đã phân tích 1/2 case").wait_for(state="hidden")
+    page.get_by_text("TC-SO-02").first.wait_for()
     assert send.is_enabled()
     page.get_by_role("button", name="Bỏ qua", exact=True).click()
     assert page.get_by_role("button", name="Không bỏ qua TC-SO-01").is_visible()
@@ -203,8 +204,8 @@ def test_run_follows_the_running_case_between_commands_and_returns_in_one_click(
     detail = page.locator(".run-detail")
     detail.get_by_text("TC-SO-02", exact=True).wait_for()
     detail.get_by_text("Đang chạy", exact=True).wait_for()
-    assert detail.bounding_box()["y"] < page.locator(".run-rail").bounding_box()["y"]
-    page.locator(".rail-group").get_by_text("Chưa chạy").click()
+    assert detail.bounding_box()["y"] < 720                              # the running case is on the first screen, beside the list
+    page.locator(".rail-tools").get_by_text("Chưa chạy").click()
     assert page.locator(".rail-case").count() == 1
     page.locator(".rail-case").click()
     detail.get_by_text("TC-SO-01", exact=True).wait_for()
@@ -215,7 +216,7 @@ def test_run_follows_the_running_case_between_commands_and_returns_in_one_click(
     home.write_json(folder / "results/TC-SO-02.json", {"id": "TC-SO-02", "status": "PASS", "steps": []})
     home.write_json(folder / "run-state/TC-SO-01.json", {"status": "RUNNING", "steps": {}, "cursor": 0})
     detail.get_by_text("TC-SO-01", exact=True).wait_for()
-    page.locator(".rail-group").get_by_text("Đã chạy").click()
+    page.locator(".rail-tools").get_by_text("Đã chạy").click()
     assert page.locator(".rail-case").count() == 1
     assert "TC-SO-02" in page.locator(".rail-case").inner_text()
 
@@ -224,7 +225,7 @@ def test_confirming_testcases_prepares_them_then_the_page_goes_to_run_and_a_fini
     from oqa.cli import main
     analysis_id, _ = started
     page.goto(page.base + f"/w/rtd/a/{analysis_id}")
-    page.get_by_role("button", name="Mở phiên " + session_id).wait_for()                               # this analysis already has a session
+    page.get_by_role("button", name="Mở phiên", exact=True).wait_for()                               # this analysis already has a session
     page.goto(page.base + f"/w/rtd/s/{session_id}/review")
     page.get_by_role("heading", name="Xác nhận testcase").wait_for()
     page.get_by_role("button", name="Xác nhận và chuẩn bị (1 case)").click()

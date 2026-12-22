@@ -3,11 +3,11 @@ import re
 from contextlib import contextmanager
 
 from .errors import ToolError, norm
-from .js import CELL_VALUE, LIST_RECORDS, TOP_LEVEL
+from .js import CELL_VALUE, LIST_RECORDS, MODAL, TOP_LEVEL
 
 LIST = f".o_list_view{TOP_LEVEL}"
 EDITED = f"{LIST_RECORDS}.o_selected_row"
-BULK_DIALOG = ".modal:not(.o_inactive_modal) .modal-content:has(.o_modal_changes)"
+BULK_DIALOG = f"{MODAL}:has(.o_modal_changes)"
 _FIELD = re.compile(r"[A-Za-z_]\w*")
 
 

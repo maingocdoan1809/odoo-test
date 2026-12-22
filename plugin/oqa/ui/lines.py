@@ -1,10 +1,9 @@
 """One2many / many2many tables inside a form (order lines, placeholders...). The row being edited is the scope of Form.set."""
 from .session import ToolError, norm
-from .js import CELL_VALUE, KANBAN_CARDS, LIST_ROWS, ROW_CELLS
+from .js import CELL_VALUE, KANBAN_CARDS, LIST_ROWS, MODAL, ROW_CELLS
 from .controls import matches_label
-from .dialog import MODAL
-from .embedded_controls import DESCRIPTION_ROW, LINE_DESCRIPTION, EmbeddedControls
-from .errors import ExpectFailed, _num
+from .embedded_controls import LINE_DESCRIPTION, EmbeddedControls
+from .errors import ExpectFailed, NoMatch, _num
 
 from . import vocab
 
@@ -173,7 +172,7 @@ class Lines(EmbeddedControls):
             if key and key in rendered:
                 items.append((i, item))
         if len(items) != 1:
-            raise ToolError(f"Found {len(items)} records matching {text!r}; a unique visible match is required.", o.diagnose())
+            raise (ToolError if items else NoMatch)(f"Found {len(items)} records matching {text!r}; a unique visible match is required.", o.diagnose())
         return items[0]
 
     def _open_item(self, field, widget, text, *, row=None):
@@ -255,11 +254,16 @@ class Lines(EmbeddedControls):
             o.list._search(dialog, search_label, search_value)
         try:
             rows = [self._positioned_item(dialog, ROWS, text) for text in records]
-        except ToolError as err:
-            if search_label or "Found 0 records" not in str(err):
+        except NoMatch:
+            if search_label:
                 raise
             return self._link_by_search(dialog, records)       # the picker shows one page only: find each record with its search box
-        if len({position for position, _ in rows}) != len(records):
+        self._confirm_rows(dialog, rows)
+
+    def _confirm_rows(self, dialog, rows):
+        """Tick the picker rows, one per requested record, and confirm."""
+        o = self.form.o
+        if len({position for position, _ in rows}) != len(rows):
             raise ToolError("Multiple record texts refer to the same dialog row.", o.diagnose())
         for _, row in rows:
             o.list._select(".o_list_record_selector input[type=checkbox]", row, True)
@@ -274,12 +278,7 @@ class Lines(EmbeddedControls):
             raise ToolError(f"The picker shows one page and the records {records!r} share no search text; pass search_label and "
                             f"search_value to o.form.lines.link_many.", o.diagnose())
         o.list._search(dialog, "", term, by_default=True)
-        rows = [self._positioned_item(dialog, ROWS, text) for text in records]
-        if len({position for position, _ in rows}) != len(records):
-            raise ToolError("Multiple record texts refer to the same dialog row.", o.diagnose())
-        for _, row in rows:
-            o.list._select(".o_list_record_selector input[type=checkbox]", row, True)
-        o.dialog._confirm_records(dialog)
+        self._confirm_rows(dialog, [self._positioned_item(dialog, ROWS, text) for text in records])
 
     def click(self, field, record, *, name=None, label=None):
         """Click a unique button inside one embedded row or card."""
@@ -373,18 +372,7 @@ class Lines(EmbeddedControls):
 
     def _replace_tags(self, name, choices):
         """Replace tags after the other line fields have applied their defaults."""
-        o = self.form.o
-        widget = self.form.widget(name)
-        tags = widget.locator(".o_tag:visible, .badge:visible")
-        remove = tags.locator(".o_delete:visible")
-        existing = tags.count()
-        for _ in range(existing):
-            if not remove.count():
-                raise ToolError(f"Cannot remove a tag from {name!r}.", o.diagnose())
-            remove.first.click(timeout=3000)
-            o.settle()
-        if tags.count():
-            raise ToolError(f"Could not clear all the tags from {name!r}.", o.diagnose())
+        self.form.clear_tags(name)
         self.form.set(**{name: choices})
 
     def rows(self, field):

@@ -21,7 +21,7 @@ def _json_value(value):
 def command_name(command, args):
     """`row` with op `open` is the operation `row.open`."""
     leaf = args.get("op")
-    return f"{command}.{leaf}" if command in {"row", "line", "dialog", "expect", "chatter"} and isinstance(leaf, str) else command
+    return f"{command}.{leaf}" if command in {"row", "line", "dialog", "expect", "chatter", "label"} and isinstance(leaf, str) else command
 
 
 class Dispatcher:
@@ -50,14 +50,8 @@ class Dispatcher:
         found = [c for c in self.snapshot.take(100)["controls"] if c.get("field") == field and c.get("name") != field]   # not the widget itself
         return {"field": field, **info, "controls": [{**c, "hint": hint(c, field)} for c in found]}
 
-    def _invoke(self, name, args, field_control=None):
+    def _invoke(self, name, args):
         path, positional, keyword = call_for(name, args)
-        if field_control is not None:
-            if name == "expect.field":
-                return self.o.expect_field(*positional, **keyword, widget=field_control)
-            if name == "set":
-                field, value = next(iter(keyword.items()))
-                return self.o.form.set_field(field, value, widget=field_control)
         if name == "menu" and "model" in keyword:
             self.o.menu(*positional)
             if self.o.where().get("model") != keyword["model"]:
@@ -89,7 +83,7 @@ class Dispatcher:
                 self.o.form.widget(field)
         return method(*positional, **keyword)
 
-    def execute(self, request, *, field_control=None):
+    def execute(self, request):
         from playwright.sync_api import Error as BrowserError
         from ..ui.snapshot import StaleRef
 
@@ -128,7 +122,7 @@ class Dispatcher:
                         run = partial(self.snapshot.click, ref)
                     else:
                         call_for(name, arguments)
-                        run = partial(self._invoke, name, arguments, field_control)
+                        run = partial(self._invoke, name, arguments)
                     wrote = may_write(name, arguments)
                     if name.startswith("expect.") or (name == "save" and arguments.get("expect_error")):
                         expected = "save refused" if name == "save" else _expected(name, arguments)
@@ -142,7 +136,7 @@ class Dispatcher:
                         value = run()
                         if name == "shot" and value:
                             evidence.append(str(value))
-                snapshot = value if command == "snapshot" else self._state()
+                snapshot = value if command in ("snapshot", "state") else self._state()
                 evidence.extend(self._evidence(first_step))
                 return envelope(0, data=_json_value(value), snapshot=json.dumps(snapshot, ensure_ascii=False),
                                 evidence=evidence, expected=expected, actual=actual)
@@ -175,6 +169,6 @@ def envelope(exit_code, code=None, error_class=None, message=None, **payload):
 def _expected(name, args):
     if name in {"expect.absent", "expect.visible"}:
         return name.split(".")[1]
-    if name == "expect.rows":
-        return {k: args[k] for k in ("contains", "absent") if k in args}
+    if name in {"expect.rows", "expect.file"}:
+        return {k: args[k] for k in ("contains", "absent", "count", "split") if k in args}
     return next((args[k] for k in ("equals", "n", "text", "contains", "matches", "empty") if k in args), None)

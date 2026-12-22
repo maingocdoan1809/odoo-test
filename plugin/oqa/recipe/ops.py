@@ -8,6 +8,7 @@ OPS = {
     "menu": (("path",), ("model",)),
     "switch": (("mode",), ()),
     "back": ((), ("label",)),
+    "reload": ((), ()),
     "search": (("field", "value"), ("label", "open_unique")),
     "where": (("field", "operator", "value"), ()),
     "filter": (("label",), ("enabled", "option")),
@@ -39,15 +40,32 @@ OPS = {
     "expect.text": (("text",), ()),
     "expect.absent": ((), ("button", "text", "field")),
     "expect.visible": ((), ("button", "field", "view")),
+    "label.fill": (("label", "value"), ()),
+    "label.choose": (("label", "option"), ()),
+    "row.click": (("text", "label"), ()),
+    "download": (("label",), ()),
+    "expect.file": ((), ("contains", "absent", "count", "split")),
     "shot": (("caption",), ()),
 }
+RUN_KEY = "{run}"                                          # in any text argument: replaced by the key of the attempt, so names never repeat
 NO_WRITE = {"read", "shot", "tab", "search", "where", "filter", "group", "clear"}
 BOOLEAN = {"enabled", "selected", "open_unique", "current_page", "expect_error", "empty", "confirm", "accepted"}
 ONE_OF = {"expect.field": {"equals", "contains", "matches", "empty"}, "expect.visible": {"button", "field", "view"},
           "expect.absent": {"button", "field", "text"}}
+TEXT_LISTS = {"expect.rows": ("contains", "absent"), "expect.file": ("contains", "absent", "split")}
 IDENT = re.compile(r"[a-zA-Z][a-zA-Z_0-9.]*\Z")
 FIELD = re.compile(r"[a-zA-Z][a-zA-Z_0-9]*\Z")
 TECHNICAL = ("name", "field", "model", "button")
+
+
+def check_text_lists(op, args):
+    """The checks that take lists of texts need at least one, and only texts in it."""
+    keys = TEXT_LISTS[op]
+    given = [args[key] for key in keys if args.get(key)]
+    if not given and type(args.get("count")) is not int:
+        raise ValueError(f"{op} needs one of {', '.join(keys)}")
+    if any(not isinstance(texts, list) or not all(isinstance(t, str) and t for t in texts) for texts in given):
+        raise ValueError(f"{op}: {', '.join(keys)} are lists of texts")
 
 
 def is_assertion(op, args):
@@ -82,8 +100,8 @@ def check_args(op, args):
         raise ValueError("upload needs the absolute path of the file")
     if op == "expect.count" and (type(args["n"]) is not int or args["n"] < 0):
         raise ValueError("expect.count: n must be a whole number, 0 or more")
-    if op == "expect.rows" and not (args.get("contains") or args.get("absent")):
-        raise ValueError("expect.rows needs a contains or absent list of texts")
+    if op in TEXT_LISTS:
+        check_text_lists(op, args)
     _check_values(op, args)
 
 

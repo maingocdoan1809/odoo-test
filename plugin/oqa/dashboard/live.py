@@ -1,15 +1,10 @@
 """The live command view: every command a session or an exploration browser runs, with its input and output, as it happens."""
 import json
-import os
-import subprocess
-import sys
 import time
 from pathlib import Path
-from urllib.parse import parse_qs  # noqa: F401  (query dicts come from server.py already parsed)
 
 from .. import home
-from ..errors import OqaError
-from .server import Page, open_url, serve
+from .server import Page
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>oqa live</title>
 <style>
@@ -71,7 +66,7 @@ class LivePage(Page):
 
     def events(self, after):
         rows, pending = [], {}
-        for event in (e for e in Journal_read(commands_file(self.folder)) if e["seq"] > after):
+        for event in (e for e in home.read_journal(commands_file(self.folder)) if e["seq"] > after):
             key = f"{event.get('case', '')}|{event.get('command', '')}|{event['seq'] if event['event'] == 'command' else ''}"
             if event["event"] == "command":
                 pending[(event.get("case"), event.get("command"))] = key
@@ -103,38 +98,3 @@ class LivePage(Page):
                 return 404, "Not found"
             return 200, target.read_bytes(), "image/png"
         return 200, PAGE
-
-
-def Journal_read(path):
-    from ..home import Journal
-    return Journal(path).events() if Path(path).is_file() else []
-
-
-def main(argv=None):
-    folder = Path((argv or sys.argv)[sys.argv.index("--dir") + 1 if argv is None else argv.index("--dir") + 1])
-    page = serve(lambda token: LivePage(token, folder), open_browser=False,
-                 announce=lambda url: home.write_json(folder / "live.json", {"url": url, "pid": os.getpid()}), idle_seconds=30 * 60)
-    return page
-
-
-def start_live(folder: Path, open_browser=True) -> str:
-    """Start the viewer for `folder` in the background (it outlives `oqa run`), open it in the browser, return its URL."""
-    plugin = Path(__file__).resolve().parents[2]
-    (folder / "live.json").unlink(missing_ok=True)
-    flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS if os.name == "nt" else 0
-    python = home.venv_python() if home.venv_python().is_file() else Path(sys.executable)
-    subprocess.Popen([str(python), "-m", "oqa.dashboard.live", "--dir", str(folder)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, creationflags=flags, start_new_session=os.name != "nt",
-                     env={**os.environ, "PYTHONPATH": os.pathsep.join([str(plugin), os.environ.get("PYTHONPATH", "")]), "PYTHONUTF8": "1"})
-    for _ in range(100):
-        info = home.read_json(folder / "live.json")
-        if info:
-            if open_browser:
-                open_url(info["url"])
-            return info["url"]
-        time.sleep(0.1)
-    raise OqaError("The live view did not start.")
-
-
-if __name__ == "__main__":
-    main()

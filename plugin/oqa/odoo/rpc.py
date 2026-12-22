@@ -46,7 +46,7 @@ def resolve_action_buttons(odoo, buttons):
 
 
 class Odoo:
-    def __init__(self, url, db="", *, browser_request=None, deadline=None):
+    def __init__(self, url, db="", *, browser_request=None):
         from .rpc_transport import PersistentHTTP, PersistentHTTPS
 
         self.url, self.db = url.rstrip("/"), db
@@ -55,7 +55,6 @@ class Odoo:
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar),
                                                   PersistentHTTP(self._lock), PersistentHTTPS(self._lock))
         self.browser_request = browser_request
-        self.deadline = deadline
         self.uid = None
         self.version = None
         self.user_context = {}
@@ -66,14 +65,9 @@ class Odoo:
         headers = {"Content-Type": "application/json"}
         delays = (0.3, 0.8) if retry else ()
         for attempt in range(len(delays) + 1):
-            if self.deadline is not None:
-                self.deadline.check()
-                req_timeout = min(timeout, max(0.001, self.deadline.remaining()))
-            else:
-                req_timeout = timeout
             try:
                 if self.browser_request is not None:
-                    resp = self.browser_request.post(self.url + route, data=body, headers=headers, timeout=req_timeout * 1000)
+                    resp = self.browser_request.post(self.url + route, data=body, headers=headers, timeout=timeout * 1000)
                     try:
                         answer = resp.json()
                     finally:
@@ -82,7 +76,7 @@ class Odoo:
                     req = urllib.request.Request(self.url + route, data=body, headers=headers)
                     req.oqa_read_only = retry
                     with self._lock:
-                        with self.opener.open(req, timeout=req_timeout) as resp:
+                        with self.opener.open(req, timeout=timeout) as resp:
                             answer = json.loads(resp.read().decode("utf-8"))
             except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, OSError) as e:
                 if attempt < len(delays):
@@ -131,7 +125,9 @@ class Odoo:
             raise RpcError(f"Login {login} refused by {self.url} (db {self.db}): wrong password, or two-factor is on for this account.")
         self.uid = info["uid"]
         self.user_context = info.get("user_context") or {}
-        self.server_version()
+        self.version = info.get("server_version_info") or None
+        if self.version is None:
+            self.server_version()
         return self
 
     def call(self, model, method, args=None, kwargs=None, write=False):
@@ -147,11 +143,6 @@ class Odoo:
         if order:
             kw["order"] = order
         return self.call(model, "search_read", [domain or []], kw)
-
-    def web_menu_trees(self):
-        from .web_menus import menu_trees
-
-        return menu_trees(self)
 
     def fields(self, model):
         with self._lock:

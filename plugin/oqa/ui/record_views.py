@@ -3,6 +3,7 @@ import re
 from contextlib import contextmanager
 
 from .controls import matches_label
+from .elements import only_visible
 from .errors import ToolError, norm
 from .js import KANBAN_CARDS, TOP_LEVEL
 
@@ -30,11 +31,7 @@ CARD_SELECTION_POINT = """card => {
 
 class RecordViews:
     def _view_one(self, selector, description, root=None, *, timeout=1):
-        o = self.o
-        items = o.visible(selector, root or o.scope(), timeout=timeout)
-        if len(items) != 1:
-            raise ToolError(f"Expected one {description}, found {len(items)}.", o.diagnose())
-        return items[0]
+        return only_visible(self.o, selector, root or self.o.scope(), description, timeout=timeout)
 
     def _kanban_group(self, name):
         o = self.o

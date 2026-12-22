@@ -3,6 +3,7 @@ import re
 from contextlib import contextmanager
 
 from .downloads import capture_download
+from .elements import press_enabled
 from .errors import ToolError, norm
 from .js import RECORD_VIEWS
 
@@ -173,12 +174,7 @@ class ReportViews:
         return header, entry["expanded"]
 
     def _report_click(self, button, label):
-        o = self.o
-        if not button.is_enabled():
-            raise ToolError(f"{label} is disabled.", o.diagnose())
-        o.shot(label, [button])
-        o._click_target(button)
-        o.settle()
+        press_enabled(self.o, button, label)
 
     def pivot_group(self, axis, path, field, *, interval=None):
         """Choose a subgroup from a closed Pivot header, using its menu label or technical field."""

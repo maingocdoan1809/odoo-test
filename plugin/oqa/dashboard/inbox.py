@@ -45,8 +45,15 @@ def save(request):
 
 
 def all_requests(limit=30) -> list[dict]:
-    rows = [home.read_json(p) for p in folder().glob("r-*.json")]
-    return sorted((r for r in rows if r), key=lambda r: r["created"], reverse=True)[:limit]
+    """The newest requests, newest first. Ids start with their time, so older files are not read."""
+    rows = []
+    for path in sorted(folder().glob("r-*.json"), reverse=True):
+        request = home.read_json(path)
+        if request:
+            rows.append(request)
+        if len(rows) == limit:
+            break
+    return sorted(rows, key=lambda r: r["created"], reverse=True)
 
 
 def take_next() -> dict | None:
@@ -86,9 +93,9 @@ def agent_seen() -> float | None:
     return (home.read_json(heartbeat_file()) or {}).get("seen")
 
 
-def agent_busy() -> bool:
+def agent_busy(requests) -> bool:
     """An agent is in the middle of a request: it is not listening now, and takes the next one when it is done."""
-    return any(r["status"] == "running" and time.time() - r["updated"] < BUSY_SECONDS for r in all_requests(30))
+    return any(r["status"] == "running" and time.time() - r["updated"] < BUSY_SECONDS for r in requests)
 
 
 def agent_connected() -> bool:

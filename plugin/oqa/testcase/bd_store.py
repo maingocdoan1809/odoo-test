@@ -17,8 +17,6 @@ from . import reader
 from .bd_doc import problems, references, summary
 from .validate import Cells
 
-EXCEL = (".xlsx", ".xlsm")
-
 
 def folder(ws) -> Path:
     path = home.workspace_dir(ws) / "bd"
@@ -43,7 +41,7 @@ def register(ws, path):
     base = Path(path).expanduser().resolve()
     if not base.exists():
         raise OqaError(f"{base} does not exist.")
-    if not base.is_dir() and base.suffix.lower() not in EXCEL:
+    if not base.is_dir() and base.suffix.lower() not in reader.EXCEL:
         raise OqaError("Choose a folder or an Excel Basic Design file (.xlsx or .xlsm).")
     if str(base) not in data["bd_roots"]:
         data = {**data, "bd_roots": [*data["bd_roots"], str(base)]}
@@ -51,20 +49,20 @@ def register(ws, path):
     return data["bd_roots"]
 
 
-def files(ws, extra=None) -> list[dict]:
-    """The Excel files under the registered folders (and `extra`): {root, source, path}. Backup, archive and Office lock files are skipped."""
+def files(ws) -> list[dict]:
+    """The Excel files under the registered folders: {root, source, path}. Backup, archive and Office lock files are skipped."""
     ignore = workspace.load(ws).get("bd_ignore", ["*bk*", "*backup*", "archive", "old", "~$*"])
     found, seen = [], set()
-    for base in [*roots(ws), *([Path(extra)] if extra else [])]:
+    for base in roots(ws):
         base = base.expanduser().resolve()
         if base.is_file():
-            if base.suffix.lower() in EXCEL and base not in seen:
+            if base.suffix.lower() in reader.EXCEL and base not in seen:
                 found.append({"root": str(base.parent), "source": base.name, "path": base})
                 seen.add(base)
             continue
         for path in sorted(base.rglob("*")):
             relative = path.relative_to(base)
-            if path not in seen and path.suffix.lower() in EXCEL and path.is_file() and not any(fnmatch.fnmatch(part.lower(), pat) for part in relative.parts for pat in ignore):
+            if path not in seen and path.suffix.lower() in reader.EXCEL and path.is_file() and not any(fnmatch.fnmatch(part.lower(), pat) for part in relative.parts for pat in ignore):
                 seen.add(path)
                 found.append({"root": str(base), "source": relative.as_posix(), "path": path})
     return found
@@ -78,7 +76,7 @@ def cached(ws, key):
     return home.read_json(folder(ws) / "cells" / f"{home.valid_name(key)}.json")
 
 
-def status(ws, extra=None, digests=None) -> list[dict]:
+def status(ws, digests=None) -> list[dict]:
     """A workbook is complete only if each sheet was submitted or explicitly skipped for this version."""
     pages = load_index(ws)
     rows = []
@@ -86,7 +84,7 @@ def status(ws, extra=None, digests=None) -> list[dict]:
         if not root.exists():
             rows.append({"root": str(root), "source": root.name, "path": str(root), "key": "", "state": "missing",
                          "pages": 0, "pending": [], "skipped": {}})
-    for item in files(ws, extra):
+    for item in files(ws):
         key = workbook_key(item["root"], item["source"])
         digest = source_digest(item["path"], digests)
         book = cached(ws, key)
@@ -202,18 +200,22 @@ def fold(text) -> str:
     return "".join(c for c in text if not unicodedata.combining(c)).lower()
 
 
+def _current(ws, entry, digests=None):
+    return _fresh(entry, digests) and (folder(ws) / entry["path"]).is_file()
+
+
 def current_pages(ws, digests=None):
     """Exclude stale pages from all new analyses. Check a source only once per lookup."""
     if digests is None:
         digests = {}
     for entry in load_index(ws):
-        if _fresh(entry, digests) and (folder(ws) / entry["path"]).is_file():
+        if _current(ws, entry, digests):
             yield entry
 
 
 def show(ws, relative, pages=None):
-    page = next((p for p in (current_pages(ws) if pages is None else pages) if p["path"] == relative), None)
-    if not page:
+    page = next((p for p in (load_index(ws) if pages is None else pages) if p["path"] == relative), None)
+    if not page or (pages is None and not _current(ws, page)):
         raise OqaError(f"Unknown or outdated BD page {relative!r}. Run: oqa bd status --ws {ws}")
     text = read_page(ws, relative)
     book = cached(ws, page["key"])

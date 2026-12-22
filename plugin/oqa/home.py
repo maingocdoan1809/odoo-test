@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from .errors import MISSING, OqaError
 
+STAMP = "%Y-%m-%d %H:%M:%S"          # the time of a journal row: text order is time order
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 
 
@@ -46,9 +47,20 @@ def new_id(prefix="") -> str:
     return f"{prefix}{time.strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:4]}"
 
 
+def _patiently(action, tries=40):
+    """Windows refuses to replace a file while another process reads it, and the other way round. Both last milliseconds."""
+    for left in reversed(range(tries)):
+        try:
+            return action()
+        except PermissionError:
+            if os.name != "nt" or not left:
+                raise
+            time.sleep(0.025)
+
+
 def read_json(path, default=None):
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        return json.loads(_patiently(lambda: Path(path).read_text(encoding="utf-8-sig")))
     except (FileNotFoundError, ValueError):
         return default
 
@@ -64,7 +76,7 @@ def write_json(path, data, private=False):
             tmp.chmod(0o600)
         except OSError:
             pass
-    os.replace(tmp, path)
+    _patiently(lambda: os.replace(tmp, path))
 
 
 def utf8_console():
@@ -76,6 +88,20 @@ def utf8_console():
             pass
 
 
+def read_journal(path) -> list[dict]:
+    """The rows of a journal file, up to a line cut short by a crash. No file means no rows."""
+    path = Path(path)
+    if not path.is_file():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            break
+    return rows
+
+
 class Journal:
     def __init__(self, path):
         self.path = Path(path)
@@ -83,19 +109,11 @@ class Journal:
         self.seq = len(self.events())
 
     def events(self):
-        if not self.path.is_file():
-            return []
-        rows = []
-        for line in self.path.read_text(encoding="utf-8").splitlines():
-            try:
-                rows.append(json.loads(line))
-            except ValueError:
-                break
-        return rows
+        return read_journal(self.path)
 
     def add(self, event, **details):
         self.seq += 1
-        row = {"seq": self.seq, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "event": event, **details}
+        row = {"seq": self.seq, "at": time.strftime(STAMP), "event": event, **details}
         with self.path.open("a", encoding="utf-8", newline="\n") as stream:
             stream.write(json.dumps(row, ensure_ascii=False) + "\n")
             stream.flush()

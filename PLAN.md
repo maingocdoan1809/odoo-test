@@ -1,6 +1,6 @@
 # odoo-test v3: kế hoạch
 
-Trạng thái: các lệnh CLI đã có code và test (chưa viết skill). Phần chạy trên Odoo thật chưa kiểm chứng, cần workspace do người dùng cung cấp (xem mục 7). Code cũ để tham khảo ở branch `studio-hybrid` (`git show studio-hybrid:plugin/oqa/<file>`).
+Trạng thái: các lệnh CLI, skill và dashboard đã có. Kết quả chạy trên Odoo thật ghi ở [NOTES.md](NOTES.md). Code cũ để tham khảo ở branch `studio-hybrid` (`git show studio-hybrid:plugin/oqa/<file>`).
 
 ## 1. Mục tiêu và phạm vi
 
@@ -40,7 +40,7 @@ Một binary `oqa`, mỗi skill ứng với một nhóm lệnh. Mọi lệnh in 
 | | `oqa recipe check SID [--case C]` | Kiểm tra recipe AI soạn (kiểu, tham chiếu, thao tác cho phép) |
 | | `oqa recipe approve SID` | Người dùng duyệt, ghi digest. Sau bước này recipe không đổi |
 | | `oqa browser open --ws NAME [--name N] [--headless]` | Mở browser đã đăng nhập Odoo (mặc định cửa sổ phóng to vừa màn hình), giữ sống ở nền để khảo sát |
-| | `oqa browser do OP --args '{…}' [--name N]` | Thực hiện một thao tác UI giống hệt một lệnh recipe (`menu`, `open`, `set`, `click`, `expect.field`…). In kết quả và cho phép dán nguyên lệnh vào recipe |
+| | `oqa browser do OP --args '{…}' [--name N] [--case C --step N]` | Thực hiện một thao tác UI giống hệt một lệnh recipe (`menu`, `open`, `set`, `click`, `expect.field`…). In kết quả và cho phép dán nguyên lệnh vào recipe |
 | | `oqa browser snapshot [--name N]` | In màn hình hiện tại: model, view, field (widget, giá trị, có sửa được không), nút, dialog |
 | | `oqa browser shot --caption TEXT`, `oqa browser state`, `oqa browser close` | Chụp ảnh, xem URL/model/view, đóng browser |
 | `run` | `oqa run SID [--case C] [--headless]` | Chạy các case được chọn, giao AI những bước chưa có script |
@@ -74,8 +74,8 @@ Analyze tra cứu theo action, model hoặc từ khóa rồi lưu căn cứ tron
 Hai pha, vì AI không nên tự tạo script cho từng file.
 
 1. `oqa analyze read`: bộ đọc ô gộp in mỗi sheet thành lưới có tọa độ. Ô gộp được tách rõ: ô `D5:D9` có chữ, các ô con trỏ về khối gốc. Sao chép file vào `analyses/<id>/source.xlsx`.
-2. AI đọc toàn bộ đầu ra, cộng với context của workspace (sitemap, BD, tên model/field thật). AI viết `analysis.json`: tách case, tách bước (mỗi dòng đánh số là một bước), gắn kết quả mong đợi đúng bước, viết lại câu viết tắt hoặc ngầm hiểu cho rõ, đổi tên màn hình thành menu/model thật của Odoo.
-3. `oqa analyze submit` kiểm tra: schema cố định, mỗi `quote` có trong ô mà `ref` trỏ tới (so sánh sau khi gộp khoảng trắng, ref nằm trong ô gộp vẫn đúng), mỗi `expected` có `expected_source`, mỗi `ref` tồn tại, không bước nào chứa hai dòng đánh số. Sai thì trả lỗi cụ thể để AI sửa và gửi lại.
+2. AI đọc toàn bộ đầu ra, cộng với context của workspace (sitemap, BD, tên model/field thật). AI viết `analysis.json`: tách case, tách bước đến đơn vị nhỏ nhất (mở một màn hình, bấm một nút, nhập một field, hoặc `Xác nhận: A = B`), gắn kết quả mong đợi đúng bước, viết lại câu viết tắt hoặc ngầm hiểu cho rõ, đổi tên màn hình thành menu/model thật của Odoo.
+3. `oqa analyze submit` kiểm tra: schema cố định, mỗi `quote` có trong ô mà `ref` trỏ tới (so sánh sau khi gộp khoảng trắng, ref nằm trong ô gộp vẫn đúng), mỗi `expected` có `expected_source`, mỗi `ref` tồn tại, không bước nào chứa hai dòng đánh số hoặc hai câu, chỉ bước `Xác nhận` có `expected`. Sai thì trả lỗi cụ thể để AI sửa và gửi lại.
 4. Chỗ không suy ra được (thiếu vai trò, dữ liệu mẫu, tiền đề) thì AI ghi vào `questions`, `verdict` là `needs_info`. Không bịa.
 
 ### 3.3 create-workspace
@@ -113,12 +113,12 @@ Theo cơ chế Hybrid hiện có (R1–R4 ở `studio-hybrid:docs/OQA-HYBRID-PLA
    **Mở browser để xem.** `oqa run` mặc định mở cửa sổ Chromium phóng to, ghim viewport theo cửa sổ thật để vừa màn hình, và mở thêm một tab màn hình lệnh trực tiếp (`oqa dashboard`) liệt kê từng lệnh đang chạy kèm input, output và ảnh. Tiến trình xem này sống tiếp sau khi `oqa run` thoát, tự tắt sau 30 phút không ai xem.
 4. Lỗi kỹ thuật (không tìm thấy control, timeout đọc): thử lại một lần. Vẫn lỗi thì case sang PAUSED, ghi `repair/<case>.request.json` (script liên quan, lỗi, snapshot màn hình, ảnh), lệnh thoát với code 20. Agent ghi `repair/<case>.patch.json`, chạy `oqa run SID --resume`. Chỉ được sửa cách định vị hoặc thao tác tương đương ở lệnh chưa chạy. Cấm sửa kỳ vọng, dữ liệu, thêm lệnh ghi. Tối đa hai lần sửa mỗi lệnh.
 5. Lệnh có thể ghi mà không rõ kết quả (timeout, mất kết nối): case sang BLOCKED, khóa mọi lệnh ghi, không tự gửi lại. Người dùng xem trên Odoo rồi chạy lại case. Tự đối soát bằng marker và postcondition như thiết kế cũ để sau 3.0. Không lặp lại Save để chụp ảnh.
-6. Kết quả theo từng điểm kỳ vọng: PASS cần actual đọc từ UI khớp expected từ testcase. Sai nghiệp vụ có bằng chứng là FAIL. Thiếu proof hoặc lỗi công cụ là BLOCKED.
+6. Với step do AI điều khiển, AI chạy `expect.*` kèm `--case` và `--step`. `--record` đọc log của browser: check sai thì không nhận PASS, step PASS hoặc FAIL phải có ảnh. Step được check xác nhận ghi `judged_by: tool`, còn lại ghi `ai` và hiện "AI đánh giá" trong báo cáo Excel và dashboard. Kết quả theo từng điểm kỳ vọng: PASS cần actual đọc từ UI khớp expected từ testcase. Sai nghiệp vụ có bằng chứng là FAIL. Thiếu proof hoặc lỗi công cụ là BLOCKED.
 7. Ghi `result.json` (từng case, từng bước, expected, actual, ảnh) và in tóm tắt.
 
 ### 3.6 report và dashboard
 
-- `oqa report SID`: đọc `result.json` và `evidence/`, ghi `report.xlsx` vào thư mục session. Mỗi case một sheet, cột Step, Expected, Actual, Status, ảnh. Chạy lại được bất kỳ lúc nào, không đụng đến kết quả đã ghi. Run xong tự gọi `report`, lỗi xuất báo cáo không đổi kết quả test.
+- `oqa report SID`: đọc `result.json` và `evidence/`, ghi `report.xlsx` vào thư mục session. Mỗi case một sheet, cột Step, Action, Expected, Actual, Status, ảnh và Checked by (lệnh đã so, hoặc AI đánh giá). Chạy lại được bất kỳ lúc nào, không đụng đến kết quả đã ghi. Run xong tự gọi `report`, lỗi xuất báo cáo không đổi kết quả test.
 - `oqa dashboard`: mở `127.0.0.1` trên cổng trống, token dùng một lần trong URL. Trang gồm danh sách workspace, session, từng case với bước, expected, actual và ảnh. Đọc trực tiếp `result.json` và journal nên xem được cả khi session đang chạy hoặc tạm dừng. Cùng server này phục vụ form tạo workspace ở 3.3.
 
 ## 4. Ví dụ input/output và thay đổi ở `~/.odoo-test`
@@ -299,7 +299,7 @@ Mỗi bước kết thúc bằng test xanh và `deslop-please --lang python` s�
 
 - Các thao tác trong recipe (`recipe/calls.py`) ánh xạ sang `o.*` của lớp này qua `browser/dispatch.py`.
 - Còn nợ: `ui/` 57 file ở một thư mục, cần tách thành gói con (ghi ở `deslop.allow`).
-- Chưa chạy trên Odoo thật ở v3. Test hiện chạy trên DOM giả hình Odoo 17 và Odoo giả qua HTTP.
+- Test tự động chạy trên DOM giả hình Odoo 17 và Odoo giả qua HTTP. Các lần chạy trên Odoo thật ghi ở NOTES.md.
 
 ## 9. Dashboard (`odoo-test:dashboard`)
 

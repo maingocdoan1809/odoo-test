@@ -9,6 +9,7 @@
 import difflib
 
 from .errors import ToolError
+from .js import MODAL
 
 UI_OPS = {"click", "dblclick", "hover", "fill", "type", "press", "select", "check", "uncheck", "text", "wait", "count"}
 _WRITE_OPS = {"fill", "type", "select", "check", "uncheck"}
@@ -51,7 +52,7 @@ class Ui:
                 if scope.count():
                     return scope.last
             raise ToolError(f"o.free('ui', within={within!r}): no dialog, tab or block with that text is visible.", self.o.diagnose())
-        modals = page.locator(".modal:not(.o_inactive_modal) .modal-content")
+        modals = page.locator(MODAL)
         return modals.last if modals.count() else page
 
     def candidates(self, root, name, field):

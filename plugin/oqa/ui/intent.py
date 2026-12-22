@@ -11,16 +11,13 @@ Controls the testcase does not require (a path, a preparation) keep the previous
 import re
 
 from ..odoo import meta
+from ..odoo.formrow import _fold
 from .diagnostics import expression_values
 from .errors import ProductDefect, ScriptError
 
 IDENT = re.compile(r"[A-Za-z_]\w*")
 EMPTY = (None, False, "", "0", "False", "false")
 NUMBERS = ("integer", "float", "monetary")
-
-
-def _fold(value):
-    return " ".join(str(value).split()).casefold()
 
 
 def _keyed(raw):

@@ -1,9 +1,8 @@
 """Operate the native Odoo Properties field and its definition editor."""
 from datetime import date, datetime
-import re
 
 from playwright.sync_api import expect
-from .errors import ToolError, norm
+from .errors import ToolError, exact_text, norm
 
 PROPERTY_WIDGET = ".o_field_properties:not(.o_field_x2many *)"
 PROPERTY_ROW = ".o_property_field:not(.o_property_folded)"
@@ -156,9 +155,8 @@ class Properties:
             if len(matches) != 1:
                 raise ToolError(f"Property type {type_label!r} is unavailable.", o.diagnose())
             o._click_target(matches[0])
-            title = re.compile(r"^\s*" + r"\s+".join(map(re.escape, norm(type_label).split())) + r"\s*$")
             try:
-                expect(type_button).to_have_attribute("title", title, timeout=3000)
+                expect(type_button).to_have_attribute("title", exact_text(type_label), timeout=3000)
             except AssertionError as err:
                 raise ToolError(f"Property type {type_label!r} was not selected.", o.diagnose()) from err
         if choices:

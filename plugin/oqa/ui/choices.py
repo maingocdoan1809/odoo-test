@@ -6,7 +6,7 @@ from .. import OqaError
 from ..odoo import meta
 from . import js
 from .date_ranges import PICKER
-from .errors import FixtureNeeded
+from .errors import FixtureNeeded, exact_text
 from .field_reasons import never_created, selection_label
 from .session import FIND_S, ToolError, norm
 
@@ -22,9 +22,8 @@ class Choices:
                 and not re.match(r"^(Search More|Create|Start typing|Tìm thêm|Tạo|もっと検索|作成)", text, re.I)]
 
     def _click_option(self, text):
-        pattern = r"\s+".join(re.escape(word) for word in text.split())
         options = self.o.page.locator(f":is({js.FORM_OPTIONS}):visible")
-        options.filter(has_text=re.compile(r"^\s*" + pattern + r"\s*$")).first.click(timeout=3000)
+        options.filter(has_text=exact_text(text)).first.click(timeout=3000)
 
     def _pick(self, w, name, value, *, exact_only=False):
         """Type, then choose Odoo's own suggestion: the exact text, or the only one that contains it. The list re-renders while

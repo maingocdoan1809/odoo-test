@@ -1,3 +1,4 @@
+import itertools
 from unittest.mock import MagicMock, call
 
 import pytest
@@ -341,7 +342,7 @@ def test_save_reports_when_form_stays_dirty_without_a_validation_message(monkeyp
     o.visible.return_value = [MagicMock()]
     o.page.url = "http://odoo/new"
     o.page.evaluate.return_value = {"n": [], "d": [], "inv": [], "formSaveVisible": False}
-    clock = iter([0, 1, 5])
+    clock = itertools.chain([0, 1], itertools.repeat(5))                  # other threads read the same clock
     monkeypatch.setattr("oqa.ui.widgets.time.time", lambda: next(clock))
     with pytest.raises(ToolError, match="Save neither succeeded nor showed a message"):
         Form(o).save()

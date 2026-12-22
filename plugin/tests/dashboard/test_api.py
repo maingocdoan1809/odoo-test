@@ -286,7 +286,8 @@ def test_dashboard_continues_once_after_agent_records_drive(dash, session_id, mo
     done = ["dashboard", "done", task["id"]]
     assert main(done) == 2
     record = tmp_path / "steps.json"
-    home.write_json(record, {"steps": [{"n": s["n"], "status": "PASS", "actual": "OK"} for s in case["steps"]]})
+    (folder / "seen.png").write_bytes(b"png")
+    home.write_json(record, {"steps": [{"n": s["n"], "status": "PASS", "actual": "OK", "shots": ["seen.png"]} for s in case["steps"]]})
     assert main(["run", session_id, "--case", case["id"], "--record", str(record)]) == 0
     monkeypatch.setattr(app, "PORT", int(dash.base.split(":")[-1]))
     runs = []

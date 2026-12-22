@@ -4,9 +4,8 @@ import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
 import CheckRounded from '@mui/icons-material/CheckRounded';
 import ErrorRounded from '@mui/icons-material/ErrorRounded';
 import PsychologyRounded from '@mui/icons-material/PsychologyRounded';
-import { clock, shortTime, type RequestInfo, type SessionDetail } from '../model';
-import { Control } from '../ui';
-import { Next } from '../ui';
+import { clock, isActive, shortTime, type RequestInfo, type SessionDetail } from '../model';
+import { Control, Next } from '../ui';
 
 export function Heading({title,sub,action}:{title:string;sub?:ReactNode;action?:ReactNode}){
  return <div className="heading"><div><h1>{title}</h1>{sub&&<p className="muted">{sub}</p>}</div>{action}</div>;
@@ -36,7 +35,7 @@ function useNow(active:boolean){
 // The agent is the Claude, Codex or agy session that ran /odoo-test:dashboard; it writes these lines with `oqa dashboard note`.
 export function AgentWork({request,agent,children,compact}:{request:RequestInfo;agent:boolean;children?:ReactNode;compact?:boolean}){
  const labels=request.params.mode==='drive'?['AI đang điều khiển','AI đã ghi kết quả','AI chưa hoàn thành case']:titles[request.type];
- const active=request.status==='pending'||request.status==='running';
+ const active=isActive(request);
  const now=useNow(active);
  const feed=useRef<HTMLDivElement>(null);
  const logged=request.messages.filter(m=>m.kind!=='thought');
@@ -81,10 +80,8 @@ export function AgentWork({request,agent,children,compact}:{request:RequestInfo;
 }
 
 // The cases of a session that are ready but have no approved recipe are not tested yet: this asks the agent to write them.
-export function MissingRecipes({detail,agent,onAsk,asked}:{detail:SessionDetail;agent:boolean;onAsk:()=>void;asked?:RequestInfo}){
+export function MissingRecipes({detail,onAsk}:{detail:SessionDetail;onAsk:()=>void}){
  const left=detail.cases.filter(c=>detail.unapproved.includes(c.id)&&!c.changed&&(!c.recipe||c.problems.length>0)).length;
- const working=asked&&(asked.status==='pending'||asked.status==='running');
- if(working)return <AgentWork request={asked} agent={agent}/>;
  if(!left)return null;
  return <Alert className="missing-recipes" severity="warning" action={<Control tone="tonal" onClick={onAsk}>Chuẩn bị script cho các case còn lại</Control>}>
   <strong>{left} case chưa có script.</strong> Vẫn chạy được: khi chạy, AI tự điều khiển các case này. Chuẩn bị trước để chạy ổn định hơn.

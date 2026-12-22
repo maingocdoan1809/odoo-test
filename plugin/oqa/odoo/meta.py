@@ -318,7 +318,7 @@ def action_defaults(action):
     """The default_* entries of a window action's context: what the New button starts a record with. A third of Odoo's window
     actions carry one (Invoices: default_move_type=out_invoice), and the form shown is another one without it."""
     try:
-        tree = ast.parse(action.get("context") or "{}", mode="eval")
+        tree = ast.parse((action.get("context") or "{}").strip(), mode="eval")
     except (SyntaxError, ValueError):
         return {}
     if not isinstance(tree.body, ast.Dict):

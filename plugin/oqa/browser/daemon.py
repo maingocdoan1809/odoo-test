@@ -14,7 +14,6 @@ from pathlib import Path
 
 from .. import home
 from ..home import Journal
-from ..ui.snapshot import StaleRef  # noqa: F401  (re-raised by the dispatcher as an envelope)
 from .live import open_live
 
 IDLE_SECONDS = 2 * 60 * 60

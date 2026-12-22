@@ -1,6 +1,7 @@
 """Browser expressions shared by the Odoo UI tools."""
 from pathlib import Path
 
+MODAL = ".modal:not(.o_inactive_modal) .modal-content"
 LIST_ROWS = ".o_data_row"
 KANBAN_CARDS = ".o_kanban_record:not(.o-kanban-button-new):not(.o_kanban_ghost)"
 TOP_LEVEL = ":not(.o_form_view *, .o_field_x2many, .o_field_x2many *)"

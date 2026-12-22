@@ -1,7 +1,7 @@
 // What the user decides on the Analyze page before asking the AI to analyse again: which cases to skip and what to answer.
 // Both are kept as a draft in this browser while the user works, and go to the agent together in one request.
 import { useEffect, useMemo, useState } from 'react';
-import { actions, useRefresh } from '../api';
+import { actions, errorText, useRefresh } from '../api';
 import type { AnalysisDetail } from '../model';
 
 export type Question={key:string;case:string;ref:string;quote:string;text:string};
@@ -37,7 +37,7 @@ export function useFeedback(detail:AnalysisDetail|undefined,workspace:string){
    try{
     await actions.sendFeedback(workspace,id,questions.filter(q=>(answers[q.key]??'').trim()).map(q=>({case:q.case,question:q.text,ref:q.ref,answer:answers[q.key]})),skipped);
     await refresh();
-   }catch(failure){setError(failure instanceof Error?failure.message:String(failure))}finally{setBusy(false)}
+   }catch(failure){setError(errorText(failure))}finally{setBusy(false)}
   },
  };
 }

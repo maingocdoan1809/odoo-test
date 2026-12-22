@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { Alert, Checkbox, Chip, Paper } from '@mui/material';
+import { Alert, Checkbox, Paper } from '@mui/material';
 import FactCheckRounded from '@mui/icons-material/FactCheckRounded';
 import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded';
-import { actions, useRefresh } from '../api';
-import type { RecipeCase, RequestInfo, SessionDetail } from '../model';
-import { Control, Next, NumberTile, State } from '../ui';
+import { actions, errorText, useRefresh } from '../api';
+import { isActive, type RecipeCase, type SessionDetail } from '../model';
+import { Control, FilterChips, Next, NumberTile, State } from '../ui';
+import { StepList } from '../steps';
 import { AgentWork, Empty, Heading } from './shared';
 
 const filters=[['all','Tất cả'],['selected','Đã chọn'],['writes','Có lệnh ghi'],['todo','Chưa chuẩn bị']] as const;
-type Props={detail:SessionDetail;requests:RequestInfo[];agent:boolean;onRun:()=>void;onCopy:(command:string)=>void;onNotice:(text:string)=>void};
+type Props={detail:SessionDetail;agent:boolean;onRun:()=>void;onCopy:(command:string)=>void;onNotice:(text:string)=>void};
 // The user confirms which testcases to test. This is not a test run and not a second approval: the system prepares what the cases need
 // (the agent writes their recipes) and the user presses Chạy when it is ready.
 export function ReviewView({detail,agent,onRun,onCopy,onNotice}:Props){
@@ -20,7 +21,7 @@ export function ReviewView({detail,agent,onRun,onCopy,onNotice}:Props){
  const selected=picked??detail.confirmed??ready.map(c=>c.id);
  const chosen=ready.filter(c=>selected.includes(c.id));
  const preparing=detail.requests.find(r=>r.type==='start');
- const working=preparing&&(preparing.status==='pending'||preparing.status==='running');
+ const working=isActive(preparing);
  const prepared=chosen.filter(c=>c.approved);
  const shown=ready.filter(c=>filter==='all'||(filter==='selected'&&selected.includes(c.id))||(filter==='writes'&&c.writes>0)||(filter==='todo'&&!c.approved));
  const confirm=async()=>{
@@ -29,7 +30,7 @@ export function ReviewView({detail,agent,onRun,onCopy,onNotice}:Props){
    const made=await actions.confirm(detail.id,chosen.map(c=>c.id));
    await refresh();
    if(!made.prepare)onRun();                                  // everything chosen is already prepared
-  }catch(failure){onNotice(failure instanceof Error?failure.message:String(failure))}finally{setBusy(false)}
+  }catch(failure){onNotice(errorText(failure))}finally{setBusy(false)}
  };
  if(!ready.length)return <Empty title="Xác nhận testcase" text="Phiên này chưa có case sẵn sàng." command={'oqa analyze show '+detail.analysis} onCopy={onCopy}/>;
  const commands=prepared.reduce((sum,c)=>sum+c.commands,0),writes=prepared.reduce((sum,c)=>sum+c.writes,0);
@@ -37,27 +38,19 @@ export function ReviewView({detail,agent,onRun,onCopy,onNotice}:Props){
   <Heading title="Xác nhận testcase" sub={<><code>{detail.source}</code> · {ready.length} case sẵn sàng</>}
    action={<div className="heading-actions">
     {(prepared.length>0||detail.confirmed?.length)&&<Control tone="tonal" startIcon={<PlayArrowRounded/>} onClick={onRun}>Sang màn Chạy</Control>}
-    <Control tone="filled" startIcon={<FactCheckRounded/>} disabled={!chosen.length||busy||Boolean(working)} onClick={confirm}>Xác nhận và chuẩn bị ({chosen.length} case)</Control>
+    <Control tone="filled" startIcon={<FactCheckRounded/>} disabled={!chosen.length||busy||working} onClick={confirm}>Xác nhận và chuẩn bị ({chosen.length} case)</Control>
    </div>}/>
   {preparing&&<AgentWork request={preparing} agent={agent}/>}
-  <div className="product-grid plan-grid">
+  {detail.cases.some(c=>c.changed)&&<Alert severity="warning" sx={{mb:2}}>Recipe đã đổi sau khi chuẩn bị: {detail.cases.filter(c=>c.changed).map(c=>c.id).join(', ')}. Xác nhận lại để chuẩn bị lại.</Alert>}
+  <div className="totals"><NumberTile kind="ok" label="Case sẽ test" value={chosen.length}/><NumberTile kind="info" label="AI cần đánh giá" value={chosen.filter(c=>!c.approved||c.handoff).length}/>
+   <NumberTile kind="idle" label="Lệnh đã chuẩn bị" value={commands}/><NumberTile kind="block" label="Lệnh có thể ghi" value={writes}/></div>
    <Paper elevation={0} className="product-card plan-list">
     <div className="product-card-top"><h2>Case sẽ test</h2><small>{shown.length} case</small></div>
-    <div className="plan-toolbar"><div className="filters">{filters.map(([key,label])=><Chip key={key} label={label} clickable aria-pressed={filter===key} color={filter===key?'primary':'default'} onClick={()=>setFilter(key)}/>)}</div>
+    <div className="plan-toolbar"><FilterChips options={filters} value={filter} onChange={setFilter}/>
      <Control onClick={()=>setPicked(chosen.length===ready.length?[]:ready.map(c=>c.id))}>{chosen.length===ready.length?'Bỏ chọn tất cả':'Chọn tất cả'}</Control></div>
-    {shown.map(c=><CaseRow key={c.id} c={c} checked={selected.includes(c.id)} locked={Boolean(working)} onChange={on=>setPicked(on?[...selected,c.id]:selected.filter(id=>id!==c.id))}/>)}
+    {shown.map(c=><CaseRow key={c.id} c={c} checked={selected.includes(c.id)} locked={working} onChange={on=>setPicked(on?[...selected,c.id]:selected.filter(id=>id!==c.id))}/>)}
     {!shown.length&&<p className="muted">Không có case trong bộ lọc này.</p>}
    </Paper>
-   <aside className="plan-aside" aria-label="Tóm tắt">
-    <Paper elevation={0} className="product-card plan-summary">
-     <div className="product-card-top"><h2>Phạm vi kiểm thử</h2><FactCheckRounded className="mi"/></div>
-     <div className="plan-totals"><NumberTile kind="ok" label="Case sẽ test" value={chosen.length}/><NumberTile kind="idle" label="Đã chuẩn bị" value={prepared.length}/>
-      <NumberTile kind="block" label="Lệnh có thể ghi" value={writes}/></div>
-     <div className="plan-actions"><small className="muted">{commands} lệnh đã chuẩn bị cho {prepared.length} case. Khi bấm Chạy, AI sẽ tiếp tục những case còn thiếu script.</small></div>
-    </Paper>
-    {detail.cases.some(c=>c.changed)&&<Alert severity="warning">Recipe đã đổi sau khi chuẩn bị: {detail.cases.filter(c=>c.changed).map(c=>c.id).join(', ')}. Xác nhận lại để chuẩn bị lại.</Alert>}
-   </aside>
-  </div>
   <Next text="Xác nhận testcase, chuẩn bị xong thì chạy." command={'oqa run '+detail.id} onCopy={onCopy}/>
  </>;
 }
@@ -72,6 +65,10 @@ function CaseRow({c,checked,locked,onChange}:{c:RecipeCase;checked:boolean;locke
  return <div className="case-row"><Checkbox size="small" checked={checked} disabled={locked} inputProps={{'aria-label':'Chọn '+c.id}} onChange={(_,on)=>onChange(on)}/>
   <details><summary><span className="chevron"/><code>{c.id}</code><strong>{c.title}</strong>{RecipeRow(c)}</summary>
    <div className="expansion">{c.problems.map(p=><Alert key={p} severity="error">{p}</Alert>)}
-    {c.steps.map(s=><div key={s.n} className="plan-step"><strong>{s.n}. {s.action}</strong>{s.expected&&<p className="muted">Mong đợi: {s.expected}</p>}</div>)}</div>
+    <StepList steps={c.steps.map(s=>{
+     const checks=c.checks.filter(x=>x.step===s.n);
+     return {n:s.n,action:s.action,expected:s.expected,checks,resultLabel:'Cách kiểm tra',
+      result:s.expected&&!checks.length?(c.recipe?'Chưa có lệnh kiểm tra, AI sẽ đánh giá khi chạy.':'Chưa có script, AI sẽ đánh giá khi chạy.'):undefined};
+    })}/></div>
   </details></div>;
 }

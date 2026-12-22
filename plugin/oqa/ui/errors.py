@@ -31,6 +31,14 @@ class FileNeeded(ToolError):
                          {"file": name, "fixture_recovery": "Generate the missing input file from the approved testcase data."})
 
 
+class NoMatch(ToolError):
+    """No visible record has the requested text."""
+
+
+class SaveAccepted(ToolError):
+    """A save the step expects to be refused went through."""
+
+
 class ExpectFailed(OqaError):
     def __init__(self, message, expected=None, actual=None):
         super().__init__(message)
@@ -58,6 +66,11 @@ class SettingMissing(Blocked):
 
 def norm(text):
     return re.sub(r"\s+", " ", str(text if text is not None else "")).strip()
+
+
+def exact_text(text, flags=0):
+    """A pattern for an element whose whole text is `text`, however its whitespace is laid out."""
+    return re.compile(r"^\s*" + r"\s+".join(map(re.escape, str(text).split())) + r"\s*$", flags)
 
 
 def _num(text, decimal=".", thousands=",", *, monetary=False):

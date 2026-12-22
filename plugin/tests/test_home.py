@@ -1,4 +1,5 @@
 import os
+import threading
 
 import pytest
 
@@ -37,3 +38,15 @@ def test_private_json_is_mode_600(tmp_path):
     target = tmp_path / "secrets.json"
     home.write_json(target, {}, private=True)
     assert target.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows locks a file that is being read")
+def test_write_json_waits_for_a_reader_to_finish(tmp_path):
+    target = tmp_path / "state.json"
+    home.write_json(target, {"n": 1})
+    reader = open(target, encoding="utf-8")                          # the dashboard polls the same file
+    release = threading.Timer(0.2, reader.close)
+    release.start()
+    home.write_json(target, {"n": 2})
+    release.join()
+    assert home.read_json(target) == {"n": 2}

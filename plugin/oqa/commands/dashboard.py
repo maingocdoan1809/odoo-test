@@ -118,7 +118,7 @@ def run_done(args):
     driving = request["type"] == "repair" and params.get("mode") == "drive"
     if driving:
         folder = session.find(params["session"])
-        state = home.read_json(folder / "run-state" / (params["case"] + ".json")) or {}
+        state = home.read_json(session.state_file(folder, params["case"])) or {}
         if request["status"] != "running" or not state.get("driven") or state.get("status") not in ("PASS", "FAIL", "BLOCKED"):
             raise OqaError("Record the AI-controlled case with --record before finishing its active request.")
     inbox.finish(args.request, True, args.message, result)
