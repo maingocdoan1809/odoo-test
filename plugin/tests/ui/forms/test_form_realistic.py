@@ -51,6 +51,9 @@ class SaleRpc:
     """Odoo's answers: choosing Azure fills pricelist and terms; choosing Blocked Co warns; Prospect has no customer rank."""
     user_context = {"lang": "en_US", "tz": "Europe/Brussels"}
 
+    def search_read(self, model, domain=None, fields=None, limit=80, order=None):
+        return []
+
     def __init__(self):
         self.calls = []
 

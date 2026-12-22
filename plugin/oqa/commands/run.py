@@ -39,6 +39,10 @@ def exit_code(results, left_out=()):
     return INCOMPLETE if left_out else 0
 
 
+def count(results):
+    return {k: sum(1 for r in results if r and r["status"] == k) for k in (PASS, FAIL, CASE_BLOCKED, CASE_PAUSED, STOPPED)}
+
+
 def record(args, folder, analysis):
     case = next((c for c in analysis["cases"] if c["id"] == args.case), None)
     if not case:
@@ -80,9 +84,10 @@ def run(args):
     results, left_out = session_run.run(args.session, folder, meta, analysis, args.case, headed=not args.headless,
                               resume=args.resume, parallel=max(1, args.parallel), report=lambda line: print(line, flush=True))
     code = exit_code(results, left_out)
-    summary = {k: sum(1 for r in results.values() if r and r["status"] == k) for k in (PASS, FAIL, CASE_BLOCKED, CASE_PAUSED, STOPPED)}
+    summary = count(results.values())
+    everything = session_run.whole_session(folder, analysis, results, left_out)          # --case runs one case, the report still has them all
     home.write_json(folder / "result.json", {"session": args.session, "workspace": meta["workspace"], "seconds": round(time.time() - started, 1),
-                                             "summary": summary, "not_run": sorted(left_out), "cases": list(results.values())})
+                                             "summary": count(everything), "not_run": sorted(left_out), "cases": everything})
     if code != PAUSED:
         try:
             from ..run import report as xlsx
