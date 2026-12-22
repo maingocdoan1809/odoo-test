@@ -105,10 +105,11 @@ class FileChecks:
         self.settle()
         return self.last_download.filename
 
-    def expect_file(self, *, contains=None, absent=None, count=None, split=None, header=None, rows=None):
+    def expect_file(self, *, contains=None, absent=None, count=None, split=None, header=None, rows=None, filename=None):
         """The last downloaded file: texts that must be in it, texts that must not, how many files a .zip holds, and `split`:
         each of these texts is in exactly one file, and each file has exactly one of them. For .xlsx and .csv also `header`, the titles of
-        the first row, and `rows`, how many records follow it."""
+        the first row, and `rows`, how many records follow it.
+        `filename`: a text the name of the file holds."""
         if self.last_download is None:
             raise ToolError("Download a file first, then check it.")
         found = file_texts(self.last_download.path, self.last_download.filename)
@@ -116,6 +117,8 @@ class FileChecks:
         wrong = [f"missing {t!r}" for t in contains or [] if t not in text] + [f"unexpected {t!r}" for t in absent or [] if t in text]
         if count is not None and len(found) != count:
             wrong.append(f"{len(found)} files, expected {count}")
+        if filename is not None and filename not in self.last_download.filename:
+            wrong.append(f"the file is named {self.last_download.filename!r}, expected {filename!r} in it")
         if header is not None or rows is not None:
             table = read_table(self.last_download.path)
             if header is not None and (table[0] if table else []) != header:
@@ -129,7 +132,7 @@ class FileChecks:
         actual = "; ".join(f"{name}: {' | '.join(body.split(chr(10)))[:300]}" for name, body in found)
         file_shot(self, self.last_download.path, f"Content of {self.last_download.filename}", ok=not wrong, table=[["File", "Content"], *map(list, found)])
         if wrong:
-            raise ExpectFailed(f"{self.last_download.filename}: {', '.join(wrong)}", {"contains": contains, "absent": absent, "count": count, "split": split, "header": header, "rows": rows}, actual)
+            raise ExpectFailed(f"{self.last_download.filename}: {', '.join(wrong)}", {"contains": contains, "absent": absent, "count": count, "split": split, "header": header, "rows": rows, "filename": filename}, actual)
         self._check("file", f"{self.last_download.filename}: {actual}", screenshot=False)
         return actual
 

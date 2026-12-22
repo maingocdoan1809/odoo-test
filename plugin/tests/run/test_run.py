@@ -577,5 +577,20 @@ def test_a_script_is_tried_on_its_own_browser_before_the_analysis_is_handed_in(f
     assert main(attempt) == 10 and "TC-SO-01: STUCK" in capsys.readouterr().out
     live.dispatcher.script.pop("click")
     assert main(attempt) == 0
-    assert main(["analyze", "submit", str(draft), "--ws", "rtd"]) == 0 and "Never seen running" not in capsys.readouterr().out
+    assert main(["analyze", "submit", str(draft), "--ws", "rtd"]) == 0 and "Not tried yet" not in capsys.readouterr().out
     client.call("write-1", "close")
+
+
+def test_a_stuck_script_can_be_corrected_with_a_missing_step(side_by_side):
+    sid, folder, prepare = side_by_side
+    prepare({"expect": ok(actual="Đã xác nhận"), "snapshot": ok(data={"controls": []}), "click": lambda r: envelope(0) if r["args"].get("label") == "Đúng" else MISSING})
+    (folder / "recipes" / "TC-SO-02.json").unlink()
+    session.confirm(folder, ["TC-SO-01"])
+    assert main(["run", sid, "--no-live", "--parallel", "1"]) == 20
+    fixed = keyed("TC-SO-01")
+    at = next(i for i, c in enumerate(fixed["commands"]) if c["op"] == "click")
+    fixed["commands"][at:at + 1] = [{"id": "close", "step": 3, "op": "reload", "args": {}}, {"id": "again", "step": 3, "op": "click", "args": {"label": "Đúng"}}]
+    home.write_json(folder / "recipes" / "TC-SO-01.json", fixed)
+    assert main(["recipe", "approve", sid, "--case", "TC-SO-01", "--offline"]) == 0
+    home.write_json(session.patch_file(folder, "TC-SO-01"), {"restart": True})
+    assert main(["run", sid, "--no-live", "--parallel", "1", "--resume"]) == 0

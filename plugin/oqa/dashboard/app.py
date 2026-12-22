@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .. import home, session, workspace
 from ..browser import process
 from ..browser import client
-from ..errors import PAUSED, OqaError
+from ..errors import BLOCKED, FAILED, PAUSED, OqaError
 from ..run import looks
 from ..run import report as report_file
 from ..testcase import bd_store, reader, store
@@ -49,9 +49,16 @@ def overview(timeout=15) -> dict | None:
 
 def on_job_exit(job):
     """A run that stopped with exit PAUSED is paused for a repair: ask the agent for it."""
-    if job["argv"][:1] != ["run"] or job["exit"] != PAUSED:
+    if job["argv"][:1] != ["run"]:
         return
     sid = job["session"]
+    if job["exit"] in (FAILED, BLOCKED):
+        doubtful = session.unreviewed(session.find(sid))
+        if doubtful:
+            inbox.create("review", {"session": sid, "workspace": session.load(sid)[1]["workspace"], "cases": len(doubtful)})
+        return
+    if job["exit"] != PAUSED:
+        return
     if any(r["type"] in ("repair", "look") and r["params"].get("session") == sid and r["status"] in ("pending", "running") for r in inbox.all_requests(50)):
         return
     detail = readmodel.session_detail(sid)

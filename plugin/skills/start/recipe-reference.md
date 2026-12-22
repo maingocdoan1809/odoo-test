@@ -83,7 +83,7 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 | `label.fill` | `label`, `value` | - | có thể ghi |
 | `label.choose` | `label`, `option` | - | có thể ghi |
 | `download` | `label` | - | có thể ghi |
-| `expect.file` | - | `contains`, `absent`, `count`, `split`, `header`, `rows` | chỉ đọc |
+| `expect.file` | - | `contains`, `absent`, `count`, `split`, `header`, `rows`, `filename` | chỉ đọc |
 | `expect.columns` | `labels` | - | chỉ đọc |
 | `expect.sorted` | `field` | `direction` | chỉ đọc |
 | `expect.choices` | `source`, `contains` | `unique` | chỉ đọc |

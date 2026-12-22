@@ -70,7 +70,7 @@ def test_a_file_is_checked_by_header_and_number_of_records(tmp_path, monkeypatch
     path.write_text("Code,Name\n1,a\n2,b\n", encoding="utf-8")
     o = FileChecks()
     o._check, o.last_download = MagicMock(), SimpleNamespace(path=path, filename="x.csv")
-    o.expect_file(header=["Code", "Name"], rows=2)
-    for wrong in ({"header": ["Name", "Code"]}, {"rows": 3}):
+    o.expect_file(header=["Code", "Name"], rows=2, filename="x.")
+    for wrong in ({"filename": "y"}, {"header": ["Name", "Code"]}, {"rows": 3}):
         with pytest.raises(ExpectFailed):
             o.expect_file(**wrong)

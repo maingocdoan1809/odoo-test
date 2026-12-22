@@ -52,6 +52,7 @@ Cách nhận và làm một yêu cầu:
 | `start` | `/odoo-test:start` | `params.workspace`, `params.analysis`, và `params.session` nếu có (phiên đã mở, còn case thiếu recipe: chỉ soạn cho các case đó, không mở phiên mới). Làm theo skill start cho từng case được chọn. Lưu phần mở màn hình và nhập liệu trước, bổ sung những bước chắc chắn. Nếu `params.confirmed` là `true`, tự duyệt từng script hợp lệ, kể cả script một phần có `handoff`. Báo rõ case nào AI sẽ điều khiển từ đầu. Thiếu script không làm cả yêu cầu thất bại. |
 | `repair` | `/odoo-test:run`, mục "Tạm dừng" | `params.session`, `params.case`, `params.command`. Đọc `repair/CASE.request.json`. Với `mode: drive`, AI tiếp tục trên cùng browser theo mục Case chưa có script, ghi kết quả bằng `--record`, rồi gọi `oqa dashboard done ID` để phiên tự chạy tiếp. Với lỗi định vị, chỉ viết `repair/CASE.patch.json` rồi gọi `oqa dashboard done ID`. Cả hai trường hợp phiên **tự chạy tiếp**, không bảo người dùng bấm Tiếp tục. Không sửa được thì `oqa dashboard fail ID --message "<lý do>"`: case thành BLOCKED và phiên chạy sang case khác. Người dùng đã bấm Dừng thì phiên giữ nguyên. |
 | `look` | `/odoo-test:run`, mục "Chấm ảnh" | `params.session`. Script đã chạy xong hết. Xem cả loạt ảnh, ghi kết quả bằng `--judge`, rồi `done`. |
+| `review` | `/odoo-test:run`, mục "Xem lại case không PASS" | `params.session`. Phiên đã chạy xong. Phân loại từng FAIL, BLOCKED là lỗi màn hình hay lỗi script, sửa script sai rồi chạy lại. |
 
 ## 4. Việc trang tự làm, không cần agent
 
