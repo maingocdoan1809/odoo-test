@@ -56,6 +56,7 @@ class Lines(EmbeddedControls):
             raise ToolError(f"Table {field!r} has no add-a-line link: it is read-only now or only opens a dialog.{self.form._why(field, 'readonly')}", o.diagnose())
         # Odoo renders regular line creation first, followed by section/note variants.
         o.shot(f"Add a line to {field}", links[:1])
+        o.sent = True
         links[0].click(timeout=3000)
         o.settle()
         selected = table.locator(".o_selected_row:visible")
@@ -88,6 +89,7 @@ class Lines(EmbeddedControls):
         relation = self._relation(field)
         choices = self._kanban_add_controls(field, widget)
         o.shot(f"Add a card to {field}", choices)
+        o.sent = True
         o._click_target(choices[0])
         o.settle()
         dialogs = o.visible(".modal:visible .modal-content", o.page, timeout=0)

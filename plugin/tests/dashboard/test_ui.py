@@ -138,6 +138,25 @@ def test_while_the_agent_analyses_the_input_is_hidden_and_its_steps_and_thoughts
     page.get_by_text("Kéo file Excel vào đây").wait_for()                                           # a finished request no longer blocks the next upload
 
 
+def test_the_chat_shows_what_the_ai_does_and_sends_it_a_message(page, session_id):
+    inbox.note("", "Đang xem ảnh bước 3", kind="thought")
+    page.goto(page.base + f"/w/rtd/s/{session_id}/run")
+    page.get_by_role("button", name="AI đang làm: Đang xem ảnh bước 3").click()                       # the line on the progress card opens the chat
+    chat = page.get_by_role("complementary", name="Chat với AI")
+    chat.get_by_text("Đang xem ảnh bước 3").wait_for()
+    chat.get_by_label("Nhắn cho AI").fill("Case này sao sai?")
+    chat.get_by_label("Nhắn cho AI").press("Enter")
+    chat.get_by_text("Case này sao sai?").wait_for()
+    request = inbox.take_next()
+    assert request["type"] == "chat" and session_id in request["params"]["about"] and "session" not in request["params"]
+    inbox.note(request["id"], "So lại ảnh với kỳ vọng", kind="thought")
+    chat.get_by_text("So lại ảnh với kỳ vọng").wait_for()
+    chat.get_by_label("Đóng khung chat").click()
+    inbox.finish(request["id"], True, "Do trùng 表示順")
+    page.get_by_role("button", name="1 tin mới").click()
+    chat.get_by_text("Do trùng 表示順").wait_for()
+
+
 def test_a_failed_analysis_shows_the_reason_and_lets_the_user_try_again(page, odoo, tmp_path):
     from oqa import workspace
     workspace.create("rtd", odoo.url, "demo", "admin", "secret")

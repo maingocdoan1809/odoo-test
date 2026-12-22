@@ -440,6 +440,7 @@ class SearchRules:
                 others[0].set_checked(True, timeout=3000)
             save = only_visible(o, ".o_save_favorite:enabled", editor, "Save favorite button")
             o.shot(f"Save search favorite {name}", [name_input, default_box])
+            o.sent = True
             o._click_target(save)
             o.settle()
 
@@ -457,6 +458,7 @@ class SearchRules:
             row.hover(timeout=3000)
             trash = only_visible(o, vocab.selector("favorite_delete"), row, "favorite delete icon")
             o.shot(f"Delete search favorite {name}", [row])
+            o.sent = True
             o._click_target(trash)
             o.settle()
             o._answer_dialog(confirm, required=False)      # inside the menu context: its exit clicks the toggler, which a dialog would block

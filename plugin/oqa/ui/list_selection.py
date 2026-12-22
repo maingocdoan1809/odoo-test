@@ -111,6 +111,7 @@ class ListSelection:
         if len(rows) != 1:
             raise ToolError(f"{len(rows)} rows contain {text!r} (need one).", o.diagnose())
         self._select(".o_list_record_selector input[type=checkbox]", rows[0], selected)
+        o.shot(f"{'Select' if selected else 'Deselect'} {text}", rows[:1])
 
     def click_in_row(self, text, label):
         """Press the button named `label` in the one list row that contains `text`."""

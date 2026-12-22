@@ -242,7 +242,9 @@ class Expects(ViewChecks, FileChecks):
                     self._check("text", f"shows {text!r}{where}", [shown], expected=text if isinstance(text, str) else None)
                     return
             self.page.wait_for_timeout(100)
-        raise ExpectFailed(f"Text {text!r} is not visible", text, self.diagnose())
+        screen = self.diagnose()
+        instead = [*(screen.get("dialogs") or []), *(screen.get("notifications") or [])]         # what Odoo says, for a reader of the report
+        raise ExpectFailed(f"Text {text!r} is not visible", text, " | ".join(map(str, instead)) or "absent")
 
     def expect_notification(self, contains):
         """A toast, warning dialog or validation message. Odoo hides some after 2-3 s: check right after the action."""

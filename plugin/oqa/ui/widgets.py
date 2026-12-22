@@ -1,7 +1,7 @@
 import datetime as dt
 import time
 from . import js
-from .errors import SaveAccepted
+from .errors import NO_ANSWER, SaveAccepted
 from .field_reasons import explain_absent, why_hidden
 from .totals import TOTALS, totals_cell
 from .lines import CARDS, Lines, row_values
@@ -108,6 +108,9 @@ class Form(Choices, SpecialFields):
     def set(self, **values):
         for name, value in values.items():
             self.set_field(name, value)
+        filled = [w for name in values for w in self.o.visible(f".o_field_widget[name='{name}']", self.o.scope(), timeout=0)[:1]]
+        if filled:
+            self.o.shot(f"Set {', '.join(values)}", filled)
 
     def set_field(self, name, value, *, widget=None):
         self._set_one(name, value, widget=widget)
@@ -259,6 +262,7 @@ class Form(Choices, SpecialFields):
         ) or [])
         o.shot("Save", btn[:1])
         form_dialog = scope.element_handle(timeout=1000) if in_modal else None
+        o.sent = True
         try:
             btn[0].click(timeout=3000)
         except Exception:                                   # an open suggestion list or tooltip covers it
@@ -276,12 +280,17 @@ class Form(Choices, SpecialFields):
         while time.time() < end:
             problem = o.page.evaluate("""formDialog => { const v = e => !!(e.offsetWidth || e.offsetHeight);
                 const n = [...document.querySelectorAll('.o_notification')].filter(v).filter(e => !e.classList.contains('border-success') && !e.classList.contains('border-info') && !e.classList.contains('bg-success') && !e.classList.contains('bg-info')).map(e => e.innerText.trim());
-                const d = [...document.querySelectorAll('.modal:not(.o_inactive_modal) .modal-content')]
-                    .filter(e => e !== formDialog && v(e)).map(e => e.innerText.trim());
+                const danger = [...document.querySelectorAll('.o_notification')].filter(v)
+                    .filter(e => e.classList.contains('border-danger') || e.querySelector('.o_notification_bar.bg-danger')).map(e => e.innerText.trim());
+                const boxes = [...document.querySelectorAll('.modal:not(.o_inactive_modal) .modal-content')].filter(e => e !== formDialog && v(e));
+                const d = boxes.map(e => e.innerText.trim());
+                // Odoo's own error dialog, unless it says that nobody knows (a gateway timeout, an expired session)
+                const errors = boxes.filter(e => e.classList.contains('o_error_dialog')
+                    && !/NO_ANSWER/i.test(e.querySelector('.modal-title')?.innerText || '')).length;
                 const inv = [...document.querySelectorAll('.o_field_invalid')].filter(v)
                     .map(e => e.closest('.o_field_widget[name]')?.getAttribute('name') || e.getAttribute('name'));
                 const formSaveVisible = formDialog?.isConnected && [...formDialog.querySelectorAll('.o_form_button_save')].some(v);
-                return {n, d, inv, formSaveVisible}; }""", form_dialog)
+                return {n, d, danger, errors, inv, formSaveVisible}; }""".replace("NO_ANSWER", NO_ANSWER), form_dialog)
             if in_modal:
                 saved = not problem["formSaveVisible"]
             else:
@@ -295,7 +304,9 @@ class Form(Choices, SpecialFields):
                 if expect_error:
                     o.shot(f"Save refused: {text[:100]}", o.visible(f"{js.MODAL}, .o_notification, .o_field_invalid", o.page, timeout=0)[:3])
                     return text
-                raise ToolError(f"Save was refused: {norm(text)[:300]}", o.diagnose())
+                if problem["inv"] or problem.get("errors") or any(t not in prior_notes for t in problem.get("danger", ())):
+                    raise ToolError(f"Save was refused by Odoo: {norm(text)[:300]}", o.diagnose())
+                raise ToolError(f"A message opened instead of the save: {norm(text)[:300]}", o.diagnose())
             if saved:
                 self._shadow("reset")
                 o.remember_saved_fixture(fixture)

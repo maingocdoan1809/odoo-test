@@ -105,7 +105,7 @@ def workspace_summary(name) -> dict:
 def overview() -> dict:
     requests = inbox.all_requests(30)
     return {"home": str(home.root()), "agent": {"connected": inbox.agent_connected(), "busy": inbox.agent_busy(requests), "seen": inbox.agent_seen()},
-            "requests": requests[:15], "workspaces": [workspace_summary(n) for n in workspace.names()]}
+            "requests": requests, "notes": inbox.notes(), "workspaces": [workspace_summary(n) for n in workspace.names()]}
 
 
 def matching_session(ws, data):

@@ -5,7 +5,7 @@ import json
 
 from ..errors import OqaError
 from ..recipe.calls import call_for
-from ..recipe.ops import may_write
+from ..recipe.ops import ONCE, may_write
 from ..ui import vocab
 from ..ui.errors import Blocked, ExpectFailed, ToolError
 
@@ -84,6 +84,12 @@ class Dispatcher:
         return method(*positional, **keyword)
 
     def execute(self, request):
+        """Run one command. `picture` is the one that outlines what it clicked or compared, None when it has none."""
+        self.o.picture = None
+        reply = self._execute(request)
+        return {**reply, "picture": (self.o.picture or {}).get("path")}
+
+    def _execute(self, request):
         from playwright.sync_api import Error as BrowserError
         from ..ui.snapshot import StaleRef
 
@@ -92,6 +98,7 @@ class Dispatcher:
         args = request.get("args", {})
         evidence, expected, actual = [], None, None
         wrote = False
+        o.sent = False                                              # the library sets it at the click that cannot be taken back
         first_step = len(o.log["steps"])
         name = command
         context = vocab.using(o.ui_vocab) if hasattr(o, "ui_vocab") else nullcontext()
@@ -148,7 +155,7 @@ class Dispatcher:
                 code = exc.code
             elif isinstance(exc, Blocked):
                 code = "BLOCKED"
-            elif isinstance(exc, BrowserError) and wrote:
+            elif wrote and (isinstance(exc, BrowserError) or name in ONCE and o.sent is True):
                 code = "WRITE_OUTCOME_UNKNOWN"
             elif isinstance(exc, (ValueError, TypeError)):
                 code = "USAGE"

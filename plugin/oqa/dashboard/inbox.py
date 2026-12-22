@@ -11,7 +11,10 @@ from pathlib import Path
 from .. import home
 
 # request type -> the skill that handles it
-SKILLS = {"bd": "odoo-test:bd", "analyze": "odoo-test:analyze", "answer": "odoo-test:analyze", "start": "odoo-test:start", "repair": "odoo-test:run", "look": "odoo-test:run", "review": "odoo-test:run"}
+SKILLS = {"bd": "odoo-test:bd", "analyze": "odoo-test:analyze", "answer": "odoo-test:analyze", "start": "odoo-test:start", "repair": "odoo-test:run", "look": "odoo-test:run", "review": "odoo-test:run",
+          "chat": "odoo-test:dashboard"}
+CHAT_LENGTH = 4000
+KEPT_NOTES = 60
 AGENT_SEEN_SECONDS = 45
 BUSY_SECONDS = 600
 
@@ -46,6 +49,8 @@ def other_agent() -> str:
 def create(kind, params) -> dict:
     if kind not in SKILLS:
         raise ValueError(f"Unknown request {kind!r}. Requests: {', '.join(SKILLS)}")
+    if kind == "chat" and not (isinstance(params.get("text"), str) and 0 < len(params["text"].strip()) <= CHAT_LENGTH):
+        raise ValueError(f"A message has 1 to {CHAT_LENGTH} characters")
     request = {"id": home.new_id("r-"), "type": kind, "skill": SKILLS[kind], "params": params, "status": "pending",
                "created": time.time(), "updated": time.time(), "messages": [], "result": None}
     home.write_json(folder() / f"{request['id']}.json", request)
@@ -75,9 +80,9 @@ def all_requests(limit=30) -> list[dict]:
 
 
 def take_next() -> dict | None:
-    """The oldest pending request, marked running. Also records that an agent is listening."""
+    """The oldest pending request, marked running, a message of the user before other work. Also records that an agent is listening."""
     beat()
-    pending = sorted((r for r in all_requests(200) if r["status"] == "pending"), key=lambda r: r["created"])
+    pending = sorted((r for r in all_requests(200) if r["status"] == "pending"), key=lambda r: (r["type"] != "chat", r["created"]))
     if not pending:
         return None
     request = pending[0]
@@ -89,12 +94,25 @@ def take_next() -> dict | None:
 NOTE_KINDS = ("step", "thought")
 
 
+def notes_file() -> Path:
+    return home.require() / "agent-notes.json"
+
+
+def notes() -> list[dict]:
+    """What the agent said it is doing outside any request, oldest first."""
+    return home.read_json(notes_file()) or []
+
+
 def note(request_id, text, kind="step"):
-    """A line the agent shows on the page: a `step` (what it is doing) or a `thought` (what it noticed or decided)."""
+    """A line the agent shows on the page: a `step` (what it is doing) or a `thought` (what it noticed or decided). Without a request it is
+    kept beside them."""
     if kind not in NOTE_KINDS:
         raise ValueError(f"A note is one of {', '.join(NOTE_KINDS)}")
-    request = load(request_id)
     beat()              # an agent writing notes is alive
+    if not request_id:
+        home.write_json(notes_file(), [*notes(), {"at": time.time(), "text": text, "kind": kind}][-KEPT_NOTES:])
+        return None
+    request = load(request_id)
     request["messages"].append({"at": time.time(), "text": text, "kind": kind})
     return save(request)
 

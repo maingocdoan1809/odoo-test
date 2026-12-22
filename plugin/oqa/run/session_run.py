@@ -82,6 +82,13 @@ def repeatable(recipe) -> bool:
 
 
 WAIT = object()
+TRIES_AGAIN = 2                                                          # a script that can start over does so by itself, when Odoo did not answer
+SPARE_BROWSERS = 3                                                       # opened in place of those a paused case keeps
+
+
+def needs_ai(recipe) -> bool:
+    """The case is certain to stop for the AI, on its live screen."""
+    return recipe is None or bool(recipe.get("handoff"))
 
 
 def alone(recipe) -> bool:
@@ -100,9 +107,10 @@ def waits_elsewhere(folder, case_id, state, resume) -> bool:
 class SessionRun:
     """The cases of one `oqa run` and the browsers (slots) that share them.
 
-    Slot 1 takes the cases in workbook order. The other slots, without a window, take only independent cases. A case that pauses keeps its
-    browser on the screen where it stopped, so that slot takes no more cases, while the others finish theirs. Only a pause that needs the live
-    screen does so: a script that can start over is set aside with its picture, and its browser goes on.
+    The main slot, 1 at first, takes the cases in workbook order, then those that must run alone, and last those that wait for the AI. The other
+    slots, without a window, take only independent cases. No case stops the others: a script that can start over never keeps its browser (it
+    goes to the end of the queue when Odoo did not answer, and is set aside with its picture when it needs a repair). A case that needs its
+    live screen keeps that browser, and a spare one takes its place.
     """
 
     def __init__(self, sid, folder, meta, cases, headed, resume, report):
@@ -111,6 +119,7 @@ class SessionRun:
         self.results, self.button_fixes, self.waiting, self.started, self.halted = {}, [], [], {}, False
         self.used = set()                                                # slots whose browser already ran a case
         self.working = 0                                                 # slots in the middle of a case
+        self.main, self.numbers, self.spares = 1, {1}, 0
         for case, recipe in cases:
             state = home.read_json(session.state_file(folder, case["id"]))
             if state and state["status"] not in (RUNNING, PAUSED):
@@ -129,20 +138,23 @@ class SessionRun:
         """The slots worth opening: those that hold a half-done case, slot 1, and as many more as there are independent cases for."""
         held = {state.get("browser", 1) for _, _, state in self.waiting if state and not state.get("aside")}
         fresh = sum((state is None or bool(state.get("aside"))) and independent(recipe) for _, recipe, state in self.waiting)
-        return sorted(held | set(range(1, min(parallel, max(fresh, 1)) + 1)))
+        self.numbers = held | set(range(1, min(parallel, max(fresh, 1)) + 1))
+        return sorted(self.numbers)
 
     def take(self, slot):
         """The next case for this slot: one it left half done, else the first it may run."""
         with self.lock:
             own = next((row for row in self.waiting if row[2] and not row[2].get("aside") and row[2].get("browser", 1) == slot), None)
             row = own or next((row for row in self.waiting if (row[2] is None or row[2].get("aside")) and not alone(row[1])
-                               and (slot == 1 or independent(row[1]))), None)
+                               and (independent(row[1]) or slot == self.main and not needs_ai(row[1]))), None)
             if self.halted:
                 return None
-            if row is None and slot == 1 and self.waiting:                       # what is left may not run beside others
-                row = next((row for row in self.waiting if alone(row[1])), None)
+            if row is None and slot == self.main and self.waiting:               # what is left may not run beside others, or waits for the AI
+                free = [row for row in self.waiting if row[2] is None or row[2].get("aside")]
+                row = next((row for row in free if alone(row[1])), None)
                 if row and self.working:
                     return WAIT
+                row = row or next(iter(free), None)
             if row is None:
                 return None
             self.waiting.remove(row)
@@ -160,14 +172,30 @@ class SessionRun:
                     time.sleep(0.2)
                     continue
                 try:
-                    if not self.run_case(slot, *row):
-                        return
+                    goes_on = self.run_case(slot, *row)
                 finally:
                     with self.lock:
                         self.working -= 1
+                if not goes_on:
+                    slot = self.spare(slot)
+                    if slot is None:
+                        return
         except BaseException:
             self.halt()
             raise
+
+    def spare(self, slot):
+        """The number of a new browser in place of the one a paused case keeps. None when only cases for the AI are left: it takes one at a time."""
+        with self.lock:
+            left = any((state is None or state.get("aside")) and not needs_ai(recipe) for _, recipe, state in self.waiting)
+            if self.halted or not left or self.spares >= SPARE_BROWSERS:
+                return None
+            self.spares += 1
+            number = max(self.numbers) + 1
+            self.numbers.add(number)
+            if slot == self.main:
+                self.main = number
+            return number
 
     def executor(self, slot):
         """(executor, True when its browser was opened by this run). A browser that closed since the last case is opened again, so losing it
@@ -177,7 +205,7 @@ class SessionRun:
             self.reopen(slot)
         if slot not in self.started:
             fresh = not client.alive(client.meta(name))
-            client.start(name, self.meta["workspace"], self.meta["env"], self.meta["profile"], self.headed and slot == 1)
+            client.start(name, self.meta["workspace"], self.meta["env"], self.meta["profile"], self.headed and slot in (1, self.main))
             self.started[slot] = DaemonExecutor(name, self.folder), fresh
         return self.started[slot]
 
@@ -208,7 +236,7 @@ class SessionRun:
         """Run or continue one case. False when this slot can take no other case."""
         executor, fresh = self.ready(slot, state is None)
         executor.case = case["id"]
-        state = state or new_state(slot)
+        half_done, state = state is not None, state or new_state(slot)
         if (state.get("paused") or {}).get("mode") == "drive":
             self.results[case["id"]] = result_of(case, state)
             return False
@@ -220,18 +248,23 @@ class SessionRun:
         if state["status"] == PAUSED and not self.repaired(case, run_case):
             self.results[case["id"]] = run_case.result()
             return False
+        lost = run_case.interrupted() if half_done else None
         if state.pop("aside", False):                                # its browser went on: a new attempt, with the repair
-            self.journal.add("restart", case=case["id"], reason="it was set aside", cursor=state["cursor"])
-            again = new_state(slot)
-            if again["run_key"] == state["run_key"]:                 # within the same second: its records need names of their own
-                again["run_key"] += "9"
-            state.update({**again, "patches": state["patches"], "repairs": state["repairs"]})
-        elif fresh and state["cursor"]:                              # a new browser has none of the screens a half-done case left open
-            self.journal.add("restart", case=case["id"], reason="the browser was closed", cursor=state["cursor"])
-            state.update({**new_state(slot), "patches": state["patches"], "repairs": state["repairs"]})
+            self.start_over(case, state, slot, "it was set aside")
+            lost = None
+        elif lost and repeatable(recipe):                            # its own records have new names, so nothing is made twice
+            self.start_over(case, state, slot, f"the run ended during {lost['id']}")
+            lost = None
+        elif fresh and state["cursor"] and not lost:                 # a new browser has none of the screens a half-done case left open
+            self.start_over(case, state, slot, "the browser was closed")
         run_case.save()
         self.report(f"case {case['id']}: running")
-        result = run_case.run()
+        result = run_case.hold(lost) if lost else run_case.run()
+        unknown = bool((result.get("paused") or {}).get("unknown")) and repeatable(recipe)
+        if unknown and state.get("again", 0) < TRIES_AGAIN:
+            return self.try_again(case, recipe, state, run_case)
+        if unknown:                                                  # three attempts: the agent looks at the picture, not at the live screen
+            del state["paused"]["mode"]
         if result["status"] == PASS:
             self.button_fixes.extend(state.get("button_fixes", []))
         self.store(case, state, result)
@@ -248,6 +281,23 @@ class SessionRun:
             run_case.save()
         home.write_json(session.request_file(self.folder, case["id"]), paused)
         return aside
+
+    def try_again(self, case, recipe, state, run_case):
+        """Back to the end of the queue: Odoo did not answer in time, and a new attempt meets nothing this one left."""
+        self.report(f"case {case['id']}: starts over later ({state['reason'].splitlines()[0]})")
+        state.update(status=RUNNING, reason="", paused=None, aside=True, again=state.get("again", 0) + 1)
+        run_case.save()
+        with self.lock:
+            self.waiting.append((case, recipe, state))
+        return True
+
+    def start_over(self, case, state, slot, reason):
+        """A new attempt from the first command. What the agent repaired stays."""
+        self.journal.add("restart", case=case["id"], reason=reason, cursor=state["cursor"])
+        again = new_state(slot)
+        if again["run_key"] == state["run_key"]:                     # within the same second: its records need names of their own
+            again["run_key"] += "9"
+        state.update({**again, "patches": state["patches"], "repairs": state["repairs"], "again": state.get("again", 0)})
 
     def hand_over(self, case, state, executor) -> bool:
         """A case without a script waits for the AI, on the browser as it is."""

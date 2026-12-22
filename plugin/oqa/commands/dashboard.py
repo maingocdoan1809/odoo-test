@@ -19,6 +19,7 @@ from ..run import drive, looks, repair
 from .output import emit
 
 INSTRUCTIONS = {
+    "chat": "The user wrote to you in the chat of the page, while looking at: {about}. Message: {text}\nTreat it as if they had typed it in this session: answer the question or do the work, and ask before anything you would normally ask about. Show what you do with oqa dashboard note {id} --kind thought --message TEXT. The answer goes to the page, short and in the user's language: oqa dashboard done {id} --message ANSWER.",
     "bd": "Run /odoo-test:bd for workspace {workspace}. Check oqa bd status --ws {workspace}, process new, changed and pending sheets. Check every Ref. Report pages, exclusions and open questions with oqa dashboard done {id}.",
     "analyze": "Run /odoo-test:analyze on {file} for workspace {workspace} (the file is already on disk). Sub-agents the user allows for writing scripts: {agents} (0 or missing: none). After the first case and every 5 cases publish all completed cases: oqa analyze progress DRAFT --ws {workspace} --total N. After final submit: oqa dashboard done {id} --result '{{\"analysis\": \"<analysis id>\"}}'.",
     "answer": "The user sent feedback on analysis {analysis} (workspace {workspace}): {answers} answer(s) and {skipped} skipped case(s). Read it all: oqa analyze answers {analysis} --ws {workspace}. Analyse again in one pass. A skipped case gets verdict skip with skip_reason \"Người dùng bỏ qua\". A case whose questions are all answered can become ready: put what the answers say into its steps, precondition and data (quotes still come from the workbook cells). Questions left unanswered stay needs_info. Then oqa analyze submit with the same id, and: oqa dashboard done {id} --result '{{\"analysis\": \"{analysis}\"}}'.",
@@ -48,7 +49,7 @@ def add_parser(sub):
     follow.set_defaults(run=run_watch)
     for name, handler in (("note", run_note), ("done", run_done), ("fail", run_fail)):
         step = group.add_parser(name, help=f"report on a request: {name}")
-        step.add_argument("request")
+        step.add_argument("request", nargs="?" if name == "note" else None, help="the id of the request" + (" (none: work no request asked for)" if name == "note" else ""))
         step.add_argument("--message", default="" if name != "note" else None, required=name == "note")
         if name == "note":
             step.add_argument("--kind", choices=inbox.NOTE_KINDS, default="step", help="step: what you are doing. thought: what you noticed or decided")
@@ -133,7 +134,7 @@ class _Missing(dict):
 
 def run_note(args):
     inbox.note(args.request, args.message, args.kind)
-    emit(args, {"request": args.request}, [f"Noted on {args.request}."])
+    emit(args, {"request": args.request}, [f"Noted on {args.request}." if args.request else "Noted."])
 
 
 def run_done(args):

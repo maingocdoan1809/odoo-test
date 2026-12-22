@@ -194,12 +194,13 @@ def file_shot(o, path, caption, ok=True, table=None):
         page.close()
     digest = hashlib.sha1(data).hexdigest()
     if digest in o._shot_hashes:
-        return o._shot_hashes[digest]
+        o.picture = o._shot_hashes[digest]
+        return o.picture
     n = o.current["n"] if o.current else 0
     target = o.evidence_dir / f"s{n:02d}_{len(o._shot_hashes) + 1:03d}_file.png"
     target.write_bytes(data)
     item = {"path": str(target), "caption": caption, "ok": ok, "framed": False, "at": "file " + path.name}
-    o._shot_hashes[digest] = item
+    o._shot_hashes[digest] = o.picture = item
     if o.current is not None:
         o.current["evidence"].append(item)
     return item

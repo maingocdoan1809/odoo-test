@@ -74,6 +74,9 @@ RUN_KEY = "{run}"                                          # in any text argumen
 NUM_KEY = re.compile(r"\{num([+-]\d{1,2})?\}")            # a whole number of the attempt, for fields that hold a unique number: {num}, {num+3}, {num-1}
 NO_WRITE = {"look", "read", "read.count", "shot", "tab", "search", "where", "filter", "group", "clear", "sort", "pager", "group_by", "filter.fields", "export.fields", "export.add_all", "window", "account"}
 SHOWS = {"back", "open", "menu", "new", "tab", "row.open"}         # may write by the rules of approval, but only move around
+# Doing one of these twice is not the same as doing it once: a second line, a second note, a second confirmation.
+ONCE = {"save", "click", "dialog.confirm", "dialog.click", "dialog.choose", "dialog.choose_many", "action-menu", "favorite.save", "favorite.delete", "press",
+        "row.click", "line.add", "line.remove", "upload", "chatter.note"}
 KEYS = ("Tab", "Shift+Tab", "Enter", "Escape")
 NUMBERS = ("first", "last", "times", "number", "total", "rows")
 BOOLEAN = {"exists", "enabled", "selected", "open_unique", "current_page", "expect_error", "empty", "confirm", "accepted", "default", "shared", "visible", "readonly", "required", "unique"}

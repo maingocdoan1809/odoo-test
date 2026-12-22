@@ -66,7 +66,7 @@ def serve(live, out: Path, name):
             reply = live.dispatcher.execute(request)
             state["stop"] = not reply["ok"] and window_closed(live)
             commands.add("output", **meta, ms=round((time.monotonic() - started) * 1000), ok=reply["ok"], code=reply["code"], message=reply["message"], data=reply["data"],
-                         expected=reply["expected"], actual=reply["actual"], evidence=reply["evidence"])
+                         expected=reply["expected"], actual=reply["actual"], evidence=reply["evidence"], picture=reply.get("picture"))
             return reply
         raise ValueError(f"unknown method {method!r}")
 

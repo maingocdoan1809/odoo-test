@@ -40,6 +40,7 @@ Cách nhận và làm một yêu cầu:
 3. **Cho người dùng thấy bạn đang làm gì.** Trang ẩn ô nhập và hiện thanh loading cùng hai luồng bạn ghi:
    - Bước: `oqa dashboard note ID --message "Đọc sheet TC (14 case)"`. Một dòng cho mỗi mốc lớn (đọc file, đối chiếu sitemap, viết analysis, gửi analysis).
    - Suy nghĩ: `oqa dashboard note ID --kind thought --message "E5:E7 gộp ô, 3 dòng đánh số nên là 3 bước"`. Một câu ngắn về điều bạn nhận ra hoặc quyết định, ngôn ngữ của người dùng. Ghi khi có điều đáng nói, không ghi cho đủ, khoảng 3 đến 8 dòng cho một yêu cầu. Không dán dữ liệu nhạy cảm (mật khẩu, token) vào ghi chú.
+   - Hai luồng này hiện trong khung chat của trang và trên card tiến độ. Làm việc không thuộc yêu cầu nào (người dùng nhờ qua chat của phiên, đang theo dõi một lần chạy) thì bỏ ID: `oqa dashboard note --kind thought --message "..."`.
 4. Xong: `oqa dashboard done ID --message "<kết quả ngắn>" --result '{"analysis": "<id>"}'`. Với `analyze` thì `--result` có `analysis` để trang hiện nút "Xem phân tích"; với `start` thì `{"session": "<id>"}`. Không làm được: `oqa dashboard fail ID --message "<lý do>"`. Luôn kết thúc yêu cầu, đừng để nó treo ở "đang làm".
 
 ## 3. Từng loại yêu cầu
@@ -52,6 +53,7 @@ Cách nhận và làm một yêu cầu:
 | `start` | `/odoo-test:start` | `params.workspace`, `params.analysis`, và `params.session` nếu có (phiên đã mở, còn case thiếu recipe: chỉ soạn cho các case đó, không mở phiên mới). Làm theo skill start cho từng case được chọn. Lưu phần mở màn hình và nhập liệu trước, bổ sung những bước chắc chắn. Nếu `params.confirmed` là `true`, tự duyệt từng script hợp lệ, kể cả script một phần có `handoff`. Báo rõ case nào AI sẽ điều khiển từ đầu. Thiếu script không làm cả yêu cầu thất bại. |
 | `repair` | `/odoo-test:run`, mục "Tạm dừng" | `params.session`, `params.case`, `params.command`. Đọc `repair/CASE.request.json`. Với `mode: drive`, AI tiếp tục trên cùng browser theo mục Case chưa có script, ghi kết quả bằng `--record`, rồi gọi `oqa dashboard done ID` để phiên tự chạy tiếp. Với lỗi định vị, chỉ viết `repair/CASE.patch.json` rồi gọi `oqa dashboard done ID`. Cả hai trường hợp phiên **tự chạy tiếp**, không bảo người dùng bấm Tiếp tục. Không sửa được thì `oqa dashboard fail ID --message "<lý do>"`: case thành BLOCKED và phiên chạy sang case khác. Người dùng đã bấm Dừng thì phiên giữ nguyên. |
 | `look` | `/odoo-test:run`, mục "Chấm ảnh" | `params.session`. Script đã chạy xong hết. Xem cả loạt ảnh, ghi kết quả bằng `--judge`, rồi `done`. |
+| `chat` | không cần skill riêng | Người dùng nhắn từ khung chat của trang. `params.text` là tin nhắn, `params.about` là màn hình đang xem. Coi như họ gõ trong phiên này: trả lời hoặc làm việc được nhờ, việc nào bình thường phải hỏi thì vẫn hỏi. Câu trả lời nằm ở `oqa dashboard done ID --message "<trả lời>"`. |
 | `review` | `/odoo-test:run`, mục "Xem lại case không PASS" | `params.session`. Phiên đã chạy xong. Phân loại từng FAIL, BLOCKED là lỗi màn hình hay lỗi script, sửa script sai rồi chạy lại. |
 
 ## 4. Việc trang tự làm, không cần agent
