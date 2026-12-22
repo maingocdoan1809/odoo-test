@@ -460,7 +460,7 @@ def test_save_refusal_names_invalid_fields_alongside_odoo_notification():
     with pytest.raises(ToolError) as refused:
         Form(o).save()
 
-    assert str(refused.value) == "Save was refused: Invalid fields: resource_id, date_from | Missing required fields"
+    assert str(refused.value) == "Save was refused by Odoo: Invalid fields: resource_id, date_from | Missing required fields"
 
 
 def test_line_fill_reapplies_numeric_column_overwritten_by_async_onchange():

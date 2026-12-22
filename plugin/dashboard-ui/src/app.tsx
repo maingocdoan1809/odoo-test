@@ -15,6 +15,7 @@ import { Router, useLocation, useRoute } from 'wouter';
 import { useHashLocation } from 'wouter/use-hash-location';
 import { useAdvance } from './advance';
 import { useAnalysis, useOverview, useSession } from './api';
+import { AgentChat, latestNote } from './chat';
 import { dateTime, isActive, type Overview, type Phase, type WorkspaceInfo } from './model';
 import { RunView } from './run';
 import { Home } from './screens/home';
@@ -87,6 +88,7 @@ function App(){
  const analysisId=analysisParams?.aid??detail?.analysis;
  const analysis=useAnalysis(workspace?.name,analysisParams?.aid).data;
  const [notice,setNotice]=useState('');
+ const [chat,setChat]=useState(false);
  const go=useCallback((to:string)=>{navigate(to);window.scrollTo(0,0)},[navigate]);
  const requests=data?.requests??[];
  const agent=data?.agent??{connected:false,busy:false,seen:null};
@@ -143,14 +145,15 @@ function App(){
  else if(sessionParams){
   if(!detail)screen=<p className="panel">Đang tải phiên {sessionParams.sid}.</p>;
   else if(sessionParams.step==='report')screen=<Report detail={detail} onRun={()=>go(path.session(workspace.name,detail.id,'run'))} onCopy={copy} onNotice={setNotice}/>;
-  else screen=<RunView key={detail.id} detail={detail} workspace={workspace} agent={agentReady} onNavigate={s=>go(path.session(workspace.name,detail.id,s))} onCopy={copy} onNotice={setNotice}/>;
+  else screen=<RunView key={detail.id} note={latestNote(data)?.text} onChat={()=>setChat(true)} detail={detail} workspace={workspace} agent={agentReady} onNavigate={s=>go(path.session(workspace.name,detail.id,s))} onCopy={copy} onNotice={setNotice}/>;
  }else screen=<WorkspaceView workspace={workspace} requests={requests} agent={agentReady} onCopy={copy}
   onSession={id=>openWorkspace(workspace.name,id)} onAnalysis={id=>go(path.analysis(workspace.name,id))}/>;
  return <>
   <Header step={step} workspace={workspace} workspaces={workspaces} sessionId={sid} done={done} agent={agent} waiting={waiting}
    onHome={()=>go(path.home)} onWorkspace={openWorkspace} onSession={id=>id&&workspace&&openWorkspace(workspace.name,id)} onStep={onStep}/>
   <main className={'container '+(step==='run'?'run':'')}><Guard resetKey={location.hash}>{screen}</Guard></main>
-  <Snackbar anchorOrigin={{vertical:'bottom',horizontal:'right'}} message={notice} open={Boolean(notice)} autoHideDuration={3500} onClose={()=>setNotice('')}/>
+  <AgentChat data={data} open={chat} onOpen={setChat} about={[wsName&&'workspace '+wsName,sid&&'session '+sid,analysisParams&&'analysis '+analysisParams.aid,step&&'step '+step].filter(Boolean).join(', ')||'home page'}/>
+  <Snackbar anchorOrigin={{vertical:'bottom',horizontal:'left'}} message={notice} open={Boolean(notice)} autoHideDuration={3500} onClose={()=>setNotice('')}/>
  </>;
 }
 function Root(){

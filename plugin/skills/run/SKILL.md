@@ -68,7 +68,9 @@ Case vướng một lệnh mà script chạy lại được thì được để 
 ## Kết quả
 
 - PASS cần giá trị thực đọc từ màn hình khớp kết quả mong đợi. FAIL là nghiệp vụ sai, có giá trị thực và ảnh. BLOCKED là không kiểm tra được (thiếu cài đặt, lệnh ghi không rõ kết quả).
-- Lệnh ghi không rõ kết quả (timeout, mất kết nối) thì case BLOCKED và không gửi lại. **Kiểm tra bản ghi trên Odoo trước khi chạy lại**, vì chạy lại có thể tạo bản ghi trùng.
+- Lệnh không rõ kết quả (timeout, mất kết nối) không được gửi lại. Case dùng `{run}` tự làm lại từ đầu ở cuối hàng, tối đa 2 lần, rồi để sang một bên: xem ảnh, ghi `{"restart": true}` khi Odoo chạy lại bình thường. Case khác dừng ở `mode: drive`. **Kiểm tra bản ghi trên Odoo trước khi chạy lại**, vì chạy lại có thể tạo bản ghi trùng.
+- Phiên bị ngắt đúng lúc đang gửi lệnh ghi (tắt máy, Ctrl+C): lần `oqa run` sau không gửi lại lệnh đó. Case đặt tên dữ liệu bằng `{run}` tự làm lại từ đầu với tên mới. Case khác tạm dừng ở `mode: drive` để AI xem màn hình rồi làm tiếp.
+- Odoo từ chối lưu (hộp báo lỗi, thiếu field bắt buộc) là FAIL, không phải "không rõ kết quả". Script thiếu bước nhập thì sửa ở bước `review`.
 - `oqa session show SESSION`: trạng thái từng case, step thiếu ảnh. `oqa report SESSION`: xuất `report.xlsx` (mỗi case một sheet, có ảnh). `oqa run` tự xuất khi xong.
 - Chạy lại case không PASS: `oqa run SESSION --rerun` (hoặc `--case CASE --rerun`). Case đã PASS được giữ.
 - Dừng giữa chừng: `oqa run SESSION --stop` (case dừng sau lệnh đang chạy).

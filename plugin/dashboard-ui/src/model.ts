@@ -11,12 +11,13 @@ export type WorkspaceInfo={
  sitemap:{builtAt:string;actions:number}|null;sessions:SessionInfo[];analyses:AnalysisInfo[];
 };
 export type RequestInfo={
- id:string;type:'bd'|'analyze'|'answer'|'start'|'repair'|'look'|'review';skill:string;params:Record<string,string>;status:'pending'|'running'|'done'|'failed';
- created:number;updated:number;messages:{at:number;text:string;kind?:'step'|'thought'}[];result:unknown;
+ id:string;type:'bd'|'analyze'|'answer'|'start'|'repair'|'look'|'review'|'chat';skill:string;params:Record<string,string>;status:'pending'|'running'|'done'|'failed';
+ created:number;updated:number;messages:Note[];result:unknown;
 };
+export type Note={at:number;text:string;kind?:'step'|'thought'};
 // The agent has not finished this request yet.
 export const isActive=(request?:RequestInfo|null)=>request?.status==='pending'||request?.status==='running';
-export type Overview={home:string;agent:{connected:boolean;busy:boolean;seen:number|null};requests:RequestInfo[];workspaces:WorkspaceInfo[]};
+export type Overview={home:string;agent:{connected:boolean;busy:boolean;seen:number|null};requests:RequestInfo[];notes?:Note[];workspaces:WorkspaceInfo[]};
 
 export type Source={ref:string;quote:string};
 export type StepDef={n:number;action:string;expected:string;action_source:Source;expected_source?:Source|null};
@@ -30,7 +31,7 @@ export type RecipeCase=AnalysisCase&{handoff?:boolean;checks:Check[];index:numbe
 export type Logged={case:string;step:number;command:string;op:string;input:unknown;at:number;running:boolean;ok?:boolean;message?:string|null;data?:unknown;actual?:unknown;ms?:number;evidence?:string[]};
 // One comparison made by the tool: an approved assertion of a recipe, or its outcome on screen.
 export type Check={op:string;args:Record<string,unknown>;step?:number;ok?:boolean;actual?:unknown};
-export type StepResult={judged_by?:'tool'|'ai';checks?:Check[];n:number;action:string;expected:string;actual:string|null;status:'PASS'|'FAIL'|'BLOCKED'|'DONE'|'NOT_RUN'|'LOOK';shots:string[];commands:{id:string;op:string;status:string}[]};
+export type StepResult={judged_by?:'tool'|'ai';checks?:Check[];n:number;action:string;expected:string;actual:unknown;status:'PASS'|'FAIL'|'BLOCKED'|'DONE'|'NOT_RUN'|'LOOK';shots:string[];commands:{id:string;op:string;status:string}[]};
 export type PausedInfo={mode?:'drive'|'look';remaining?:number[];case:string;command:string;op:string;args:unknown;error:string;controls:{ref?:string;name?:string;label?:string}[];screenshot:string};
 export type CaseResult={id:string;status:'PASS'|'FAIL'|'BLOCKED'|'STOPPED'|'RUNNING'|'PAUSED';reason:string;steps:StepResult[];ai_judged?:number[];paused:PausedInfo|null};
 export type RunBlock={total:number;done:number;elapsed:number;startedAt:number|null;active:{case:string;step:number|null;command:string|null;op:string|null;input:unknown}[];paused:PausedInfo|null;job:{id:string;status:string}|null};
@@ -95,7 +96,16 @@ export function checkText({op,args}:Check){
  return commandLine(op,args);
 }
 // The tool answers a visibility check with one English word.
-export const actualText=(actual:string)=>({visible:'Có hiển thị trên màn hình',absent:'Không xuất hiện trên màn hình'} as Record<string,string>)[actual]??actual;
+// Any value may come back, and React cannot draw an object: a check on a control answers {visible, enabled}, one on a list several rows.
+export function actualText(actual:unknown):string{
+ if(Array.isArray(actual))return actual.map(actualText).join('\n');
+ if(actual&&typeof actual==='object'){
+  const said=['dialogs','notifications'].flatMap(key=>{const shown=(actual as Record<string,unknown>)[key];return Array.isArray(shown)?shown.map(actualText):[]});
+  return said.length?said.join(' | '):Object.entries(actual).map(([key,value])=>key+': '+(value&&typeof value==='object'?JSON.stringify(value):String(value))).join(', ');
+ }
+ const text=String(actual);
+ return ({visible:'Có hiển thị trên màn hình',absent:'Không xuất hiện trên màn hình'} as Record<string,string>)[text]??text;
+}
 export const duration=(ms?:number|null)=>typeof ms==='number'?(ms>=1000?(ms/1000).toFixed(1)+' s':ms+' ms'):'';
 export function outputLine(entry:Logged){
  if(entry.running)return 'Đang thực hiện';

@@ -27,7 +27,7 @@ function Marker({n,state='idle'}:{n:number;state?:Status}){
  const Icon=symbols[state];
  return <span className={'step-marker '+state} aria-label={'Bước '+n+' · '+labels[state]}>{state==='ok'?<CheckRounded className="mi"/>:state==='idle'?null:<Icon className="mi"/>}</span>;
 }
-export function resultOf(actual:string|null|undefined,fallback:string){return actual?actualText(actual):fallback}
+export function resultOf(actual:unknown,fallback:string){return actual===null||actual===undefined||actual===''?fallback:actualText(actual)}
 
 // `openStep` folds the list to one open step (the run screen); without it every step is open.
 export function StepList({steps,openStep,onOpen}:{steps:StepView[];openStep?:number;onOpen?:(n:number)=>void}){

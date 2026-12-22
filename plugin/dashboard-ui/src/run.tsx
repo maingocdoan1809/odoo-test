@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, ButtonBase, FormControlLabel, LinearProgress, MenuItem, Paper, Switch, TextField } from '@mui/material';
+import PsychologyRounded from '@mui/icons-material/PsychologyRounded';
 import PauseRounded from '@mui/icons-material/PauseRounded';
 import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded';
 import StopRounded from '@mui/icons-material/StopRounded';
@@ -16,7 +17,7 @@ type ViewProps={detail:SessionDetail;workspace:WorkspaceInfo;agent:boolean;onNav
 type Filter='all'|'done'|'waiting'|'errors';
 const filters:[Filter,string][]=[['all','Tất cả'],['done','Đã chạy'],['waiting','Chưa chạy'],['errors','Có lỗi']];
 
-export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:ViewProps){
+export function RunView({detail,workspace,agent,note,onChat,onNavigate,onCopy,onNotice}:ViewProps&{note?:string;onChat:()=>void}){
  const [caseId,setCase]=useState<string|null>(null);
  const [filter,setFilter]=useState<Filter>('all');
  const [query,setQuery]=useState('');
@@ -103,6 +104,7 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
     {kind==='pause'&&paused&&!driving&&<code>{commandLine(paused.op,paused.args)}</code>}
     {live.length>1&&<div className="live-cases">{live.map(item=><ButtonBase key={item.case} aria-pressed={item.case===selected?.id} onClick={()=>choose(item.case)}>
      <code>{item.case}</code>{item.step?' · bước '+item.step+'/'+scope.find(c=>c.id===item.case)?.steps.length:''}</ButtonBase>)}</div>}
+    {note&&<ButtonBase className="console-note" onClick={onChat} title={note} aria-label={'AI đang làm: '+note+'. Mở khung chat'}><PsychologyRounded className="mi"/><span>{note}</span></ButtonBase>}
     <div className="console-progress"><LinearProgress variant="determinate" value={percent} aria-label="Tiến độ chạy case"/>
      <span>{finished}/{scope.length} case{run.total>0&&<> · {run.done}/{run.total} lệnh</>} · {clock(run.elapsed)}</span></div>
    </div>

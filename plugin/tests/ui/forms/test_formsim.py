@@ -265,7 +265,7 @@ def test_shadow_can_be_turned_off_and_reset_starts_from_defaults(monkeypatch):
 def test_form_set_feeds_the_shadow_after_the_screen_settled(monkeypatch):
     from oqa.ui.widgets import Form
     events = []
-    o = SimpleNamespace(settle=lambda: events.append("settle"), shadow=SimpleNamespace(after_set=lambda n, v: events.append((n, v))))
+    o = SimpleNamespace(visible=lambda *a, **k: [], scope=lambda: None, settle=lambda: events.append("settle"), shadow=SimpleNamespace(after_set=lambda n, v: events.append((n, v))))
     form = Form(o)
     monkeypatch.setattr(form, "_set_one", lambda name, value, **kw: events.append(("typed", name)))
     form.set(kind="service")

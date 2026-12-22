@@ -44,7 +44,8 @@ class DaemonExecutor:
             reply = client.call(self.name, "do", {"command": verb, "args": sent, "op": op, "meta": meta}, timeout=180)
         except (OqaError, OSError) as error:
             return {"status": "unknown" if op in CHANGES_DATA else "blocked", "message": f"the browser did not answer: {error}"}
-        return translate(op, reply)
+        shot = self.inside(reply["picture"]) if reply.get("picture") else ""
+        return {**translate(op, reply), **({"shot": shot} if shot else {})}
 
     def reset(self):
         client.call(self.name, "reset", timeout=60)
@@ -60,6 +61,10 @@ class DaemonExecutor:
             path = client.call(self.name, "capture", {"name": name})["path"]
         except (OqaError, OSError):
             return ""
+        return self.inside(path)
+
+    def inside(self, path):
+        """The path as results store it: relative to the session folder."""
         return str(path).replace(str(self.session_dir) + "/", "").replace(str(self.session_dir) + "\\", "")
 
     def controls(self):

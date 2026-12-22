@@ -67,6 +67,10 @@ class SettingMissing(Blocked):
 MONEY = r"(?:[A-Z]{3}\b|[$¢£¤¥฿\u20a0-\u20cf])"
 
 
+# Titles of Odoo's error dialogs that do not say whether the server did the work
+NO_ANSWER = "timeout|expired|タイムアウト|期限切れ|hết hạn|hết thời gian"
+
+
 def norm(text):
     return re.sub(r"\s+", " ", str(text if text is not None else "")).strip()
 

@@ -14,13 +14,14 @@ export function Empty({title,text,command,onCopy}:{title:string;text:string;comm
  return <><Heading title={title}/><p className="panel">{text}</p><Next text="Tiếp tục trong CLI." command={command} onCopy={onCopy}/></>;
 }
 // [while it works, when it is done, when it failed]
-const titles:Record<RequestInfo['type'],[string,string,string]>={
+export const titles:Record<RequestInfo['type'],[string,string,string]>={
  bd:['Đang phân tích Basic Design','Đã phân tích Basic Design','Chưa phân tích được Basic Design'],
  analyze:['Đang phân tích testcase','Đã phân tích xong','Không phân tích được'],
  answer:['Đang phân tích lại theo câu trả lời','Đã phân tích lại','Không phân tích lại được'],
  start:['Đang soạn recipe','Đã soạn recipe xong','Không soạn được recipe'],
  review:['Đang xem lại case không PASS','Đã xem lại các case không PASS','Chưa xem lại được'],
  look:['Đang xem ảnh','Đã chấm xong ảnh','Chưa chấm được ảnh'],
+ chat:['Đang trả lời','Đã trả lời','Chưa trả lời được'],
  repair:['Đang sửa lệnh bị dừng','Đã gửi bản sửa','Không sửa được lệnh'],
 };
 // Re-render every second while something is running, so the elapsed time moves.

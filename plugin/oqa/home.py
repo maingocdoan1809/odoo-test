@@ -90,16 +90,16 @@ def utf8_console():
 
 
 def read_journal(path) -> list[dict]:
-    """The rows of a journal file, up to a line cut short by a crash. No file means no rows."""
+    """The rows of a journal file, without a line cut short by a crash. No file means no rows."""
     path = Path(path)
     if not path.is_file():
         return []
     rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8", errors="replace").split("\n"):          # not splitlines: a text may hold U+2028
         try:
-            rows.append(json.loads(line))
+            rows += [json.loads(line)] if line else []
         except ValueError:
-            break
+            continue
     return rows
 
 
@@ -108,7 +108,10 @@ class Journal:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()                     # cases that run side by side share one journal
-        self.seq = len(self.events())
+        self.seq = max((e.get("seq", 0) for e in self.events()), default=0)
+        if self.path.is_file() and self.path.read_bytes()[-1:] not in (b"", b"\n"):
+            with self.path.open("ab") as stream:             # a crash cut the last line: the next one starts on its own
+                stream.write(b"\n")
 
     def events(self):
         return read_journal(self.path)

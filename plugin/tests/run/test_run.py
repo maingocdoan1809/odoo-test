@@ -190,7 +190,7 @@ def test_only_passed_cases_share_button_corrections(fake_browser, two_cases, mon
     assert main(["recipe", "approve", two_cases, "--offline"]) == 0
     frozen = (folder / "approval.json").read_bytes()
     run = ["run", two_cases, "--headless", "--no-live"]
-    assert main(run) == 20
+    assert main(run + ["--case", "TC-SO-01"]) == 20
     home.write_json(folder / "repair/TC-SO-01.patch.json", {"args": {"label": "Confirm"}})
     code = main(run + ["--resume"] + (["--case", "TC-SO-01"] if split_run else []))
     if split_run:
@@ -408,14 +408,14 @@ def test_invalid_unapproved_script_goes_to_drive(fake_browser, session_id):
     client.call(f"run-{session_id}", "close")
 
 
-def test_ai_first_case_finishes_before_next_script_starts(fake_browser, two_cases, tmp_path):
+def test_scripts_run_before_the_case_that_waits_for_the_ai(fake_browser, two_cases, tmp_path):
     folder, _, analysis = session.load(two_cases)
-    analysis["cases"].reverse()
+    analysis["cases"].reverse()                                                                      # the case without a script comes first
     home.write_json(folder / "analysis.json", analysis)
-    live = fake_browser(f"run-{two_cases}", {"snapshot": ok(data={"controls": []}), "expect": ok(actual="OK")})
+    fake_browser(f"run-{two_cases}", {"snapshot": ok(data={"controls": []}), "expect": ok(actual="OK")})
     run = ["run", two_cases, "--headless", "--no-live"]
     assert main(run) == 20
-    assert [r["command"] for r in live.dispatcher.received] == ["snapshot"]
+    assert home.read_json(folder / "results" / "TC-SO-01.json")["status"] == "PASS"
     record = tmp_path / "steps.json"
     shot = home.read_json(session.request_file(session.find(two_cases), "TC-SO-02"))["screenshot"]
     home.write_json(record, {"steps": [{"n": n, "actual": "OK", "status": "PASS", "shots": [shot]} for n in (1, 2, 3)]})
@@ -507,14 +507,51 @@ def test_a_stuck_case_is_set_aside_and_starts_over_once_repaired(side_by_side):
     assert client.running_in(folder) == []
 
 
-def test_a_case_with_fixed_names_still_keeps_its_browser(fake_browser, two_cases, monkeypatch):
-    folder = session.find(two_cases)
-    home.write_json(folder / "recipes" / "TC-SO-02.json", {**GOOD, "case": "TC-SO-02"})
-    assert main(["recipe", "approve", two_cases, "--offline"]) == 0
-    fake_browser(f"run-{two_cases}", {"expect": ok(actual="Đã xác nhận"), "snapshot": ok(data={"controls": []}), "click": lambda r: MISSING})
-    assert main(["run", two_cases, "--no-live", "--parallel", "1"]) == 20
-    assert not (folder / "run-state" / "TC-SO-02.json").exists() and client.running_in(folder) == [f"run-{two_cases}"]
-    client.call(f"run-{two_cases}", "close")
+def test_a_case_with_fixed_names_keeps_its_browser_and_the_next_one_gets_another(side_by_side):
+    sid, folder, prepare = side_by_side
+    for case_id in ("TC-SO-01", "TC-SO-02"):
+        home.write_json(folder / "recipes" / f"{case_id}.json", {**GOOD, "case": case_id})
+    assert main(["recipe", "approve", sid, "--offline"]) == 0
+    clicks = iter([MISSING, MISSING])                                                                # the first case, tried twice
+    prepare({"expect": ok(actual="x"), "snapshot": ok(data={"controls": []}), "click": lambda r: next(clicks, None) or envelope(0)})
+    assert main(["run", sid, "--no-live", "--parallel", "1"]) == 20
+    states = {i: home.read_json(folder / "run-state" / f"TC-SO-0{i}.json") for i in (1, 2)}
+    assert (states[1]["status"], states[1]["browser"]) == ("PAUSED", 1) and (states[2]["status"], states[2]["browser"]) == ("PASS", 2)
+    assert client.running_in(folder) == [f"run-{sid}"]                                               # only the screen the AI needs stays open
+    client.call(f"run-{sid}", "close")
+
+
+SLOW = envelope(2, "WRITE_OUTCOME_UNKNOWN", "TOOL", "Page.goto: Timeout 30000ms exceeded.")
+
+
+def test_a_case_odoo_did_not_answer_goes_to_the_end_of_the_queue_by_itself(side_by_side):
+    sid, folder, prepare = side_by_side
+    slow = iter([SLOW, SLOW])                                                                        # a menu is tried twice on the spot
+    prepare({"expect": ok(actual="x"), "snapshot": ok(data={"controls": []}), "menu": lambda r: next(slow, None) or envelope(0)})
+    assert main(["run", sid, "--no-live", "--parallel", "1"]) == 0
+    ends = [e["case"] for e in home.Journal(folder / "journal.jsonl").events() if e["event"] == "case-end"]
+    assert ends == ["TC-SO-02", "TC-SO-01"]
+
+
+@pytest.mark.parametrize("parallel", ["1", "3"])
+def test_a_case_odoo_never_answers_costs_no_browser_and_no_other_case(side_by_side, parallel):
+    sid, folder, prepare = side_by_side
+    recipe = keyed("TC-SO-01")
+    recipe["commands"][0]["args"]["path"] = "Slow"
+    home.write_json(folder / "recipes" / "TC-SO-01.json", recipe)
+    assert main(["recipe", "approve", sid, "--offline"]) == 0
+    prepare({"expect": ok(actual="x"), "snapshot": ok(data={"controls": []}), "menu": lambda r: SLOW if r["args"]["path"] == "Slow" else envelope(0)})
+    run = ["run", sid, "--no-live", "--parallel", parallel]
+    assert main(run) == 20
+    state = home.read_json(folder / "run-state" / "TC-SO-01.json")
+    assert state["aside"] and state["again"] == 2 and state["paused"]["screenshot"] and "mode" not in state["paused"]
+    assert home.read_json(folder / "results" / "TC-SO-02.json")["status"] == "PASS"
+    assert [e["event"] for e in home.Journal(folder / "journal.jsonl").events()].count("restart") == 2
+    prepare({"expect": ok(actual="x")})
+    for name in client.running_in(folder):
+        client.call(name, "close")
+    home.write_json(folder / "repair" / "TC-SO-01.patch.json", {"restart": True})                   # Odoo is back: the agent lets it start again
+    assert main([*run, "--resume"]) == 0
 
 
 def looking(case_id, step=2):

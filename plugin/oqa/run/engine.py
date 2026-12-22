@@ -67,6 +67,7 @@ class CaseRun:
         self.button_fixes = button_fixes
         self.checks = {e["check"]: e["step"] for e in recipe["expected"]}
         self.analysis_steps = {s["n"]: s for s in case["steps"]}
+        self.clicked = {}                                      # step -> the picture that outlines what its last action used
 
     def step(self, n):
         return self.state["steps"].setdefault(str(n), {
@@ -98,6 +99,42 @@ class CaseRun:
         self.state["repairs"][command["id"]] = self.state["repairs"].get(command["id"], 0) + 1
         self.state.update(paused=None, status=RUNNING)
         self.save()
+
+    def interrupted(self):
+        """The command that was sent when an earlier run died, when sending it again could do it twice. None when there is none."""
+        if self.state["cursor"] >= len(self.commands):
+            return None
+        command, last = self.command(self.state["cursor"]), None
+        if command["op"] not in ops.ONCE or ops.is_assertion(command["op"], command["args"]):
+            return None
+        for row in self.journal.events():
+            if row.get("case") != self.case["id"]:
+                continue
+            if row["event"] == "restart":
+                last = None
+            elif row.get("command") == command["id"] and row.get("run") == self.state["run_key"]:
+                last = "sent" if row["event"] == "intent" else row["status"] if row["event"] == "result" else last
+        return command if last in ("sent", "ok", "unknown") else None
+
+    def hold(self, command) -> dict:
+        """Hand the case over at a command an earlier run sent without learning what it did."""
+        _, reason = self.effect_unknown(command, "the run ended while this command was being carried out")
+        self.state.update(status=PAUSED, reason=reason)
+        self.save()
+        return self.result()
+
+    def effect_unknown(self, command, message):
+        """Nobody knows whether `command` took effect: no more writes by the script, the agent looks at the screen and goes on from there."""
+        self.state["writes_locked"] = True
+        reason = f"{command['id']}: effect unknown ({message}). Check the record in Odoo before retrying any write."
+        request = {"case": self.case["id"], "command": command["id"], "mode": "drive", "unknown": True, "browser": self.executor.name, "op": command["op"],
+                   "args": command["args"], "error": reason, "testcase": self.case, "since": time.strftime(STAMP),
+                   "controls": self.executor.controls(),
+                   "screenshot": self.executor.snapshot(f"{self.case['id']}/repair-{command['id']}")}
+        self.journal.add("paused", **{k: v for k, v in request.items() if k not in ("testcase", "controls")})
+        self.split_steps(request, command["step"])
+        self.state["paused"] = request
+        return PAUSED, reason
 
     def finish(self, status, reason=""):
         if status not in (PASS, PAUSED):                       # the case failed elsewhere: its pictures are kept, nobody has to judge them
@@ -177,7 +214,27 @@ class CaseRun:
             step["status"] = outcome if outcome != PASS or step["expected"] else "DONE"
         if step["expected"] and step["status"] in (PASS, FAIL):
             step["judged_by"] = "tool"
-        step["shots"].append(self.executor.snapshot(f"{self.case['id']}/step-{n}-{len(step['shots']) + 1}"))
+        clicked = self.clicked.pop(n, None)
+        judged = outcome != BLOCKED and any(c["id"] in self.checks or c["op"] == "look" for c in step["commands"])
+        if judged and step["shots"] and not (outcome == FAIL and step["commands"][-1]["id"] not in self.checks):
+            return                                             # its pictures were taken when it was judged: the screen may have moved on since
+        if clicked:
+            step["shots"].append(clicked)
+        step["shots"].append(self.picture_of(n))
+
+    def picture_of(self, n):
+        """The screen as it is now, for step `n`."""
+        return self.executor.snapshot(f"{self.case['id']}/step-{n}-{len(self.step(n)['shots']) + 1}")
+
+    def keep_picture(self, step, command, result):
+        """A check is proven by the picture taken while it compared, with the value outlined. An action keeps the last control it used."""
+        if command["id"] not in self.checks:
+            if result.get("shot") or command["op"] not in (*ops.READS, "shot"):       # an earlier action says nothing about this one
+                self.clicked[step["n"]] = result.get("shot")
+        elif result["status"] in ("ok", "mismatch", "refused"):
+            shot = result.get("shot") or self.picture_of(step["n"])
+            if shot not in step["shots"]:
+                step["shots"].append(shot)
 
     def add_check(self, step, command, result, ok):
         """What was compared, so a reader can judge whether it proves the expected result."""
@@ -205,12 +262,14 @@ class CaseRun:
         if write and self.state["writes_locked"]:
             return BLOCKED, "writes are locked after a command whose effect is unknown"
         for attempt in (1, 2):
-            self.journal.add("intent", case=self.case["id"], command=command["id"], op=command["op"], attempt=attempt)
+            run_key = self.state["run_key"]                        # tells the attempts of a case apart: see `interrupted`
+            self.journal.add("intent", case=self.case["id"], command=command["id"], op=command["op"], attempt=attempt, run=run_key)
             result = self.executor.perform({**command, "args": resolve(command["args"], self.state)})
-            self.journal.add("result", case=self.case["id"], command=command["id"], status=result["status"], message=result.get("message", ""))
+            self.journal.add("result", case=self.case["id"], command=command["id"], status=result["status"], message=result.get("message", ""), run=run_key)
             step = self.step(command["step"])
             step["commands"].append({"id": command["id"], "op": command["op"], "status": result["status"]})
             status = result["status"]
+            self.keep_picture(step, command, result)
             if status == "ok":
                 if command["op"] in ops.READS:
                     self.state["outputs"][command["id"]] = result["value"]
@@ -227,16 +286,7 @@ class CaseRun:
             if status == "unknown" and attempt == 1 and command["op"] in REPEATABLE:
                 continue
             if status == "unknown":
-                self.state["writes_locked"] = True
-                reason = f"{command['id']}: effect unknown ({result.get('message', '')}). Check the record in Odoo before retrying any write."
-                request = {"case": self.case["id"], "command": command["id"], "mode": "drive", "browser": self.executor.name, "op": command["op"],
-                           "args": command["args"], "error": reason, "testcase": self.case, "since": time.strftime(STAMP),
-                           "controls": self.executor.controls(),
-                           "screenshot": self.executor.snapshot(f"{self.case['id']}/repair-{command['id']}")}
-                self.journal.add("paused", **{k: v for k, v in request.items() if k not in ("testcase", "controls")})
-                self.split_steps(request, command["step"])
-                self.state["paused"] = request
-                return PAUSED, reason
+                return self.effect_unknown(command, result.get("message", ""))
         if ops.is_assertion(command["op"], command["args"]) or self.state["repairs"].get(command["id"], 0) >= repair.MAX_REPAIRS:
             return BLOCKED, f"{command['id']}: {result.get('message', 'control not found')}"
         request = {"case": self.case["id"], "command": command["id"], "browser": self.executor.name, "op": command["op"], "args": command["args"],

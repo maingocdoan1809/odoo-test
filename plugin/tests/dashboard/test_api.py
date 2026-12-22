@@ -127,6 +127,27 @@ def test_design_upload_and_folder_use_the_workspace_queue(dash, started, tmp_pat
     assert dash.post(route, {"path": str(tmp_path)})[1]["params"]["workspace"] == "rtd"
 
 
+def test_a_message_of_the_user_is_taken_before_other_work_and_answered_on_the_page(dash, capsys):
+    from oqa.cli import main
+    dash.post("/api/requests", {"type": "analyze", "params": {"workspace": "rtd", "file": "/x.xlsx"}})
+    for text in ("", "   ", "x" * 5000, None):
+        assert dash.post("/api/requests", {"type": "chat", "params": {"text": text}})[0] == 400
+    made = dash.post("/api/requests", {"type": "chat", "params": {"text": "Sao case {1} sai?", "about": "session s-1"}})[1]
+    assert main(["dashboard", "next"]) == 0
+    taken = json.loads(capsys.readouterr().out)
+    assert taken["request"]["id"] == made["id"] and "Sao case {1} sai?" in taken["instruction"] and "session s-1" in taken["instruction"]
+    assert main(["dashboard", "done", made["id"], "--message", "Do trùng số"]) == 0
+    assert dash.call("/api/requests/" + made["id"])[1]["messages"][-1]["text"] == "Do trùng số"
+
+
+def test_the_agent_can_say_what_it_does_outside_any_request(dash, monkeypatch):
+    from oqa.cli import main
+    monkeypatch.setattr(inbox, "KEPT_NOTES", 2)
+    for text in ("một", "hai", "ba"):
+        assert main(["dashboard", "note", "--kind", "thought", "--message", text]) == 0
+    assert [(n["text"], n["kind"]) for n in dash.call("/api/overview")[1]["notes"]] == [("hai", "thought"), ("ba", "thought")]
+
+
 def test_the_agent_commands_print_a_skill_instruction_per_request(ready_home, capsys):
     from oqa.cli import main
     inbox.create("repair", {"session": "s-1", "case": "TC-1", "command": "c3"})
@@ -181,7 +202,7 @@ def test_pictures_are_served_only_from_inside_the_session_and_the_report_is_made
     assert dash.call(f"/api/sessions/{session_id}/file?path=session.json")[0] == 404
     assert dash.call(f"/api/sessions/{session_id}/live.png")[0] == 404                         # no browser is open for it
     status, body = dash.call(f"/api/sessions/{session_id}/report.xlsx")
-    assert status == 404 and "result.json" in body["error"]                                  # nothing has run yet
+    assert status == 404 and "run it first" in body["error"]                                  # nothing has run yet
 
 
 def test_the_buttons_that_need_no_agent_run_the_cli_as_a_job(dash, session_id):

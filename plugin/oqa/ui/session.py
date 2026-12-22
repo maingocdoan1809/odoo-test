@@ -12,7 +12,7 @@ from . import js
 from .diagnostics import expression_values, hidden_button_reason  # noqa: F401
 from .controls import Controls, click_target, matching_buttons, matching_labels
 from .dialog import Dialog
-from .errors import Blocked, ExpectFailed, SaveAccepted, ToolError, _num, norm  # noqa: F401 - re-exported
+from .errors import NO_ANSWER, Blocked, ExpectFailed, SaveAccepted, ToolError, _num, norm  # noqa: F401 - re-exported
 from .expect import Expects, FIND_S
 from .form_memory import FormMemory
 from .free import Free
@@ -35,6 +35,8 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
     intent = Intent()                                   # nothing required until a plan says so
     shadow = None                                       # the form simulation, set by __init__
     compact_evidence = False
+    picture = None                                      # the last picture of the running operation that outlines what it clicked or compared
+    sent = False                                        # the running operation did its decisive click: an error after it says nothing about the effect
 
     def __init__(self, page, rpc, *, evidence_dir, case="", under_test=(), setup_allowed=None, sitemap_screens=None,
                  plan=None, compact_evidence=False, step_progress=None):
@@ -140,6 +142,8 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
         except ExpectFailed as e:
             rec.update(status="FAIL", error=str(e), at=describe(self.where()))
             self.shot("FAIL: " + str(e)[:120], ok=False)
+            if self.picture and self.picture["ok"]:             # it outlines something that was right, or what the check clicked on its way
+                self.picture = None
             raise
         except Blocked as e:
             rec.update(status="BLOCKED", error=str(e))
@@ -295,12 +299,14 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
                     pass
         digest = hashlib.sha1(data).hexdigest()
         if digest in self._shot_hashes:
+            self.picture = self._shot_hashes[digest] if handles else self.picture
             return self._shot_hashes[digest]
         n = self.current["n"] if self.current else 0
         path = self.evidence_dir / f"s{n:02d}_{len(self._shot_hashes) + 1:03d}.png"
         path.write_bytes(data)
         item = {"path": str(path), "caption": caption, "ok": ok, "framed": bool(handles), "at": describe(self.where())}
         self._shot_hashes[digest] = item
+        self.picture = item if handles else self.picture
         if regions:
             item["regions"], item["viewport"] = regions, self.page.viewport_size and [self.page.viewport_size["width"], self.page.viewport_size["height"]]
         if self.current is not None:
@@ -315,6 +321,7 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
             record.update(expected=str(expected)[:200], items=forms(expected)[:30], source=self.source_of(expected))
         self.current["checks"].append(record)
         if screenshot and not self.compact_evidence:
+            self.picture = None                                 # not a control the check used on its way
             self.shot(detail, targets)
             if targets:
                 from .evidence_context import capture_form_header
@@ -436,6 +443,8 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
             # A floating dropdown is mounted asynchronously. Do not resolve a child
             # against the navbar until the current parent has opened its menu.
             dropdown = item.first.evaluate("el => el.classList.contains('dropdown-toggle')")
+            if label == parts[-1]:
+                self.shot(f"Menu {path}", [item.first])
             self._click_target(item.first)
             if dropdown is True:
                 self.page.locator(".o-dropdown--menu:visible, .o_menu_sections .dropdown-menu:visible").first.wait_for(
@@ -481,6 +490,7 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
         if len(found) > 1:
             raise ToolError(f"{len(found)} visible buttons match {name or label!r}: scope the step (dialog, record) first.", self.diagnose())
         self.shot(f"Click {label or name}", found)
+        self.sent = True
         self._click_target(found[0])
         self.page.wait_for_timeout(150)
         self.settle()
@@ -574,6 +584,7 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
         original = self.form_fixture() if item[0].locator(".fa-clone").count() == 1 else None
         self.shot(f"Actions > {label}", item)
         copied_since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()) if original else None
+        self.sent = True
         item[0].click()
         self.settle()
         if original and original[1] is not None:
@@ -588,7 +599,9 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
         dialogs = self.visible(js.MODAL, self.page, timeout=1)
         for dialog in dialogs[-1:]:
             title = norm((dialog.locator(".modal-title").first.inner_text() if dialog.locator(".modal-title").count() else ""))
-            if re.search(r"error|エラー|lỗi|invalid|warning|警告|cảnh báo", title, re.I):
+            if re.search(NO_ANSWER, title, re.I):
+                raise ToolError(f"{action} got no answer from Odoo, which shows {title!r}.", self.diagnose())
+            if "o_error_dialog" in (dialog.get_attribute("class") or "") or re.search(r"error|エラー|lỗi|invalid|warning|警告|cảnh báo", title, re.I):
                 body = norm(dialog.locator(".modal-body").first.inner_text()) if dialog.locator(".modal-body").count() else ""
                 self.shot(f"{action} was refused: {title}", [dialog], ok=False)
                 raise ToolError(f"{action} was refused by Odoo with the dialog {title!r}: {body[:600]}", self.diagnose())

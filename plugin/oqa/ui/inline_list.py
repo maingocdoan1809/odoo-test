@@ -116,9 +116,11 @@ class InlineList:
             raise ToolError("There is no unique inline row to finish.", o.diagnose())
         button = self._inline_control(selector, root, label)
         o.shot(f"{label} inline list row", [button, rows[0]])
+        o.sent = True
         o._click_target(button)
         o.settle()
         if self._inline_rows() or o.scope() is not o.page:
+            o._refuse_if_error_dialog(label)
             raise ToolError(f"{label} did not close the inline editor.", o.diagnose())
 
     def inline_save(self):
