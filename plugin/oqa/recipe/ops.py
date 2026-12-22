@@ -70,6 +70,7 @@ OPS = {
     "look": (("ask",), ()),
 }
 RUN_KEY = "{run}"                                          # in any text argument: replaced by the key of the attempt, so names never repeat
+NUM_KEY = re.compile(r"\{num([+-]\d{1,2})?\}")            # a whole number of the attempt, for fields that hold a unique number: {num}, {num+3}, {num-1}
 NO_WRITE = {"look", "read", "read.count", "shot", "tab", "search", "where", "filter", "group", "clear", "sort", "pager", "group_by", "filter.fields", "export.fields", "export.add_all", "window", "account"}
 SHOWS = {"back", "open", "menu", "new", "tab", "row.open"}         # may write by the rules of approval, but only move around
 KEYS = ("Tab", "Shift+Tab", "Enter", "Escape")

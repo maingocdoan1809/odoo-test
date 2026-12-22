@@ -218,3 +218,11 @@ def test_prepared_data_starts_the_script_again_unless_it_already_wrote(make):
     run.run()
     with pytest.raises(ValueError, match="already wrote"):
         run.resume({"restart": True})
+
+
+def test_a_number_of_the_attempt_differs_by_browser_and_leaves_room_for_neighbours():
+    one, two = engine.new_state(1), engine.new_state(2)
+    assert engine.resolve({"values": {"sequence": "{num+7}", "name": "A {run} {num}"}}, one) == {
+        "values": {"sequence": str(one["num"] + 7), "name": f"A {one['run_key']} {one['num']}"}}
+    assert abs(one["num"] - two["num"]) >= 10 and max(one["num"], two["num"]) < 2_000_000_000
+    assert engine.resolve("{num-2}", one) == str(one["num"] - 2) and engine.resolve(5, one) == 5
