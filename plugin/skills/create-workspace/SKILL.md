@@ -25,7 +25,7 @@ Chưa biết mode thì hỏi người dùng chọn `ask` hay `dashboard`.
 
 ## Sửa workspace
 
-`oqa workspace update NAME [--url URL] [--db DB] [--login LOGIN] [--profile TÊN]`. Giá trị không truyền thì giữ nguyên. `--profile` tên mới thì thêm một tài khoản đăng nhập, người dùng tự gõ mật khẩu trong terminal. Đổi mật khẩu thì thêm `--password-stdin`. Trên dashboard là nút "Sửa" ở thẻ "Thông tin kết nối". Lệnh đăng nhập thử trước, sai thì không đổi gì.
+`oqa workspace update NAME [--url URL] [--db DB] [--login LOGIN] [--profile TÊN]`. Giá trị không truyền thì giữ nguyên. `--profile` tên mới thì thêm một tài khoản đăng nhập, người dùng tự gõ mật khẩu trong terminal. Đổi mật khẩu thì thêm `--password-stdin`. Trên dashboard: nút "Sửa" ở thẻ "Thông tin kết nối", và thẻ "Tài khoản" để thêm, sửa, xóa từng tài khoản. Lệnh đăng nhập thử trước, sai thì không đổi gì.
 
 ## Sau khi tạo
 

@@ -62,6 +62,7 @@ OPS = {
 }
 RUN_KEY = "{run}"                                          # in any text argument: replaced by the key of the attempt, so names never repeat
 NO_WRITE = {"read", "shot", "tab", "search", "where", "filter", "group", "clear", "sort", "pager", "group_by", "filter.fields", "export.fields", "export.add_all", "window", "account"}
+SHOWS = {"back", "open", "menu", "new", "tab", "row.open"}         # may write by the rules of approval, but only move around
 KEYS = ("Tab", "Shift+Tab", "Enter", "Escape")
 NUMBERS = ("first", "last", "times", "number")
 BOOLEAN = {"enabled", "selected", "open_unique", "current_page", "expect_error", "empty", "confirm", "accepted", "default", "shared"}

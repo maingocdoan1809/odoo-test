@@ -1,6 +1,6 @@
 // What the user decides on the Analyze page before asking the AI to analyse again: which cases to skip and what to answer.
 // Both are kept as a draft in this browser while the user works, and go to the agent together in one request.
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { actions, errorText, useRefresh } from '../api';
 import type { AnalysisDetail } from '../model';
 
@@ -28,10 +28,15 @@ export function useFeedback(detail:AnalysisDetail|undefined,workspace:string){
  const newAnswers=questions.filter(q=>(answers[q.key]??'').trim()&&answers[q.key]!==saved[q.key]).length;
  const skipChanged=skipped.length!==savedSkipped.length||skipped.some(c=>!savedSkipped.includes(c));
  const changes=newAnswers+(skipChanged?Math.max(1,Math.abs(skipped.length-savedSkipped.length)):0);
+ // Stable, and always on the latest draft: rows and boxes that did not change are not drawn again, and a late answer drops nothing.
+ const toggleSkip=useCallback((caseId:string)=>setDraft(d=>{
+  const now=d.skipped??savedSkipped;
+  return {...d,skipped:now.includes(caseId)?now.filter(c=>c!==caseId):[...now,caseId]};
+ }),[savedSkipped]);
+ const setAnswer=useCallback((key:string,text:string)=>setDraft(d=>({...d,answers:{...d.answers,[key]:text}})),[]);
  return {
   skipped,answers,questions,filled,changes,busy,error,
-  toggleSkip:(caseId:string)=>setDraft({...draft,skipped:skipped.includes(caseId)?skipped.filter(c=>c!==caseId):[...skipped,caseId]}),
-  setAnswer:(key:string,text:string)=>setDraft({...draft,answers:{...draft.answers,[key]:text}}),
+  toggleSkip,setAnswer,
   send:async()=>{
    setBusy(true);setError('');
    try{

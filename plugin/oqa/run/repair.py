@@ -8,6 +8,20 @@ MAX_REPAIRS = 2
 BUTTONS = {"click", "dialog.click"}
 
 
+def restarts(state, patch):
+    """True for {"restart": true}: the screen was right but the data was not there. The agent prepared it, so the same script starts again.
+    Refused with ValueError once the case may have written: running those commands twice would make a second record."""
+    if not isinstance(patch, dict) or "restart" not in patch:
+        return False
+    if patch != {"restart": True}:
+        raise ValueError('a restart is exactly {"restart": true}: the script and its values stay as they are')
+    ran = [c["op"] for step in state["steps"].values() for c in step["commands"] if c["status"] == "ok"]
+    wrote = [op for op in ran if op not in ops.SHOWS and ops.may_write(op, {})]
+    if wrote or state["writes_locked"]:
+        raise ValueError(f"the case already wrote ({', '.join(wrote) or 'effect unknown'}), so it cannot start again")
+    return True
+
+
 def validate(command, patch):
     """The new args for `command`, or ValueError. Only locating arguments of a non-assertion command may change."""
     if ops.is_assertion(command["op"], command["args"]):
@@ -17,7 +31,7 @@ def validate(command, patch):
     old, new = command["args"], patch["args"]
     changed = {k for k in old.keys() | new.keys() if json.dumps(old.get(k), sort_keys=True) != json.dumps(new.get(k), sort_keys=True)}
     if not changed:
-        raise ValueError("the patch changes nothing")
+        raise ValueError('the patch changes nothing. When you prepared missing data, answer {"restart": true}')
     if changed - LOCATING:
         raise ValueError(f"only locating arguments may change ({', '.join(sorted(LOCATING))}); not {', '.join(sorted(changed - LOCATING))}")
     ops.check_args(command["op"], new)

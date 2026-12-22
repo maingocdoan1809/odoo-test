@@ -66,6 +66,11 @@ def request_file(folder, case_id) -> Path:
     return folder / "repair" / f"{case_id}.request.json"
 
 
+def patch_file(folder, case_id) -> Path:
+    """The agent's answer to a control that was not found."""
+    return folder / "repair" / f"{case_id}.patch.json"
+
+
 def confirmed(folder) -> list[str] | None:
     """The case ids the user confirmed for testing, or None when they have not chosen (then every ready case counts)."""
     return home.read_json(folder / "confirmed.json")

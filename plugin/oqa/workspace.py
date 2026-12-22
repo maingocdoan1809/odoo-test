@@ -72,6 +72,23 @@ def update(name, url="", db="", login="", password="", env="main", profile="admi
     return {**stored, "name": name, "odoo_version": version}
 
 
+def remove_profile(name, profile):
+    """Forget a login and its passwords. The first account and one a session was opened with stay."""
+    data = load(name)
+    if profile not in data["profiles"]:
+        raise OqaError(f"Workspace {name} has no profile {profile!r}.")
+    if profile == "admin" or len(data["profiles"]) == 1:
+        raise OqaError(f"Profile {profile} is the main account of {name}: change it instead of removing it.")
+    used = [p.parent.name for p in (home.workspace_dir(name) / "sessions").glob("*/session.json") if (home.read_json(p) or {}).get("profile") == profile]
+    if used:
+        raise OqaError(f"Profile {profile} is used by session {used[0]}, so it cannot be removed.")
+    stored = home.read_json(path(name))
+    del stored["profiles"][profile]
+    home.write_json(path(name), stored)
+    gone = {secret_key(name, env, profile) for env in data["envs"]}
+    home.write_json(_secrets(), {k: v for k, v in (home.read_json(_secrets(), {}) or {}).items() if k not in gone}, private=True)
+
+
 def env_of(data, name="main"):
     """{name, url, db} of one environment of a loaded workspace."""
     target = (data.get("envs") or {}).get(name)

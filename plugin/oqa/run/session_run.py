@@ -12,7 +12,6 @@ from .engine import PASS, PAUSED, RUNNING, STOPPED, CaseRun, drive_request, new_
 from .executor import DaemonExecutor
 from ..home import Journal
 
-SHOWS = {"back", "open", "menu", "new", "tab", "row.open"}         # may write by the rules of approval, but only move around
 
 
 def approved(folder, analysis, only=None):
@@ -49,7 +48,7 @@ def approved(folder, analysis, only=None):
 
 def take_patch(folder, case_id):
     """The repair the agent wrote for the paused case, or None. The file is renamed once read."""
-    path = folder / "repair" / f"{case_id}.patch.json"
+    path = session.patch_file(folder, case_id)
     patch = home.read_json(path)
     if patch is not None:
         path.replace(path.with_suffix(".applied.json"))
@@ -72,7 +71,7 @@ def independent(recipe) -> bool:
     """A case that may run beside others: a complete script that writes nothing, or only records named with the key of its own attempt."""
     if recipe is None or recipe.get("handoff"):
         return False
-    writes = any(ops.may_write(c["op"], c.get("args", {})) and c["op"] not in SHOWS for c in recipe["commands"])
+    writes = any(ops.may_write(c["op"], c.get("args", {})) and c["op"] not in ops.SHOWS for c in recipe["commands"])
     return not writes or ops.RUN_KEY in json.dumps(recipe["commands"])
 
 

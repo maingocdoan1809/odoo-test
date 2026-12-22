@@ -85,3 +85,18 @@ def test_update_with_a_wrong_password_changes_nothing(ready_home, odoo):
         workspace.update("rtd", login="other", profile="english")
     assert (ready_home / "workspaces" / "rtd" / "workspace.json").read_text() == before
     assert home.read_json(ready_home / "secrets.json") == {"rtd/main/admin": "secret"}
+
+
+def test_a_profile_is_removed_with_its_password_unless_it_is_main_or_used(ready_home, odoo):
+    workspace.create("rtd", odoo.url, odoo.db, odoo.login, "secret")
+    workspace.update("rtd", login=odoo.login, password="secret", profile="english")
+    with pytest.raises(OqaError, match="main account"):
+        workspace.remove_profile("rtd", "admin")
+    used = ready_home / "workspaces" / "rtd" / "sessions" / "s-1" / "session.json"
+    home.write_json(used, {"profile": "english"})
+    with pytest.raises(OqaError, match="used by session s-1"):
+        workspace.remove_profile("rtd", "english")
+    used.unlink()
+    workspace.remove_profile("rtd", "english")
+    assert list(workspace.load("rtd")["profiles"]) == ["admin"]
+    assert home.read_json(ready_home / "secrets.json") == {"rtd/main/admin": "secret"}

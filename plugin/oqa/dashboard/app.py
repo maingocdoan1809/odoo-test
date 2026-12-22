@@ -37,6 +37,15 @@ def ping(timeout=1.0) -> bool:
         return False
 
 
+def overview(timeout=15) -> dict | None:
+    """The state the page shows, asked from the running server (only it knows its jobs). None when it does not answer."""
+    try:
+        with urllib.request.urlopen(url("api/overview"), timeout=timeout) as response:
+            return json.loads(response.read())
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+
+
 def on_job_exit(job):
     """A run that stopped with exit PAUSED is paused for a repair: ask the agent for it."""
     if job["argv"][:1] != ["run"] or job["exit"] != PAUSED:
@@ -46,21 +55,23 @@ def on_job_exit(job):
         return
     detail = readmodel.session_detail(sid)
     paused = detail["run"]["paused"] or {}
-    params = {"session": sid, "workspace": detail["workspace"], "case": paused.get("case"), "command": paused.get("command")}
+    params = {"session": sid, "workspace": detail["workspace"], "case": paused.get("case"), "command": paused.get("command"),
+              "headless": "--headless" in job["argv"], "single": "--case" in job["argv"]}
     if paused.get("mode") == "drive":
-        params.update(mode="drive", headless="--headless" in job["argv"], single="--case" in job["argv"])
-        if "--parallel" in job["argv"]:
-            params["parallel"] = job["argv"][job["argv"].index("--parallel") + 1]
+        params["mode"] = "drive"
+    if "--parallel" in job["argv"]:
+        params["parallel"] = job["argv"][job["argv"].index("--parallel") + 1]
     inbox.create("repair", params)
 
 
-def continue_after_drive(params):
+def continue_run(params):
     """Return control to the server that owns the run, including its job tracking and next AI request."""
     sid = home.valid_name(params["session"])
+    action = "resume" if any((session.find(sid) / "repair").glob("*.patch.json")) else "run"
     body = {"headless": params.get("headless", False), "parallel": params.get("parallel")}
     if params.get("single"):
         body["case"] = params["case"]
-    request = urllib.request.Request(url(f"api/sessions/{sid}/run"), data=json.dumps(body).encode(), headers={"X-OQA": "1"})
+    request = urllib.request.Request(url(f"api/sessions/{sid}/{action}"), data=json.dumps(body).encode(), headers={"X-OQA": "1"})
     try:
         with urllib.request.urlopen(request, timeout=10) as reply:
             return json.load(reply)
@@ -276,6 +287,9 @@ class Handler(BaseHTTPRequestHandler):
             data = workspace.update(name, body.get("url", ""), body.get("db", ""), body.get("login", ""), body.get("password", ""),
                                     profile=body.get("profile") or "admin")
             return {"workspace": data["name"], "odooVersion": data["odoo_version"]}
+        if action == "remove-profile":
+            workspace.remove_profile(name, self.json_body()["profile"])
+            return {"workspace": name}
         if action == "check":
             return {"checks": workspace.check(name)}
         if action == "sitemap":

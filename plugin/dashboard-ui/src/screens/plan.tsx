@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Alert, FormControlLabel, LinearProgress, Paper, Switch, TextField } from '@mui/material';
 import FactCheckRounded from '@mui/icons-material/FactCheckRounded';
 import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded';
@@ -60,11 +60,12 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
  const sendButton=<Control tone={feedback.changes?'filled':'tonal'} startIcon={<SendRounded/>} disabled={!detail.analysed||!feedback.changes||feedback.busy||working} onClick={feedback.send}>
   Gửi yêu cầu cho AI{feedback.changes?' ('+feedback.skipped.length+' bỏ qua · '+feedback.filled+' trả lời)':''}</Control>;
  const blocked=working||Boolean(feedback.changes)||feedback.busy;
- const action=session&&session.phase!=='ready'?<Control tone="filled" startIcon={<FactCheckRounded/>} disabled={blocked} onClick={open}>Mở phiên</Control>:<>
-  <FormControlLabel control={<Switch size="small" checked={headless} onChange={(_,v)=>setHeadless(v)}/>} label="Ẩn cửa sổ browser"/>
-  <Control tone="filled" startIcon={<PlayArrowRounded/>} disabled={!detail.analysed||!ready.length||blocked||starting} onClick={run}>Run ({ready.length} case)</Control></>;
+ const canRun=!session||session.phase==='ready';
+ const hide=canRun&&<FormControlLabel control={<Switch size="small" checked={headless} onChange={(_,v)=>setHeadless(v)}/>} label="Ẩn cửa sổ browser"/>;
+ const action=!canRun?<Control tone="filled" startIcon={<FactCheckRounded/>} disabled={blocked} onClick={open}>Mở phiên</Control>:
+  <Control tone="filled" startIcon={<PlayArrowRounded/>} disabled={!detail.analysed||!ready.length||blocked||starting} onClick={run}>Run ({ready.length} case)</Control>;
  return <>
-  <Heading title="Phân tích testcase" sub={<><code>{analysis.source.file}</code> · {new Set(cases.map(c=>c.sheet)).size} sheet · {cases.length} case</>} action={<div className="heading-actions">{sendButton}{action}</div>}/>
+  <Heading title="Phân tích testcase" sub={<><code>{analysis.source.file}</code> · {new Set(cases.map(c=>c.sheet)).size} sheet · {cases.length} case</>} action={<div className="heading-actions">{hide}{sendButton}{action}</div>}/>
   {error&&<Alert severity="error" sx={{mb:2}}>{error}</Alert>}
   {!detail.analysed&&<Paper elevation={0} className="product-card">
    <div className="product-card-top"><h2 aria-live="polite">Đã phân tích {cases.length}/{total} case</h2><strong>{percent}%</strong></div>
@@ -80,7 +81,7 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
     </div>
     {sheets.map(sheet=><details className="sheet" key={sheet} open>
      <summary><span className="chevron"/><strong>Sheet {sheet}</strong><small>{shown.filter(c=>c.sheet===sheet).length} case</small></summary>
-     {shown.filter(c=>c.sheet===sheet).map(c=><CaseRow key={c.id} c={c} skipped={feedback.skipped.includes(c.id)} onToggle={()=>feedback.toggleSkip(c.id)}/>)}
+     {shown.filter(c=>c.sheet===sheet).map(c=><CaseRow key={c.id} c={c} skipped={feedback.skipped.includes(c.id)} onToggle={feedback.toggleSkip}/>)}
     </details>)}
     {!shown.length&&<p className="muted">Không có case trong bộ lọc này.</p>}
    </Paper>
@@ -92,10 +93,12 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
   {detail.analysed&&<Next text="Trả lời các câu còn thiếu rồi bấm Run." command={'oqa start '+workspace.name+' --analysis '+detail.id} onCopy={onCopy}/>}
  </>;
 }
-function CaseRow({c,skipped,onToggle}:{c:AnalysisCase;skipped:boolean;onToggle:()=>void}){
- return <div className={'case-row'+(skipped?' skipped':'')}><details><summary><span className="chevron"/><code>{c.id}</code><strong>{c.title}</strong>
+// Drawn again only when its case or its skip changes. The steps of a closed case are not in the page at all.
+const CaseRow=memo(function CaseRow({c,skipped,onToggle}:{c:AnalysisCase;skipped:boolean;onToggle:(id:string)=>void}){
+ const [open,setOpen]=useState(false);
+ return <div className={'case-row'+(skipped?' skipped':'')}><details onToggle={event=>setOpen(event.currentTarget.open)}><summary><span className="chevron"/><code>{c.id}</code><strong>{c.title}</strong>
   {c.verdict==='skip'?<State kind="idle">Đã bỏ qua</State>:skipped?<State kind="idle">Sẽ bỏ qua</State>:c.verdict==='needs_info'?<State kind="info"/>:<State kind="ok">{c.steps.length} bước · Sẵn sàng</State>}</summary>
-  <div className="expansion">{c.verdict==='skip'?<Alert severity="info">{c.skip_reason}</Alert>:<StepList steps={c.steps.map(s=>({n:s.n,action:s.action,expected:s.expected,resultLabel:'Trích từ file',source:s.expected?null:s.action_source,
+  {open&&<div className="expansion">{c.verdict==='skip'?<Alert severity="info">{c.skip_reason}</Alert>:<StepList steps={c.steps.map(s=>({n:s.n,action:s.action,expected:s.expected,resultLabel:'Trích từ file',source:s.expected?null:s.action_source,
    result:s.expected_source&&<span className="quote"><code>{s.expected_source.ref}</code> “{s.expected_source.quote}”</span>}))}/>}
    {c.role&&<p>Vai trò · {c.role}</p>}{c.precondition&&<p>Điều kiện · {c.precondition}</p>}{c.data&&<p>Dữ liệu · {c.data}</p>}
    {c.bd_note&&<p>Basic Design · {c.bd_note}</p>}
@@ -104,6 +107,6 @@ function CaseRow({c,skipped,onToggle}:{c:AnalysisCase;skipped:boolean;onToggle:(
     <code className="quote">{b.source} · {b.ref} · “{b.quote}”</code>
     {b.conflict&&<Alert severity={b.resolution?'info':'warning'}>{b.conflict}{b.resolution&&<p>Đã xác nhận · {b.resolution}</p>}</Alert>}
    </div>)}
-   {c.questions.map(q=><Alert key={q.ref+q.text} severity="warning">{q.text}</Alert>)}</div>
- </details>{c.verdict!=='skip'&&<Control size="small" startIcon={skipped?<UndoRounded/>:<BlockRounded/>} onClick={onToggle} aria-label={(skipped?'Không bỏ qua ':'Bỏ qua ')+c.id}>{skipped?'Không bỏ qua':'Bỏ qua'}</Control>}</div>;
-}
+   {c.questions.map(q=><Alert key={q.ref+q.text} severity="warning">{q.text}</Alert>)}</div>}
+ </details>{c.verdict!=='skip'&&<Control size="small" startIcon={skipped?<UndoRounded/>:<BlockRounded/>} onClick={()=>onToggle(c.id)} aria-label={(skipped?'Không bỏ qua ':'Bỏ qua ')+c.id}>{skipped?'Không bỏ qua':'Bỏ qua'}</Control>}</div>;
+});

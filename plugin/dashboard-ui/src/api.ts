@@ -36,6 +36,7 @@ export const actions={
   post('workspaces/'+workspace+'/bd',{path}),
  createWorkspace:(body:{name:string;url:string;db:string;login:string;password:string})=>post<{workspace:string;odooVersion:number}>('workspaces',body),
  updateWorkspace:(name:string,body:{url:string;db:string;profile:string;login:string;password:string})=>post<{workspace:string;odooVersion:number}>('workspaces/'+name+'/update',body),
+ removeProfile:(name:string,profile:string)=>post<{workspace:string}>('workspaces/'+name+'/remove-profile',{profile}),
  checkWorkspace:(name:string)=>post<{checks:{name:string;ok:boolean;detail:string}[]}>('workspaces/'+name+'/check'),
  buildSitemap:(name:string)=>post<{actions:number;builtAt:string}>('workspaces/'+name+'/sitemap'),
  upload:(file:File)=>call<{path:string;name:string;size:number}>('uploads',{method:'POST',headers:{'X-Filename':encodeURIComponent(file.name)},body:file}),

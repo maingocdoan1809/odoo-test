@@ -189,3 +189,32 @@ def test_the_run_key_makes_names_unique_and_is_the_same_for_the_whole_attempt(ma
     state["run_key"] = "K1"
     assert run.run()["status"] == "PASS"
     assert run.executor.asked == [("c1", {"values": {"name": "AUTO_TEST_A_K1"}}), ("c2", {"contains": ["AUTO_TEST_A_K1"]})]
+
+
+def test_a_screen_that_opens_too_slowly_is_asked_once_more_and_then_handed_to_the_ai(make):
+    recipe = {**RECIPE, "commands": [{"id": "c1", "step": 1, "op": "open", "args": {"action": "sale.action_quotations"}}, *RECIPE["commands"][1:]]}
+    slow = {"status": "unknown", "message": "Timeout 30000ms exceeded"}
+    run, state = make({"c1": [slow, {"status": "ok"}]}, recipe=recipe)
+    run.run()
+    assert [c for c, _ in run.executor.asked][:3] == ["c1", "c1", "c2"] and not state["writes_locked"]
+    run, state = make({"c1": slow}, recipe=recipe)
+    assert run.run()["paused"]["mode"] == "drive"
+    assert [c for c, _ in run.executor.asked] == ["c1", "c1"]
+
+
+def test_prepared_data_starts_the_script_again_unless_it_already_wrote(make):
+    missing = {"status": "locator", "message": "no pager"}
+    run, state = make({"c2": {"status": "ok"}, "c3": missing})
+    key = state["run_key"]
+    run.run()
+    with pytest.raises(ValueError, match="exactly"):
+        run.resume({"restart": True, "args": {}})
+    run.executor.script.clear()
+    run.resume({"restart": True})
+    assert (state["cursor"], state["steps"], state["run_key"]) == (0, {}, key)
+    assert run.run()["status"] == "PASS" and [c for c, _ in run.executor.asked][-4:] == ["c1", "c2", "c3", "c4"]
+    recipe = {**RECIPE, "commands": [{"id": "c0", "step": 1, "op": "save", "args": {}}, *RECIPE["commands"]]}
+    run, state = make({"c3": missing}, recipe=recipe)
+    run.run()
+    with pytest.raises(ValueError, match="already wrote"):
+        run.resume({"restart": True})

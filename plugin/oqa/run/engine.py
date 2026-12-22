@@ -19,6 +19,7 @@ from . import repair
 from ..home import STAMP, Journal
 
 RUNNING, PAUSED, PASS, FAIL, BLOCKED, STOPPED = "RUNNING", "PAUSED", "PASS", "FAIL", "BLOCKED", "STOPPED"
+REPEATABLE = {"open", "menu", "reload"}                      # only show a screen: a slow Odoo gets a second chance
 
 
 def new_state(slot=1):
@@ -73,6 +74,11 @@ class CaseRun:
         if not paused:
             raise ValueError("this case is not waiting for a repair")
         command = next(c for c in map(self.command, range(len(self.commands))) if c["id"] == paused["command"])
+        if repair.restarts(self.state, patch):
+            self.journal.add("restart", case=self.case["id"], reason="the agent prepared the data", command=command["id"])
+            self.state["repairs"][command["id"]] = self.state["repairs"].get(command["id"], 0) + 1
+            self.state.update(paused=None, status=RUNNING, cursor=0, steps={}, outputs={})
+            return self.save()
         new_args = repair.validate(command, patch)
         self.journal.add("patch", case=self.case["id"], command=command["id"], before=command["args"], after=new_args)
         self.state["patches"][command["id"]] = new_args
@@ -182,6 +188,8 @@ class CaseRun:
                 return FAIL, result.get("message") or f"{command['id']}: the screen does not show the expected result"
             if status == "blocked":
                 return BLOCKED, f"{command['id']}: {result.get('message', '')}"
+            if status == "unknown" and attempt == 1 and command["op"] in REPEATABLE:
+                continue
             if status == "unknown":
                 self.state["writes_locked"] = True
                 reason = f"{command['id']}: effect unknown ({result.get('message', '')}). Check the record in Odoo before retrying any write."
