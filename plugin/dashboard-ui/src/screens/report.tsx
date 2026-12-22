@@ -60,7 +60,7 @@ function ReportCase({detail,c,kind,initiallyOpen,onPhoto}:{detail:SessionDetail;
     const done=result?.steps.find(x=>x.n===s.n);
     return {n:s.n,action:s.action,expected:s.expected,state:stepStatus(result,s.n,false),result:resultOf(done?.actual,done&&!s.expected?'Đã thực hiện':'Chưa thực hiện'),checks:done?.checks,judgedBy:done?.judged_by};
    })}/></div>
-   <Evidence title={c.id} session={detail.id} items={shots} index={image} onIndex={setImage} onOpen={index=>onPhoto({title:c.id+' · '+c.title,session:detail.id,items:shots,index})}/>
+   <Evidence title={c.id} items={shots} index={image} onIndex={setImage} onOpen={index=>onPhoto({title:c.id+' · '+c.title,items:shots,index})}/>
   </div>}
  </details>;
 }

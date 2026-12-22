@@ -1,7 +1,7 @@
 """A case without an approved script is still tested: the AI drives the browser itself and records what the screen showed.
 
 `oqa run` pauses at such a case (mode `drive`) and writes `repair/CASE.request.json` with the testcase and the controls on screen. The agent
-works the case with `oqa browser do/snapshot/shot --name run-SESSION`, then hands in what it saw with `oqa run SESSION --case CASE --record FILE`.
+works the case with `oqa browser do/snapshot/shot --name BROWSER` (`browser` in the request), then hands in what it saw with `oqa run SESSION --case CASE --record FILE`.
 
 An expected result is compared by the tool whenever it can be: `oqa browser do expect.field ... --case CASE --step N` is logged by the browser
 process, and the record is checked against that log. A step without such a check is marked `judged_by: ai` in the result and the report.
@@ -27,7 +27,7 @@ def waiting(case, request):
 def screen_checks(folder, case_id, since):
     """{step: checks} the agent ran on this case since it took over. The last answer to the same check counts; a check that could not run is no check."""
     found, asked = {}, None
-    for event in home.read_journal(folder / "browser" / "commands.jsonl"):
+    for event in session.command_events(folder):
         if event.get("by") != "agent" or event.get("case") != case_id or event["at"] < since:
             continue
         if event["event"] == "command":

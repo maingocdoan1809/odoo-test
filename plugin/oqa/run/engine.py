@@ -8,7 +8,7 @@ Executor contract: `perform(command) -> {"status", "actual", "value", "message"}
   unknown   something went wrong after the action started: the effect is not known
   blocked   the screen cannot be tested (missing setting, bad command): nothing to repair
 `snapshot(name)` saves a picture and returns its path; `controls()` lists what is visible.
-`button_context(op, before, after)` identifies an unambiguous replacement on the current screen.
+`name` is its browser, for the agent that takes over. `button_context(op, before, after)` identifies an unambiguous replacement on the current screen.
 
 The state (cursor, outputs, steps, patches) is saved after every command. A paused case resumes from it in a new process.
 """
@@ -21,8 +21,9 @@ from ..home import STAMP, Journal
 RUNNING, PAUSED, PASS, FAIL, BLOCKED, STOPPED = "RUNNING", "PAUSED", "PASS", "FAIL", "BLOCKED", "STOPPED"
 
 
-def new_state():
-    return {"status": RUNNING, "reason": "", "run_key": time.strftime("%m%d%H%M%S"), "cursor": 0, "outputs": {}, "steps": {}, "patches": {},
+def new_state(slot=1):
+    """`slot` is the browser of the case. It is part of the run key, so two cases that start in the same second do not share names."""
+    return {"status": RUNNING, "reason": "", "browser": slot, "run_key": time.strftime("%m%d%H%M%S") + str(slot), "cursor": 0, "outputs": {}, "steps": {}, "patches": {},
             "repairs": {}, "writes_locked": False, "paused": None}
 
 
@@ -34,7 +35,7 @@ def result_of(case, state):
 
 def drive_request(case, executor, why="no approved script: the AI drives this case"):
     """Keep the live screen and the frozen testcase together for the agent."""
-    return {"case": case["id"], "command": "drive", "mode": "drive", "error": why, "testcase": case, "since": time.strftime(STAMP),
+    return {"case": case["id"], "command": "drive", "mode": "drive", "browser": executor.name, "error": why, "testcase": case, "since": time.strftime(STAMP),
             "controls": executor.controls(), "screenshot": executor.snapshot(f"{case['id']}/drive-start")}
 
 
@@ -184,7 +185,7 @@ class CaseRun:
             if status == "unknown":
                 self.state["writes_locked"] = True
                 reason = f"{command['id']}: effect unknown ({result.get('message', '')}). Check the record in Odoo before retrying any write."
-                request = {"case": self.case["id"], "command": command["id"], "mode": "drive", "op": command["op"],
+                request = {"case": self.case["id"], "command": command["id"], "mode": "drive", "browser": self.executor.name, "op": command["op"],
                            "args": command["args"], "error": reason, "testcase": self.case, "since": time.strftime(STAMP),
                            "controls": self.executor.controls(),
                            "screenshot": self.executor.snapshot(f"{self.case['id']}/repair-{command['id']}")}
@@ -194,7 +195,7 @@ class CaseRun:
                 return PAUSED, reason
         if ops.is_assertion(command["op"], command["args"]) or self.state["repairs"].get(command["id"], 0) >= repair.MAX_REPAIRS:
             return BLOCKED, f"{command['id']}: {result.get('message', 'control not found')}"
-        request = {"case": self.case["id"], "command": command["id"], "op": command["op"], "args": command["args"],
+        request = {"case": self.case["id"], "command": command["id"], "browser": self.executor.name, "op": command["op"], "args": command["args"],
                    "error": result.get("message", ""), "controls": self.executor.controls(),
                    "screenshot": self.executor.snapshot(f"{self.case['id']}/repair-{command['id']}")}
         self.journal.add("paused", **request)

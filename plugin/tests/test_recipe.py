@@ -145,3 +145,10 @@ def test_file_checks_need_a_list_of_texts_or_a_count():
     for args in ({}, {"contains": "A"}, {"split": [1]}):
         with pytest.raises(ValueError):
             ops.check_args("expect.file", args)
+
+
+def test_a_tag_field_takes_a_list_of_names():
+    ops.check_args("line.add", {"field": "attribute_line_ids", "values": {"value_ids": ["Đỏ", "Xanh"]}})
+    for tags in ([], [""], [1]):
+        with pytest.raises(ValueError, match="list of tag names"):
+            ops.check_args("set", {"values": {"category_id": tags}})

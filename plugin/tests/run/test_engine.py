@@ -16,6 +16,8 @@ RECIPE = {"commands": [
 
 class FakeExecutor:
     """Answers each command by its id from `script`; the default is ok. Records what it was asked."""
+    name = "run-s-1"
+
 
     def __init__(self, script=None):
         self.script, self.asked, self.shots = script or {}, [], []

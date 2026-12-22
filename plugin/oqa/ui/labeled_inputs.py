@@ -30,6 +30,16 @@ class LabeledInputs:
             raise ToolError(f"Found {len(matches)} visible inputs labeled {label!r} in {scope}.", o.diagnose())
         return matches[0]
 
+    def _await_label(self, label, scope):
+        """A dialog shows its frame before its content has loaded: give the label a moment. The search that follows reports a missing one."""
+        from playwright.sync_api import TimeoutError as BrowserTimeout
+
+        root = self._root(scope)
+        try:
+            root.locator("label:visible").filter(has_text=exact_text(norm(label))).or_(root.get_by_label(norm(label), exact=True)).first.wait_for(timeout=3000)
+        except BrowserTimeout:
+            pass
+
     def label_value(self, label, *, scope="active"):
         """Read a text box or combobox identified by its visible label."""
         return self._labeled_input(label, scope).input_value(timeout=3000)
@@ -37,6 +47,7 @@ class LabeledInputs:
     def label_fill(self, label, value, *, scope="active"):
         """Fill a plain text input and let Odoo commit its change on blur."""
         o = self.o
+        self._await_label(label, scope)
         control = self._labeled_input(label, scope)
         if not control.is_editable() or control.get_attribute("role") == "combobox" or control.evaluate("el => el.tagName") == "SELECT":
             raise ToolError(f"Input {label!r} is not an editable text box.", o.diagnose())
@@ -67,7 +78,14 @@ class LabeledInputs:
             control.press("Escape", timeout=3000)
 
     def label_choose(self, label, option, *, scope="active"):
-        """Select an exact displayed option: of a plain drop-down, or a record of the input's autocomplete."""
+        """Select an exact displayed option: of a radio group under its label, a plain drop-down, or a record of the input's autocomplete."""
+        self._await_label(label, scope)
+        group = self._root(scope).locator("label:visible").filter(has_text=exact_text(norm(label))).locator("xpath=following-sibling::*[1]")
+        radio = group.get_by_role("radio", name=norm(option), exact=True)
+        if radio.count() == 1:
+            self.o.shot(f"{label}: choose {option}", [radio])
+            radio.check(timeout=3000)
+            return self.o.settle()
         control = self._labeled_input(label, scope)
         if control.evaluate("el => el.tagName") != "SELECT":
             return self._choose_autocomplete(label, option, control)

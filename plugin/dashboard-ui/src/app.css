@@ -201,6 +201,9 @@ details[open]>summary>.chevron{transform:rotate(45deg)}
 .console p,.console-progress span{color:var(--console-muted)}
 .console code{color:var(--console-fg)}
 .clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.live-cases{display:flex;flex-wrap:wrap;gap:6px}
+.live-cases .MuiButtonBase-root{gap:4px;padding:5px 12px;border-radius:99px;background:var(--console-track);font:inherit;font-size:12px}
+.live-cases .MuiButtonBase-root[aria-pressed=true]{outline:2px solid var(--console-bar)}
 .console-progress{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;margin-top:4px;font-size:12px;font-variant-numeric:tabular-nums}
 .console-progress .MuiLinearProgress-root{flex:1;min-width:160px;height:8px;border-radius:99px;background:var(--console-track)}
 .console-progress .MuiLinearProgress-bar{background:var(--console-bar);border-radius:99px}

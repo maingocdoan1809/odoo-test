@@ -339,11 +339,13 @@ class Lines(EmbeddedControls):
             row.first.wait_for(state="visible", timeout=3000)
         except Exception as e:
             raise ToolError(f"No row opened for editing in table {field!r}.", o.diagnose()) from e
-        previous, self.form.row = self.form.row, row.first
+        previous, self.form.row = self.form.row, self._pinned(field, row.first)
         previous_table, self.form.row_table = self.form.row_table, field
         try:
             written = self._write_combined_description(row.first, values)
-            self.form.set(**written)
+            for name, value in written.items():
+                self._back_to_row(name)
+                self.form.set(**{name: value})
             self._reapply_overwritten_numbers(written)
             for name, choices in (replace_tags or {}).items():
                 self._replace_tags(name, choices)
@@ -351,6 +353,22 @@ class Lines(EmbeddedControls):
             self.form.row, self.form.row_table = previous, previous_table
         self.form._shadow("after_line", field, values, new, index)          # warnings only: the simulation follows the row
         return self
+
+    def _pinned(self, field, row):
+        """The row as itself, not as "the selected row": Tab in the last column selects a new line, and the next value would go there."""
+        key = row.get_attribute("data-id")
+        return self._field(field).locator(f'tr[data-id="{key}"]') if isinstance(key, str) and key else row
+
+    def _back_to_row(self, name):
+        """Edit the row of this fill again when a key press moved on to another line."""
+        o, row = self.form.o, self.form.row
+        classes = row.get_attribute("class")
+        if not isinstance(classes, str) or "o_data_row" not in classes.split() or "o_selected_row" in classes.split():
+            return
+        o._click_target(row.locator(f'td[name="{name}"]:visible').first)
+        o.settle()
+        if "o_selected_row" not in (row.get_attribute("class") or "").split():
+            raise ToolError(f"Could not go back to the line being filled to set {name!r}.", o.diagnose())
 
     def _reapply_overwritten_numbers(self, written):
         """Re-apply explicit numeric columns when an earlier column's async onchange overwrote them."""
@@ -360,6 +378,7 @@ class Lines(EmbeddedControls):
         for name, value in written.items():
             if type(value) not in (int, float):
                 continue
+            self._back_to_row(name)
             try:
                 actual = self.form.read(name)
             except ToolError:
@@ -367,8 +386,9 @@ class Lines(EmbeddedControls):
             parsed = _num(actual) if isinstance(actual, str) else None
             if parsed is not None and abs(parsed - float(value)) > 1e-6:
                 stale[name] = value
-        if stale:
-            self.form.set(**stale)
+        for name, value in stale.items():
+            self._back_to_row(name)
+            self.form.set(**{name: value})
 
     def _replace_tags(self, name, choices):
         """Replace tags after the other line fields have applied their defaults."""

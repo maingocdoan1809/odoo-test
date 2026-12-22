@@ -30,6 +30,7 @@ def sandbox_home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(user))
     monkeypatch.setenv("USERPROFILE", str(user))
     monkeypatch.setenv("ODOO_TEST_HOME", str(user / ".odoo-test"))
+    monkeypatch.setenv("ODOO_TEST_PARALLEL", "1")                                                     # one fake browser, unless a test asks for more
     monkeypatch.setattr("oqa.commands.init.ensure_on_path", lambda bin_dir: False)
     return user
 

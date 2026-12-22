@@ -329,3 +329,32 @@ def test_a_field_state_and_a_table_on_a_closed_tab_open_that_tab_instead_of_read
     assert o.expect_field_state("po_ref", required=True)["visible"] is True        # the Billing tab was opened
     o.form.lines._field("line_ids")                                                # and the Lines tab again for the table
     assert page.locator(".nav-link.active").inner_text() == "Lines"
+
+
+def test_choose_by_label_picks_a_radio_of_the_named_group(page, tmp_path):
+    from oqa.ui.controls import Controls
+    group = '<div><label>{0}</label><ul>{1}</ul></div>'
+    radio = '<li><label for="{0}{1}"><span>{1}</span></label><input type="radio" id="{0}{1}" name="{0}"></li>'
+    html = "".join(group.format(name, "".join(radio.format(name, v) for v in ("Do", "Xanh"))) for name in ("Mau", "Vien"))
+    page.set_content("<body></body>")
+    page.evaluate("html => setTimeout(() => document.body.innerHTML = html, 400)", html)                 # the content comes after the dialog
+    Controls(odoo(page, tmp_path, None)).label_choose("Vien", "Xanh")
+    assert page.locator("input:checked").evaluate_all("els => els.map(e => e.id)") == ["VienXanh"]
+
+
+def test_values_stay_on_their_line_when_tab_in_the_last_column_opens_the_next_one(page, tmp_path):
+    page.set_content("""<body><div class="o_form_view"><div class="o_field_widget o_field_x2many_list" name="order_line"><div class="o_list_view">
+      <table class="o_list_table"><tbody></tbody></table></div></div></div><script>
+      const body = document.querySelector('tbody');
+      const cell = name => '<td class="o_data_cell" name="' + name + '"><div class="o_field_widget o_field_float" name="' + name + '"><input value="0"></div></td>';
+      function select(row) { document.querySelectorAll('tr').forEach(r => r.classList.toggle('o_selected_row', r === row)); }
+      function add(id) {
+        body.insertAdjacentHTML('beforeend', '<tr class="o_data_row" data-id="' + id + '">' + cell('product_uom_qty') + cell('discount') + '</tr>');
+        const row = body.lastElementChild; select(row); row.addEventListener('mousedown', () => select(row));
+        row.querySelector('[name=discount] input').addEventListener('keydown', e => { if (e.key === 'Tab' && !row.nextElementSibling) add('datapoint_next'); });
+      }
+      add('datapoint_1');</script></body>""")
+    o = odoo(page, tmp_path, None)
+    o.form.lines._fill("order_line", page.locator(".o_selected_row:visible"), {"discount": 10, "product_uom_qty": 3}, None, new=True)
+    values = page.locator("tr").evaluate_all("rows => rows.map(r => [...r.querySelectorAll('input')].map(i => i.value))")
+    assert values == [["3", "10"], ["0", "0"]]

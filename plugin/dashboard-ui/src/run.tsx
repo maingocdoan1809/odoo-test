@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, ButtonBase, FormControlLabel, LinearProgress, Paper, Switch, TextField } from '@mui/material';
+import { Alert, ButtonBase, FormControlLabel, LinearProgress, MenuItem, Paper, Switch, TextField } from '@mui/material';
 import PauseRounded from '@mui/icons-material/PauseRounded';
 import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded';
 import StopRounded from '@mui/icons-material/StopRounded';
 import ReplayRounded from '@mui/icons-material/ReplayRounded';
 import AssessmentRounded from '@mui/icons-material/AssessmentRounded';
 import MyLocationRounded from '@mui/icons-material/MyLocationRounded';
-import { actions, errorText, evidenceUrl, useJob, useRefresh } from './api';
+import { actions, errorText, evidenceUrl, liveUrl, useJob, useRefresh } from './api';
 import { caseStatus, clock, commandLine, inScope, isActive, labels, stepStatus, totals, untested, type RecipeCase, type SessionDetail, type Status, type WorkspaceInfo } from './model';
 import { StepList, resultOf } from './steps';
 import { AgentWork, Heading, MissingRecipes } from './screens/shared';
@@ -23,12 +23,14 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
  const board=useRef<HTMLDivElement>(null);
  const [confirm,setConfirm]=useState(false);
  const [headless,setHeadless]=useState(false);
+ const [parallel,setParallel]=useState(3);
  const [photo,setPhoto]=useState<Photo|null>(null);
  const [jobId,setJob]=useState<string>();
  const refresh=useRefresh();
  const job=useJob(jobId).data;
  const scope=inScope(detail);
- const current=detail.run.paused?.case??detail.run.current?.case??
+ const live=detail.run.active;                                                    // the cases on screen now, one for each browser
+ const current=detail.run.paused?.case??live[0]?.case??
   scope.find(c=>['RUNNING','PAUSED'].includes(detail.results[c.id]?.status))?.id;
  const active=scope.find(c=>c.id===current);
  const selected=scope.find(c=>c.id===caseId)??active??scope[0];
@@ -41,7 +43,7 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
  const {run}=detail;
  const finished=count.ok+count.fail+count.block;
  const percent=scope.length?Math.floor(finished/scope.length*100):0;
- const activeStep=current?detail.cases.find(c=>c.id===current)?.steps.find(s=>s.n===run.current?.step):undefined;
+ const activeStep=current?detail.cases.find(c=>c.id===current)?.steps.find(s=>s.n===live[0]?.step):undefined;
  const paused=run.paused;
  const driving=paused?.mode==='drive';
  const driveRequest=detail.requests.find(r=>r.type==='repair'&&r.params.case===paused?.case);
@@ -49,9 +51,9 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
  const left=untested(detail);
  const partial=kind==='idle'&&Object.keys(detail.results).length>0;                 // some cases ran, some did not
  const waiting=detail.runnable.filter(id=>!detail.results[id]).length;
- const title=kind==='live'?active?.title??'Đang chạy':driving?'AI điều khiển · '+paused.case:kind==='pause'?(paused?'Tạm dừng ở '+paused.case+' · '+paused.command:'Phiên đã tạm dừng'):kind==='ok'?'Phiên đã hoàn tất':
+ const title=kind==='live'?live.length>1?'Đang chạy '+live.length+' case cùng lúc':active?.title??'Đang chạy':driving?'AI điều khiển · '+paused.case:kind==='pause'?(paused?'Tạm dừng ở '+paused.case+' · '+paused.command:'Phiên đã tạm dừng'):kind==='ok'?'Phiên đã hoàn tất':
   partial?'Đã chạy '+Object.keys(detail.results).length+'/'+scope.length+' case, còn '+left+' chưa test':'Phiên đang chờ chạy';
- const activity=kind==='live'?activeStep?.action??'Đang thao tác trên '+workspace.name+'.':driving?(driveActive?(agent?'AI tiếp tục trên màn hình hiện tại.':'Đang chờ agent. Mở skill dashboard để nhận case.'):'Bấm Tiếp tục để gửi lại yêu cầu cho AI.'):kind==='pause'?(paused?.error??'Một lệnh không tìm thấy control. Agent sửa cách định vị, rồi bấm Tiếp tục.'):
+ const activity=kind==='live'?live.length>1?'Mỗi case dùng một browser riêng. Bấm vào case để xem trực tiếp.':activeStep?.action??'Đang thao tác trên '+workspace.name+'.':driving?(driveActive?(agent?'AI tiếp tục trên màn hình hiện tại.':'Đang chờ agent. Mở skill dashboard để nhận case.'):'Bấm Tiếp tục để gửi lại yêu cầu cho AI.'):kind==='pause'?(paused?.error??'Một lệnh không tìm thấy control. Agent sửa cách định vị, rồi bấm Tiếp tục.'):
   kind==='ok'?'Xem kết quả và bằng chứng trong báo cáo.':partial?(waiting?'Bấm Chạy tiếp để chạy '+waiting+' case còn lại.':'Kiểm tra các script đã thay đổi sau khi duyệt.'):
   'Bấm Chạy test. AI sẽ tiếp tục nếu thiếu một phần hoặc toàn bộ script.';
  const askRecipes=async()=>{
@@ -59,7 +61,7 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
  };
  const startRequest=detail.requests.find(r=>r.type==='start');
  const start=async(action:'run'|'resume'|'rerun')=>{
-  try{setJob((await actions.session(detail.id,action,{headless})).id)}catch(error){onNotice(errorText(error))}
+  try{setJob((await actions.session(detail.id,action,{headless,parallel})).id)}catch(error){onNotice(errorText(error))}
  };
  const stop=async()=>{setConfirm(false);try{await actions.session(detail.id,'stop');onNotice('Đã yêu cầu dừng sau lệnh hiện tại.')}catch(error){onNotice(String(error))}};
  useEffect(()=>{
@@ -91,14 +93,18 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
      {kind==='ok'&&<><Control tone="filled" startIcon={<AssessmentRounded/>} onClick={()=>onNavigate('report')}>Xem báo cáo</Control>
       {count.fail+count.block>0&&<Control tone="tonal" startIcon={<ReplayRounded/>} onClick={()=>start('rerun')}>Chạy lại case lỗi</Control>}</>}
      {kind==='idle'&&<><Control tone="filled" startIcon={<PlayArrowRounded/>} disabled={!waiting||job?.status==='running'} onClick={()=>start('run')}>{partial?'Chạy tiếp '+waiting+' case':'Chạy test'}</Control>
+      <TextField select size="small" label="Số browser" value={parallel} onChange={e=>setParallel(Number(e.target.value))} sx={{minWidth:96}}
+       title="Các case có đủ script và dữ liệu riêng chạy cùng lúc">{[1,2,3,4].map(n=><MenuItem key={n} value={n}>{n}</MenuItem>)}</TextField>
       <FormControlLabel control={<Switch size="small" checked={headless} onChange={(_,v)=>setHeadless(v)}/>} label="Ẩn cửa sổ browser"/></>}
     </div>}/>
   {failedJob&&<Alert severity="error" sx={{mb:2}} onClose={()=>setJob(undefined)}>{job.output.slice(-4).join(' ')}</Alert>}
   <Paper component="section" elevation={0} className="console" aria-label="Tiến độ phiên">
    <div className="console-main">
-    <State kind={kind}>{kind==='ok'?'Đã xong':labels[kind]}{run.current?' · bước '+run.current.step:''}</State>
+    <State kind={kind}>{kind==='ok'?'Đã xong':labels[kind]}{live.length===1&&live[0].step?' · bước '+live[0].step:''}</State>
     <h2>{title}</h2><p className={kind==='pause'?'clamp':undefined}>{activity}</p>
     {kind==='pause'&&paused&&!driving&&<code>{commandLine(paused.op,paused.args)}</code>}
+    {live.length>1&&<div className="live-cases">{live.map(item=><ButtonBase key={item.case} aria-pressed={item.case===selected?.id} onClick={()=>choose(item.case)}>
+     <code>{item.case}</code>{item.step?' · bước '+item.step+'/'+scope.find(c=>c.id===item.case)?.steps.length:''}</ButtonBase>)}</div>}
     <div className="console-progress"><LinearProgress variant="determinate" value={percent} aria-label="Tiến độ chạy case"/>
      <span>{finished}/{scope.length} case{run.total>0&&<> · {run.done}/{run.total} lệnh</>} · {clock(run.elapsed)}</span></div>
    </div>
@@ -119,7 +125,7 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
       onClick={()=>choose(c.id)}><Disc kind={state}/><span><code>{c.id}</code><span>{c.title}</span></span></ButtonBase>;
     }):<p className="muted">Không có case trong bộ lọc này.</p>}</div>
    </Paper>
-   <div ref={board} className="run-anchor"><RunCase key={selected.id} detail={detail} agent={agent} c={selected} running={selected.id===current} onPhoto={setPhoto}/></div>
+   <div ref={board} className="run-anchor"><RunCase key={selected.id} detail={detail} agent={agent} c={selected} running={live.some(item=>item.case===selected.id)} onPhoto={setPhoto}/></div>
   </div>:<p className="panel section">Chưa có case sẵn sàng. Quay lại Analyze và Duyệt.</p>}
   <Next text={kind==='live'?'Xem kết quả sau khi phiên hoàn tất.':kind==='pause'?'Tiếp tục từ lệnh đang dừng.':kind==='ok'?'Mở báo cáo kết quả.':'Chạy các case đã duyệt.'}
    command={'oqa '+(kind==='ok'||kind==='live'?'report '+detail.id:'run '+detail.id+(kind==='pause'?' --resume':''))} onCopy={onCopy}/>
@@ -135,10 +141,12 @@ function RunCase({detail,agent,c,running,onPhoto}:{detail:SessionDetail;agent:bo
  const kind=caseStatus(detail,c.id);
  const [step,setStep]=useState<number|null>(null);
  const [picked,setPicked]=useState<{index:number;seen:number}|null>(null);
- const shots=caseShots(detail,c.id);
+ const saved=caseShots(detail,c.id);
  const live=running&&detail.phase==='running';
- const total=shots.length+(live?1:0);
- const defaultStep=live?detail.run.current?.step??c.steps.find(s=>stepStatus(result,s.n,false)==='idle')?.n??-1:kind==='fail'||kind==='block'?(result?.steps.find(s=>s.status==='FAIL'||s.status==='BLOCKED')?.n??c.steps.at(-1)?.n??-1):kind==='idle'?-1:c.steps.at(-1)?.n??-1;
+ const liveStep=detail.run.active.find(item=>item.case===c.id)?.step;
+ const shots:Shot[]=live?[...saved,{src:liveUrl(detail.id,c.id),label:'Trực tiếp',live:true}]:saved;
+ const total=shots.length;
+ const defaultStep=live?liveStep??c.steps.find(s=>stepStatus(result,s.n,false)==='idle')?.n??-1:kind==='fail'||kind==='block'?(result?.steps.find(s=>s.status==='FAIL'||s.status==='BLOCKED')?.n??c.steps.at(-1)?.n??-1):kind==='idle'?-1:c.steps.at(-1)?.n??-1;
  const visibleStep=step??defaultStep;
  const photoIndex=picked&&picked.seen===total?picked.index:Math.max(0,total-1);
  const log=detail.stepLog[c.id]??{};
@@ -150,13 +158,13 @@ function RunCase({detail,agent,c,running,onPhoto}:{detail:SessionDetail;agent:bo
   {result?.reason&&kind!=='ok'&&<Alert severity={kind==='fail'?'error':'warning'} sx={{mb:2}}>{result.reason}</Alert>}
   <div className="case-columns">
    <StepList openStep={visibleStep} onOpen={n=>{setStep(n);const at=shots.map(shot=>shot.step).lastIndexOf(n);if(at>=0)setPicked({index:at,seen:total})}} steps={c.steps.map(def=>{
-    const state=live&&detail.run.current?.step===def.n?'live':stepStatus(result,def.n,true);
+    const state=live&&liveStep===def.n?'live':stepStatus(result,def.n,true);
     const done=result?.steps.find(s=>s.n===def.n);
     return {n:def.n,action:def.action,expected:def.expected,state,log:log[String(def.n)],checks:done?.checks,judgedBy:done?.judged_by,
      result:resultOf(done?.actual,state==='live'?'Đang thao tác':done&&!def.expected&&done.status==='DONE'?'Đã thực hiện':'Chưa thực hiện')};
    })}/>
-   <Evidence title={c.id} session={detail.id} items={shots} index={photoIndex} live={live} onIndex={index=>setPicked(index>=total-1?null:{index,seen:total})}
-    onOpen={index=>onPhoto({title:c.id+' · '+c.title,session:detail.id,index,items:live?[...shots,{src:'',label:'Trực tiếp',live:true}]:shots})}/>
+   <Evidence title={c.id} items={shots} index={photoIndex} live={live} onIndex={index=>setPicked(index>=total-1?null:{index,seen:total})}
+    onOpen={index=>onPhoto({title:c.id+' · '+c.title,index,items:shots})}/>
   </div>
  </Paper>;
 }

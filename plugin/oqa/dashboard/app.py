@@ -14,7 +14,6 @@ from .. import home, process, session, workspace
 from ..browser import client
 from ..errors import PAUSED, OqaError
 from ..run import report as report_file
-from ..run import session_run
 from ..testcase import bd_store, reader, store
 from . import inbox, jobs, readmodel
 from .server import open_url
@@ -49,13 +48,15 @@ def on_job_exit(job):
     params = {"session": sid, "workspace": detail["workspace"], "case": paused.get("case"), "command": paused.get("command")}
     if paused.get("mode") == "drive":
         params.update(mode="drive", headless="--headless" in job["argv"], single="--case" in job["argv"])
+        if "--parallel" in job["argv"]:
+            params["parallel"] = job["argv"][job["argv"].index("--parallel") + 1]
     inbox.create("repair", params)
 
 
 def continue_after_drive(params):
     """Return control to the server that owns the run, including its job tracking and next AI request."""
     sid = home.valid_name(params["session"])
-    body = {"headless": params.get("headless", False)}
+    body = {"headless": params.get("headless", False), "parallel": params.get("parallel")}
     if params.get("single"):
         body["case"] = params["case"]
     request = urllib.request.Request(url(f"api/sessions/{sid}/run"), data=json.dumps(body).encode(), headers={"X-OQA": "1"})
@@ -168,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
             return readmodel.session_detail(sid)
         folder = session.find(sid)
         if rest == ["live.png"]:
-            return self.live_picture(sid)
+            return self.live_picture(folder, (query.get("case") or [""])[0])
         if rest == ["file"]:
             return self.evidence_file(folder, (query.get("path") or [""])[0])
         if rest == ["report.xlsx"]:
@@ -176,10 +177,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_bytes(200, target.read_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         return self.fail("Not found", 404)
 
-    def live_picture(self, sid):
-        """A screenshot of the browser as it is now: what the evidence panel shows while a case runs."""
+    def live_picture(self, folder, case_id):
+        """A screenshot of the browser of a case as it is now: what the evidence panel shows while it runs."""
+        state = home.read_json(session.state_file(folder, home.valid_name(case_id))) if case_id else None
         try:
-            path = client.call(session_run.browser_name(sid), "capture", {"name": "live"}, timeout=15)["path"]
+            path = client.call(session.browser_name(folder.name, (state or {}).get("browser", 1)), "capture", {"name": "live"}, timeout=15)["path"]
         except OqaError:
             return self.fail("No browser is open for this session", 404)
         self.send_bytes(200, Path(path).read_bytes(), "image/png")
@@ -303,7 +305,9 @@ class Handler(BaseHTTPRequestHandler):
         if action in ("run", "resume", "rerun"):
             if jobs.running_for(sid):
                 raise OqaError("This session is already running.")
-            argv = ["run", sid, "--no-live"] + (["--headless"] if body.get("headless") else []) + ["--resume"] * (action == "resume") + ["--rerun"] * (action == "rerun")
+            argv = ["run", sid, "--no-live"] + (["--headless"] if body.get("headless") else [])
+            argv += ["--parallel", str(int(body["parallel"]))] if body.get("parallel") else []
+            argv += ["--resume"] * (action == "resume") + ["--rerun"] * (action == "rerun")
             argv += ["--case", body["case"]] if body.get("case") else []
             return jobs.run(argv, f"run {action}", sid, on_exit=on_job_exit)
         if action == "stop":

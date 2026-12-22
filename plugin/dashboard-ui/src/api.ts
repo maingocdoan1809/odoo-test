@@ -27,7 +27,7 @@ export const useAnalysis=(workspace:string|undefined,id:string|undefined)=>useQu
  queryFn:()=>call<AnalysisDetail>('analyses/'+workspace+'/'+id),refetchInterval:3000,retry:false});
 
 export const evidenceUrl=(session:string,path:string)=>'api/sessions/'+session+'/file?path='+encodeURIComponent(path);
-export const liveUrl=(session:string,tick:number)=>'api/sessions/'+session+'/live.png?t='+tick;
+export const liveUrl=(session:string,caseId:string)=>'api/sessions/'+session+'/live.png?case='+encodeURIComponent(caseId);
 export const reportUrl=(session:string)=>'api/sessions/'+session+'/report.xlsx';
 
 export const actions={

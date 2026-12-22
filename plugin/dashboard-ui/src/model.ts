@@ -33,7 +33,7 @@ export type Check={op:string;args:Record<string,unknown>;step?:number;ok?:boolea
 export type StepResult={judged_by?:'tool'|'ai';checks?:Check[];n:number;action:string;expected:string;actual:string|null;status:'PASS'|'FAIL'|'BLOCKED'|'DONE'|'NOT_RUN';shots:string[];commands:{id:string;op:string;status:string}[]};
 export type PausedInfo={mode?:'drive';remaining?:number[];case:string;command:string;op:string;args:unknown;error:string;controls:{ref?:string;name?:string;label?:string}[];screenshot:string};
 export type CaseResult={id:string;status:'PASS'|'FAIL'|'BLOCKED'|'STOPPED'|'RUNNING'|'PAUSED';reason:string;steps:StepResult[];ai_judged?:number[];paused:PausedInfo|null};
-export type RunBlock={total:number;done:number;elapsed:number;startedAt:number|null;current:{case:string;step:number;command:string;op:string;input:unknown}|null;paused:PausedInfo|null;job:{id:string;status:string}|null};
+export type RunBlock={total:number;done:number;elapsed:number;startedAt:number|null;active:{case:string;step:number|null;command:string|null;op:string|null;input:unknown}[];paused:PausedInfo|null;job:{id:string;status:string}|null};
 export type SessionDetail={
  id:string;workspace:string;env:string;profile:string;analysis:string;source:string;created:number;phase:Phase;approvedAt:string|null;approved:boolean;
  cases:RecipeCase[];runnable:string[];unapproved:string[];confirmed:string[]|null;scope:string[];results:Record<string,CaseResult>;run:RunBlock;stepLog:Record<string,Record<string,Logged[]>>;report:boolean;requests:RequestInfo[];
@@ -43,7 +43,6 @@ export type Job={id:string;label:string;status:'running'|'done'|'failed';exit:nu
 // A case's state as the screens draw it.
 export function caseStatus(detail:SessionDetail,id:string):Status{
  const result=detail.results[id];
- if(detail.phase==='running'&&detail.run.current?.case===id)return 'live';
  const verdict=detail.cases.find(c=>c.id===id)?.verdict;
  if(!result)return verdict==='needs_info'?'info':'idle';
  return ({PASS:'ok',FAIL:'fail',BLOCKED:'block',STOPPED:'block',RUNNING:'live',PAUSED:'pause'} as const)[result.status];
