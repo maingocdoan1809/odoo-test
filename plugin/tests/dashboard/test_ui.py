@@ -327,19 +327,83 @@ def test_a_partial_run_says_what_is_not_tested(page, two_cases):
     page.get_by_text("Tỷ lệ đạt 50%").wait_for()                                                         # over all ready cases, not only the ones that ran
 
 
-def test_a_workspace_is_edited_and_a_second_account_is_added(page, odoo):
+def test_accounts_are_listed_added_edited_and_removed(page, odoo):
+    from oqa import workspace
+    workspace.create("rtd", odoo.url, "demo", "admin", "secret")
+    page.goto(page.base + "/w/rtd")
+    card = page.locator(".accounts-card")
+    card.get_by_role("button", name="Tài khoản", exact=True).click()
+    page.fill("input[name=profile]", "english")
+    page.fill("input[name=login]", "admin")
+    page.fill("input[name=password]", "wrong")
+    card.get_by_role("button", name="Lưu tài khoản").click()
+    card.get_by_text("refused").wait_for()
+    assert list(workspace.load("rtd")["profiles"]) == ["admin"]
+    page.fill("input[name=password]", "secret")
+    card.get_by_role("button", name="Lưu tài khoản").click()
+    card.get_by_text("2 tài khoản").wait_for()
+    assert card.locator(".account-row").count() == 2 and "secret" not in page.content()
+    card.get_by_role("button", name="Sửa tài khoản english").click()
+    card.get_by_role("button", name="Lưu tài khoản").click()                                            # an empty password keeps the saved one
+    card.get_by_role("button", name="Xóa tài khoản english").click()
+    card.get_by_role("button", name="Xóa thật").click()
+    card.get_by_text("1 tài khoản").wait_for()
+    assert list(workspace.load("rtd")["profiles"]) == ["admin"] and card.get_by_text("Xóa", exact=True).count() == 0
+
+
+def test_the_connection_is_edited_with_the_saved_account(page, odoo):
     from oqa import workspace
     workspace.create("rtd", odoo.url, "demo", "admin", "secret")
     page.goto(page.base + "/w/rtd")
     page.get_by_role("button", name="Sửa", exact=True).click()
-    page.get_by_label("Tài khoản").select_option("")
-    page.fill("input[name=newProfile]", "english")
-    page.fill("input[name=login]", "admin")
-    page.fill("input[name=password]", "wrong")
+    page.fill("input[name=url]", "http://127.0.0.1:9")
     page.get_by_role("button", name="Lưu", exact=True).click()
-    page.get_by_text("refused").wait_for()
-    assert list(workspace.load("rtd")["profiles"]) == ["admin"]
-    page.fill("input[name=password]", "secret")
+    page.locator(".connection-form .MuiAlert-root").wait_for()
+    assert workspace.load("rtd")["envs"]["main"]["url"] == odoo.url
+    page.fill("input[name=url]", odoo.url)
     page.get_by_role("button", name="Lưu", exact=True).click()
-    page.get_by_text("admin: admin, english: admin").wait_for()
-    assert set(workspace.load("rtd")["profiles"]) == {"admin", "english"} and "secret" not in page.content()
+    page.locator(".connection-values").wait_for()
+
+
+def test_design_files_are_shown_ten_at_a_time_and_can_be_searched(page, started, monkeypatch):
+    from oqa.testcase import bd_context
+    files = [{"path": f"/bd/File{n:02}.xlsx", "state": "new", "pending": []} for n in range(1, 24)]
+    monkeypatch.setattr(bd_context, "context", lambda ws: {"pages": [], "pending": files})
+    page.goto(page.base + "/w/rtd")
+    card = page.locator(".design-card")
+    card.get_by_text("1–10 / 23").wait_for()
+    assert card.locator(".design-row").count() == 10
+    card.get_by_role("button", name="Go to page 3").click()
+    card.get_by_text("21–23 / 23").wait_for()
+    assert card.locator(".design-row").count() == 3
+    card.get_by_label("Tìm màn hình hoặc file BD").fill("file07")
+    card.get_by_text("File07.xlsx", exact=True).wait_for()
+    assert card.locator(".design-row").count() == 1
+
+
+def test_the_totals_keep_a_gap_from_the_progress_card_above(page, started, tmp_path):
+    from oqa.cli import main
+    analysis_id, analysis = started
+    home.write_json(tmp_path / "part.json", analysis)
+    assert main(["analyze", "progress", str(tmp_path / "part.json"), "--ws", "rtd", "--total", "2"]) == 0
+    page.goto(page.base + f"/w/rtd/a/{analysis_id}")
+    page.get_by_text("Đã phân tích 1/2 case").wait_for()
+    card, totals = page.locator(".product-card").first.bounding_box(), page.locator(".totals").bounding_box()
+    assert totals["y"] - (card["y"] + card["height"]) >= 12
+
+
+def test_typing_an_answer_draws_only_its_box_and_nothing_typed_is_lost(page, open_question):
+    page.goto(page.base + f"/w/rtd/a/{open_question}")
+    box = page.get_by_label("Trả lời TC-SO-01: Dữ liệu mẫu là gì?")
+    box.click()
+    heading = page.locator(".heading-actions")
+    page.evaluate("""() => {window.drawn = 0;
+      new MutationObserver(all => {window.drawn += all.length}).observe(document.querySelector('.heading-actions'), {subtree: true, childList: true, characterData: true, attributes: true})}""")
+    page.keyboard.type("Azure", delay=20)
+    assert box.input_value() == "Azure" and page.evaluate("window.drawn") == 0                          # the page has not heard of it yet
+    heading.get_by_text("1 trả lời").wait_for()
+    page.keyboard.type(" Interior")
+    page.locator("h1, h2").first.click()                                                                # leaving the box tells the page at once
+    page.reload()
+    page.get_by_role("button", name="Gửi yêu cầu cho AI (0 bỏ qua · 1 trả lời)").wait_for()
+    assert box.input_value() == "Azure Interior"

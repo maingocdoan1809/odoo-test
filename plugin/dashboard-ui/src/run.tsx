@@ -53,7 +53,7 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
  const waiting=detail.runnable.filter(id=>!detail.results[id]).length;
  const title=kind==='live'?live.length>1?'Đang chạy '+live.length+' case cùng lúc':active?.title??'Đang chạy':driving?'AI điều khiển · '+paused.case:kind==='pause'?(paused?'Tạm dừng ở '+paused.case+' · '+paused.command:'Phiên đã tạm dừng'):kind==='ok'?'Phiên đã hoàn tất':
   partial?'Đã chạy '+Object.keys(detail.results).length+'/'+scope.length+' case, còn '+left+' chưa test':'Phiên đang chờ chạy';
- const activity=kind==='live'?live.length>1?'Mỗi case dùng một browser riêng. Bấm vào case để xem trực tiếp.':activeStep?.action??'Đang thao tác trên '+workspace.name+'.':driving?(driveActive?(agent?'AI tiếp tục trên màn hình hiện tại.':'Đang chờ agent. Mở skill dashboard để nhận case.'):'Bấm Tiếp tục để gửi lại yêu cầu cho AI.'):kind==='pause'?(paused?.error??'Một lệnh không tìm thấy control. Agent sửa cách định vị, rồi bấm Tiếp tục.'):
+ const activity=kind==='live'?live.length>1?'Mỗi case dùng một browser riêng. Bấm vào case để xem trực tiếp.':activeStep?.action??'Đang thao tác trên '+workspace.name+'.':driving?(driveActive?(agent?'AI tiếp tục trên màn hình hiện tại.':'Đang chờ agent. Mở skill dashboard để nhận case.'):'Bấm Tiếp tục để gửi lại yêu cầu cho AI.'):kind==='pause'?(paused?.error??'Một lệnh không tìm thấy control. Agent sửa xong thì phiên tự chạy tiếp.'):
   kind==='ok'?'Xem kết quả và bằng chứng trong báo cáo.':partial?(waiting?'Bấm Chạy tiếp để chạy '+waiting+' case còn lại.':'Kiểm tra các script đã thay đổi sau khi duyệt.'):
   'Bấm Chạy test. AI sẽ tiếp tục nếu thiếu một phần hoặc toàn bộ script.';
  const startRequest=detail.requests.find(r=>r.type==='start');
@@ -83,16 +83,16 @@ export function RunView({detail,workspace,agent,onNavigate,onCopy,onNotice}:View
  const failedJob=job&&job.status==='failed'&&job.exit!==20&&job.exit!==10&&job.exit!==11;
  return <>
   <Heading title="Chạy kiểm thử" sub={<><code>{detail.source}</code> · {scope.length} case</>} action={<div className="heading-actions">
-     {kind==='live'&&(confirm?<>
+     {(kind==='live'||(kind==='pause'&&driveActive))&&(confirm?<>
       <small>Dừng sau lệnh hiện tại?</small><Control tone="tonal" startIcon={<StopRounded/>} onClick={stop}>Xác nhận dừng</Control><Control onClick={()=>setConfirm(false)}>Hủy</Control>
      </>:<Control tone="tonal" startIcon={<PauseRounded/>} onClick={()=>setConfirm(true)}>Dừng test</Control>)}
      {kind==='pause'&&!(driving&&driveActive)&&<Control tone="filled" startIcon={<PlayArrowRounded/>} onClick={()=>start('resume')}>Tiếp tục</Control>}
      {kind==='ok'&&<><Control tone="filled" startIcon={<AssessmentRounded/>} onClick={()=>onNavigate('report')}>Xem báo cáo</Control>
       {count.fail+count.block>0&&<Control tone="tonal" startIcon={<ReplayRounded/>} onClick={()=>start('rerun')}>Chạy lại case lỗi</Control>}</>}
-     {kind==='idle'&&<><Control tone="filled" startIcon={<PlayArrowRounded/>} disabled={!waiting||job?.status==='running'} onClick={()=>start('run')}>{partial?'Chạy tiếp '+waiting+' case':'Chạy test'}</Control>
+     {kind==='idle'&&<><FormControlLabel control={<Switch size="small" checked={headless} onChange={(_,v)=>setHeadless(v)}/>} label="Ẩn cửa sổ browser"/>
+      <Control tone="filled" startIcon={<PlayArrowRounded/>} disabled={!waiting||job?.status==='running'} onClick={()=>start('run')}>{partial?'Chạy tiếp '+waiting+' case':'Chạy test'}</Control>
       <TextField select size="small" label="Số browser" value={parallel} onChange={e=>setParallel(Number(e.target.value))} sx={{minWidth:96}}
-       title="Các case có đủ script và dữ liệu riêng chạy cùng lúc">{[1,2,3,4].map(n=><MenuItem key={n} value={n}>{n}</MenuItem>)}</TextField>
-      <FormControlLabel control={<Switch size="small" checked={headless} onChange={(_,v)=>setHeadless(v)}/>} label="Ẩn cửa sổ browser"/></>}
+       title="Các case có đủ script và dữ liệu riêng chạy cùng lúc">{[1,2,3,4].map(n=><MenuItem key={n} value={n}>{n}</MenuItem>)}</TextField></>}
     </div>}/>
   {failedJob&&<Alert severity="error" sx={{mb:2}} onClose={()=>setJob(undefined)}>{job.output.slice(-4).join(' ')}</Alert>}
   <Paper component="section" elevation={0} className="console" aria-label="Tiến độ phiên">

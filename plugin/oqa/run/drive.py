@@ -92,6 +92,21 @@ def _inside(folder, n, shot):
     return path.relative_to(folder.resolve()).as_posix()
 
 
+def give_up(folder, case, reason):
+    """The agent cannot get past this pause: the case is BLOCKED with its reason, so the other cases can go on. False when it is not paused."""
+    state_path = session.state_file(folder, case["id"])
+    state = home.read_json(state_path)
+    if not state or state["status"] != PAUSED:
+        return False
+    state.update(status=BLOCKED, reason=reason or state["reason"], paused=None)
+    home.write_json(state_path, state)
+    home.write_json(folder / "results" / f"{case['id']}.json", result_of(case, state))
+    home.Journal(folder / "journal.jsonl").add("case-end", case=case["id"], status=BLOCKED, reason=state["reason"], at=time.time())
+    session.request_file(folder, case["id"]).unlink(missing_ok=True)
+    session.patch_file(folder, case["id"]).unlink(missing_ok=True)
+    return True
+
+
 def record(folder, case, data):
     """Store what the AI saw as the result of the case. Returns the result."""
     state_path = session.state_file(folder, case["id"])

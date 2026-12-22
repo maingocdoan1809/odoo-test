@@ -4,6 +4,7 @@ A button that needs the AI (analyse a workbook, write recipes, repair a paused c
 Claude, Codex or agy session takes it with `oqa dashboard next`, runs the matching skill, and answers with `done` or `fail`.
 Buttons that need no AI (create a workspace, run, stop, report) never go through here.
 """
+import os
 import time
 from pathlib import Path
 
@@ -23,6 +24,23 @@ def folder() -> Path:
 
 def heartbeat_file() -> Path:
     return home.require() / "agent.json"
+
+
+def me() -> str:
+    """Which agent runs this command. Empty when its client does not say."""
+    return next((os.environ[key] for key in ("OQA_AGENT", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID") if os.environ.get(key)), "")
+
+
+def beat():
+    home.write_json(heartbeat_file(), {"seen": time.time(), "agent": me()})
+
+
+def other_agent() -> str:
+    """Another agent that is listening or in the middle of a request, or ''."""
+    mark = home.read_json(heartbeat_file()) or {}
+    listening = [mark.get("agent")] if time.time() - (mark.get("seen") or 0) < AGENT_SEEN_SECONDS else []
+    working = [r.get("agent") for r in all_requests(50) if r["status"] == "running" and time.time() - r["updated"] < BUSY_SECONDS]
+    return next((agent for agent in listening + working if me() and agent and agent != me()), "")
 
 
 def create(kind, params) -> dict:
@@ -58,12 +76,12 @@ def all_requests(limit=30) -> list[dict]:
 
 def take_next() -> dict | None:
     """The oldest pending request, marked running. Also records that an agent is listening."""
-    home.write_json(heartbeat_file(), {"seen": time.time()})
+    beat()
     pending = sorted((r for r in all_requests(200) if r["status"] == "pending"), key=lambda r: r["created"])
     if not pending:
         return None
     request = pending[0]
-    request["status"] = "running"
+    request.update(status="running", agent=me())
     request["messages"].append({"at": time.time(), "text": f"{request['skill']} started", "kind": "step"})
     return save(request)
 
@@ -76,14 +94,14 @@ def note(request_id, text, kind="step"):
     if kind not in NOTE_KINDS:
         raise ValueError(f"A note is one of {', '.join(NOTE_KINDS)}")
     request = load(request_id)
-    home.write_json(heartbeat_file(), {"seen": time.time()})              # an agent writing notes is alive
+    beat()              # an agent writing notes is alive
     request["messages"].append({"at": time.time(), "text": text, "kind": kind})
     return save(request)
 
 
 def finish(request_id, ok, text="", result=None):
     request = load(request_id)
-    home.write_json(heartbeat_file(), {"seen": time.time()})
+    beat()
     request.update(status="done" if ok else "failed", result=result)
     request["messages"].append({"at": time.time(), "text": text or ("done" if ok else "failed"), "kind": "step"})
     return save(request)

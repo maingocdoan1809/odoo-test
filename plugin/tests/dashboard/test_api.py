@@ -134,8 +134,9 @@ def test_the_agent_commands_print_a_skill_instruction_per_request(ready_home, ca
     out = json.loads(capsys.readouterr().out)
     assert out["skill"] == "odoo-test:run" and "s-1" in out["instruction"] and "TC-1" in out["instruction"] and "c3" in out["instruction"]
     assert main(["dashboard", "next"]) == 0 and json.loads(capsys.readouterr().out) == {"request": None}
-    assert main(["dashboard", "done", out["request"]["id"], "--message", "patched"]) == 0
-    assert inbox.load(out["request"]["id"])["status"] == "done"
+    made = inbox.create("answer", {"workspace": "rtd", "analysis": "a-1"})
+    assert main(["dashboard", "done", made["id"], "--message", "analysed"]) == 0
+    assert inbox.load(made["id"])["status"] == "done"
 
 
 def logged(folder, *rows):
@@ -312,3 +313,57 @@ def test_a_run_covers_only_the_confirmed_cases(dash, two_cases, capsys):
     detail = dash.call(f"/api/sessions/{two_cases}")[1]
     assert detail["unapproved"] == [] and detail["runnable"] == ["TC-SO-01"]                          # TC-SO-02 is out of scope, so not "missing"
     assert main(["run", two_cases, "--case", "TC-SO-02", "--headless", "--no-live"]) == 2             # out of scope: not run
+
+
+@pytest.fixture
+def paused(dash, two_cases, monkeypatch):
+    """(session folder, the repair request the agent took, commands the dashboard started) for a control that was not found."""
+    from oqa.run.engine import new_state
+    folder, _, _ = session.load(two_cases)
+    pause = {"case": "TC-SO-01", "command": "c3", "op": "click", "args": {"label": "Confirm"}, "error": "not found"}
+    home.write_json(folder / "run-state/TC-SO-01.json", {**new_state(), "status": "PAUSED", "reason": "not found", "paused": pause})
+    app.on_job_exit({"argv": ["run", two_cases, "--headless", "--parallel", "2"], "exit": 20, "session": two_cases})
+    monkeypatch.setattr(app, "PORT", int(dash.base.split(":")[-1]))
+    runs = []
+    monkeypatch.setattr(jobs, "run", lambda argv, *a, **kw: runs.append(argv) or {"id": "job"})
+    return folder, inbox.take_next(), runs
+
+
+def test_a_repaired_locator_continues_the_run_without_the_user(paused, capsys):
+    from oqa.cli import main
+    folder, task, runs = paused
+    assert main(["dashboard", "done", task["id"]]) == 2 and "TC-SO-01.patch.json" in capsys.readouterr().err       # nothing was repaired yet
+    home.write_json(session.patch_file(folder, "TC-SO-01"), {"args": {"label": "Validate"}})
+    assert main(["dashboard", "done", task["id"]]) == 0
+    assert runs == [["run", folder.name, "--no-live", "--headless", "--parallel", "2", "--resume"]]
+
+
+def test_a_repair_given_up_blocks_its_case_and_the_run_goes_on(paused):
+    from oqa.cli import main
+    folder, task, runs = paused
+    assert main(["dashboard", "fail", task["id"], "--message", "no such button"]) == 0
+    state = home.read_json(folder / "run-state/TC-SO-01.json")
+    assert (state["status"], state["reason"], state["paused"]) == ("BLOCKED", "no such button", None)
+    assert home.read_json(folder / "results/TC-SO-01.json")["status"] == "BLOCKED"
+    assert runs == [["run", folder.name, "--no-live", "--headless", "--parallel", "2"]]
+
+
+@pytest.mark.parametrize("word", ["done", "fail"])
+def test_a_run_the_user_stopped_does_not_continue(paused, word):
+    from oqa.cli import main
+    folder, task, runs = paused
+    home.write_json(session.patch_file(folder, "TC-SO-01"), {"args": {"label": "Validate"}})
+    (folder / "stop").write_text("stop")
+    assert main(["dashboard", word, task["id"]]) == 0
+    assert runs == [] and home.read_json(folder / "run-state/TC-SO-01.json")["status"] == "PAUSED"
+
+
+def test_a_refused_repair_is_told_at_once_and_prepared_data_starts_the_case_again(paused, capsys):
+    from oqa.cli import main
+    folder, task, runs = paused
+    patch = session.patch_file(folder, "TC-SO-01")
+    for wrong, why in (({"args": {"label": "Confirm"}}, "changes nothing"), ({"args": {"label": "Confirm", "confirm": True}}, "only locating")):
+        home.write_json(patch, wrong)
+        assert main(["dashboard", "done", task["id"]]) == 2 and why in capsys.readouterr().err
+    home.write_json(patch, {"restart": True})
+    assert main(["dashboard", "done", task["id"]]) == 0 and runs[0][-1] == "--resume"
