@@ -306,6 +306,7 @@ Mỗi bước kết thúc bằng test xanh và `deslop-please --lang python` s�
 Một cái vỏ web để thao tác với plugin: người dùng mở Claude, Codex hoặc agy, gọi `/odoo-test:dashboard`, rồi làm mọi việc trên trang.
 
 - **Giao diện**: lấy từ bản mẫu của bạn (`OQA-Dashboard-Source.zip`): giữ nguyên CSS, theme MUI, các component (header, hero, danh sách case, bước kiểm thử, bằng chứng). Thay lớp dữ liệu mô phỏng bằng API thật và thêm các màn còn thiếu. Nguồn ở `plugin/dashboard-ui/`, build ra một file HTML.
+- **Khung chat**: tin của người dùng là yêu cầu loại `chat`. Việc Claude làm tự hiện nhờ hook `plugin/hooks/hooks.json` gọi `oqa dashboard hook`: chỉ của agent đang nghe, chỉ mô tả việc và tên file, lưu ở `agent-notes.jsonl`. Codex, agy ghi bằng `oqa dashboard note`.
 - **Dữ liệu**: máy chủ chỉ đọc `~/.odoo-test` (workspace, analysis, session, recipe, kết quả, `browser/commands.jsonl`, ảnh).
 - **Việc không cần AI** do máy chủ gọi CLI: tạo workspace (mật khẩu gõ trên trang, đi thẳng tới máy chủ, không qua chat), kiểm tra kết nối, dựng sitemap, tải file Excel, `recipe check/approve`, `run`, `--stop`, `--resume`, `--rerun`, `report`.
 - **Việc cần AI** vào hàng đợi (`requests/`) gồm `bd` (đọc Basic Design), `analyze` (phân tích testcase), `answer` (xử lý câu trả lời), `start` (soạn recipe), `repair` (sửa định vị hoặc AI điều khiển). Agent lấy bằng `oqa dashboard next --wait 50`, báo tiến độ bằng `note`, kết thúc bằng `done` hoặc `fail`. Trang hiện "Agent sẵn sàng" khi có agent lấy việc trong 45 giây gần nhất.

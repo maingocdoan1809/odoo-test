@@ -14,7 +14,7 @@ export type RequestInfo={
  id:string;type:'bd'|'analyze'|'answer'|'start'|'repair'|'look'|'review'|'chat';skill:string;params:Record<string,string>;status:'pending'|'running'|'done'|'failed';
  created:number;updated:number;messages:Note[];result:unknown;
 };
-export type Note={at:number;text:string;kind?:'step'|'thought'};
+export type Note={at:number;text:string;kind?:'step'|'thought'|'answer'};
 // The agent has not finished this request yet.
 export const isActive=(request?:RequestInfo|null)=>request?.status==='pending'||request?.status==='running';
 export type Overview={home:string;agent:{connected:boolean;busy:boolean;seen:number|null};requests:RequestInfo[];notes?:Note[];workspaces:WorkspaceInfo[]};

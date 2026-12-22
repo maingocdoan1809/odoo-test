@@ -47,6 +47,11 @@ export const actions={
  confirm:(session:string,cases:string[])=>post<{confirmed:string[]}>('sessions/'+session+'/confirm',{cases}),
  job:(id:string)=>call<Job>('jobs/'+id),
 };
+// A request just made shows at once, without waiting for the next poll.
+export function useShowRequest(){
+ const client=useQueryClient();
+ return (request:RequestInfo)=>client.setQueryData<Overview>(['overview'],data=>data&&{...data,requests:[request,...data.requests.filter(r=>r.id!==request.id)]});
+}
 // Run an action, then refresh what the screens show.
 export function useRefresh(){
  const client=useQueryClient();

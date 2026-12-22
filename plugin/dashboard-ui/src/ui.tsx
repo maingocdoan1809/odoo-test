@@ -62,7 +62,7 @@ export function NumberTile({kind,label,value}:{kind:Status;label?:string;value:n
  return <div className="tile"><Disc kind={kind}/><span>{label??labels[kind]}</span><b>{value}</b></div>;
 }
 // One evidence picture. `live` marks the current screenshot of the browser of a running case; the others are files saved by the run.
-export type Shot={src:string;label:string;step?:number;live?:boolean};
+export type Shot={src:string;label:string;step?:number;live?:boolean;about?:string;actual?:string};
 export type Photo={title:string;items:Shot[];index:number};
 
 // A picture that reloads itself once a second while it is the live one.
@@ -74,6 +74,10 @@ export function ShotImage({shot,className,alt}:{shot:Shot;className?:string;alt:
   return ()=>window.clearInterval(timer);
  },[shot.live]);
  return <img className={className} loading={shot.live?'eager':'lazy'} src={shot.live?shot.src+'&t='+tick:shot.src} alt={alt}/>;
+}
+// What the step of a picture does or checks, and what the screen showed.
+function ShotAbout({shot}:{shot:Shot}){
+ return shot.about?<div className="shot-about"><strong>{shot.about}</strong>{shot.actual&&<small>Thực tế: {shot.actual}</small>}</div>:null;
 }
 export function Evidence({title,items,index,live=false,onIndex,onOpen}:{
  title:string;items:Shot[];index:number;live?:boolean;onIndex:(value:number)=>void;onOpen:(index:number)=>void;
@@ -89,6 +93,7 @@ export function Evidence({title,items,index,live=false,onIndex,onOpen}:{
     <ShotImage className="evidence-img" shot={shot} alt={shot.label+' · '+title}/>
     <span className="evidence-full"><OpenInFullRounded className="mi"/></span>
    </button>
+   <ShotAbout shot={shot}/>
    <div className="evidence-meta"><span aria-live={live?'polite':'off'}><code>{shot.label}</code><small>{latest?'Mới nhất':'Ảnh trước'} · {at+1}/{items.length}</small></span><div className="cluster">
     <IconButton size="small" aria-label="Ảnh bằng chứng trước" disabled={at===0} onClick={()=>onIndex(at-1)}><ChevronLeftRounded fontSize="small"/></IconButton>
     <IconButton size="small" aria-label="Ảnh bằng chứng sau" disabled={latest} onClick={()=>onIndex(at+1)}><ChevronRightRounded fontSize="small"/></IconButton>
@@ -124,7 +129,7 @@ export function Gallery({photo,onChange,onClose}:{photo:Photo|null;onChange:(pho
    <DialogContent className="gallery-content"><ShotImage className="gallery-img" shot={shot} alt={shot.label}/></DialogContent>
    <DialogActions sx={{justifyContent:'space-between',px:3,pb:2}}>
     <IconButton onClick={()=>move(-1)} disabled={photo.items.length<2} aria-label="Ảnh trước"><ChevronLeftRounded/></IconButton>
-    <code>{shot.label} · {photo.index+1}/{photo.items.length}</code>
+    <div className="gallery-about"><ShotAbout shot={shot}/><code>{shot.label} · {photo.index+1}/{photo.items.length}</code></div>
     <IconButton onClick={()=>move(1)} disabled={photo.items.length<2} aria-label="Ảnh sau"><ChevronRightRounded/></IconButton>
    </DialogActions>
   </>}

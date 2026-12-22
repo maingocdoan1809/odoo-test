@@ -138,6 +138,23 @@ def test_while_the_agent_analyses_the_input_is_hidden_and_its_steps_and_thoughts
     page.get_by_text("Kéo file Excel vào đây").wait_for()                                           # a finished request no longer blocks the next upload
 
 
+def test_opening_a_step_shows_the_picture_that_outlines_what_it_did(page, session_id):
+    folder = session.find(session_id)
+    (folder / "browser" / "evidence" / "TC-SO-01").mkdir(parents=True)
+    shots = ["browser/evidence/s00_001.png", "browser/evidence/TC-SO-01/step-1-2.png", "browser/evidence/s01_002.png"]
+    for shot in shots:
+        (folder / shot).write_bytes(b"\x89PNG")
+    home.write_json(folder / "results" / "TC-SO-01.json", {"id": "TC-SO-01", "status": "PASS", "reason": "", "paused": None, "steps": [
+        {"n": 1, "action": "Mở", "expected": "", "actual": None, "status": "DONE", "shots": shots[:2], "commands": []},
+        {"n": 3, "action": "Kiểm tra", "expected": "Đúng", "actual": "Đúng", "status": "PASS", "shots": shots[2:], "commands": []}]})
+    home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PASS", "cursor": 3, "steps": {}, "paused": None})
+    page.goto(page.base + f"/w/rtd/s/{session_id}/run")
+    page.get_by_text("Bước 3 · khoanh đỏ").wait_for()                                                # a finished case opens on its last check
+    page.locator(".case-columns").get_by_text("Bước 1", exact=True).first.click()
+    page.get_by_text("Bước 1 · khoanh đỏ").wait_for()
+    page.get_by_text("Bước 1. Mở").wait_for()                                                        # and says what the step is
+
+
 def test_the_chat_shows_what_the_ai_does_and_sends_it_a_message(page, session_id):
     inbox.note("", "Đang xem ảnh bước 3", kind="thought")
     page.goto(page.base + f"/w/rtd/s/{session_id}/run")

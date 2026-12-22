@@ -131,9 +131,14 @@ export function RunView({detail,workspace,agent,note,onChat,onNavigate,onCopy,on
   <Gallery photo={photo} onChange={setPhoto} onClose={()=>setPhoto(null)}/>
  </>;
 }
-// The pictures of one case: every shot its steps saved, oldest first.
+// What a picture shows, from the name the tool gave it: `s12_034` outlines what was clicked or compared, `step-3-2` is the screen after the step.
+const pictureOf=(path:string)=>{
+ const name=(path.split(/[\\/]/).pop()??'').replace('.png','');
+ return name.endsWith('_file')?'nội dung file':/^s\d+_(after|before)$/.test(name)||name.startsWith('step-')?'màn hình sau bước':/^s\d+_/.test(name)?'khoanh đỏ':name.startsWith('look-')?'ảnh AI chấm':name;
+};
+// The pictures of one case: every shot its steps saved, oldest first. An action has the control it used first, then the screen after it.
 export function caseShots(detail:SessionDetail,id:string):Shot[]{
- return (detail.results[id]?.steps??[]).flatMap(step=>step.shots.filter(Boolean).map(path=>({src:evidenceUrl(detail.id,path),step:step.n,label:'Bước '+step.n+' · '+(path.split(/[\\/]/).pop()??'').replace('.png','')})));
+ return (detail.results[id]?.steps??[]).flatMap(step=>step.shots.filter(Boolean).map(path=>({src:evidenceUrl(detail.id,path),step:step.n,label:'Bước '+step.n+' · '+pictureOf(path),about:'Bước '+step.n+'. '+step.action,actual:step.expected?resultOf(step.actual,''):undefined})));
 }
 function RunCase({detail,agent,c,running,onPhoto}:{detail:SessionDetail;agent:boolean;c:RecipeCase;running:boolean;onPhoto:(photo:Photo)=>void}){
  const result=detail.results[c.id];
@@ -156,7 +161,7 @@ function RunCase({detail,agent,c,running,onPhoto}:{detail:SessionDetail;agent:bo
   {detail.unapproved.includes(c.id)&&!c.handoff&&!c.changed&&<Alert severity="warning" sx={{mb:2}}>Nếu chưa có script hợp lệ khi chạy, AI sẽ điều khiển trình duyệt từ bước đầu.</Alert>}
   {result?.reason&&kind!=='ok'&&<Alert severity={kind==='fail'?'error':'warning'} sx={{mb:2}}>{result.reason}</Alert>}
   <div className="case-columns">
-   <StepList openStep={visibleStep} onOpen={n=>{setStep(n);const at=shots.map(shot=>shot.step).lastIndexOf(n);if(at>=0)setPicked({index:at,seen:total})}} steps={c.steps.map(def=>{
+   <StepList openStep={visibleStep} onOpen={n=>{setStep(n);const at=shots.findIndex(shot=>shot.step===n);if(at>=0)setPicked({index:at,seen:total})}} steps={c.steps.map(def=>{
     const state=live&&liveStep===def.n?'live':stepStatus(result,def.n,true);
     const done=result?.steps.find(s=>s.n===def.n);
     return {n:def.n,action:def.action,expected:def.expected,state,log:log[String(def.n)],checks:done?.checks,judgedBy:done?.judged_by,
