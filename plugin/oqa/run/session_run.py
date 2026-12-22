@@ -261,6 +261,9 @@ class SessionRun:
         self.report(f"case {case['id']}: running")
         result = run_case.hold(lost) if lost else run_case.run()
         unknown = bool((result.get("paused") or {}).get("unknown")) and repeatable(recipe)
+        paused = result.get("paused") or {}
+        if not paused or paused.get("mode") == "look" or unknown or not paused.get("mode") and repeatable(recipe):      # its browser goes on
+            run_case.clean_up()
         if unknown and state.get("again", 0) < TRIES_AGAIN:
             return self.try_again(case, recipe, state, run_case)
         if unknown:                                                  # three attempts: the agent looks at the picture, not at the live screen
@@ -295,8 +298,8 @@ class SessionRun:
         """A new attempt from the first command. What the agent repaired stays."""
         self.journal.add("restart", case=case["id"], reason=reason, cursor=state["cursor"])
         again = new_state(slot)
-        if again["run_key"] == state["run_key"]:                     # within the same second: its records need names of their own
-            again["run_key"] += "9"
+        if state["run_key"].startswith(again["run_key"]):            # within the same second: its records need names and numbers of their own
+            again.update(run_key=state["run_key"] + "9", num=max(again["num"], state.get("num", 0) + 100))
         state.update({**again, "patches": state["patches"], "repairs": state["repairs"], "again": state.get("again", 0)})
 
     def hand_over(self, case, state, executor) -> bool:

@@ -521,6 +521,25 @@ def test_a_case_with_fixed_names_keeps_its_browser_and_the_next_one_gets_another
     client.call(f"run-{sid}", "close")
 
 
+@pytest.mark.parametrize("ends,code", [("PASS", 0), ("FAIL", 10), ("never answers", 20)])
+def test_shared_data_is_put_back_however_the_case_ends(side_by_side, ends, code):
+    sid, folder, prepare = side_by_side
+    back = {"op": "row.open", "args": {"text": "AUTO_TEST_{run} max"}}
+    recipe = {**keyed("TC-SO-01"), "cleanup": [[{"op": "row.click", "args": {"text": "never made", "label": "x"}}, {"op": "discard", "args": {}}], [back]]}
+    home.write_json(folder / "recipes" / "TC-SO-01.json", recipe)
+    assert main(["recipe", "approve", sid, "--offline"]) == 0
+    got = []
+    wrong = {"FAIL": lambda r: envelope(1, actual="x", message="no"), "never answers": lambda r: SLOW}.get(ends, ok(actual="x"))
+    prepare({"expect": ok(actual="x"), "snapshot": ok(data={"controls": []}), "click": wrong if ends == "never answers" else ok(),
+             **({"expect": wrong} if ends == "FAIL" else {}),
+             "row": lambda r: MISSING if "never" in r["args"]["text"] else got.append(r["args"]["text"]) or envelope(0),
+             "discard": lambda r: got.append("must not run") or envelope(0)})
+    assert main(["run", sid, "--no-live", "--case", "TC-SO-01"]) == code
+    attempts = 3 if ends == "never answers" else 1                                                    # every attempt puts back its own records
+    assert len(set(got)) == len(got) == attempts and all(name.startswith("AUTO_TEST_1") for name in got)
+    assert [e["group"] for e in home.Journal(folder / "journal.jsonl").events() if e["event"] == "cleanup-left"] == [1] * attempts
+
+
 SLOW = envelope(2, "WRITE_OUTCOME_UNKNOWN", "TOOL", "Page.goto: Timeout 30000ms exceeded.")
 
 

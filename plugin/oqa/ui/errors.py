@@ -3,6 +3,8 @@ import re
 
 from .. import OqaError
 
+ANSWER_S = 45.0         # max wait, in seconds, for an answer of Odoo that decides something: a slow Odoo is not a finding
+
 
 class ToolError(OqaError):
     def __init__(self, message, diagnosis=None):

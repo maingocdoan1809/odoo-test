@@ -1,7 +1,7 @@
 import datetime as dt
 import time
 from . import js
-from .errors import NO_ANSWER, SaveAccepted
+from .errors import ANSWER_S, NO_ANSWER, SaveAccepted
 from .field_reasons import explain_absent, why_hidden
 from .totals import TOTALS, totals_cell
 from .lines import CARDS, Lines, row_values
@@ -276,8 +276,10 @@ class Form(Choices, SpecialFields):
                 if o.visible(".o_form_button_save", scope, timeout=0):
                     btn[0].click(timeout=3000, force=True)
         o.settle()
-        end = time.time() + 4
-        while time.time() < end:
+        started = time.time()
+        busy = True
+        while time.time() < started + 4 or busy and time.time() < started + ANSWER_S:
+            busy = not o.quiet()                             # asked before the look below, so the last look is at a finished screen
             problem = o.page.evaluate("""formDialog => { const v = e => !!(e.offsetWidth || e.offsetHeight);
                 const n = [...document.querySelectorAll('.o_notification')].filter(v).filter(e => !e.classList.contains('border-success') && !e.classList.contains('border-info') && !e.classList.contains('bg-success') && !e.classList.contains('bg-info')).map(e => e.innerText.trim());
                 const danger = [...document.querySelectorAll('.o_notification')].filter(v)

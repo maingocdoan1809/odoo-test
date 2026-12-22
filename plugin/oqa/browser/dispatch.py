@@ -7,7 +7,10 @@ from ..errors import OqaError
 from ..recipe.calls import call_for
 from ..recipe.ops import ONCE, may_write
 from ..ui import vocab
-from ..ui.errors import Blocked, ExpectFailed, ToolError
+from ..ui.errors import ANSWER_S, Blocked, ExpectFailed, ToolError
+
+
+BRIEF = {"expect.text", "expect.tooltip", "shot"}                 # look at once: a message goes away by itself
 
 
 def _json_value(value):
@@ -52,6 +55,8 @@ class Dispatcher:
 
     def _invoke(self, name, args):
         path, positional, keyword = call_for(name, args)
+        if name in ("filter", "group"):                       # a command sent twice must not switch it off again
+            keyword.setdefault("enabled", True)
         if name == "menu" and "model" in keyword:
             self.o.menu(*positional)
             if self.o.where().get("model") != keyword["model"]:
@@ -88,6 +93,16 @@ class Dispatcher:
         self.o.picture = None
         reply = self._execute(request)
         return {**reply, "picture": (self.o.picture or {}).get("path")}
+
+    def _compare(self, run):
+        """A failed check counts only on a screen that has finished loading: a slow Odoo still shows the old value."""
+        try:
+            return run()
+        except ExpectFailed:
+            if self.o.quiet():
+                raise
+            self.o.settle(ANSWER_S)
+            return run()
 
     def _execute(self, request):
         from playwright.sync_api import Error as BrowserError
@@ -130,12 +145,14 @@ class Dispatcher:
                     else:
                         call_for(name, arguments)
                         run = partial(self._invoke, name, arguments)
+                    if name not in BRIEF:
+                        o.settle(ANSWER_S)
                     wrote = may_write(name, arguments)
                     if name.startswith("expect.") or (name == "save" and arguments.get("expect_error")):
                         expected = "save refused" if name == "save" else _expected(name, arguments)
                         self._step += 1
                         with o.step(self._step, name):
-                            value = run()
+                            value = self._compare(run) if name.startswith("expect.") else run()
                             actual = _json_value(value)
                             if actual is None and name in {"expect.text", "expect.visible", "expect.absent"}:
                                 actual = {"text": "visible", "visible": "visible", "absent": "absent"}[name.split(".")[1]]
