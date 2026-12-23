@@ -71,7 +71,7 @@ OPS = {
     "window": (("number",), ()),
     "account": (("profile",), ()),
     "shot": (("caption",), ()),
-    "look": (("ask",), ()),
+    "look": (("ask",), ("full",)),
     # Screens a project draws itself: any Playwright code on the open page (ui/script.py).
     "playwright": (("code", "why"), ()),
     "expect.playwright": (("code", "why"), ("highlight",)),

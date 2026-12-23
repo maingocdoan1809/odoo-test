@@ -60,7 +60,12 @@ def serve(live, out: Path, name):
         if method == "capture":
             target = out / "evidence" / f"{params['name']}.png"
             target.parent.mkdir(parents=True, exist_ok=True)
-            getattr(live, "o", live).page.screenshot(path=str(target))          # the tab and account now shown
+            page = getattr(live, "o", live).page                                  # the tab and account now shown
+            if params.get("full"):
+                from ..ui.full_page import picture
+                target.write_bytes(picture(page))
+            else:
+                page.screenshot(path=str(target))
             return {"path": str(target)}
         if method == "do":
             meta, request = params.get("meta") or {}, {"command": params["command"], "args": params.get("args") or {}}

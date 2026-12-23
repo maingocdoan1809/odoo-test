@@ -60,6 +60,21 @@ Script chạy lần đầu có thể sai, nên FAIL và BLOCKED chưa chắc là
 
 Xong thì `oqa dashboard done ID`, báo số lỗi thật và số script đã sửa. Script sửa đúng thì chép về `analyses/ID/recipes/` để lần sau dùng.
 
+## Troubleshoot
+
+| Thấy gì | Nguyên nhân hay gặp | Làm gì |
+|---|---|---|
+| Chọn dropdown xong số liệu ra 0 | `data` tạo bản ghi trùng tên với bản ghi có sẵn | Dùng bản ghi có sẵn |
+| `not enough existing records` | `pick` lọc hẹp quá, hoặc hai `pick` cùng field đã mượn hết | Bỏ bớt điều kiện của tập hiếm |
+| `real record(s) ... are where this case measures` | Phiên khác đang nạp dữ liệu, hoặc DB có bản ghi thật trong phạm vi `none` | `oqa dashboard status` trước, không xóa bản ghi thật |
+| `oqa analyze try` ra 0 ở case có `data` | `try` không nạp `data` | Bình thường. Muốn kiểm tra thì chạy loader trong `odoo shell` rồi rollback |
+| Menu báo `The screen did not open` | Màn hình tự viết không có view chuẩn | Đi bằng `playwright`, đợi một phần tử của màn hình |
+| Ảnh thiếu phần phải cuộn | `look` chỉ chụp một màn hình | Thêm `"full": true` |
+| Ảnh loading chụp sau khi tải xong | Request về trước khi chụp | `page.route` giữ request, đọc trạng thái, rồi `continue_()` |
+| Hover không ra tooltip | Điểm nằm ngoài cửa sổ | `scrollIntoView` phần tử trước khi `page.mouse.move` |
+
+Chạy lại sau khi sửa script thì chạy từng case đã sửa (`--case CASE --rerun`). `--rerun` không có `--case` kéo theo cả case lỗi thật.
+
 ## Chấm ảnh (yêu cầu `look`)
 
 Script chụp ảnh ở bước phải nhìn bằng mắt rồi chạy tiếp, không giữ browser. Chạy xong hết thì AI chấm một lượt:

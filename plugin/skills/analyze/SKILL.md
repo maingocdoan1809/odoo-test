@@ -38,6 +38,14 @@ argument-hint: "<file.xlsx> --ws NAME [--agents 0|2|3]"
    - Thử từng đoạn code khác loại bằng `oqa browser do playwright` trước khi nộp.
    - `look` chỉ cho thứ code không đọc được (thẩm mỹ). Không `handoff`.
 
+   **Ưu tiên khi viết kiểm tra**, từ trên xuống:
+   1. Đúng như testcase ghi: tên màn hình, định dạng, hover, tooltip. Màn hình lệch thì để FAIL, không nới điều kiện cho PASS.
+   2. `expect.*` có sẵn, so trên thứ màn hình hiển thị. Danh sách thì xác nhận đúng những bản ghi nào, đếm số dòng không đủ. `expect.rpc` chỉ dùng khi màn hình không hiện điều kiện hoặc không có cách nào xác nhận trên màn hình.
+   3. `expect.playwright` cho màn hình tự viết, đọc giá trị thật (kể cả dữ liệu biểu đồ), không chỉ kiểm tra phần tử còn hiển thị.
+   4. `look` cho thứ phải nhìn bằng mắt. Câu hỏi về cả trang thì thêm `"full": true`.
+
+   **Trước khi nộp script có `data`:** đọc tên các bản ghi danh mục đã có (Group, Account...) rồi dùng lại, tạo trùng tên thì dropdown chọn nhầm cái cũ. Ngưỡng và đường mục tiêu của testcase khác BD thì đặt `needs_info`, đừng để tới lúc chạy mới lộ.
+
 6. `oqa analyze submit DRAFT --ws NAME`. Lệnh từ chối case thiếu script, script viết dở và bước giao cho AI mà không có lý do. Nó in số script chạy hết và số case cần AI: số cần AI cao thì soạn tiếp, đừng nộp cho xong. Lệnh trả mọi lỗi một lượt (quote không có trong ô, step chứa hai dòng đánh số, thiếu `expected_source`...). Sửa hết rồi gửi lại.
 7. `oqa analyze answers ID --ws NAME` cho biết người dùng đã trả lời câu nào và bỏ qua case nào (làm trên dashboard). Có thì phân tích lại theo đó rồi gửi lại cùng id.
 8. `oqa analyze show ID --ws NAME` để xem lại. Có case `needs_info` thì hỏi người dùng các câu trong `questions`, cập nhật rồi gửi lại.

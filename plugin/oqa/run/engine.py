@@ -268,7 +268,7 @@ class CaseRun:
     def look(self, command):
         """Take the picture a person would look at and go on. The step may also have checks by command: they stay."""
         step = self.step(command["step"])
-        shot = self.executor.snapshot(f"{self.case['id']}/look-{command['id']}")
+        shot = self.executor.snapshot(f"{self.case['id']}/look-{command['id']}", full=bool(command["args"].get("full")))
         if not shot:
             return BLOCKED, f"{command['id']}: no picture could be taken"
         step.setdefault("looks", []).append({"ask": command["args"]["ask"], "shot": shot})

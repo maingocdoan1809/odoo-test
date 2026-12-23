@@ -29,7 +29,7 @@ class FakeExecutor:
             answer = answer.pop(0) if len(answer) > 1 else answer[0]
         return answer
 
-    def snapshot(self, name):
+    def snapshot(self, name, full=False):
         self.shots.append(name)
         return f"evidence/{name}.png"
 

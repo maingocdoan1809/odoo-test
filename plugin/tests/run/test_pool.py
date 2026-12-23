@@ -44,7 +44,7 @@ class Executor:
     def button_context(self, op, before, after):
         return {"model": "sale.order"}
 
-    def snapshot(self, name):
+    def snapshot(self, name, full=False):
         return f"{name}.png"
 
     def controls(self):

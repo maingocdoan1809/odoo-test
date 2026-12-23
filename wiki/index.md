@@ -9,3 +9,5 @@
 - [run-bao-ai](run-bao-ai.md) — bấm Run là báo agent giám sát, khi nào AI được gọi (oqa run, dashboard, updated: 2026-12-23)
 - [so-list-bang-rpc](so-list-bang-rpc.md) — điều kiện nằm ở field list không hiện thì dùng `expect.rpc`, ảnh phải ghi request và câu trả lời (oqa run, recipe, updated: 2026-12-23)
 - [phien-bi-ngat](phien-bi-ngat.md) — lượt chạy bị ngắt thì bỏ, không báo agent, browser còn mở không tính là đang chạy (dashboard, updated: 2026-12-23)
+- [chup-toan-trang](chup-toan-trang.md) — `look` có `full` thì cuộn khung và ghép ảnh, không kéo cao cửa sổ (oqa run, ui, updated: 2026-12-23)
+- [script-bam-testcase](script-bam-testcase.md) — không nới kỳ vọng khi FAIL, gotcha khi viết `data` từ D0064 (oqa analyze, run, updated: 2026-12-23)
