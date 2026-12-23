@@ -22,6 +22,8 @@ Mã thoát: 0 tất cả PASS, 10 có case FAIL, 11 có case BLOCKED hoặc bị
 
 Browser chính (có cửa sổ) nhận case theo thứ tự trong file. Các browser phụ chạy ẩn và chỉ nhận case có đủ script, không `handoff`, đồng thời không ghi dữ liệu hoặc đặt tên bản ghi bằng `{run}`. Case còn lại chạy lần lượt trên browser chính. Case vướng giữ browser của nó (tối đa 5 browser), các case khác chạy tiếp trên browser khác. Case vướng cùng một nút đợi case đầu tiên: sửa đúng thì các case sau dùng luôn, không hỏi lại. Bộ case có thay đổi cài đặt chung của Odoo thì dùng `--parallel 1`.
 
+**Case có `data`.** Màn hình cộng số liệu cả DB thì các case chạy lần lượt trên browser chính, sau các case thường. Mỗi DB chỉ một phiên chạy một lúc, phiên sau in `Waiting for SESSION` rồi tự chạy khi tới lượt: không dừng phiên kia, không mở lượt chạy thứ hai. Case vướng thu hồi dữ liệu và nhường chỗ, sửa xong chạy lại từ đầu. Case do AI điều khiển thì dữ liệu còn nguyên trong lúc bạn thao tác. Không nạp được dữ liệu thì case BLOCKED kèm lý do. Lượt chạy bị ngắt để lại dữ liệu thì lượt sau tự dọn, hoặc `oqa workspace shell NAME --clean`.
+
 ## Case chưa có script (AI tự điều khiển)
 
 Khi `repair/CASE.request.json` có `mode: drive`, AI điều khiển trình duyệt của phiên. Thiếu script thì bắt đầu từ bước đầu. Với script một phần, xem `executed`, `completed` và `remaining` rồi tiếp tục từ màn hình hiện tại. Không thực hiện lại các thao tác đã xong, kể cả phần đã nhập của bước dang dở. Nếu kết quả ghi chưa rõ, chỉ kiểm tra trạng thái trên UI, không gửi lại lệnh ghi.

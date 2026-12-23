@@ -19,6 +19,8 @@ Doan chốt ngày 2026-12-23.
 7. Browser bị đóng hoặc crash: case có `{run}` chạy lại từ đầu. Case không có `{run}` mà đã ghi dữ liệu thì giao AI xem dữ liệu trước, không tự chạy lại.
 8. Script thiếu bước hoặc thiếu dữ liệu: AI thao tác bù trên chính browser đó rồi cho script chạy tiếp. Không bù được mới chạy lại từ đầu.
 
+Ngoại lệ: case xem số liệu cả DB không giữ browser, xem [du-lieu-cho-case](du-lieu-cho-case.md) điểm 10.
+
 Giữ như cũ: màn hình sai kỳ vọng là FAIL, không vào hàng đợi. Odoo timeout với case có `{run}` tự chạy lại tối đa 2 lần rồi mới gọi AI. AI sửa từng case một, theo thứ tự.
 
 ## Phát sinh khi làm, Doan chưa xác nhận

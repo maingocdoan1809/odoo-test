@@ -3,3 +3,7 @@
 - [run-goi-ai-ngay](run-goi-ai-ngay.md) — `oqa run` gọi AI ngay khi case vướng, giữ nguyên browser, làm tiếp đúng lệnh bị vướng (oqa run, updated: 2026-12-23)
 - [xoa-phien-sau-khi-tai](xoa-phien-sau-khi-tai.md) — phiên đã xong phải tải báo cáo từ dashboard rồi mới xóa được (dashboard, updated: 2026-12-23)
 - [anh-tung-buoc](anh-tung-buoc.md) — mỗi bước giữ ảnh khoanh của mọi nút đã bấm, số ảnh không được đánh lại từ đầu (oqa run, updated: 2026-12-23)
+- [du-lieu-cho-case](du-lieu-cho-case.md) — recipe mang dữ liệu, nạp bằng ORM có external_id rồi thu hồi, tự xếp case chạy lần lượt, khóa DB (oqa analyze, run, updated: 2026-12-23)
+- [man-hinh-tu-viet](man-hinh-tu-viet.md) — khảo sát client action trên trang thật, so khối chữ và màu bằng lệnh thay vì chấm ảnh (oqa survey, recipe, updated: 2026-12-23)
+- [bu-ngay-va-so-luong](bu-ngay-va-so-luong.md) — ngày tương đối tính lúc chạy, làm tròn lên, khi nào không bù được (oqa analyze, run, updated: 2026-12-23)
+- [run-bao-ai](run-bao-ai.md) — bấm Run là báo agent giám sát, khi nào AI được gọi (oqa run, dashboard, updated: 2026-12-23)
