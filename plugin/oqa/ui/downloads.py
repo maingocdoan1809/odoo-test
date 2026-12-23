@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
-from .errors import ExpectFailed, ToolError
+from .errors import ExpectFailed, ToolError, holds
 
 
 @dataclass(frozen=True)
@@ -114,7 +114,7 @@ class FileChecks:
             raise ToolError("Download a file first, then check it.")
         found = file_texts(self.last_download.path, self.last_download.filename)
         text = "\n".join(body for _, body in found)
-        wrong = [f"missing {t!r}" for t in contains or [] if t not in text] + [f"unexpected {t!r}" for t in absent or [] if t in text]
+        wrong = [f"missing {t!r}" for t in contains or [] if not holds(text, t)] + [f"unexpected {t!r}" for t in absent or [] if holds(text, t)]
         if count is not None and len(found) != count:
             wrong.append(f"{len(found)} files, expected {count}")
         if filename is not None and filename not in self.last_download.filename:
@@ -126,7 +126,7 @@ class FileChecks:
             if rows is not None and len(table) - 1 != rows:
                 wrong.append(f"{len(table) - 1} records, expected {rows}")
         if split:
-            owners = [[t for t in split if t in body] for _, body in found]
+            owners = [[t for t in split if holds(body, t)] for _, body in found]
             if sorted(t for own in owners for t in own) != sorted(split) or any(len(own) != 1 for own in owners):
                 wrong.append("each file must hold exactly one of the texts")
         actual = "; ".join(f"{name}: {' | '.join(body.split(chr(10)))[:300]}" for name, body in found)

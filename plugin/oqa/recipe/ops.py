@@ -37,7 +37,7 @@ OPS = {
     "expect.count": (("n",), ("current_page",)),
     "expect.rows": ((), ("contains", "absent")),
     "expect.record": (("text",), ("exists", "field", "filter", "domain")),
-    "expect.field": (("name",), ("equals", "contains", "matches", "empty")),
+    "expect.field": (("name",), ("equals", "contains", "matches", "empty", "shown")),
     "expect.text": (("text",), ()),
     "expect.absent": ((), ("button", "text", "field")),
     "expect.visible": ((), ("button", "field", "view")),
@@ -80,7 +80,7 @@ ONCE = {"save", "click", "dialog.confirm", "dialog.click", "dialog.choose", "dia
 KEYS = ("Tab", "Shift+Tab", "Enter", "Escape")
 NUMBERS = ("first", "last", "times", "number", "total", "rows")
 BOOLEAN = {"exists", "enabled", "selected", "open_unique", "current_page", "expect_error", "empty", "confirm", "accepted", "default", "shared", "visible", "readonly", "required", "unique"}
-ONE_OF = {"expect.field": {"equals", "contains", "matches", "empty"}, "expect.visible": {"button", "field", "view"},
+ONE_OF = {"expect.field": {"equals", "contains", "matches", "empty", "shown"}, "expect.visible": {"button", "field", "view"},
           "expect.absent": {"button", "field", "text"}}
 TEXT_LISTS = {"expect.rows": ("contains", "absent"), "expect.file": ("contains", "absent", "split", "header"), "expect.columns": ("labels",),
               "expect.choices": ("contains",)}
@@ -158,6 +158,8 @@ def check_new_args(op, args):
         raise ValueError("account: profile is the name of a profile of the workspace, never a login or a password")
     if op == "look" and not (isinstance(args["ask"], str) and args["ask"].strip()):
         raise ValueError("look: ask is the question the picture answers")
+    if "shown" in args and not is_ref(args["shown"]) and not (isinstance(args["shown"], str) and args["shown"].strip()):
+        raise ValueError(f"{op}: shown is the text exactly as the testcase says the screen displays it, in quotes")
     if op == "expect.choices" and args["source"] not in SOURCES:
         raise ValueError(f"expect.choices: source must be one of {', '.join(SOURCES)}")
     if op == "expect.groups" and not (isinstance(args["counts"], dict) and args["counts"] and all(type(n) is int for n in args["counts"].values())):
