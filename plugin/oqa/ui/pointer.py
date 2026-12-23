@@ -1,7 +1,7 @@
 """Keyboard and mouse pointer checks: key presses and hover tooltips."""
 import time
 
-from .errors import ExpectFailed, ToolError, norm
+from .errors import ExpectFailed, ToolError, holds, norm
 from .expect import FIND_S
 
 TOOLTIP = ".o-tooltip, .o_popover.o-popover--tooltip, .tooltip-inner, .o-tooltip--string"
@@ -38,7 +38,7 @@ class Pointer:
         while time.time() < end:
             tips = self.visible(TOOLTIP, self.page, timeout=0)
             shown = [norm(tip.inner_text()) for tip in tips]
-            hit = [tip for tip, words in zip(tips, shown) if norm(contains) in words]
+            hit = [tip for tip, words in zip(tips, shown) if holds(words, norm(contains), lambda: self._separators())]
             if hit:
                 self._check("tooltip", f"tooltip of {text!r} shows the expected text", hit[:1], expected=contains)
                 return

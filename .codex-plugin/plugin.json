@@ -1,6 +1,6 @@
 {
   "name": "odoo-test",
-  "version": "3.5.6-dev",
+  "version": "3.5.7-dev",
   "description": "Run Odoo UI testcases from Excel workbooks with screenshot evidence.",
   "author": {
     "name": "doanmn"

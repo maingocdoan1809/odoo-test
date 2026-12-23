@@ -209,14 +209,16 @@ def test_an_unfinished_script_is_refused_and_a_step_left_to_the_ai_needs_its_rea
     ("expect.columns", {"labels": ["Code", "Name"]}), ("expect.sorted", {"field": "sequence", "direction": "descending"}),
     ("expect.choices", {"source": "group", "contains": ["Code"], "unique": False}), ("expect.state", {"name": "code", "readonly": True}),
     ("expect.control", {"label": "Next", "enabled": False}), ("expect.page", {"first": 1, "last": 2, "total": {"ref": "c4"}}),
-    ("expect.groups", {"counts": {"Manual": 5}}), ("expect.file", {"header": ["Code"], "rows": {"ref": "c4"}}), ("expect.file", {"rows": 0}), ("read.count", {})])
+    ("expect.groups", {"counts": {"Manual": 5}}), ("expect.file", {"header": ["Code"], "rows": {"ref": "c4"}}), ("expect.file", {"rows": 0}), ("read.count", {}),
+    ("expect.field", {"name": "price", "shown": "900"})])
 def test_checks_of_whole_lists_are_accepted_by_the_recipe(op, args):
     ops.check_args(op, args)
 
 
 @pytest.mark.parametrize("op, args", [
     ("expect.columns", {"labels": []}), ("expect.sorted", {"field": "x", "direction": "up"}), ("expect.choices", {"source": "menu", "contains": ["x"]}),
-    ("expect.state", {"name": "code"}), ("expect.control", {"label": "Next"}), ("expect.groups", {"counts": ["x"]}), ("expect.file", {"rows": -1}), ("look", {"ask": " "})])
+    ("expect.state", {"name": "code"}), ("expect.control", {"label": "Next"}), ("expect.groups", {"counts": ["x"]}), ("expect.file", {"rows": -1}), ("look", {"ask": " "}),
+    ("expect.field", {"name": "price", "shown": 900}), ("expect.field", {"name": "price", "shown": "900", "equals": 900})])
 def test_checks_that_compare_nothing_are_refused(op, args):
     with pytest.raises(ValueError):
         ops.check_args(op, args)

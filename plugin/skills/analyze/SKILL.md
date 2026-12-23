@@ -16,6 +16,8 @@ argument-hint: "<file.xlsx> --ws NAME [--agents 0|2|3]"
    - Đối chiếu số case, số bước và từng kỳ vọng với nội dung gốc. Ghi `entry_action` nếu bước đầu mở màn hình có XML ID xác định từ sitemap của đúng profile. Không xác định được thì để trống. Không gán màn hình của bước sau cho bước đầu.
    - Tách case, rồi tách từng case thành các step nhỏ nhất. Một step thao tác là đúng một việc trên màn hình: mở một màn hình, nhập một field, bấm một nút, chọn một dòng. Một step kiểm tra so đúng một điều và viết là `Xác nhận: A = B`. Câu nghiệp vụ như "Công ty có thêm người đại diện mới" phải được viết ra thành chuỗi thao tác thật, kể cả bước chuẩn bị dữ liệu lấy từ cột điều kiện. Nhiều step được trích cùng một ô.
    - Chỉ step kiểm tra mới có `expected`. Đặt nó ngay sau thao tác tạo ra kết quả đó. Dòng con ("- Layout") thuộc dòng cha ngay trên nó.
+   - Testcase chỉ ghi giá trị ("Tổng tiền = 900") thì kỳ vọng là giá trị, màn hình hiện `900.00` vẫn đạt. Chỉ khi testcase hoặc BD nói về cách hiển thị ("hiển thị 900, không có số lẻ", "ngày dạng 2026/12/22") mới viết `expected` là `hiển thị đúng "900"`, trích đúng câu đó ở `expected_source` hoặc `bd_refs`, và script dùng `shown`. Không tự suy ra yêu cầu hiển thị từ màn hình.
+   - Kỳ vọng viết cho ngôn ngữ nào thì chạy bằng tài khoản dùng ngôn ngữ đó. Không tự dịch nhãn hay thông báo để so.
    - Viết lại câu viết tắt hoặc ngầm hiểu cho rõ nghĩa, dùng tên menu, model, field thật của Odoo.
    - `quote` phải trích đúng chữ trong ô `ref`. Phần viết lại nằm ở `action` và `expected`, không nằm ở `quote`.
    - Thiếu vai trò, dữ liệu mẫu hay tiền đề mà không suy ra được: không bịa. Ghi vào `questions`, `verdict` là `needs_info`.

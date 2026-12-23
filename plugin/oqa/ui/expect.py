@@ -6,7 +6,7 @@ from contextlib import contextmanager, suppress
 
 from .. import OqaError
 from .downloads import DownloadedFile, FileChecks
-from .errors import ExpectFailed, ToolError, norm, number_on_screen
+from .errors import ExpectFailed, ToolError, holds, norm, number_on_screen
 from .field_reasons import impossible_value, missing_column
 from .js import CALENDAR_POPOVER, CELL_VALUE, IMPORT_PREVIEW, IMPORT_READY, QUIET, RECORDS, RECORD_VIEWS, TOP_LEVEL
 from .view_checks import ViewChecks
@@ -17,6 +17,20 @@ VIEWS = {"form": ".o_form_view", "records": RECORD_VIEWS, "import_screen": IMPOR
 VIEWS.update({mode: f".o_{mode}_view{TOP_LEVEL}" for mode in ("list", "kanban", "calendar", "graph", "pivot", "activity", "hierarchy")})
 
 PAGE_VIEWS = {"form", "records", "list", "kanban", "calendar", "graph", "pivot", "activity", "hierarchy"}
+
+
+def _showing(o, root, text):
+    """The visible elements that show `text`. Hidden copies may come first."""
+    found = root.get_by_text(text, exact=False)
+    for i in range(found.count()):
+        item = found.nth(i)
+        if item.is_visible() and (not re.search(r"^\d|\d$", norm(text)) or o._holds(item.evaluate("e => e.innerText || e.value || ''"), text)):
+            yield item
+
+
+NUMBERS = {"integer", "float", "monetary"}
+TEXTS = {"char", "text", "html", "selection", "many2one", "reference"}
+DATES = {"date", "datetime"}
 
 
 class Expects(ViewChecks, FileChecks):
@@ -191,11 +205,61 @@ class Expects(ViewChecks, FileChecks):
         wanted = self._number(expected, monetary=False)
         return wanted is not None and self._number(actual, monetary=False) == wanted
 
-    def expect_field(self, name, equals=None, contains=None, matches=None, empty=None, *, widget=None):
+    def _holds(self, text, wanted):
+        """The screen text has `wanted` in it, whatever the letter case, and not as a piece of a longer number."""
+        return holds(norm(text).lower(), norm(wanted).lower(), self._separators)
+
+    def _type_of(self, name, table=None):
+        """The Odoo type of a field of the record on screen, or of a column of its `table`. Empty when the model is not known."""
+        if not self.model:
+            return ""
+        try:
+            fields = self.rpc.fields(self.model)
+            if table:
+                fields = self.rpc.fields(fields[table]["relation"])
+            return fields[name]["type"]
+        except (OqaError, KeyError, TypeError):
+            return ""
+
+    def _same_date(self, kind, actual, expected):
+        """A date a testcase writes year first is compared as a date, whatever the format of the user's language."""
+        if not isinstance(expected, str) or not re.match(r"\d{4}([-/])\d\d\1\d\d(?!\d)", expected.strip()):
+            return False
+        value = expected.strip().replace("/", "-")
+        try:
+            return actual == norm(self.data.format_date(value, with_time=kind == "datetime" and len(value) > 10))
+        except ValueError:
+            return False
+
+    def _equal(self, kind, actual, expected):
+        """Same value by the type of the field: a code `0900` is not `900`, an amount `900.00` is. A field of unknown type may be a number."""
+        if actual == norm(expected):
+            return True
+        if kind in DATES:
+            return self._same_date(kind, actual, expected)
+        return kind not in TEXTS and self._same_number(actual, expected)
+
+    def _contains(self, kind, actual, wanted):
+        """A number field is one number, so it is compared whole. A text field has any piece of its text, digits too."""
+        if kind in NUMBERS:
+            number, shown = self._number(wanted), self._number(actual)
+            if number is not None and shown is not None:
+                return shown == number
+        if kind in TEXTS | DATES:
+            return norm(wanted).lower() in actual.lower()
+        return self._holds(actual, wanted)
+
+    def expect_field(self, name, equals=None, contains=None, matches=None, empty=None, shown=None, *, widget=None):
+        """`equals` compares the value by the type of the field: 900 is 900.00 in an amount, not in a code. `shown` compares the characters,
+        for a testcase that says how the value is displayed."""
+        kind = None
         deadline = time.time() + min(2.0, FIND_S)
         while True:
             w = self.form.widget(name, for_read=True) if widget is None else widget
             actual = norm(self.form.read(name, w))
+            if kind is None:                                   # a dialog or a given widget may show a record of another model
+                known = widget is None and not w.evaluate("e => !!e.closest('.modal, .o_dialog')")
+                kind = self._type_of(name, self.form.row_table) if known else ""
             ok, want = True, ""
             if equals is not None:
                 want = f"= {equals!r}"
@@ -207,10 +271,13 @@ class Expects(ViewChecks, FileChecks):
                     formatted = self.data.format_date(equals, with_time=isinstance(equals, dt.datetime))
                     ok = actual in (norm(formatted), norm(equals))
                 else:
-                    ok = actual == norm(equals) or self._same_number(actual, equals)
+                    ok = self._equal(kind, actual, equals)
+            elif shown is not None:
+                want = f"shown as {shown!r}"
+                ok = actual == norm(shown)
             elif contains is not None:
                 want = f"contains {contains!r}"
-                ok = norm(contains).lower() in actual.lower()
+                ok = self._contains(kind, actual, contains)
             elif matches is not None:
                 want = f"matches /{matches}/"
                 ok = re.search(matches, actual) is not None
@@ -225,7 +292,7 @@ class Expects(ViewChecks, FileChecks):
             impossible_value(self, name, equals)
             self.shot(f"{name}: expected {want}, got {actual!r}", [w], ok=False)
             raise ExpectFailed(f"Field {name}: expected {want}, got {actual!r}", want, actual)
-        self._check("field", f"{name} {want or '= ' + repr(actual)} ✓ ({actual})", [w], expected=equals)
+        self._check("field", f"{name} {want or '= ' + repr(actual)} ✓ ({actual})", [w], expected=equals if shown is None else shown)
         return actual
 
     def expect_text(self, text, within=None):
@@ -236,8 +303,7 @@ class Expects(ViewChecks, FileChecks):
         end = time.time() + FIND_S
         while time.time() < end:
             for root, where in roots:
-                loc = root.get_by_text(text, exact=False)
-                shown = next((loc.nth(i) for i in range(loc.count()) if loc.nth(i).is_visible()), None)
+                shown = next(_showing(self, root, text), None)
                 if shown:
                     self._check("text", f"shows {text!r}{where}", [shown], expected=text if isinstance(text, str) else None)
                     return
@@ -255,7 +321,7 @@ class Expects(ViewChecks, FileChecks):
                 for el in self.visible(sel, self.page, timeout=0):
                     t = norm(el.inner_text())
                     seen.append(t)
-                    if norm(contains).lower() in t.lower():
+                    if self._holds(t, contains):
                         self._check("notification", f"message {contains!r} ✓", [el])
                         return t
             self.page.wait_for_timeout(100)
@@ -344,11 +410,14 @@ class Expects(ViewChecks, FileChecks):
 
     def _search_other_pages(self, contains, absent, texts):
         """Search for each record this page does not show. Returns the first text that is still not proved, None when all are."""
-        hidden = [c for c in contains if not any(norm(c).lower() in t.lower() for t in texts)]
+        hidden = [c for c in contains if not any(self._holds(t, c) for t in texts)]
         for text in [*hidden, *absent]:
             if not self.list.search_row(text):
                 return text
-            rows = self.list.rows_showing(text)
+            rows = [r for r in self.list.rows_showing(text) if self._holds(r.inner_text(), text)]
+            if not rows:                                       # the search found it only as a piece of a longer number
+                self.list.undo_search()
+                return text
             if text not in hidden:
                 self.shot(f"row {text!r} should be absent", rows, ok=False)
                 raise ExpectFailed(f"A row contains {text!r}, which should be absent", "absent", text)
@@ -368,14 +437,14 @@ class Expects(ViewChecks, FileChecks):
             texts = [norm(r.inner_text()) for r in rows]
             hits, missing, present = [], None, None
             for c in contains:
-                idx = [i for i, t in enumerate(texts) if norm(c).lower() in t.lower()]
+                idx = [i for i, t in enumerate(texts) if self._holds(t, c)]
                 if not idx:
                     missing = c
                     break
                 hits += [rows[i] for i in idx]
             if missing is None:
                 for a in absent:
-                    if any(norm(a).lower() in t.lower() for t in texts):
+                    if any(self._holds(t, a) for t in texts):
                         present = a
                         break
             if (missing is None and present is None) or time.time() >= deadline:
@@ -390,7 +459,7 @@ class Expects(ViewChecks, FileChecks):
         if missing is not None:
             raise ExpectFailed(f"No row contains {missing!r}. Rows: {texts[:8]}", missing, texts[:8])
         if present is not None:
-            bad = [rows[i] for i, t in enumerate(texts) if norm(present).lower() in t.lower()]
+            bad = [rows[i] for i, t in enumerate(texts) if self._holds(t, present)]
             self.shot(f"row {present!r} should be absent", bad, ok=False)
             raise ExpectFailed(f"A row contains {present!r}, which should be absent", "absent", present)
         self._check("rows", "rows " + ", ".join([f"has {c!r}" for c in contains] + [f"no {a!r}" for a in absent]) + " ✓",
@@ -440,7 +509,7 @@ class Expects(ViewChecks, FileChecks):
         self.settle(LOAD_S)
         if not self.page.evaluate(QUIET):
             raise ToolError(f"Odoo is still loading the list {LOAD_S:.0f} seconds after searching for {text!r}.", self.diagnose())
-        rows = self.list.rows_showing(text, timeout=1 if exists else 0)
+        rows = [r for r in self.list.rows_showing(text, timeout=1 if exists else 0) if self._holds(r.inner_text(), text)]
         if not rows and self._other_pages(self.scope()):
             raise ToolError(f"The search for {text!r} still leaves several pages and none of the rows shown has it: use a longer text.", self.diagnose())
         actual = "present" if rows else "absent"
@@ -490,8 +559,7 @@ class Expects(ViewChecks, FileChecks):
             actual = norm(cell.evaluate(CELL_VALUE))
             targets.append(cell)
             observed[field] = actual
-            equal_number = type(expected) in (int, float) and self._number(actual) == expected
-            if actual != norm(expected) and not equal_number:
+            if not self._equal(self._type_of(field, table), actual, expected):
                 position = f" row {row + 1}" if row is not None else ""
                 detail = f"{table}{position}.{field}: expected {expected!r}, got {actual!r}"
                 self.shot(detail, [cell], ok=False)
@@ -507,7 +575,7 @@ class Expects(ViewChecks, FileChecks):
         elif field:
             found = self.visible(f".o_field_widget[name='{field}']", self.scope(), timeout=0.5)
         else:
-            found = self.page.get_by_text(text, exact=False).locator("visible=true").all()          # hidden copies may come first
+            found = list(_showing(self, self.page, text))
         what = button or field or text
         if found:
             self.shot(f"{what!r} is visible", found[:5], ok=False)

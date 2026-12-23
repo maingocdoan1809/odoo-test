@@ -76,7 +76,7 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 | `expect.count` | `n` | `current_page` | chỉ đọc |
 | `expect.rows` | - | `contains`, `absent` | chỉ đọc |
 | `expect.record` | `text` | `exists`, `field`, `filter`, `domain` | chỉ đọc |
-| `expect.field` | `name` | `equals`, `contains`, `matches`, `empty` | chỉ đọc |
+| `expect.field` | `name` | `equals`, `shown`, `contains`, `matches`, `empty` | chỉ đọc |
 | `expect.text` | `text` | - | chỉ đọc |
 | `expect.absent` | - | `button`, `text`, `field` | chỉ đọc |
 | `expect.visible` | - | `button`, `field`, `view` | chỉ đọc |
@@ -136,6 +136,8 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 - **`row.open`, `row.select`** tự tìm theo tên khi dòng nằm ở trang khác và list chưa có từ khóa tìm.
 - **Nhìn bằng mắt**: `look {"ask": "Layout list có bị vỡ không?"}` chụp màn hình đang mở rồi chạy tiếp. Tính như một lệnh kiểm tra, phải có trong `expected`. Mở đúng chỗ cần nhìn trước, vì AI chỉ thấy ảnh, không bấm thêm được.
 - **Kiểm tra cả danh sách**: `expect.columns {"labels": ["コード", "名称"]}` đúng tên và thứ tự cột. `expect.sorted {"field": "sequence"}` so giá trị thật, cần ít nhất 2 giá trị khác nhau. `expect.page {"first": 1, "last": 2, "total": 5}`. `expect.groups {"counts": {"手動": 5}}`. `expect.choices {"source": "filter", "contains": ["コード"]}` với `source` là `filter`, `group`, `export`, mặc định báo lỗi cả khi có label trùng.
+- **So giá trị hay so cách hiển thị**: mặc định dùng `equals`, tool so theo kiểu của field trong Odoo. Field số so theo giá trị: `900` khớp với `900.00`, `1500` khớp với `1.500,00` của user tiếng Việt. Field chữ so đúng từng chữ: mã `0900` không khớp với `900`. Field ngày nhận dạng năm trước (`2026-12-22`, `2026/12/22`) và tự đổi sang định dạng của user. Chỉ khi testcase hoặc BD **nói về cách hiển thị** (số lẻ, dấu phân cách, dạng ngày, ký hiệu tiền) mới dùng `expect.field {"name": "price_unit", "shown": "900"}`: tool so đúng từng chữ, `900.00` là FAIL. Chữ trong `shown` chép từ testcase hoặc BD, không lấy từ màn hình.
+- **Số trong `contains`, `absent`, `expect.text`**: không khớp với một phần của số dài hơn, tìm `900` không ra `1900` hay `1,900`, tìm `Total: 900` không ra `Total: 900,000`. Riêng `expect.field` với `contains` theo kiểu field: field số so cả số, field chữ tìm như chuỗi thường nên `900` có trong `1900`, cần chặt thì dùng `equals`. Với `matches` thì tự viết đủ `^` và `$`.
 - **Trạng thái**: `expect.state {"name": "code", "readonly": true}`, thêm `required`, `visible`. `expect.control {"label": "次へ", "enabled": false}` cho nút bị disable.
 - **Độ dài tối đa**: `set` chuỗi 256 ký tự, `save`, rồi `expect.field {"name": "name", "matches": "^.{255}$"}`.
 - **File export**: `expect.file {"header": ["コード", "名称"], "rows": 5}`. Số dòng bằng tổng trên list: `read.count` trước với id `c4`, rồi `"rows": {"ref": "c4"}`.

@@ -96,6 +96,42 @@ def number_on_screen(text, decimal=".", thousands=",", *, monetary=False):
     return float(value) if re.fullmatch(r"[+-]?\d*\.\d+", value) else None
 
 
+def _run_around(text, at, separators):
+    """(start, end, start of the decimals or None) of the number that covers the digit at `at`. Digits joined by separators are one number
+    when they can be read as one: `1,900.50` is, `10,20,30` is three."""
+    run = next(m for m in re.finditer(r"\d+(?:[.,'’]\d+)*", text) if m.start() <= at < m.end())
+    if not run[0].isdigit():
+        decimal, thousands = map(re.escape, separators())
+        grouped = rf"\d{{1,3}}(?:{thousands}\d{{2,3}})*{thousands}\d{{3}}|" if thousands.strip("\\ ") else ""
+        shapes = (rf"(?:{grouped}\d+)({decimal}\d+)?", r"\d{1,3}(?:,\d{3}){2,}(\.\d+)?", r"\d{1,3}(?:\.\d{3}){2,}(,\d+)?", r"\d+(\.\d+)")
+        whole = next(filter(None, (re.fullmatch(shape, run[0]) for shape in shapes)), None)
+        if whole:
+            return run.start(), run.end(), run.start() + whole.start(1) if whole[1] else None
+        run = next(m for m in re.finditer(r"\d+", text) if m.start() <= at < m.end())
+    return run.start(), run.end(), None
+
+
+def holds(text, wanted, separators=lambda: (".", ",")):
+    """Whether `text` has `wanted` in it, never as a piece of a longer number: `900` is not in `1900`, `1,900`, `900,000`, `900.5` or `-900`,
+    it is in `900.00`, and `Total: 900` is not in `Total: 900,000`. `separators` answers (decimal point, thousands separator) of the screen
+    and is only asked when the digits found are joined by one."""
+    first, last = re.match(r"\d", wanted), re.search(r"\d$", wanted)
+    at = text.find(wanted)
+    while at >= 0:
+        end = at + len(wanted)
+        fits = True
+        if first:
+            negative = text[at - 1:at] == "-" and not text[max(at - 2, 0):at - 1].isalnum()
+            fits = not negative and _run_around(text, at, separators)[0] == at
+        if fits and last:
+            _, stop, decimals = _run_around(text, end - 1, separators)
+            fits = end == stop or (decimals is not None and end >= decimals and re.fullmatch(r"\D?0*", text[end:stop]) is not None)
+        if fits:
+            return True
+        at = text.find(wanted, at + 1)
+    return False
+
+
 def _num(text, decimal=".", thousands=",", *, monetary=False):
     value = str(text)
     if monetary:

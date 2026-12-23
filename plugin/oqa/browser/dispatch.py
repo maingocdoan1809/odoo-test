@@ -201,4 +201,4 @@ def _expected(name, args):
         return args["contains"]
     if name.split(".")[1] in {"columns", "sorted", "choices", "state", "control", "page", "groups"}:
         return {k: v for k, v in args.items() if k != "op"}
-    return next((args[k] for k in ("equals", "n", "text", "contains", "matches", "empty") if k in args), None)
+    return next((args[k] for k in ("equals", "shown", "n", "text", "contains", "matches", "empty") if k in args), None)

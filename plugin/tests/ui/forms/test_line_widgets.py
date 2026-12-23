@@ -389,6 +389,7 @@ def test_expect_line_checks_the_named_cell_and_profile_numeric_format():
     from oqa.ui.data import Data
 
     o = Expects()
+    o.model = None
     o.form, o.rpc, o.shot, o._check = (MagicMock() for _ in range(4))
     o.rpc.user_context = {"lang": "fr_FR"}
     o.rpc.search_read.return_value = [{"decimal_point": ",", "thousands_sep": " "}]
