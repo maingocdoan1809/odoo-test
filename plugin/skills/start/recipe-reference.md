@@ -95,6 +95,8 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 | `read.count` | - | - | chỉ đọc |
 | `shot` | `caption` | - | chỉ đọc |
 | `look` | `ask` | - | chỉ đọc |
+| `playwright` | `code`, `why` | - | có thể ghi |
+| `expect.playwright` | `code`, `why` | `highlight` | chỉ đọc |
 | `sort` | `field` | `direction` | chỉ đọc |
 | `pager` | `first` | `last` | chỉ đọc |
 | `group_by` | `field` | - | chỉ đọc |
@@ -198,3 +200,12 @@ Ví dụ bước 1 yêu cầu mở form báo giá mới, nhập khách hàng và
 ```
 
 Dùng action và dữ liệu của testcase thực tế. Các bước trước bước cuối của script phải đủ lệnh và assertion tương ứng. AI tiếp tục từ bước cuối còn dang dở, hoặc từ bước kế tiếp nếu assertion của bước cuối đã chạy thành công. `handoff` phải có đủ các bước còn lại, mỗi bước một lý do. `true` chỉ dùng cho script đang soạn dở, `oqa analyze submit` không nhận. Không đặt `handoff` khi toàn bộ case đã kiểm tra xong.
+
+## Màn hình tự viết (client action)
+
+Màn hình dự án tự vẽ không có cấu trúc cố định, nên không có thao tác riêng cho nó. View chuẩn của Odoo vẫn dùng các thao tác ở trên. Với màn hình tự viết chỉ dùng hai lệnh, `code` là Python Playwright bất kỳ, chạy trên browser đang mở:
+
+- `playwright {"code": "page.locator('#g').click()\npage.get_by_role('menuitem', name='G1').click()", "why": "Chọn group G1"}`
+- `expect.playwright {"code": "expect(page.locator('.card').first).to_contain_text('0.4')", "why": "Thẻ trung vị hiện 0.4", "highlight": ".card"}`
+
+Trong `code` có `page`, `expect` và `cdp` (DevTools, ví dụ đổi timezone). Giá trị của dòng cuối là kết quả lệnh. `expect.playwright` FAIL khi `assert` hay `expect` không đạt, hoặc dòng cuối là `False`. Nó chỉ đọc, không bấm, không ghi. Code không được gọi RPC ghi dữ liệu Odoo. Được dùng CSS selector lấy từ `oqa browser map`. Cổng zoom, giờ máy: `page.set_viewport_size`, `page.clock.set_system_time`, `cdp.send("Emulation.setTimezoneOverride", ...)`; browser tự trả lại trước case sau, trừ giờ máy phải đặt lại trong `cleanup`.

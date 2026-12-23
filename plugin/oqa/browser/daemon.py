@@ -49,6 +49,9 @@ def serve(live, out: Path, name):
             state["stop"] = window_closed(live)
             if state["stop"]:
                 raise RuntimeError("the browser window was closed")
+            script = getattr(getattr(live, "o", None), "script", None)
+            if script:
+                script.restore()
             getattr(getattr(live, "o", None), "home_identity", lambda: None)()
             return {"reset": name}
         if method == "button_context":

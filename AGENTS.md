@@ -107,7 +107,7 @@ Lint: chạy `deslop-please --lang python --allow deslop.allow` từ gốc repo 
 - Odoo là bản người dùng đã cài: config `C:\Users\maido\odoo-dev\odoo.conf` (http_port 8069, Postgres 127.0.0.1:5432, data_dir `C:\Users\maido\odoo-dev\data`). Dùng các database có sẵn.
 - Không tạo, clone, copy, drop hay restore database hoặc filestore. Không dựng môi trường Odoo/Docker mới. Thiếu gì thì hỏi.
 - Mật khẩu chỉ nằm trong `secrets.json`, không vào log, journal, recipe hay báo cáo.
-- Script và recipe không chứa CSS selector, id kỹ thuật, số action, sleep hay giá trị của một lần chạy cụ thể. Locator theo role, label, text, tên field.
+- Script và recipe không chứa CSS selector, id kỹ thuật, số action, sleep hay giá trị của một lần chạy cụ thể. Locator theo role, label, text, tên field. Ngoại lệ: lệnh `playwright`, `expect.playwright` cho màn hình tự viết được dùng CSS selector lấy từ `oqa browser map`.
 - Mỗi bài học về Odoo vào code của tool kèm test, không chỉ viết vào prompt.
 - Dùng CLI đang điều phối công việc để phân tích, viết và sửa recipe.
 - Commit theo skill `odoo-commit-message-guidelines`, nội dung tiếng Việt.

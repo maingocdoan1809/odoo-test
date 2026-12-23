@@ -283,3 +283,10 @@ def test_a_cleanup_is_checked_like_the_script(cleanup, wrong):
     from oqa.recipe import check
     found = check._cleanup_problems(cleanup)
     assert (wrong in found[0]) if wrong else found == []
+
+
+def test_the_code_of_a_custom_screen_command_must_be_python():
+    ops.check_args("playwright", {"code": "page.locator('a').click()", "why": "clear the filters"})
+    assert ops.is_assertion("expect.playwright", {}) and not ops.is_assertion("playwright", {})
+    with pytest.raises(ValueError):
+        ops.check_args("expect.playwright", {"code": "page.(", "why": "broken code here"})

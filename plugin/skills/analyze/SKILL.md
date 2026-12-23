@@ -32,6 +32,12 @@ argument-hint: "<file.xlsx> --ws NAME [--agents 0|2|3]"
    - `"handoff": {"4": "<lý do>"}` giao hẳn từ bước đó cho AI bấm, chỉ khi không có thao tác tương ứng. "Chưa rõ", "phức tạp", "thiếu dữ liệu" không phải lý do.
    - Tiền đề cần bản ghi mà màn hình không tạo được (model chỉ đọc), hoặc màn hình cộng số liệu cả DB: khai báo khóa `data` trong recipe, xem mục "Dữ liệu cho case" của định dạng recipe. Không hỏi người dùng tự nạp, không viết script ngoài. Workspace chưa có `odoo_shell` thì hỏi đường dẫn Python, `odoo-bin` và file config rồi chạy `oqa workspace shell`.
    - Case đổi thứ dùng chung (cài đặt, ngôn ngữ, bộ lọc mặc định, số bản ghi của cả list) đặt `"alone": "<lý do>"` để chạy riêng, và trả lại như cũ trong khóa `"cleanup"`.
+   **Màn hình tự viết.** Trước khi viết script, hiểu bố cục màn hình trên trang thật:
+   - Mở browser, đi tới màn hình, chạy `oqa browser map`: mọi phần tử đáng đọc hoặc bấm được, kèm vị trí, thuộc tính, CSS selector, dữ liệu biểu đồ. Bấm mở combo, hộp thoại rồi `map` lại để thấy phần ẩn.
+   - Viết `playwright` cho thao tác và `expect.playwright` cho kỳ vọng, chọn selector bền nhất có trong `map` (id, name, role, chữ trước, class sau).
+   - Thử từng đoạn code khác loại bằng `oqa browser do playwright` trước khi nộp.
+   - `look` chỉ cho thứ code không đọc được (thẩm mỹ). Không `handoff`.
+
 6. `oqa analyze submit DRAFT --ws NAME`. Lệnh từ chối case thiếu script, script viết dở và bước giao cho AI mà không có lý do. Nó in số script chạy hết và số case cần AI: số cần AI cao thì soạn tiếp, đừng nộp cho xong. Lệnh trả mọi lỗi một lượt (quote không có trong ô, step chứa hai dòng đánh số, thiếu `expected_source`...). Sửa hết rồi gửi lại.
 7. `oqa analyze answers ID --ws NAME` cho biết người dùng đã trả lời câu nào và bỏ qua case nào (làm trên dashboard). Có thì phân tích lại theo đó rồi gửi lại cùng id.
 8. `oqa analyze show ID --ws NAME` để xem lại. Có case `needs_info` thì hỏi người dùng các câu trong `questions`, cập nhật rồi gửi lại.

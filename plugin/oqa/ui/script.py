@@ -1,0 +1,68 @@
+"""Screens a project draws itself have no fixed structure, so they get no fixed operations: a command carries Playwright code that
+runs on the page already open. Odoo's own views keep their operations."""
+import ast
+
+from .errors import ExpectFailed, ToolError
+
+
+def parse(code):
+    """(statements, last expression or None) of a block of Python. ValueError when it is not Python."""
+    if not isinstance(code, str) or not code.strip():
+        raise ValueError("playwright: code is Python that uses `page`")
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as error:
+        raise ValueError(f"playwright: line {error.lineno}: {error.msg}") from error
+    last = tree.body.pop() if isinstance(tree.body[-1], ast.Expr) else None
+    return tree, last and ast.Expression(last.value)
+
+
+class Script:
+    def __init__(self, o):
+        self.o = o
+        self._cdp, self._viewport = None, None
+
+    def _run(self, code, why):
+        """Run `code` with `page`, `expect` (Playwright's) and `cdp` (DevTools session of the page); the value of the last expression."""
+        from playwright.sync_api import Error, expect
+
+        if len(str(why).strip()) < 8:
+            raise ToolError("playwright: `why` says what the code does, in a sentence.")
+        page = self.o.page
+        self._viewport = self._viewport or page.viewport_size
+        self._cdp = self._cdp or page.context.new_cdp_session(page)
+        body, last = parse(code)
+        names = {"page": page, "expect": expect, "cdp": self._cdp}
+        self.o.log.setdefault("free", []).append({"action": "playwright", "why": why, "params": {"code": code},
+                                                  "step": (self.o.current or {}).get("n")})
+        try:
+            exec(compile(body, "<recipe>", "exec"), names)
+            return eval(compile(last, "<recipe>", "eval"), names) if last else None
+        except (AssertionError, ExpectFailed, Error):
+            raise
+        except Exception as error:
+            raise ToolError(f"playwright code failed: {type(error).__name__}: {error}", self.o.diagnose()) from error
+
+    def playwright(self, code, why):
+        value = self._run(code, why)
+        self.o.settle()
+        return value if isinstance(value, (str, int, float, bool, list, dict, type(None))) else str(value)
+
+    def expect_playwright(self, code, why, highlight=None):
+        """A check: it fails on a failed `assert` or `expect(...)`, or when the last expression is False. It only reads."""
+        try:
+            value = self._run(code, why)
+        except AssertionError as error:
+            raise ExpectFailed(f"{why}: {str(error)[:300] or 'assertion failed'}", why, str(error)[:300] or "assertion failed") from error
+        if value is False:
+            raise ExpectFailed(f"{why}: the check is False", why, False)
+        targets = [self.o.page.locator(highlight).first] if highlight else []
+        self.o._check("playwright", why, targets, expected=why)
+        return value if isinstance(value, (str, int, float, list, dict)) else why
+
+    def restore(self):
+        """Before the next case: the window and timezone of a normal machine."""
+        if self._cdp:
+            self._cdp.send("Emulation.setTimezoneOverride", {"timezoneId": ""})
+        if self._viewport and self.o.page.viewport_size != self._viewport:
+            self.o.page.set_viewport_size(self._viewport)

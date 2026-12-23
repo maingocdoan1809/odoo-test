@@ -2,6 +2,8 @@
 import os
 import re
 
+from ..ui.script import parse
+
 # op -> (required arguments, optional arguments)
 OPS = {
     "open": (("action",), ("record",)),
@@ -69,6 +71,9 @@ OPS = {
     "account": (("profile",), ()),
     "shot": (("caption",), ()),
     "look": (("ask",), ()),
+    # Screens a project draws itself: any Playwright code on the open page (ui/script.py).
+    "playwright": (("code", "why"), ()),
+    "expect.playwright": (("code", "why"), ("highlight",)),
 }
 RUN_KEY = "{run}"                                          # in any text argument: replaced by the key of the attempt, so names never repeat
 NUM_KEY = re.compile(r"\{num([+-]\d{1,2})?\}")            # a whole number of the attempt, for fields that hold a unique number: {num}, {num+3}, {num-1}
@@ -76,7 +81,7 @@ NO_WRITE = {"look", "read", "read.count", "shot", "tab", "search", "where", "fil
 SHOWS = {"back", "open", "menu", "new", "tab", "row.open"}         # may write by the rules of approval, but only move around
 # Doing one of these twice is not the same as doing it once: a second line, a second note, a second confirmation.
 ONCE = {"save", "click", "dialog.confirm", "dialog.click", "dialog.choose", "dialog.choose_many", "action-menu", "favorite.save", "favorite.delete", "press",
-        "row.click", "line.add", "line.remove", "upload", "chatter.note"}
+        "row.click", "line.add", "line.remove", "upload", "chatter.note", "playwright"}
 KEYS = ("Tab", "Shift+Tab", "Enter", "Escape")
 NUMBERS = ("first", "last", "times", "number", "total", "rows")
 BOOLEAN = {"exists", "enabled", "selected", "open_unique", "current_page", "expect_error", "empty", "confirm", "accepted", "default", "shared", "visible", "readonly", "required", "unique"}
@@ -152,6 +157,10 @@ def _is_domain(value):
 
 def check_new_args(op, args):
     """Arguments with a closed set of values: keys, sort directions, positions."""
+    if op in ("playwright", "expect.playwright"):
+        parse(args["code"])
+        if len(str(args["why"]).strip()) < 8:
+            raise ValueError(f"{op}: why says what the code does, in a sentence")
     if op == "press" and args["key"] not in KEYS:
         raise ValueError(f"press: key must be one of {', '.join(KEYS)}")
     if op == "account" and not (isinstance(args["profile"], str) and IDENT.fullmatch(args["profile"].replace("-", "_"))):

@@ -1,22 +1,19 @@
 ---
 slug: man-hinh-tu-viet
-scope: oqa survey, recipe
+scope: oqa analyze, recipe, ui
 updated: 2026-12-23
 ---
 
-# Màn hình tự viết: khảo sát trên trang thật, so bằng lệnh
+# Màn hình tự viết: một lệnh playwright, analyze khảo sát bố cục
 
-Doan chốt ngày 2026-12-23. Chưa làm. Thiết kế ở PLAN.md mục 10.3.
+Doan chốt ngày 2026-12-23, thay quyết định cùng ngày (thêm thao tác riêng cho từng loại widget). Đã làm. D0064 đã chạy lại bằng hai lệnh này ngày 2026-12-23.
 
 ## Đã chốt
 
-1. Sitemap có cả `ir.actions.client`. `oqa survey` với action này mở trang thật và lưu cây accessibility của Playwright, các khối chữ, ảnh.
-2. Mở rộng lệnh đang có thay vì đẻ thêm lệnh: `open` và `menu` mở được client action, `click` bấm được link và khối, `label.choose` chọn được SelectMenu của Odoo, `label.fill` nhập được ô ngày.
-3. Hai lệnh so mới: `expect.block` (chữ trong một khối, tìm theo tiêu đề) và `expect.color` (màu chữ hoặc nền).
-4. `oqa analyze submit` đối chiếu nhãn trong script với bản khảo sát, nhãn không có thì từ chối.
-5. `look` chỉ còn cho layout, biểu đồ, thứ không so bằng chữ và màu được. Ảnh được giao chấm ngay khi case xong, không đợi hết lượt.
-6. Analyze báo trước từng case: script chạy hết, cần AI, hay tool chưa làm được và vì sao.
+1. Không sinh nhiều tool cho màn hình custom. Chỉ `playwright` và `expect.playwright`, code tùy ý trên browser đang mở.
+2. Analyze phải nắm vị trí, thuộc tính, selector trước khi viết script, bằng `oqa browser map`.
+3. Code Odoo base không bị sửa vì màn hình custom. CSS selector được dùng trong hai lệnh này.
 
-**Why:** D0064 có 27/64 case phải nhờ AI và 151 ảnh chờ chấm, người dùng không thấy kết quả nào trong lúc chạy. Đã thử trên trang thật: chọn combo, bấm link, nhập ngày, bấm thẻ, đọc `0件 / 0件`, đọc màu đều được.
+**Why:** màn hình dashboard do người viết, không cố định selector hay cấu trúc. Thao tác viết theo một màn hình không dùng được cho màn hình khác và làm rối phần base.
 
-**How to apply:** Gotcha: combo của Odoo 19 trên màn hình tự viết là textbox có class `o_select_menu_input`, không phải `<select>` và không phải autocomplete. `sitemap.build` trước đây chỉ đọc `act_window`, nên tìm "SLO" không ra gì dù menu có thật. Màn hình tự viết không có `.o_action`, nên `menu` báo lỗi dù trang đã mở. Vẫn theo quy tắc không CSS selector trong recipe: định vị bằng vai trò, nhãn, chữ.
+**How to apply:** thiếu khả năng thì viết code trong recipe, không thêm lệnh. Gotcha từ D0064: nút ẩn đè lên canvas chặn `hover` (dùng `page.mouse.move`), một trang chỉ đặt timezone qua một CDP session (dùng `cdp` có sẵn), `data` nạp ngày giờ theo múi giờ người dùng, browser đang mở giữ code cũ.

@@ -358,3 +358,20 @@ def test_values_stay_on_their_line_when_tab_in_the_last_column_opens_the_next_on
     o.form.lines._fill("order_line", page.locator(".o_selected_row:visible"), {"discount": 10, "product_uom_qty": 3}, None, new=True)
     values = page.locator("tr").evaluate_all("rows => rows.map(r => [...r.querySelectorAll('input')].map(i => i.value))")
     assert values == [["3", "10"], ["0", "0"]]
+
+
+def test_a_custom_screen_takes_any_playwright_code_and_its_check_fails_on_a_wrong_value(page, tmp_path):
+    from oqa.ui.errors import ExpectFailed, ToolError
+    from oqa.ui.screen_map import screen_map
+    page.set_content('<div class="card"><h5>Median</h5><b>0.4</b></div><a href="#" onclick="document.title=\'cleared\'">Clear</a>')
+    o = odoo(page, tmp_path, None)
+    o.script.playwright("page.get_by_text('Clear').click()", "clear the filters")
+    assert page.title() == "cleared"
+    o.script.expect_playwright("expect(page.locator('b')).to_have_text('0.4')", "median is 0.4", highlight=".card")
+    for code in ("expect(page.locator('b')).to_have_text('9', timeout=200)", "page.locator('b').inner_text() == '9'", "assert False"):
+        with pytest.raises(ExpectFailed):
+            o.script.expect_playwright(code, "median is nine")
+    with pytest.raises(ToolError):
+        o.script.playwright("page.no_such_call()", "a mistake in the code")
+    found = {item.get("text"): item for item in screen_map(page)}
+    assert found["Clear"]["clickable"] and page.locator(found["0.4"]["css"]).inner_text() == "0.4"

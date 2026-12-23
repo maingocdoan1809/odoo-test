@@ -380,3 +380,7 @@ Lý do của từng quyết định nằm ở `wiki/`: `du-lieu-cho-case`, `man-
 4. 10.4. Xong khi cùng một analysis chạy đúng ở hai ngày khác nhau (test bằng mốc "hôm nay" giả).
 
 Mỗi bước có test riêng và một lần chạy trên Odoo thật.
+
+## 11. Màn hình tự viết: một công cụ
+
+Màn hình custom do người viết, không có selector hay cấu trúc cố định, nên tool không sinh thao tác riêng cho từng loại widget. Chỉ có `playwright` và `expect.playwright` (`ui/script.py`) chạy code tùy ý trên browser đang mở, cùng `oqa browser map` (`ui/screen_map.py`) để analyze nắm bố cục. Thay cho các lệnh `expect.block`, `expect.color`, `click {"block"}`, `label.fill {"position"}` ở mục 10.3. Code trong recipe chạy với quyền của người dùng máy đó, nên người duyệt recipe phải đọc được nó.

@@ -5,6 +5,7 @@ import json
 
 from ..errors import OqaError
 from ..recipe.calls import call_for
+from ..ui.screen_map import screen_map
 from ..recipe.ops import ONCE, may_write
 from ..ui import vocab
 from ..ui.errors import ANSWER_S, Blocked, ExpectFailed, ToolError
@@ -126,6 +127,8 @@ class Dispatcher:
                     value = self.snapshot.take(args.get("limit", 60)) | self._state()
                 elif command == "state":
                     value = self._state()
+                elif command == "map":
+                    value = screen_map(self.o.page)
                 elif command == "controls":
                     value = self._controls(args["field"])
                 elif name == "read":
@@ -197,6 +200,8 @@ def _expected(name, args):
         return {k: args[k] for k in ("contains", "absent", "count", "split", "header", "rows", "filename") if k in args}
     if name == "expect.record":
         return "present" if args.get("exists", True) else "absent"
+    if name == "expect.playwright":
+        return args["why"]
     if name == "expect.tooltip":
         return args["contains"]
     if name.split(".")[1] in {"columns", "sorted", "choices", "state", "control", "page", "groups"}:
