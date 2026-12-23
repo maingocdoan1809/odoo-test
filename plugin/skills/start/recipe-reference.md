@@ -95,7 +95,7 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 | `expect.groups` | `counts` | - | chỉ đọc |
 | `read.count` | - | - | chỉ đọc |
 | `shot` | `caption` | - | chỉ đọc |
-| `look` | `ask` | - | chỉ đọc |
+| `look` | `ask` | `full` | chỉ đọc |
 | `playwright` | `code`, `why` | - | có thể ghi |
 | `expect.playwright` | `code`, `why` | `highlight` | chỉ đọc |
 | `sort` | `field` | `direction` | chỉ đọc |
@@ -138,7 +138,7 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 - **Điều kiện nằm ở bản ghi mà list không hiện** (list Case mở từ dashboard, điều kiện nằm ở bản ghi SLA): dùng `expect.rpc`, không dùng `look`. `expect.rpc {"column": "sn_number", "model": "sn.task.sla", "domain": [["sn_has_breached", "=", true]], "field": "sn_task_number"}` đọc Odoo bằng RPC (chỉ đọc) rồi so đủ và đúng với cột `column` của list, và lưu ảnh ghi lại request, câu trả lời RPC. Domain dùng được `{month+0:first}`; giá trị cần tra trước (sys_id của một tên) viết `{"search": "<model>", "domain": [...], "field": "<field>"}`. List phải nằm trong một trang.
 - **`expect.rows`** chỉ dùng khi testcase kiểm tra kết quả của chính bộ lọc hay ô tìm kiếm. Bản ghi `{run}` phải `search` trước, script thiếu bước này bị từ chối.
 - **`row.open`, `row.select`** tự tìm theo tên khi dòng nằm ở trang khác và list chưa có từ khóa tìm.
-- **Nhìn bằng mắt**: `look {"ask": "Layout list có bị vỡ không?"}` chụp màn hình đang mở rồi chạy tiếp. Tính như một lệnh kiểm tra, phải có trong `expected`. Mở đúng chỗ cần nhìn trước, vì AI chỉ thấy ảnh, không bấm thêm được.
+- **Nhìn bằng mắt**: `look {"ask": "Layout list có bị vỡ không?"}` chụp màn hình đang mở rồi chạy tiếp. Câu hỏi về cả trang (layout khi zoom, phần phải cuộn) thì thêm `"full": true`: khung cuộn lớn nhất được cuộn và ghép thành một ảnh, không đổi kích thước cửa sổ. Tính như một lệnh kiểm tra, phải có trong `expected`. Mở đúng chỗ cần nhìn trước, vì AI chỉ thấy ảnh, không bấm thêm được.
 - **Kiểm tra cả danh sách**: `expect.columns {"labels": ["コード", "名称"]}` đúng tên và thứ tự cột. `expect.sorted {"field": "sequence"}` so giá trị thật, cần ít nhất 2 giá trị khác nhau. `expect.page {"first": 1, "last": 2, "total": 5}`. `expect.groups {"counts": {"手動": 5}}`. `expect.choices {"source": "filter", "contains": ["コード"]}` với `source` là `filter`, `group`, `export`, mặc định báo lỗi cả khi có label trùng.
 - **So giá trị hay so cách hiển thị**: mặc định dùng `equals`, tool so theo kiểu của field trong Odoo. Field số so theo giá trị: `900` khớp với `900.00`, `1500` khớp với `1.500,00` của user tiếng Việt. Field chữ so đúng từng chữ: mã `0900` không khớp với `900`. Field ngày nhận dạng năm trước (`2026-12-22`, `2026/12/22`) và tự đổi sang định dạng của user. Chỉ khi testcase hoặc BD **nói về cách hiển thị** (số lẻ, dấu phân cách, dạng ngày, ký hiệu tiền) mới dùng `expect.field {"name": "price_unit", "shown": "900"}`: tool so đúng từng chữ, `900.00` là FAIL. Chữ trong `shown` chép từ testcase hoặc BD, không lấy từ màn hình.
 - **Số trong `contains`, `absent`, `expect.text`**: không khớp với một phần của số dài hơn, tìm `900` không ra `1900` hay `1,900`, tìm `Total: 900` không ra `Total: 900,000`. Riêng `expect.field` với `contains` theo kiểu field: field số so cả số, field chữ tìm như chuỗi thường nên `900` có trong `1900`, cần chặt thì dùng `equals`. Với `matches` thì tự viết đủ `^` và `$`.

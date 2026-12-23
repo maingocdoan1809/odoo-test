@@ -56,9 +56,9 @@ class DaemonExecutor:
         except (OqaError, OSError):
             return None  # Missing screen information always means using the original recipe.
 
-    def snapshot(self, name):
+    def snapshot(self, name, full=False):
         try:
-            path = client.call(self.name, "capture", {"name": name})["path"]
+            path = client.call(self.name, "capture", {"name": name, "full": full})["path"]
         except (OqaError, OSError):
             return ""
         return self.inside(path)
