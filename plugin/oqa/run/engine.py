@@ -22,6 +22,7 @@ RUNNING, PAUSED, PASS, FAIL, BLOCKED, STOPPED = "RUNNING", "PAUSED", "PASS", "FA
 REPEATABLE = {"open", "menu", "reload"}                      # only show a screen: a slow Odoo gets a second chance
 
 
+FILLS = {"set", "line.set", "label.fill", "label.choose"}     # type into a field: the screen stays the same
 LOOK = "LOOK"                                                 # step status: the picture is taken, the AI has not judged it yet
 
 
@@ -33,7 +34,7 @@ def attempt_number(slot):
 def new_state(slot=1):
     """`slot` is the browser of the case. It is part of the run key, so two cases that start in the same second do not share names."""
     return {"status": RUNNING, "reason": "", "browser": slot, "run_key": time.strftime("%m%d%H%M%S") + str(slot), "num": attempt_number(slot), "cursor": 0, "outputs": {}, "steps": {}, "patches": {},
-            "repairs": {}, "writes_locked": False, "paused": None}
+            "repairs": {}, "writes_locked": False, "paused": None, "clicked": {}, "closed": None}
 
 
 def result_of(case, state):
@@ -67,7 +68,6 @@ class CaseRun:
         self.button_fixes = button_fixes
         self.checks = {e["check"]: e["step"] for e in recipe["expected"]}
         self.analysis_steps = {s["n"]: s for s in case["steps"]}
-        self.clicked = {}                                      # step -> the picture that outlines what its last action used
 
     def step(self, n):
         return self.state["steps"].setdefault(str(n), {
@@ -80,15 +80,24 @@ class CaseRun:
         return {**base, "args": args}
 
     def resume(self, patch):
-        """Apply the repair the agent wrote for the paused command. Raises ValueError when it is not allowed."""
+        """Apply the repair the agent wrote for the paused command. Raises ValueError when it is not allowed. None: the correction of another
+        case fits, and `run` applies it."""
         paused = self.state["paused"]
         if not paused:
             raise ValueError("this case is not waiting for a repair")
+        if patch is None:
+            self.state.update(paused=None, status=RUNNING)
+            return self.save()
+        if repair.retries(patch):
+            self.journal.add("retry", case=self.case["id"], command=paused["command"])
+            self.state["repairs"][paused["command"]] = self.state["repairs"].get(paused["command"], 0) + 1
+            self.state.update(paused=None, status=RUNNING)
+            return self.save()
         if repair.restarts(self.state, patch):                # the script itself may have been corrected and approved meanwhile
             stuck = paused["command"]
             self.journal.add("restart", case=self.case["id"], reason="the agent prepared the data or corrected the script", command=stuck)
             self.state["repairs"][stuck] = self.state["repairs"].get(stuck, 0) + 1
-            self.state.update(paused=None, status=RUNNING, cursor=0, steps={}, outputs={})
+            self.state.update(paused=None, status=RUNNING, cursor=0, steps={}, outputs={}, clicked={}, closed=None)
             return self.save()
         command = next((c for c in map(self.command, range(len(self.commands))) if c["id"] == paused["command"]), None)
         if command is None:
@@ -116,9 +125,9 @@ class CaseRun:
                 last = "sent" if row["event"] == "intent" else row["status"] if row["event"] == "result" else last
         return command if last in ("sent", "ok", "unknown") else None
 
-    def hold(self, command) -> dict:
-        """Hand the case over at a command an earlier run sent without learning what it did."""
-        _, reason = self.effect_unknown(command, "the run ended while this command was being carried out")
+    def hold(self, command, why) -> dict:
+        """Hand the case over at a command nobody can send again safely."""
+        _, reason = self.effect_unknown(command, why)
         self.state.update(status=PAUSED, reason=reason)
         self.save()
         return self.result()
@@ -167,8 +176,10 @@ class CaseRun:
                 return self.finish(STOPPED, "stopped by the user")
             index = self.state["cursor"]
             command = self.command(index)
-            if index and self.commands[index - 1]["step"] != command["step"]:
-                self.close_step(self.commands[index - 1]["step"])
+            before = self.commands[index - 1]["step"] if index else command["step"]
+            if before != command["step"] and self.state.get("closed") != before:       # once: the AI may have moved the screen since
+                self.close_step(before)
+                self.state["closed"] = before
             fix = None
             if command["id"] in self.state["patches"]:
                 fix = repair.button_fix(self.executor, self.commands[index], command["args"], self.case["id"])
@@ -223,12 +234,11 @@ class CaseRun:
             step["status"] = outcome if outcome != PASS or step["expected"] else "DONE"
         if step["expected"] and step["status"] in (PASS, FAIL):
             step["judged_by"] = "tool"
-        clicked = self.clicked.pop(n, None)
+        clicked = self.state.setdefault("clicked", {}).pop(str(n), [])
         judged = outcome != BLOCKED and any(c["id"] in self.checks or c["op"] == "look" for c in step["commands"])
         if judged and step["shots"] and not (outcome == FAIL and step["commands"][-1]["id"] not in self.checks):
             return                                             # its pictures were taken when it was judged: the screen may have moved on since
-        if clicked:
-            step["shots"].append(clicked)
+        step["shots"] += [c["shot"] for c in clicked if c["shot"] not in step["shots"]]
         step["shots"].append(self.picture_of(n))
 
     def picture_of(self, n):
@@ -236,10 +246,14 @@ class CaseRun:
         return self.executor.snapshot(f"{self.case['id']}/step-{n}-{len(self.step(n)['shots']) + 1}")
 
     def keep_picture(self, step, command, result):
-        """A check is proven by the picture taken while it compared, with the value outlined. An action keeps the last control it used."""
+        """A check is proven by the picture taken while it compared, with the value outlined. Every control an action
+        used is kept, in order, so a reader sees how one screen led to the next. Of fields filled one after the other only the last."""
         if command["id"] not in self.checks:
-            if result.get("shot") or command["op"] not in (*ops.READS, "shot"):       # an earlier action says nothing about this one
-                self.clicked[step["n"]] = result.get("shot")
+            kept, fills = self.state.setdefault("clicked", {}).setdefault(str(step["n"]), []), command["op"] in FILLS
+            if fills and kept and kept[-1]["fills"]:
+                kept.pop()
+            if result.get("shot"):
+                kept.append({"shot": result["shot"], "fills": fills})
         elif result["status"] in ("ok", "mismatch", "refused"):
             shot = result.get("shot") or self.picture_of(step["n"])
             if shot not in step["shots"]:

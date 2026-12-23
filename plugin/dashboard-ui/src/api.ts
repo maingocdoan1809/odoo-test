@@ -1,6 +1,6 @@
 // The server's JSON API (plugin/oqa/dashboard/app.py): one fetch helper, polling hooks and the actions the buttons call.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { AnalysisDetail, Job, Overview, RequestInfo, SessionDetail } from './model';
+import type { AnalysisDetail, Job, Overview, RequestInfo, SessionDetail, Storage } from './model';
 
 export class ApiError extends Error {}
 export const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);
@@ -26,6 +26,9 @@ export const useSession=(id:string|undefined,fast:boolean)=>useQuery({queryKey:[
 export const useAnalysis=(workspace:string|undefined,id:string|undefined)=>useQuery({queryKey:['analysis',workspace,id],enabled:Boolean(workspace&&id),
  queryFn:()=>call<AnalysisDetail>('analyses/'+workspace+'/'+id),refetchInterval:3000,retry:false});
 
+// Every file is measured, so this is read when the page opens and after a change, not polled.
+export const useStorage=()=>useQuery({queryKey:['storage'],queryFn:()=>call<Storage>('storage'),retry:false,refetchOnWindowFocus:false});
+
 export const evidenceUrl=(session:string,path:string)=>'api/sessions/'+session+'/file?path='+encodeURIComponent(path);
 export const liveUrl=(session:string,caseId:string)=>'api/sessions/'+session+'/live.png?case='+encodeURIComponent(caseId);
 export const reportUrl=(session:string)=>'api/sessions/'+session+'/report.xlsx';
@@ -45,6 +48,15 @@ export const actions={
  sendFeedback:(workspace:string,analysis:string,answers:{case:string;question:string;ref:string;answer:string}[],skipped:string[])=>post<RequestInfo>('analyses/'+workspace+'/'+analysis+'/answers',{answers,skipped}),
  openSession:(workspace:string,analysis:string)=>post<{session:string;created:boolean}>('analyses/'+workspace+'/'+analysis+'/session'),
  confirm:(session:string,cases:string[])=>post<{confirmed:string[]}>('sessions/'+session+'/confirm',{cases}),
+ deleteSession:(id:string)=>post<{deleted:string;bytes:number}>('sessions/'+id+'/delete'),
+ // The report as a file on the user's disk. It ends when the file is complete: from then on the session may be deleted.
+ downloadReport:async(id:string,name:string)=>{
+  const response=await fetch(reportUrl(id));
+  if(!response.ok)throw new ApiError((await response.json().catch(()=>({}))).error??response.statusText);
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(await response.blob());link.download=name;link.click();
+  window.setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+ },
  job:(id:string)=>call<Job>('jobs/'+id),
 };
 // A request just made shows at once, without waiting for the next poll.

@@ -22,6 +22,7 @@ import { Home } from './screens/home';
 import { AnalyzeView } from './screens/plan';
 import { Report } from './screens/report';
 import { Empty } from './screens/shared';
+import { StorageView } from './screens/storage';
 import { NewWorkspace, WorkspaceView } from './screens/workspace';
 import { theme } from './ui';
 import { ToolbarSelect } from './toolbar-select';
@@ -45,7 +46,7 @@ function stepFor(phase:Phase):Step{
  return phase==='done'?'report':'run';
 }
 const path={
- home:'/',new:'/new',workspace:(ws:string)=>'/w/'+ws,analysis:(ws:string,id:string)=>'/w/'+ws+'/a/'+id,
+ home:'/',new:'/new',storage:'/storage',workspace:(ws:string)=>'/w/'+ws,analysis:(ws:string,id:string)=>'/w/'+ws+'/a/'+id,
  session:(ws:string,sid:string,step:string)=>'/w/'+ws+'/s/'+sid+'/'+step,
 };
 type HeaderProps={step:Step|null;workspace?:WorkspaceInfo;workspaces:WorkspaceInfo[];sessionId?:string;done:Step[];agent:Overview['agent'];waiting:number;
@@ -74,6 +75,7 @@ function App(){
  const [,navigate]=useLocation();
  const [isHome]=useRoute('/');
  const [isNew]=useRoute('/new');
+ const [isStorage]=useRoute('/storage');
  const [,workspaceParams]=useRoute('/w/:ws');
  const [,analysisParams]=useRoute('/w/:ws/a/:aid');
  const [,sessionParams]=useRoute('/w/:ws/s/:sid/:step');
@@ -138,7 +140,8 @@ function App(){
  let screen;
  if(overview.isError)screen=<Alert severity="error">Không kết nối được máy chủ dashboard. Chạy lại <code>oqa dashboard</code>.</Alert>;
  else if(!data)screen=<p className="panel">Đang tải.</p>;
- else if(isHome||(!isNew&&!wsName))screen=<Home workspaces={workspaces} onCreate={()=>go(path.new)} onOpen={openWorkspace}/>;
+ else if(isStorage)screen=<StorageView onBack={()=>go(path.home)} onOpen={openWorkspace} onNotice={setNotice}/>;
+ else if(isHome||(!isNew&&!wsName))screen=<Home onStorage={()=>go(path.storage)} workspaces={workspaces} onCreate={()=>go(path.new)} onOpen={openWorkspace}/>;
  else if(isNew)screen=<NewWorkspace onBack={()=>go(path.home)} onOpen={name=>go(path.workspace(name))}/>;
  else if(!workspace)screen=<Empty title="Workspace" text={'Không có workspace '+wsName+'.'} command="oqa workspace list" onCopy={copy}/>;
  else if(analysisParams)screen=<AnalyzeView key={analysisParams.aid} workspace={workspace} detail={analysis} requests={requests} agent={agentReady} onCopy={copy} onSession={id=>openWorkspace(workspace.name,id)} onRun={id=>go(path.session(workspace.name,id,'run'))}/>;

@@ -196,6 +196,22 @@ details[open]>summary>.chevron{transform:rotate(45deg)}
 .design-pages{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:12px}
 .connection-form .MuiAlert-root,.connection-form .toolbar{grid-column:1/-1}
 
+/* ---- storage: what each workspace takes, then every session ---- */
+.space-row{display:grid;grid-template-columns:minmax(120px,240px) minmax(0,1fr) 84px;align-items:center;gap:12px}
+.space-row span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+.space-row b,.stored-size{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.space-row .MuiLinearProgress-root{height:10px;border-radius:99px;background:var(--high)}
+.storage-list{gap:0!important;margin-top:var(--gap)}
+.storage-tools{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0}
+.stored{display:grid;grid-template-columns:40px minmax(0,1.6fr) minmax(0,1fr) 130px 76px 232px;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+.stored .MuiCheckbox-root{padding:8px}
+.stored-name{display:grid;min-width:0}
+.stored-actions{justify-content:flex-end}
+.MuiButtonBase-root.stored-open{justify-content:flex-start;font:inherit;font-weight:700;text-align:left;border-radius:6px;overflow-wrap:anywhere}
+.stored-open:hover{text-decoration:underline}
+.stored-workspace{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.delete-list{margin:8px 0;padding-left:18px;max-height:240px;overflow:auto}
+
 /* ---- analyze: a side column only when something needs the user ---- */
 .plan-grid{display:grid;gap:var(--gap);align-items:start;grid-template-columns:minmax(0,1fr)}
 .plan-grid:has(>.plan-aside:not(:empty)){grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr)}
@@ -316,6 +332,12 @@ details[open]>summary>.chevron{transform:rotate(45deg)}
  .case-row:not(:has(>.MuiCheckbox-root)){grid-template-columns:minmax(0,1fr)}
  .case-row>.MuiButton-root{justify-self:end;margin-top:0}
  .step-body{padding-left:12px}
+ .stored{grid-template-columns:40px minmax(0,1fr) auto;gap:4px 8px}
+ .stored-workspace,.stored .state-chip{grid-column:2}
+ .stored-size{grid-column:3;grid-row:1}
+ .stored-actions{grid-column:2/-1;flex-wrap:wrap;justify-content:flex-start}
+ .space-row{grid-template-columns:minmax(0,1fr) 84px}
+ .space-row .MuiLinearProgress-root{grid-column:1/-1;grid-row:2}
  .MuiButtonBase-root.workspace-session-row{grid-template-columns:minmax(0,1fr) auto}
  .workspace-session-row>small{grid-column:1/-1;grid-row:2}
  .MuiFab-root.chat-button,.MuiPaper-root.chat-panel{right:16px;bottom:16px}

@@ -10,15 +10,17 @@ argument-hint: "<session_id> [--case CASE] [--resume | --rerun | --stop]"
 
 ## Chạy
 
-`oqa run SESSION`. Mặc định mở cửa sổ Chromium phóng to vừa màn hình để người dùng xem, và mở một tab màn hình lệnh trực tiếp (từng lệnh với input, output, thời gian, ảnh). `--headless` tắt cửa sổ, `--parallel N` đặt số browser chạy cùng lúc (mặc định 3, `1` để chạy lần lượt), `--no-live` tắt tab xem. Lệnh có thể chạy lâu, chạy ở nền nếu cần.
+`oqa run SESSION`. Mặc định mở cửa sổ Chromium phóng to vừa màn hình để người dùng xem, và mở một tab màn hình lệnh trực tiếp (từng lệnh với input, output, thời gian, ảnh). `--headless` tắt cửa sổ, `--parallel N` đặt số browser chạy cùng lúc (mặc định 3, `1` để chạy lần lượt), `--no-live` tắt tab xem. Lệnh có thể chạy lâu.
+
+**Để sửa case ngay lúc vướng:** nghe dashboard trước (mục 2 của `/odoo-test:dashboard`), rồi chạy `oqa run SESSION --wait-ai` **ở nền**. Case vướng thì yêu cầu `repair` đến ngay, các case khác vẫn chạy. Không chạy `--wait-ai` ở foreground: lệnh đợi bạn, còn bạn đợi lệnh.
 
 Trên dashboard (`/odoo-test:dashboard`) nút Chạy test làm đúng việc này, kèm ảnh trực tiếp và từng lệnh theo từng bước.
 
-Mã thoát: 0 tất cả PASS, 10 có case FAIL, 11 có case BLOCKED hoặc bị dừng, 12 các case đã chạy đều PASS nhưng còn case bị từ chối vì recipe đổi sau khi duyệt, 20 tạm dừng (chờ sửa lệnh hoặc chờ AI điều khiển case chưa có script).
+Mã thoát: 0 tất cả PASS, 10 có case FAIL, 11 có case BLOCKED hoặc bị dừng, 12 các case đã chạy đều PASS nhưng còn case bị từ chối vì recipe đổi sau khi duyệt, 20 còn case chờ AI mà không có agent nào đang nghe, hoặc còn ảnh chờ chấm.
 
 ## Chạy song song
 
-Browser chính (có cửa sổ) nhận case theo thứ tự trong file. Các browser phụ chạy ẩn và chỉ nhận case có đủ script, không `handoff`, đồng thời không ghi dữ liệu hoặc đặt tên bản ghi bằng `{run}`. Case còn lại chạy lần lượt trên browser chính. Case tạm dừng giữ browser của nó, các case khác vẫn chạy hết rồi lệnh mới thoát với mã 20. Có nhiều case tạm dừng thì sửa từng case, mỗi lần gọi `--resume`. Bộ case có thay đổi cài đặt chung của Odoo thì dùng `--parallel 1`.
+Browser chính (có cửa sổ) nhận case theo thứ tự trong file. Các browser phụ chạy ẩn và chỉ nhận case có đủ script, không `handoff`, đồng thời không ghi dữ liệu hoặc đặt tên bản ghi bằng `{run}`. Case còn lại chạy lần lượt trên browser chính. Case vướng giữ browser của nó (tối đa 5 browser), các case khác chạy tiếp trên browser khác. Case vướng cùng một nút đợi case đầu tiên: sửa đúng thì các case sau dùng luôn, không hỏi lại. Bộ case có thay đổi cài đặt chung của Odoo thì dùng `--parallel 1`.
 
 ## Case chưa có script (AI tự điều khiển)
 
@@ -33,16 +35,17 @@ Khi `repair/CASE.request.json` có `mode: drive`, AI điều khiển trình duy�
 6. Ghi file JSON `{"steps": [{"n": 1, "status": "PASS|FAIL|BLOCKED", "actual": "<đọc từ màn hình>", "shots": ["evidence/..."]}], "reason": ""}` đủ các bước trong `remaining` (nếu thiếu danh sách thì ghi mọi bước của case), rồi `oqa run SESSION --case CASE --record FILE`.
 7. Với yêu cầu dashboard, sau khi ghi thành công gọi `oqa dashboard done ID`. Dashboard tự chuyển sang case tiếp theo hoặc kết thúc. Nếu chạy bằng chat, gọi lại `oqa run SESSION` và giữ `--case CASE` nếu người dùng chỉ chọn một case.
 
-## Tạm dừng (mã 20)
+## Case vướng (yêu cầu `repair`, hoặc mã 20)
 
-Một lệnh không tìm thấy control (đã thử lại một lần) thì case dừng, browser vẫn mở. Lệnh in đường dẫn `repair/CASE.request.json`: lệnh bị vướng, lỗi, danh sách control đang hiện và ảnh.
+Một lệnh không tìm thấy control (đã thử lại một lần) thì case đó dừng, browser giữ nguyên màn hình, các case khác chạy tiếp. `repair/CASE.request.json` có lệnh bị vướng, lỗi, danh sách control đang hiện, ảnh, và `browser` là tên browser đang giữ màn hình đó. `browser` rỗng thì chỉ còn ảnh, case sẽ chạy lại từ đầu sau khi sửa.
 
 1. Đọc request và ảnh. Tìm control đúng trong danh sách.
 2. Ghi `repair/CASE.patch.json` dạng `{"args": {...}}` với **toàn bộ args mới** của lệnh đó. Chỉ được đổi tham số định vị: `name`, `label`, `text`, `field`, `section`, `control`, `option`, `row`, `notebook`, `path`, `action`, `model`.
-   Control không có vì **thiếu dữ liệu** (ví dụ list 0 dòng nên không có thanh phân trang): tạo dữ liệu bằng browser khác (`oqa browser open --headless`), rồi ghi `{"restart": true}`. Case chạy lại từ đầu với cùng khóa `{run}` (`run_key` trong `run-state/CASE.json`). Case đã lưu gì đó thì không chạy lại kiểu này được.
+   **Màn hình chưa tới đúng chỗ** (hộp thoại che, thiếu một bước mở): làm bước đó ngay trên browser đang giữ bằng `oqa browser do ... --name BROWSER`, rồi ghi `{"retry": true}`. Script thử lại đúng lệnh đó và đi tiếp. Không làm hộ chính lệnh bị vướng, vì script sẽ làm lại nó.
+   Control không có vì **thiếu dữ liệu** (ví dụ list 0 dòng nên không có thanh phân trang): tạo dữ liệu bằng browser khác (`oqa browser open --headless`), rồi ghi `{"restart": true}`. Case chạy lại từ đầu, case dùng `{run}` thì có tên dữ liệu mới. Case không dùng `{run}` mà đã ghi dữ liệu thì không chạy lại kiểu này được. Chỉ dùng khi không làm bù trên màn hình đang giữ được.
    **Script sai hoặc thiếu bước** (thiếu search, thiếu mở menu, hộp thoại chưa đóng): sửa `recipes/CASE.json` của phiên, dùng `id` mới cho lệnh mới, giữ nguyên điều testcase yêu cầu. Rồi `oqa recipe approve SESSION --case CASE` và ghi `{"restart": true}`. Cùng lỗi có ở case khác chưa chạy thì sửa luôn các case đó.
 3. Không được đổi giá trị, kết quả mong đợi hay thêm lệnh. Assertion không sửa được: đó là kết quả đã duyệt.
-4. Yêu cầu đến từ dashboard thì `oqa dashboard done ID`, phiên tự chạy tiếp. Chạy bằng chat thì `oqa run SESSION --resume`. Patch sai bị từ chối kèm lý do ở `repair/CASE.rejected.json`. Tối đa 2 lần sửa mỗi lệnh, sau đó case BLOCKED.
+4. Có yêu cầu thì `oqa dashboard done ID`, case tự làm tiếp từ lệnh đó. Không gọi `oqa run` khi phiên đang chạy, lệnh sẽ bị từ chối. Phiên đã thoát với mã 20 và không có yêu cầu nào thì `oqa run SESSION --resume`. Patch sai bị từ chối kèm lý do ở `repair/CASE.rejected.json`. Tối đa 2 lần sửa mỗi lệnh, sau đó case BLOCKED.
 
 Với `click` và `dialog.click`, ưu tiên sửa bằng tên kỹ thuật ổn định hoặc đúng nhãn trên màn hình. Sau khi case PASS, runner tự dùng lại cách sửa cho các case cùng phiên có cùng lỗi nếu đúng màn hình, nút cũ không có và chỉ một nút thay thế khớp. Xem sự kiện `patch-reused` trong `journal.jsonl` để biết case nguồn. Giữ nguyên recipe đã duyệt và mọi kỳ vọng, kể cả khi testcase kiểm tra chính tả của nhãn.
 
@@ -63,7 +66,7 @@ Script chụp ảnh ở bước phải nhìn bằng mắt rồi chạy tiếp, k
 2. Mở từng ảnh, so với kỳ vọng. Ghi `[{"case": "TC-1", "step": 3, "status": "PASS|FAIL|BLOCKED", "actual": "<ảnh cho thấy gì>"}]`. Ảnh không cho thấy điều cần biết thì `BLOCKED`, không đoán.
 3. `oqa run SESSION --judge FILE`, rồi `oqa dashboard done ID`.
 
-Case vướng một lệnh mà script chạy lại được thì được để sang một bên (`aside`), browser đi làm case khác. Sửa theo ảnh và danh sách control trong request, hoặc mở browser riêng để xem. Case đó chạy lại từ đầu với dữ liệu mới.
+Case có `aside` trong request đã nhường browser (đã đủ 5 browser bị giữ, script có `cleanup`, hoặc Odoo không trả lời sau 3 lần). Sửa theo ảnh và danh sách control, hoặc mở browser riêng để xem. Case đó chạy lại từ đầu với dữ liệu mới.
 
 ## Kết quả
 

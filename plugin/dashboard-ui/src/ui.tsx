@@ -13,6 +13,8 @@ import PauseRounded from '@mui/icons-material/PauseRounded';
 import HelpRounded from '@mui/icons-material/HelpRounded';
 import ChevronLeftRounded from '@mui/icons-material/ChevronLeftRounded';
 import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
+import FirstPageRounded from '@mui/icons-material/FirstPageRounded';
+import LastPageRounded from '@mui/icons-material/LastPageRounded';
 import OpenInFullRounded from '@mui/icons-material/OpenInFullRounded';
 import FullscreenExitRounded from '@mui/icons-material/FullscreenExitRounded';
 import FiberManualRecordRounded from '@mui/icons-material/FiberManualRecordRounded';
@@ -95,10 +97,11 @@ export function Evidence({title,items,index,live=false,onIndex,onOpen}:{
    </button>
    <ShotAbout shot={shot}/>
    <div className="evidence-meta"><span aria-live={live?'polite':'off'}><code>{shot.label}</code><small>{latest?'Mới nhất':'Ảnh trước'} · {at+1}/{items.length}</small></span><div className="cluster">
+    <IconButton size="small" aria-label="Về ảnh đầu tiên" title="Ảnh đầu tiên" disabled={at===0} onClick={()=>onIndex(0)}><FirstPageRounded fontSize="small"/></IconButton>
     <IconButton size="small" aria-label="Ảnh bằng chứng trước" disabled={at===0} onClick={()=>onIndex(at-1)}><ChevronLeftRounded fontSize="small"/></IconButton>
     <IconButton size="small" aria-label="Ảnh bằng chứng sau" disabled={latest} onClick={()=>onIndex(at+1)}><ChevronRightRounded fontSize="small"/></IconButton>
+    <IconButton size="small" aria-label="Về ảnh mới nhất" title="Ảnh mới nhất" disabled={latest} onClick={()=>onIndex(items.length-1)}><LastPageRounded fontSize="small"/></IconButton>
    </div></div>
-   {!latest&&<Control size="small" onClick={()=>onIndex(items.length-1)}>Về ảnh mới nhất</Control>}
   </>:<div className="evidence-null">{live?'Đang chờ ảnh đầu tiên của case.':'Chưa có ảnh cho case này.'}</div>}
  </section>;
 }
@@ -117,10 +120,12 @@ export function Gallery({photo,onChange,onClose}:{photo:Photo|null;onChange:(pho
  const move=(delta:number)=>{
   if(photo)onChange({...photo,index:(photo.index+delta+photo.items.length)%photo.items.length});
  };
+ const jump=(index:number)=>{if(photo)onChange({...photo,index})};
  const shot=photo?.items[photo.index];
  return <Dialog open={open} onClose={onClose} fullScreen aria-labelledby="gallery-title"
   slotProps={{paper:{className:'gallery-paper',onKeyDown:(event:KeyboardEvent<HTMLElement>)=>{
    if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();move(event.key==='ArrowLeft'?-1:1)}
+   if(photo&&(event.key==='Home'||event.key==='End')){event.preventDefault();jump(event.key==='Home'?0:photo.items.length-1)}
   }}}}>
   {photo&&shot&&<>
    <DialogTitle id="gallery-title" sx={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:1}}>
@@ -128,9 +133,11 @@ export function Gallery({photo,onChange,onClose}:{photo:Photo|null;onChange:(pho
    </DialogTitle>
    <DialogContent className="gallery-content"><ShotImage className="gallery-img" shot={shot} alt={shot.label}/></DialogContent>
    <DialogActions sx={{justifyContent:'space-between',px:3,pb:2}}>
-    <IconButton onClick={()=>move(-1)} disabled={photo.items.length<2} aria-label="Ảnh trước"><ChevronLeftRounded/></IconButton>
+    <div className="cluster"><IconButton onClick={()=>jump(0)} disabled={photo.index===0} aria-label="Ảnh đầu tiên" title="Ảnh đầu tiên (Home)"><FirstPageRounded/></IconButton>
+     <IconButton onClick={()=>move(-1)} disabled={photo.items.length<2} aria-label="Ảnh trước"><ChevronLeftRounded/></IconButton></div>
     <div className="gallery-about"><ShotAbout shot={shot}/><code>{shot.label} · {photo.index+1}/{photo.items.length}</code></div>
-    <IconButton onClick={()=>move(1)} disabled={photo.items.length<2} aria-label="Ảnh sau"><ChevronRightRounded/></IconButton>
+    <div className="cluster"><IconButton onClick={()=>move(1)} disabled={photo.items.length<2} aria-label="Ảnh sau"><ChevronRightRounded/></IconButton>
+     <IconButton onClick={()=>jump(photo.items.length-1)} disabled={photo.index===photo.items.length-1} aria-label="Ảnh cuối cùng" title="Ảnh cuối cùng (End)"><LastPageRounded/></IconButton></div>
    </DialogActions>
   </>}
  </Dialog>;

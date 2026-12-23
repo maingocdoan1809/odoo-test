@@ -24,9 +24,38 @@ def test_a_check_keeps_the_picture_it_outlined_and_an_action_the_control_and_the
     assert shots(tmp_path, script, actions) == [["outlined.png"], ["clicked.png", "evidence/TC-1/step-2-2.png"]]
 
 
-def test_a_step_never_shows_the_control_of_an_action_before_its_last_one(tmp_path):
-    recipe = {"expected": [], "commands": [{"id": "c1", "step": 1, "op": "save", "args": {}}, {"id": "c2", "step": 1, "op": "open", "args": {}}]}
-    assert shots(tmp_path, {"c1": {"status": "ok", "shot": "saved.png"}}, recipe) == [["evidence/TC-1/step-1-1.png"]]
+def acts(*ops):
+    return {"expected": [], "commands": [{"id": f"c{i}", "step": 1, "op": op, "args": {}} for i, op in enumerate(ops, 1)]}
+
+
+def test_a_step_shows_every_button_it_used_and_of_the_fields_it_filled_the_last(tmp_path):
+    script = {f"c{i}": {"status": "ok", "shot": f"{i}.png"} for i in range(1, 7)}
+    after = "evidence/TC-1/step-1-{}.png"
+    assert shots(tmp_path, script, acts("new", "set", "set", "set", "save")) == [["1.png", "4.png", "5.png", after.format(4)]]
+    assert shots(tmp_path, {"c1": script["c1"]}, acts("save", "open")) == [["1.png", after.format(2)]]            # an action without a picture adds none
+    assert shots(tmp_path, {"c1": script["c1"]}, acts("set", "set")) == [[after.format(1)]]                      # nor does it borrow the one before
+
+
+def test_a_case_that_waited_for_the_ai_keeps_the_pictures_of_before(tmp_path):
+    state = engine.new_state()
+    script = {"c1": {"status": "ok", "shot": "new.png"}, "c2": {"status": "locator", "message": "gone"}}
+    executor, journal = FakeExecutor(script), Journal(tmp_path / "j.jsonl")
+    assert engine.CaseRun(CASE, acts("new", "save"), executor, journal, state, lambda: None).run()["status"] == "PAUSED"
+    executor.script["c2"] = {"status": "ok", "shot": "saved.png"}
+    again = engine.CaseRun(CASE, acts("new", "save"), executor, journal, state, lambda: None)
+    again.resume({"retry": True})
+    assert again.run()["steps"][0]["shots"][:2] == ["new.png", "saved.png"]
+
+
+def test_a_step_that_was_done_before_the_ai_came_is_not_pictured_again(tmp_path):
+    state = engine.new_state()
+    recipe = {"expected": [], "commands": [{"id": "c1", "step": 1, "op": "open", "args": {}}, {"id": "c2", "step": 2, "op": "click", "args": {"label": "x"}}]}
+    executor, journal = FakeExecutor({"c2": {"status": "locator", "message": "gone"}}), Journal(tmp_path / "j.jsonl")
+    engine.CaseRun(CASE, recipe, executor, journal, state, lambda: None).run()
+    executor.script.clear()
+    again = engine.CaseRun(CASE, recipe, executor, journal, state, lambda: None)
+    again.resume({"retry": True})
+    assert again.run()["steps"][0]["shots"] == ["evidence/TC-1/step-1-1.png"]
 
 
 def test_a_check_without_an_outline_is_pictured_before_the_next_command_of_its_step(tmp_path):
@@ -61,6 +90,19 @@ def test_the_browser_answers_with_the_outlined_picture_of_each_command(page, tmp
     assert missing["picture"] is None and missing["actual"] == "absent"                 # words for the report, not the whole screen
 
 
+def test_a_browser_opened_again_leaves_the_pictures_of_finished_cases_alone(page, tmp_path):  # noqa: F811
+    taken = {}
+    for label in ("First", "Second"):                                                 # two browsers, one after the other, in the same folder
+        page.set_content(f'<div class="o_form_view"><button class="btn" name="go">{label}</button><p>{label} done</p></div>')
+        dispatcher = Dispatcher(odoo(page, tmp_path, {}))
+        for request in ({"command": "click", "args": {"name": "go"}}, {"command": "expect", "args": {"op": "text", "text": f"{label} done"}}):
+            reply = dispatcher.execute(request)
+            for path in {reply["picture"], *reply["evidence"]}:
+                assert path not in taken
+                taken[path] = open(path, "rb").read()
+    assert all(open(path, "rb").read() == picture for path, picture in taken.items())
+
+
 def test_the_content_of_a_file_is_the_picture_of_a_check_on_it(page, tmp_path):  # noqa: F811
     (tmp_path / "a.csv").write_text("Code,Name\n1,A\n", encoding="utf-8")
     o = odoo(page.context.browser.new_context().new_page(), tmp_path, {})
@@ -72,9 +114,9 @@ def test_the_content_of_a_file_is_the_picture_of_a_check_on_it(page, tmp_path): 
 
 def test_the_report_can_be_made_while_the_session_runs_and_with_any_actual_value(two_cases):
     folder, _, analysis = session.load(two_cases)
-    for name, size in (("a.png", (1600, 900)), ("tall.png", (400, 4000))):
+    for name, size in (("a.png", (1600, 900)), ("b.png", (1600, 900)), ("c.png", (1600, 900)), ("tall.png", (400, 4000))):
         Image.new("RGB", size, "white").save(folder / name)
-    step = {"n": 1, "action": "a", "expected": "e", "status": "PASS", "commands": [], "shots": ["a.png", "tall.png"]}
+    step = {"n": 1, "action": "a", "expected": "e", "status": "PASS", "commands": [], "shots": ["a.png", "b.png", "c.png", "tall.png"]}
     state = {"status": "PASS", "reason": "", "paused": None, "steps": {"1": {**step, "actual": {"visible": True, "enabled": True}}}}
     home.write_json(session.state_file(folder, "TC-SO-01"), state)
     home.write_json(session.state_file(folder, "TC-SO-02"), {**state, "status": "RUNNING"})
@@ -82,7 +124,7 @@ def test_the_report_can_be_made_while_the_session_runs_and_with_any_actual_value
     assert book.sheetnames == ["Summary", "TC-SO-01"]
     sheet = book["TC-SO-01"]
     assert sheet["D3"].value == "visible: True\nenabled: True"
-    assert len(sheet._images) == 2 and sheet.row_dimensions[3].height <= 409                                    # Excel's limit
+    assert len(sheet._images) == 3 and sheet.row_dimensions[3].height <= 409                                    # where it began and how it ended, within Excel's limit
 
 
 @pytest.mark.parametrize("value,text", [(None, None), (3, 3), (["a", 1], "a\n1"), ("a\x0bb", "ab"), ("x" * 40000, "x" * 32000)])
