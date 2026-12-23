@@ -38,11 +38,14 @@ argument-hint: "<file.xlsx> --ws NAME [--agents 0|2|3]"
    - Thử từng đoạn code khác loại bằng `oqa browser do playwright` trước khi nộp.
    - `look` chỉ cho thứ code không đọc được (thẩm mỹ). Không `handoff`.
 
-   **Ưu tiên khi viết kiểm tra**, từ trên xuống:
-   1. Đúng như testcase ghi: tên màn hình, định dạng, hover, tooltip. Màn hình lệch thì để FAIL, không nới điều kiện cho PASS.
-   2. `expect.*` có sẵn, so trên thứ màn hình hiển thị. Danh sách thì xác nhận đúng những bản ghi nào, đếm số dòng không đủ. `expect.rpc` chỉ dùng khi màn hình không hiện điều kiện hoặc không có cách nào xác nhận trên màn hình.
-   3. `expect.playwright` cho màn hình tự viết, đọc giá trị thật (kể cả dữ liệu biểu đồ), không chỉ kiểm tra phần tử còn hiển thị.
-   4. `look` cho thứ phải nhìn bằng mắt. Câu hỏi về cả trang thì thêm `"full": true`.
+   **Ưu tiên khi chọn lệnh.** Testcase ghi thế nào thì kiểm tra đúng thế (tên màn hình, định dạng, hover, tooltip). Màn hình lệch thì để FAIL, không nới điều kiện cho PASS. Dùng mức trên trước:
+   1. Thao tác chuẩn và `expect.*` (`expect.field`, `expect.record`, `expect.columns`...): view Odoo thường, màn hình hiện đủ thứ cần so. Danh sách thì xác nhận đúng những bản ghi nào, đếm số dòng không đủ.
+   2. `playwright`, `expect.playwright`: màn hình tự viết. Đọc giá trị thật (kể cả dữ liệu biểu đồ), không chỉ kiểm tra phần tử còn hiển thị.
+   3. `expect.rpc`: chỉ khi màn hình không hiện điều kiện hoặc không có cách nào xác nhận trên đó.
+   4. `look`: thứ chỉ mắt đánh giá được (vỡ layout, chồng chữ). Câu hỏi về cả trang thì thêm `"full": true`.
+   5. `handoff` cho AI bấm tay: không có lệnh nào làm được.
+
+   Chuẩn bị dữ liệu: tạo trên giao diện bằng `new`, `set`, `save` trước, chỉ dùng `data` khi giao diện không tạo được hoặc màn hình cộng số liệu cả DB.
 
    **Trước khi nộp script có `data`:** đọc tên các bản ghi danh mục đã có (Group, Account...) rồi dùng lại, tạo trùng tên thì dropdown chọn nhầm cái cũ. Ngưỡng và đường mục tiêu của testcase khác BD thì đặt `needs_info`, đừng để tới lúc chạy mới lộ.
 
