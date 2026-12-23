@@ -316,3 +316,67 @@ Một cái vỏ web để thao tác với plugin: người dùng mở Claude, Co
 - **Lúc chạy**: từng bước có log lệnh (input, output, thời gian). Bước đang chạy hiện lệnh mới nhất. Ảnh bằng chứng cập nhật trực tiếp mỗi giây (chụp màn hình browser đang mở), bấm phóng to thì ra toàn màn hình.
 - **Bảo mật**: chỉ nghe 127.0.0.1, kiểm tra Host (chống DNS rebinding), mọi lệnh ghi cần header `X-OQA` và Origin của trang. Ảnh chỉ phục vụ từ thư mục session.
 - **Quyết định của người dùng không đổi**: duyệt recipe vẫn do người dùng bấm, agent không tự duyệt.
+
+## 10. Màn hình cần dữ liệu riêng và màn hình tự viết
+
+Đã làm: 10.1, 10.2 (2026-12-23). Chưa làm: 10.3, 10.4 (mới có thay ngày trong `data`), 10.5.
+
+Lý do của từng quyết định nằm ở `wiki/`: `du-lieu-cho-case`, `man-hinh-tu-viet`, `bu-ngay-va-so-luong`, `run-bao-ai`. Mục này chỉ ghi cách làm.
+
+### 10.1 Dữ liệu trong recipe
+
+```json
+"data": {
+  "none":   [{"model": "helpdesk.sla.status", "domain": [["sla_id.name", "=ilike", "Phản hồi đầu tiên"]]}],
+  "change": [{"model": "ir.config_parameter", "domain": [["key", "=", "app.limit"]], "values": {"value": "10"}}],
+  "records": [
+    {"id": "sla", "model": "helpdesk.sla", "values": {"name": "Phản hồi đầu tiên", "duration_seconds": 1800}},
+    {"id": "ok", "count": 1210, "model": "helpdesk.sla.status",
+     "values": {"sla_id": {"record": "sla"}, "elapsed_seconds": 720, "start_time": "{month+0:10} 12:00",
+                "ticket_number": {"pick": "helpdesk.ticket", "domain": [["priority.name", "=", "P1"]], "field": "number"}}}
+  ],
+  "fill": [{"model": "res.partner", "domain": [], "page": 80, "over": 1}]
+}
+```
+
+- `none`: phạm vi phải trống trước khi nạp, có bản ghi thật thì BLOCKED. `change`: sửa rồi trả lại. `pick`: mượn bản ghi có sẵn, mỗi lần một bản ghi khác. `fill`: tạo thêm tới mốc `k × page + over` gần nhất phía trên.
+- External_id: `__oqa__.<phiên>__<nhóm>__<id>_<số>`. Bắt đầu lượt chạy thì xóa mọi `__oqa__` còn sót của phiên không còn chạy.
+- Module mới: `recipe/data.py` (kiểm tra `data`), `recipe/moments.py` (thay ngày), `recipe/scope.py` (phân loại case), `run/data/worker.py` (chạy trong `odoo shell`, nhận lệnh JSON từng dòng qua socket nội bộ vì shell đọc hết stdin rồi mới chạy), `run/data/loader.py` (giữ một tiến trình suốt lượt chạy), `run/data/lock.py`. `run/case_data.py` quyết định lúc nào nạp và thu hồi. Odoo ở máy khác: hiện báo BLOCKED, chưa làm nhánh RPC.
+- `workspace.json` thêm `odoo_shell` (đường dẫn Python, odoo-bin, config). `oqa workspace shell` đăng ký, mở thử, so `database.uuid` với server đang test.
+- Trang hiện danh sách model và số bản ghi của từng case trước khi duyệt.
+
+### 10.2 Xếp case và khóa DB
+
+- Phân loại trong `recipe/`: `own` khi mọi lệnh kiểm tra đọc form, dùng `expect.record`, hoặc đọc list sau khi `search` theo `{run}`. Còn lại là `whole`. Mở client action luôn là `whole`.
+- Thứ tự: `own` song song như hiện nay, rồi từng nhóm `whole`. Nhóm là các case có `data` giống nhau sau khi thay ngày. Trong nhóm, script chỉ đọc thì chạy song song, có thao tác ghi thì chạy lần lượt và nạp lại.
+- Khóa: `~/.odoo-test/locks/<băm của url và db>.json` ghi phiên, pid, nhịp như `running.json`. Quá 30 giây không có nhịp thì coi như đã nhả. Khóa chỉ có tác dụng giữa các phiên trên cùng máy.
+
+### 10.3 Màn hình tự viết
+
+- `odoo/sitemap.py` đọc thêm `ir.actions.client`. `commands/survey.py` rẽ sang khảo sát bằng browser, lưu cùng chỗ `surveys/<action>.json`.
+- `expect.block {"title": "Tỷ lệ đạt", "contains": ["60.0%"]}`: từ phần tử bắt đầu bằng `title`, đi lên tới khối chứa thêm chữ, so sau khi gộp khoảng trắng.
+- `expect.color {"text": "Mục tiêu 0.5 giờ", "color": "#00B050"}`: so mã màu có dung sai, hoặc họ màu (`xanh lá`, `cam`) khi testcase không ghi mã.
+- `click {"block": "Tỷ lệ đạt"}`, `label.fill {"label": "Ngày", "position": 1, "value": "{month+0:5}"}`.
+- Còn giao AI: di chuột vào điểm biểu đồ, zoom, layout. Ước tính với D0064: 27 case cần AI còn khoảng 5.
+
+### 10.4 Ngày tương đối
+
+- Dạng: `{today}`, `{today-1}`, `{month+0:first}`, `{month-1:last}`, `{month+0:10}`, `{week+0:mon}`, `{month+0:days}` (số ngày của tháng). Thêm `|%Y/%m/%d` để chọn cách hiển thị.
+- Case có `anchor` (ngày testcase giả định) và `needs` (ví dụ `{"weekday": "sun"}`). `state` của case giữ một mốc "hôm nay" từ lúc bắt đầu, nên chạy qua nửa đêm không lệch.
+- `submit` từ chối ngày ghi cứng trong `expected`, `data`, tham số lệnh nếu case có `anchor`, trừ khoảng ngày testcase cố ý nhập.
+- `browser` của case: `{"timezone": "America/New_York", "clock": "{today-36} 12:00"}`, case chạy trong context riêng.
+
+### 10.5 Báo AI khi chạy
+
+- `commands/run.py` tạo yêu cầu loại `run` (phiên, số case, số case có dữ liệu, số case cần AI), nên trang và terminal dùng chung. Kết thúc lượt chạy thì tự đóng.
+- `inbox.agent_busy`, `watch.requests`, `watch._session` bỏ qua loại `run` khi xét bận, STUCK và đang chờ. `watch` báo cả phiên mới xuất hiện đã ở trạng thái chạy.
+- `Helper` tạo yêu cầu `look` ngay khi một case có ảnh chờ. Đã có một yêu cầu `look` đang chờ thì gộp vào. Kết quả `--judge` ghi trong lúc chạy phải được `pool` đọc lại trước khi ghi `result.json`.
+
+### 10.6 Thứ tự làm
+
+1. 10.1 và 10.2. Xong khi TC-07–TC-26 của D0064 chạy từ nút Run và hiện đúng dữ liệu từng case.
+2. 10.5. Xong khi bấm Run thì agent được báo, và ảnh được giao chấm trong lúc các case khác còn chạy.
+3. 10.3. Xong khi các case D0064 chọn combo, nhập ngày, bấm thẻ chạy hết bằng script.
+4. 10.4. Xong khi cùng một analysis chạy đúng ở hai ngày khác nhau (test bằng mốc "hôm nay" giả).
+
+Mỗi bước có test riêng và một lần chạy trên Odoo thật.

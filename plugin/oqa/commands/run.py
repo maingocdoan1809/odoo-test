@@ -3,12 +3,13 @@ import os
 import time
 from pathlib import Path
 
-from .. import home, session
+from .. import home, session, workspace
 from ..browser import client
 from ..errors import BLOCKED, FAILED, INCOMPLETE, PAUSED, OqaError
 from ..dashboard import helper
 from .output import emit
 from ..run import drive, looks, session_run
+from ..run.data import lock
 from ..run.engine import BLOCKED as CASE_BLOCKED, FAIL, PAUSED as CASE_PAUSED, PASS, STOPPED
 
 
@@ -56,6 +57,18 @@ def record(args, folder, analysis):
     return 0
 
 
+def turn(folder, db):
+    """What a run does while another session uses the database: say so once, and stay marked as running so it is not started twice."""
+    told = []
+
+    def waiting(other):
+        session.mark_running(folder, other)
+        if other not in told:
+            told.append(other)
+            print(f"Waiting for {other}: it uses the database {db} now. Only one session at a time can test on it.", flush=True)
+    return waiting
+
+
 def run(args):
     folder, meta, analysis = session.load(args.session)
     if args.stop:
@@ -84,10 +97,16 @@ def run(args):
 
         page = "#/w/" + meta["workspace"] + "/s/" + args.session + "/run"
         print(f"Live commands: {app.ensure_running(page)}{page}", flush=True)
-    started = time.time()
-    results, left_out = session_run.run(args.session, folder, meta, analysis, args.case, headed=not args.headless,
-                              parallel=max(1, args.parallel), report=lambda line: print(line, flush=True),
-                              ai=helper.Helper(args.session, meta["workspace"], args.headless, bool(args.case), args.parallel, args.wait_ai))
+    target = workspace.env(workspace.load(meta["workspace"]), meta["env"])
+    with lock.hold(target["url"], target["db"], args.session, turn(folder, target["db"]), (folder / "stop").exists) as mine:
+        if not mine:
+            session.unmark_running(folder)
+            emit(args, {"session": args.session, "stopped": True}, ["Stopped before it began: another session was using the database."])
+            return BLOCKED
+        started = time.time()
+        results, left_out = session_run.run(args.session, folder, meta, analysis, args.case, headed=not args.headless,
+                                  parallel=max(1, args.parallel), report=lambda line: print(line, flush=True),
+                                  ai=helper.Helper(args.session, meta["workspace"], args.headless, bool(args.case), args.parallel, args.wait_ai))
     code = exit_code(results, left_out)
     summary = count(results.values())
     everything = session_run.whole_session(folder, analysis, results, left_out)          # --case runs one case, the report still has them all

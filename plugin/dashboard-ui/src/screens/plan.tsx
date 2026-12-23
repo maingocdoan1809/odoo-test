@@ -6,7 +6,7 @@ import SendRounded from '@mui/icons-material/SendRounded';
 import BlockRounded from '@mui/icons-material/BlockRounded';
 import UndoRounded from '@mui/icons-material/UndoRounded';
 import { actions, errorText, useRefresh } from '../api';
-import { isActive, type AnalysisCase, type AnalysisDetail, type RequestInfo, type SessionInfo, type WorkspaceInfo } from '../model';
+import { isActive, loadsText, type AnalysisCase, type Loads, type AnalysisDetail, type RequestInfo, type SessionInfo, type WorkspaceInfo } from '../model';
 import { Control, FilterChips, Next, NumberTile, State } from '../ui';
 import { StepList } from '../steps';
 import { AgentWork, Empty, Heading } from './shared';
@@ -61,6 +61,8 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
   Gửi yêu cầu cho AI{feedback.changes?' ('+feedback.skipped.length+' bỏ qua · '+feedback.filled+' trả lời)':''}</Control>;
  const blocked=working||Boolean(feedback.changes)||feedback.busy;
  const full=(c:AnalysisCase)=>{const left=detail.scripts[c.id];return Boolean(left)&&!Object.keys(left!).length};
+ const loads:Loads={};
+ for(const c of ready)for(const [model,count] of Object.entries(detail.data[c.id]??{}))loads[model]=(loads[model]??0)+count;
  const canRun=!session||session.phase==='ready';
  const hide=canRun&&<FormControlLabel control={<Switch size="small" checked={headless} onChange={(_,v)=>setHeadless(v)}/>} label="Ẩn cửa sổ browser"/>;
  const action=!canRun?<Control tone="filled" startIcon={<FactCheckRounded/>} disabled={blocked} onClick={open}>Mở phiên</Control>:
@@ -73,6 +75,7 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
    <LinearProgress aria-label="Tiến độ phân tích" variant="determinate" value={percent}/>
    <p className="muted">Bạn có thể chọn bỏ qua và điền câu trả lời ngay. Bấm “Gửi yêu cầu cho AI” sau khi phân tích xong.</p>
   </Paper>}
+  {Object.keys(loads).length>0&&<Alert severity="info" sx={{mb:2}}>Khi chạy, tool nạp dữ liệu test vào database {workspace.db}: {loadsText(loads)}. Xong case nào thu hồi dữ liệu của case đó. Bấm Run là đồng ý.</Alert>}
   <div className="totals"><NumberTile kind="ok" label="Sẵn sàng" value={ready.length}/><NumberTile kind="info" value={info.length}/><NumberTile kind="idle" label="Bỏ qua" value={skipped.length}/>
    <NumberTile kind="ok" label="Script chạy hết" value={ready.filter(full).length}/><NumberTile kind="info" label="Cần AI làm tiếp" value={ready.filter(c=>!full(c)).length}/></div>
   <div className="plan-grid">
@@ -83,7 +86,7 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
     </div>
     {sheets.map(sheet=><details className="sheet" key={sheet} open>
      <summary><span className="chevron"/><strong>Sheet {sheet}</strong><small>{shown.filter(c=>c.sheet===sheet).length} case</small></summary>
-     {shown.filter(c=>c.sheet===sheet).map(c=><CaseRow key={c.id} c={c} script={detail.scripts[c.id]} skipped={feedback.skipped.includes(c.id)} onToggle={feedback.toggleSkip}/>)}
+     {shown.filter(c=>c.sheet===sheet).map(c=><CaseRow key={c.id} c={c} script={detail.scripts[c.id]} loads={detail.data[c.id]} skipped={feedback.skipped.includes(c.id)} onToggle={feedback.toggleSkip}/>)}
     </details>)}
     {!shown.length&&<p className="muted">Không có case trong bộ lọc này.</p>}
    </Paper>
@@ -96,14 +99,14 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
  </>;
 }
 // Drawn again only when its case or its skip changes. The steps of a closed case are not in the page at all.
-const CaseRow=memo(function CaseRow({c,script,skipped,onToggle}:{c:AnalysisCase;script?:Record<string,string>|null;skipped:boolean;onToggle:(id:string)=>void}){
+const CaseRow=memo(function CaseRow({c,script,loads,skipped,onToggle}:{c:AnalysisCase;script?:Record<string,string>|null;loads?:Loads;skipped:boolean;onToggle:(id:string)=>void}){
  const [open,setOpen]=useState(false);
  return <div className={'case-row'+(skipped?' skipped':'')}><details onToggle={event=>setOpen(event.currentTarget.open)}><summary><span className="chevron"/><code>{c.id}</code><strong>{c.title}</strong>
   {c.verdict==='skip'?<State kind="idle">Đã bỏ qua</State>:skipped?<State kind="idle">Sẽ bỏ qua</State>:c.verdict==='needs_info'?<State kind="info"/>:<State kind={script&&!Object.keys(script).length?'ok':'info'}>{c.steps.length} bước · {!script?'Script chưa xong':Object.keys(script).length?'AI làm bước '+Object.keys(script).join(', '):'Chạy hết'}</State>}</summary>
   {open&&<div className="expansion">{c.verdict==='skip'?<Alert severity="info">{c.skip_reason}</Alert>:<StepList steps={c.steps.map(s=>({n:s.n,action:s.action,expected:s.expected,resultLabel:'Trích từ file',source:s.expected?null:s.action_source,
    result:s.expected_source&&<span className="quote"><code>{s.expected_source.ref}</code> “{s.expected_source.quote}”</span>}))}/>}
    {Object.entries(script??{}).map(([n,why])=><p key={n}>AI làm bước {n} · {why}</p>)}
-   {c.role&&<p>Vai trò · {c.role}</p>}{c.precondition&&<p>Điều kiện · {c.precondition}</p>}{c.data&&<p>Dữ liệu · {c.data}</p>}
+   {c.role&&<p>Vai trò · {c.role}</p>}{c.precondition&&<p>Điều kiện · {c.precondition}</p>}{c.data&&<p>Dữ liệu · {c.data}</p>}{loads&&<p>Nạp rồi thu hồi · {loadsText(loads)}</p>}
    {c.bd_note&&<p>Basic Design · {c.bd_note}</p>}
    {c.bd_refs?.map((b,i)=><div className="bd-ref" key={i}>
     <strong>BD · {b.screen}{b.step?' · Bước '+b.step:''}</strong>

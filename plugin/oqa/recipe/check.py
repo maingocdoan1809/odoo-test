@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 
+from . import data as plan
 from . import ops
 
 KEY = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,79}\Z")
@@ -91,7 +92,7 @@ def problems(recipe, case) -> list[str]:
 def _problems(recipe, case):
     if not isinstance(recipe, dict) or recipe.get("format") != FORMAT or recipe.get("case") != case["id"]:
         return [f"format must be {FORMAT!r} and case must be {case['id']!r}"]
-    unknown = recipe.keys() - {"format", "case", "commands", "expected", "handoff", "alone", "cleanup"}
+    unknown = recipe.keys() - {"format", "case", "commands", "expected", "handoff", "alone", "cleanup", "data"}
     if unknown:
         return [f"unknown keys {sorted(unknown)}"]
     if not isinstance(recipe.get("handoff", False), (bool, dict)):
@@ -100,7 +101,7 @@ def _problems(recipe, case):
         return ["alone must say why no other case may run at the same time"]
     if case["verdict"] != "ready":
         return [f"case {case['id']} is {case['verdict']}, only ready cases get a recipe"]
-    wrong = _cleanup_problems(recipe.get("cleanup", []))
+    wrong = _cleanup_problems(recipe.get("cleanup", [])) + (plan.problems(recipe["data"]) if "data" in recipe else [])
     if wrong:
         return wrong
     commands = recipe.get("commands")
@@ -154,4 +155,4 @@ def _reason_problems(handoff, checks, steps, last):
 def summary(recipe) -> dict:
     commands = recipe["commands"]
     return {"commands": len(commands), "handoff": recipe.get("handoff", False), "looks": sum(c["op"] == "look" for c in commands), "may_write": sum(ops.may_write(c["op"], c.get("args", {})) for c in commands),
-            "digest": digest(recipe)}
+            "data": plan.summary(recipe.get("data")), "digest": digest(recipe)}

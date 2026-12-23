@@ -84,6 +84,7 @@ def run_check(args):
         lines.append(f"{'OK  ' if item['ok'] else 'FAIL'}  {item['case']}" +
                      (f"  {item['commands']} commands, {item['may_write']} may write, digest {item['digest'][:8]}" if item["ok"] else "") +
                      (f"  ({item['forms_simulated']} form(s) simulated)" if item["forms_simulated"] else "") +
+                     (f"  (loads {', '.join(f'{n} {model}' for model, n in item['data'].items())})" if item.get("data") else "") +
                      ("  -> AI continues on the same screen" if item.get("handoff") else ""))
         lines += [f"        {p}" for p in item["problems"]] + [f"        warning: {w}" for w in item["warnings"]]
     lines += [note] if note else []

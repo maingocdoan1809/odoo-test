@@ -2,6 +2,8 @@
 from .. import home, session
 from ..errors import OqaError
 from ..recipe import check
+from .case_data import CaseData
+from .data.loader import Loader
 from .engine import PAUSED, RUNNING, result_of
 from .pool import NoAgent, Pool
 
@@ -63,6 +65,11 @@ def whole_session(folder, analysis, results, left_out=()):
     return rows
 
 
+def kept(states) -> set[str]:
+    """The data under the screens the AI works on: those cases go on, or are recorded, after this run."""
+    return {s["data"] for s in states.values() if s.get("data") and s.get("status") == PAUSED and (s.get("paused") or {}).get("mode") != "look" and not s.get("aside")}
+
+
 def run(sid, folder, meta, analysis, only=None, headed=False, parallel=1, report=print, ai=None):
     """Run every approved case that has no final result yet, on up to `parallel` browsers. Returns ({case_id: result}, {case id: why it was
     left out}). A stuck case holds its browser and `ai` is asked at once. A case left out is not tested: the session is not complete until it is."""
@@ -76,7 +83,16 @@ def run(sid, folder, meta, analysis, only=None, headed=False, parallel=1, report
             return approved(folder, analysis, case["id"])[0][0][1]
         except OqaError:
             return recipe
-    pool = Pool(sid, folder, meta, headed, report, latest, ai or NoAgent())
+    states = {case["id"]: home.read_json(session.state_file(folder, case["id"])) or {} for case, _ in cases}
+    loader = None
+    if any((recipe or {}).get("data") and states[case["id"]].get("status", RUNNING) in (RUNNING, PAUSED) for case, recipe in cases):
+        loader = Loader(meta["workspace"], meta["env"], meta["profile"], keep=kept(states))
+    data = CaseData(sid, loader, report)
+    pool = Pool(sid, folder, meta, headed, report, latest, ai or NoAgent(), data)
     pool.load(cases)
-    pool.run(parallel)
+    data.begin()
+    try:
+        pool.run(parallel)
+    finally:
+        data.end(kept({case_id: home.read_json(session.state_file(folder, case_id)) or {} for case_id in states}))
     return {case["id"]: pool.results[case["id"]] for case, _ in cases if case["id"] in pool.results}, left_out

@@ -80,9 +80,10 @@ def running_file(folder) -> Path:
     return folder / "running.json"
 
 
-def mark_running(folder):
-    """Said again every few seconds by a run that is going on: it takes the answers of the agent by itself."""
-    home.write_json(running_file(folder), {"pid": os.getpid(), "at": time.time()})
+def mark_running(folder, waits_for=""):
+    """Said again every few seconds by a run that is going on: it takes the answers of the agent by itself. `waits_for`: the session that uses the
+    database now, when this one has not begun yet."""
+    home.write_json(running_file(folder), {"pid": os.getpid(), "at": time.time(), "waits_for": waits_for})
 
 
 def unmark_running(folder):
@@ -91,6 +92,11 @@ def unmark_running(folder):
 
 def is_running(folder) -> bool:
     return time.time() - (home.read_json(running_file(folder)) or {}).get("at", 0) < RUN_SEEN_SECONDS
+
+
+def waits_for(folder) -> str:
+    """The session this one waits for, because it uses the same database, or ''."""
+    return (home.read_json(running_file(folder)) or {}).get("waits_for", "") if is_running(folder) else ""
 
 
 def unreviewed(folder) -> list[str]:

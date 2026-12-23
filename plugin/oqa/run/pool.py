@@ -13,9 +13,10 @@ from .. import home, session
 from ..browser import client
 from ..errors import OqaError
 from ..home import Journal
-from ..recipe import ops
+from ..recipe import ops, scope
 from . import drive, repair
-from .engine import PASS, PAUSED, RUNNING, STOPPED, CaseRun, drive_request, new_state, result_of
+from .case_data import CaseData
+from .engine import BLOCKED, PASS, PAUSED, RUNNING, STOPPED, CaseRun, drive_request, new_state, resolve, result_of
 from .executor import DaemonExecutor
 
 HELD_BROWSERS = 5                    # stuck cases that keep their screen at the same time
@@ -27,14 +28,16 @@ AWAKE_EVERY = 60                     # a browser nobody talks to closes by itsel
 
 
 def repeatable(recipe) -> bool:
-    """The script can start over: its records carry the key of the attempt, so a second one meets nothing the first one left."""
-    writes = any(ops.may_write(c["op"], c.get("args", {})) and c["op"] not in ops.SHOWS for c in recipe["commands"])
+    """The script can start over: its records carry the key of the attempt, so a second one meets nothing the first one left. On a screen that
+    counts everything the clicks work its filters, and the data is loaded again for the second attempt."""
+    harmless = ops.SHOWS | (scope.MOVES if scope.whole(recipe) else set())
+    writes = any(ops.may_write(c["op"], c.get("args", {})) and c["op"] not in harmless for c in recipe["commands"])
     return not writes or ops.RUN_KEY in json.dumps(recipe["commands"])
 
 
 def independent(recipe) -> bool:
     """A case that may run beside others: a complete script that writes nothing, or only records named with the key of its own attempt."""
-    return not needs_ai(recipe) and not alone(recipe) and repeatable(recipe)
+    return not needs_ai(recipe) and not alone(recipe) and not scope.whole(recipe) and repeatable(recipe)
 
 
 def needs_ai(recipe) -> bool:
@@ -44,6 +47,11 @@ def needs_ai(recipe) -> bool:
 
 def alone(recipe) -> bool:
     return bool(recipe and recipe.get("alone"))
+
+
+def shares(recipe) -> bool:
+    """It may run beside cases that need the same data: none of them changes anything."""
+    return scope.whole(recipe) and not alone(recipe) and scope.shares(recipe)
 
 
 def take_patch(folder, case_id):
@@ -86,12 +94,14 @@ class Held:
 
 class Pool:
     """Workers take cases from one list. The main worker, whose window the user sees, takes them in workbook order, then those that must run
-    alone, and last those that are certain to need the AI, one at a time. The other workers take only independent cases."""
+    alone, then those whose screen counts everything in the database, one set of data after the other, and last those that are certain to need
+    the AI, one at a time. The other workers take only independent cases, and cases that look at the same data without changing it."""
 
-    def __init__(self, sid, folder, meta, headed, report, latest, ai):
+    def __init__(self, sid, folder, meta, headed, report, latest, ai, data=None):
         self.sid, self.folder, self.meta, self.headed, self.report, self.latest, self.ai = sid, folder, meta, headed, report, latest, ai
         self.journal, self.stop_flag, self.lock = Journal(folder / "journal.jsonl"), folder / "stop", threading.Lock()
         self.results, self.button_fixes = {}, []
+        self.data = data or CaseData(sid, None, report)
         self.waiting = []                                                # rows (case, recipe, state) a worker may take
         self.running = {}                                                # case id -> recipe
         self.held = {}                                                   # case id -> Held
@@ -125,9 +135,12 @@ class Pool:
 
     def rank(self, row, main):
         """When this worker may take the case: the lowest first. None: not now."""
-        _, recipe, state = row
+        case, recipe, state = row
         screens = [h for h in self.held.values() if h.slot]
-        if not main and not independent(recipe) or any(alone(r) for r in self.running.values()):
+        group = self.data.group(case["id"], recipe)
+        if not main and not independent(recipe) and not shares(recipe) or any(alone(r) for r in self.running.values()):
+            return None
+        if not self.fits(group, recipe, screens):
             return None
         if self.expecting and any(alone(h.recipe) for h in screens):       # what it changed for everybody is not put back yet
             return None
@@ -135,10 +148,22 @@ class Pool:
             return None if self.running or self.expecting and screens else 2
         if state and not state.get("aside"):                             # half done, or repaired: its screen is waiting
             return 0
+        later = 0 if not group else 1 if self.data.is_current(case["id"], recipe) else 2          # the data that is already there goes first
         if needs_ai(recipe):
-            busy = any(needs_ai(h.recipe) for h in screens) or any(alone(r) for _, r, _ in self.waiting)
-            return None if busy else 3
+            busy = any(needs_ai(h.recipe) for h in screens) or any(alone(r) or scope.whole(r) and not needs_ai(r) for _, r, _ in self.waiting)
+            return None if busy else 5 + later
+        if group:
+            return 2 + later
         return None if not repeatable(recipe) and len(screens) >= HELD_BROWSERS else 1
+
+    def fits(self, group, recipe, screens) -> bool:
+        """Nothing that runs, and no screen the AI works on, needs other data than this case, or could change what it counts."""
+        at_work = [(self.data.group(case_id, r), r) for case_id, r in self.running.items()]
+        if not group:
+            return not any(other for other, _ in at_work)
+        beside = shares(recipe) and all(other == group and shares(r) for other, r in at_work)
+        kept = [self.data.group(h.case["id"], h.recipe) for h in screens]
+        return (not at_work or beside) and all(other is None or other == group and shares(recipe) for other in kept)
 
     def take(self, main):
         with self.lock:
@@ -165,7 +190,7 @@ class Pool:
         for held in [h for h in self.held.values() if h.driven and h.slot]:          # the AI needs a screen, also after a restart of the computer
             self.executor(held.slot, True)
         self.poll()                                                      # what was repaired before this run goes first
-        count = min(parallel, max(1, sum(independent(recipe) for recipe, _ in rows)))
+        count = min(parallel, max(1, sum(independent(recipe) or shares(recipe) for recipe, _ in rows)))
         with ThreadPoolExecutor(count) as threads:
             workers = [threads.submit(self.work, number == 0) for number in range(count)]
             try:
@@ -216,6 +241,8 @@ class Pool:
                     use = state.get("browser", 1) if half_done else slot or self.number(main)
                     slot = slot or use
                     kept = self.run_case(use, main, *row)
+                    if not kept:
+                        self.data.done(home.read_json(session.state_file(self.folder, row[0]["id"])) or {})
                 finally:
                     with self.lock:
                         del self.running[row[0]["id"]]
@@ -313,17 +340,27 @@ class Pool:
                 self.start_over(case, state, slot, "the browser was closed")
             else:
                 lost, why = attempt.command(min(state["cursor"], len(recipe["commands"]) - 1)), "the browser was closed after the case had changed data"
+        if why_not := self.data.load(case["id"], recipe, state, lambda value: resolve(value, state)):
+            return self.without_data(case, state, attempt, why_not)
         attempt.save()
         self.report(f"case {case['id']}: running")
         return self.settle(slot, case, recipe, state, attempt, attempt.hold(lost, why) if lost else attempt.run())
+
+    def without_data(self, case, state, attempt, reason) -> bool:
+        """Never test a case on data that is not its own: what the screen shows would be taken for a fault of Odoo."""
+        self.store(case, state, attempt.finish(BLOCKED, reason))
+        self.report(f"case {case['id']}: {BLOCKED} ({reason})")
+        return False
 
     def settle(self, slot, case, recipe, state, attempt, result) -> bool:
         """Store what came out. True when the case keeps its browser for the AI."""
         paused = (result["paused"] or {}) if result["status"] == PAUSED else {}
         looks = paused.get("mode") == "look"
         unknown = bool(paused.get("unknown")) and repeatable(recipe)
-        # A script with a cleanup changed something other cases need: it is put back now, not after the AI had its turn.
-        aside = unknown or bool(paused) and not paused.get("mode") and repeatable(recipe) and (bool(recipe.get("cleanup")) or not self.keeps_screen(case["id"]))
+        # A script with a cleanup changed something other cases need: it is put back now, not after the AI had its turn. The same goes for the
+        # data of a screen that counts everything: the next case needs its own there.
+        gives_way = bool(recipe.get("cleanup")) or scope.whole(recipe)
+        aside = unknown or bool(paused) and not paused.get("mode") and repeatable(recipe) and (gives_way or not self.keeps_screen(case["id"]))
         if not paused or looks or aside:                                 # its browser goes on
             attempt.clean_up()
         if unknown and state.get("again", 0) < TRIES_AGAIN:
@@ -468,3 +505,4 @@ class Pool:
             del self.held[held.case["id"]]
             self.stuck.pop(held.case["id"], None)
             self.taken.discard(held.slot)
+        self.data.done(state)

@@ -31,16 +31,18 @@ export type Question={ref:string;quote:string;text:string};
 type DesignReference=Source&{screen:string;step:number|null;source:string;conflict:string;resolution:string};
 export type AnalysisCase={bd_note?:string;bd_refs?:DesignReference[];id:string;title:string;sheet:string;verdict:'ready'|'needs_info'|'skip';role:string;precondition:string;data:string;steps:StepDef[];questions:Question[];skip_reason:string};
 export type Answer={case:string;question:string;ref:string;answer:string;at:number};
-export type AnalysisDetail={scripts:Record<string,Record<string,string>|null>;currentSession:string|null;id:string;workspace:string;analysed:boolean;total:number|null;answers:Answer[];skipped:string[];analysis:{source:{file:string};cases:AnalysisCase[]}|null;sheets:{name:string;hidden:boolean;cells:number}[]};
+// Test records by model that a script loads into the database, and takes back after the case.
+export type Loads=Record<string,number>;
+export type AnalysisDetail={data:Record<string,Loads>;scripts:Record<string,Record<string,string>|null>;currentSession:string|null;id:string;workspace:string;analysed:boolean;total:number|null;answers:Answer[];skipped:string[];analysis:{source:{file:string};cases:AnalysisCase[]}|null;sheets:{name:string;hidden:boolean;cells:number}[]};
 
-export type RecipeCase=AnalysisCase&{handoff?:boolean;checks:Check[];index:number;recipe:boolean;commands:number;writes:number;problems:string[];approved:boolean;changed:boolean};
+export type RecipeCase=Omit<AnalysisCase,'data'>&{data:Loads;handoff?:boolean;checks:Check[];index:number;recipe:boolean;commands:number;writes:number;problems:string[];approved:boolean;changed:boolean};
 export type Logged={case:string;step:number;command:string;op:string;input:unknown;at:number;running:boolean;ok?:boolean;message?:string|null;data?:unknown;actual?:unknown;ms?:number;evidence?:string[]};
 // One comparison made by the tool: an approved assertion of a recipe, or its outcome on screen.
 export type Check={op:string;args:Record<string,unknown>;step?:number;ok?:boolean;actual?:unknown};
 export type StepResult={judged_by?:'tool'|'ai';checks?:Check[];n:number;action:string;expected:string;actual:unknown;status:'PASS'|'FAIL'|'BLOCKED'|'DONE'|'NOT_RUN'|'LOOK';shots:string[];commands:{id:string;op:string;status:string}[]};
 export type PausedInfo={mode?:'drive'|'look';remaining?:number[];case:string;command:string;op:string;args:unknown;error:string;controls:{ref?:string;name?:string;label?:string}[];screenshot:string};
 export type CaseResult={id:string;status:'PASS'|'FAIL'|'BLOCKED'|'STOPPED'|'RUNNING'|'PAUSED';reason:string;steps:StepResult[];ai_judged?:number[];paused:PausedInfo|null};
-export type RunBlock={total:number;done:number;elapsed:number;startedAt:number|null;active:{case:string;step:number|null;command:string|null;op:string|null;input:unknown}[];paused:PausedInfo|null;job:{id:string;status:string}|null};
+export type RunBlock={total:number;done:number;elapsed:number;startedAt:number|null;active:{case:string;step:number|null;command:string|null;op:string|null;input:unknown}[];paused:PausedInfo|null;job:{id:string;status:string}|null;waitsFor:string};
 export type SessionDetail={
  id:string;workspace:string;env:string;profile:string;analysis:string;source:string;created:number;phase:Phase;approvedAt:string|null;approved:boolean;
  cases:RecipeCase[];runnable:string[];unapproved:string[];confirmed:string[]|null;scope:string[];results:Record<string,CaseResult>;run:RunBlock;stepLog:Record<string,Record<string,Logged[]>>;report:boolean;requests:RequestInfo[];
@@ -71,6 +73,7 @@ export function totals(detail:SessionDetail){
 }
 // Ready cases that have no result yet: they are not tested, whatever else ran.
 export const untested=(detail:SessionDetail)=>detail.scope.filter(id=>!detail.results[id]).length;
+export const loadsText=(loads:Loads)=>Object.entries(loads).map(([model,count])=>count.toLocaleString('vi-VN')+' '+model).join(', ');
 export const inScope=(detail:SessionDetail)=>detail.cases.filter(c=>detail.scope.includes(c.id));
 export function clock(seconds:number){
  return [Math.floor(seconds/60),seconds%60].map(x=>String(x).padStart(2,'0')).join(':');

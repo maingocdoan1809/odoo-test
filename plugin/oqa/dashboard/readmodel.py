@@ -6,6 +6,7 @@ from pathlib import Path
 from .. import home, session, workspace
 from ..browser import client
 from ..recipe import check, ops, prepare
+from ..recipe import data as plan
 from ..run import looks
 from ..run.executor import typed_args
 from . import inbox, jobs
@@ -123,11 +124,17 @@ def script_states(ws, analysis) -> dict:
     return states
 
 
+def script_data(ws, analysis) -> dict:
+    """{case id: {model: records}} that the scripts load into the database. Pressing Run agrees to it, so the page shows it first."""
+    rows = {c["id"]: prepare.written(ws, analysis, c) for c in analysis["cases"] if c["verdict"] == "ready"}
+    return {case: plan.summary(recipe["data"]) for case, (recipe, wrong) in rows.items() if recipe and not wrong and recipe.get("data")}
+
+
 def analysis_detail(ws, analysis_id) -> dict:
     folder = home.workspace_dir(ws) / "analyses" / home.valid_name(analysis_id)
     data, final, total = analysis_snapshot(folder)
     current = matching_session(ws, data) if final else None
-    return {"id": analysis_id, "workspace": ws, "analysed": final, "scripts": script_states(ws, data) if data else {}, "total": total, "analysis": data, "currentSession": current.name if current else None,
+    return {"id": analysis_id, "workspace": ws, "analysed": final, "scripts": script_states(ws, data) if data else {}, "data": script_data(ws, data) if data else {}, "total": total, "analysis": data, "currentSession": current.name if current else None,
             "answers": home.read_json(folder / "answers.json", []) or [], "skipped": home.read_json(folder / "skipped.json", []) or [],
             "sheets": [{"name": s["name"], "hidden": s["hidden"], "cells": len(s["cells"])} for s in (home.read_json(folder / "cells.json") or {}).get("sheets", [])]}
 
@@ -135,14 +142,14 @@ def analysis_detail(ws, analysis_id) -> dict:
 def recipe_row(folder: Path, case: dict, approval: dict) -> dict:
     recipe = home.read_json(folder / "recipes" / f"{case['id']}.json")
     if recipe is None:
-        return {"recipe": False, "commands": 0, "writes": 0, "checks": [], "problems": [], "approved": False, "changed": False}
+        return {"recipe": False, "commands": 0, "writes": 0, "checks": [], "problems": [], "data": {}, "approved": False, "changed": False}
     problems = check.problems(recipe, case)
     commands = [] if problems else recipe["commands"]
     approved = approval.get("digests", {}).get(case["id"])
     unchanged = approved == check.digest(recipe)
     return {"recipe": True, "commands": len(commands), "writes": sum(ops.may_write(c["op"], c.get("args", {})) for c in commands),
             "checks": [{"step": c["step"], "op": c["op"], "args": c.get("args", {})} for c in commands if ops.is_assertion(c["op"], c.get("args", {}))],
-            "handoff": not problems and bool(recipe.get("handoff")),
+            "handoff": not problems and bool(recipe.get("handoff")), "data": {} if problems else plan.summary(recipe.get("data")),
             "problems": problems, "approved": bool(approved) and unchanged, "changed": bool(approved) and not unchanged}
 
 
@@ -180,7 +187,8 @@ def run_block(folder: Path, analysis: dict, recipes: dict, states: dict[str, dic
     active = [{"case": c, **{k: latest.get(c, {}).get(k) for k in ("step", "command", "op", "input")}}
               for c, state in states.items() if state.get("status") == "RUNNING"] if current_phase == "running" else []
     return {"total": total, "done": done, "elapsed": round(ended - started) if started else 0, "startedAt": started,
-            "active": active, "paused": paused if current_phase == "paused" else None, "job": {"id": job["id"], "status": job["status"]} if job else None}
+            "active": active, "paused": paused if current_phase == "paused" else None, "job": {"id": job["id"], "status": job["status"]} if job else None,
+            "waitsFor": session.waits_for(folder)}
 
 
 def session_detail(sid) -> dict:

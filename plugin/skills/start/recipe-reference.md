@@ -151,6 +151,34 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 - **File tải về**: `download {"label": "<nút>"}` rồi `expect.file {"contains": ["..."], "absent": ["..."]}`. Đọc được `.xlsx`, `.csv`, `.docx` và `.zip`. `count` luôn là số file, không phải số dòng. Với `.zip`: `split` là danh sách chữ mà mỗi file chứa đúng một.
 - **Tab ẩn**: `tab {"name": "<tên tab>"}`. Danh sách con trong tab đóng được mở tự động khi thao tác.
 
+## Dữ liệu cho case (`data`)
+
+Dùng khi case cần bản ghi mà màn hình không tạo được, hoặc màn hình cộng số liệu của cả DB (dashboard, báo cáo). Tạo được bằng `new`, `set`, `save` với tên có `{run}` thì vẫn dùng cách đó.
+
+```json
+"data": {
+  "none": [{"model": "helpdesk.sla.status", "domain": [["sla_id.name", "=ilike", "Phản hồi đầu tiên"]]}],
+  "change": [{"model": "ir.config_parameter", "domain": [["key", "=", "app.limit"]], "values": {"value": "10"}}],
+  "records": [
+    {"id": "sla", "model": "helpdesk.sla", "values": {"name": "Phản hồi đầu tiên", "duration_seconds": 1800}},
+    {"id": "row", "model": "helpdesk.sla.status",
+     "values": {"code": "OQA-{n}", "sla_id": {"record": "sla"}, "start_time": "{month+0:10} 12:00",
+                "ticket_number": {"pick": "helpdesk.ticket", "domain": [["priority.name", "=", "P1"]], "field": "number", "unique": true}},
+     "each": [{"elapsed_seconds": 360}, {"elapsed_seconds": 720}]}
+  ],
+  "fill": [{"model": "res.partner", "domain": [["is_company", "=", true]], "values": {"name": "AUTO_TEST_{n}", "is_company": true}, "page": 80, "over": 1}]
+}
+```
+
+- `none`: phạm vi phải trống trước khi nạp. Bắt buộc khi case so trung vị, tỷ lệ, tổng. Có bản ghi thật thì case BLOCKED, không so với số bị lẫn.
+- `change`: sửa đúng một bản ghi có sẵn, chạy xong trả lại giá trị cũ.
+- `records`: `count` bản ghi giống nhau, hoặc `each` cho từng bản ghi. `{n}` là số thứ tự. `{"record": "<id>"}` trỏ tới bản ghi khai báo phía trên, thêm `"field"` để lấy một field.
+- `pick`: mượn bản ghi có sẵn mà tài khoản chạy nhìn thấy, mỗi lần một bản ghi khác. `"as": "X"` để dùng lại đúng bản ghi đó. `"unique": true` khi giá trị field phải không trùng. Ưu tiên mượn hơn tạo mới, để không gửi mail hay gọi hệ thống ngoài.
+- `fill`: tạo thêm tới mốc `k × page + over` gần nhất phía trên số đang có.
+- Ngày: `{today}`, `{today-1}`, `{month+0:first}`, `{month-1:last}`, `{month+0:10}`, `{week+0:mon}`, `{month+0:days}`, thêm `|%Y/%m/%d` để đổi cách viết. Ngày giờ gõ theo timezone của tài khoản chạy.
+- Tool tự nạp trước case, tự thu hồi sau case, tự xếp case nào phải chạy lần lượt. Không cần `alone`. Case có `data` giống hệt nhau dùng chung một lần nạp, nên viết giống nhau khi tiền đề giống nhau.
+- Cần `odoo shell` trên cùng máy, đăng ký một lần: `oqa workspace shell NAME --python PYTHON --odoo-bin ODOO_BIN --conf CONF`. Chưa đăng ký thì case BLOCKED. Người dùng thấy số bản ghi sẽ nạp trên trang trước khi bấm Run.
+
 ## Script một phần
 
 Ví dụ bước 1 yêu cầu mở form báo giá mới, nhập khách hàng và kiểm tra điều kiện thanh toán. Phần nhập làm được bằng lệnh, còn phần kiểm tra phải nhìn hình thì giao riêng bước đó cho AI.
