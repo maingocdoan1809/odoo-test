@@ -67,6 +67,8 @@ CALLS = {
     "expect.tooltip": ("o.expect_tooltip", ("text", "contains"), ()),
     "export.fields": ("o.export_fields", (), ()),
     "export.add_all": ("o.export_add_all", (), ()),
+    "playwright": ("o.script.playwright", ("code", "why"), ()),
+    "expect.playwright": ("o.script.expect_playwright", ("code", "why"), ("highlight",)),
     "window": ("o.window", ("number",), ()),
     "account": ("o.account", ("profile",), ()),
 }

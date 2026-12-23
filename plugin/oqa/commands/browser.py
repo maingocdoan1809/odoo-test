@@ -34,6 +34,8 @@ def add_parser(sub):
     controls = group.add_parser("controls", help="every control of one embedded list (Add a line, Add new, Delete row, columns, rows)")
     controls.add_argument("--field", required=True, help="technical name of the x2many field, for example related_change_ids")
     controls.set_defaults(run=run_controls)
+    mapped = group.add_parser("map", help="layout of the screen: every element with its place, attributes and CSS selector, chart data")
+    mapped.set_defaults(run=run_map)
     for parser in group.choices.values():
         parser.add_argument("--name", default="default")
 
@@ -87,6 +89,15 @@ def run_state(args):
 
 def run_shot(args):
     return _simple(args, "shot", {"caption": args.caption})
+
+
+def run_map(args):
+    reply = client.call(args.name, "do", {"command": "map", "args": {}, "meta": {"case": "", "command": "map"}})
+    if not reply["ok"]:
+        emit(args, reply, [f"FAILED  {reply['message']}"])
+        return 2
+    emit(args, reply, [json.dumps(item, ensure_ascii=False) for item in reply["data"]])
+    return OK
 
 
 def run_close(args):
