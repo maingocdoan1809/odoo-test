@@ -70,16 +70,12 @@ class Watch:
         if before and not changed and before["results"] == results:
             self.sessions[sid]["since"] = before["since"]
         lines = []
-        if changed:
+        if changed and (session["alive"] or phase == "done"):      # a run that was cut off is dropped: nothing to say about it
             counts = ", ".join(f"{count} {name}" for name, count in session["counts"].items() if count) or "no result"
             lines.append(f"SESSION {sid}: {before['phase']} -> {phase} ({counts})")
         waits = any(r["status"] in ACTIVE for r in requests)
-        # A pause asks the agent through a request. One that was answered, or never made, leaves the case waiting for nobody.
-        answered = bool(requests) and max(requests, key=lambda r: r["created"])["status"] == "done"
-        if phase == "paused" and not waits and (changed or answered) and self._again(("paused", sid, results), float("inf")):
-            lines.append(f"STUCK {sid}: paused with no request for the agent. Look: oqa session show {sid}")
         quiet = now - self.sessions[sid]["since"]
-        if phase == "running" and not waits and quiet > NO_RESULT and self._again(("quiet", sid), NO_RESULT):
+        if session["alive"] and phase == "running" and not waits and quiet > NO_RESULT and self._again(("quiet", sid), NO_RESULT):
             lines.append(f"STUCK {sid}: running, no new result for {int(quiet // 60)} min. Look: oqa session show {sid}")
         return lines
 

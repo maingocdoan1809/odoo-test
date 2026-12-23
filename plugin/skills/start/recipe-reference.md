@@ -76,6 +76,7 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 | `expect.count` | `n` | `current_page` | chỉ đọc |
 | `expect.rows` | - | `contains`, `absent` | chỉ đọc |
 | `expect.record` | `text` | `exists`, `field`, `filter`, `domain` | chỉ đọc |
+| `expect.rpc` | `column`, `model`, `domain`, `field` | - | chỉ đọc |
 | `expect.field` | `name` | `equals`, `shown`, `contains`, `matches`, `empty` | chỉ đọc |
 | `expect.text` | `text` | - | chỉ đọc |
 | `expect.absent` | - | `button`, `text`, `field` | chỉ đọc |
@@ -134,6 +135,7 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 - **Nút trong một dòng của danh sách** (Restore, Validate...): `row.click {"text": "<chữ của dòng>", "label": "<nút>"}`.
 - **Màn hình tự viết, không có field Odoo**: `label.fill` cho ô chữ và `label.choose` cho ô chọn bản ghi, danh sách xổ xuống hoặc nhóm nút tròn (ví dụ chọn màu trong hộp "Configure your product"), tìm theo nhãn đang hiện.
 - **Bản ghi còn hay không còn trên list**: dùng một lệnh `expect.record {"text": "AUTO_TEST_{run} X"}`. Không còn thì thêm `"exists": false`. Cần lọc thêm thì theo thứ tự: testcase nêu tên filter thì `"filter": "アーカイブ済"` (đúng nhãn trên màn hình), màn hình không có filter đó (xem mục "search view" của `oqa survey`) thì `"domain": [["active", "=", false]]`. Ghi cả hai thì filter được dùng trước. Lệnh tự xóa bộ lọc cũ, bật điều kiện lọc, tìm theo `field` (mặc định `name`), chờ Odoo tải xong rồi mới so. Không ghép `clear`, `filter`, `search`, `expect.rows` cho việc này. Sau lệnh, list vẫn đang tìm bản ghi đó nên `row.open`, `row.select` làm tiếp được. Riêng khi dùng `domain`, màn hình được tải lại vì tool phải bật rồi tắt debug mode.
+- **Điều kiện nằm ở bản ghi mà list không hiện** (list Case mở từ dashboard, điều kiện nằm ở bản ghi SLA): dùng `expect.rpc`, không dùng `look`. `expect.rpc {"column": "sn_number", "model": "sn.task.sla", "domain": [["sn_has_breached", "=", true]], "field": "sn_task_number"}` đọc Odoo bằng RPC (chỉ đọc) rồi so đủ và đúng với cột `column` của list, và lưu ảnh ghi lại request, câu trả lời RPC. Domain dùng được `{month+0:first}`; giá trị cần tra trước (sys_id của một tên) viết `{"search": "<model>", "domain": [...], "field": "<field>"}`. List phải nằm trong một trang.
 - **`expect.rows`** chỉ dùng khi testcase kiểm tra kết quả của chính bộ lọc hay ô tìm kiếm. Bản ghi `{run}` phải `search` trước, script thiếu bước này bị từ chối.
 - **`row.open`, `row.select`** tự tìm theo tên khi dòng nằm ở trang khác và list chưa có từ khóa tìm.
 - **Nhìn bằng mắt**: `look {"ask": "Layout list có bị vỡ không?"}` chụp màn hình đang mở rồi chạy tiếp. Tính như một lệnh kiểm tra, phải có trong `expected`. Mở đúng chỗ cần nhìn trước, vì AI chỉ thấy ảnh, không bấm thêm được.

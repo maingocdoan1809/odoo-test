@@ -7,3 +7,5 @@
 - [man-hinh-tu-viet](man-hinh-tu-viet.md) — màn hình tự viết chỉ dùng `playwright`, `expect.playwright`; analyze khảo sát bằng `oqa browser map` (oqa analyze, recipe, updated: 2026-12-23)
 - [bu-ngay-va-so-luong](bu-ngay-va-so-luong.md) — ngày tương đối tính lúc chạy, làm tròn lên, khi nào không bù được (oqa analyze, run, updated: 2026-12-23)
 - [run-bao-ai](run-bao-ai.md) — bấm Run là báo agent giám sát, khi nào AI được gọi (oqa run, dashboard, updated: 2026-12-23)
+- [so-list-bang-rpc](so-list-bang-rpc.md) — điều kiện nằm ở field list không hiện thì dùng `expect.rpc`, ảnh phải ghi request và câu trả lời (oqa run, recipe, updated: 2026-12-23)
+- [phien-bi-ngat](phien-bi-ngat.md) — lượt chạy bị ngắt thì bỏ, không báo agent, browser còn mở không tính là đang chạy (dashboard, updated: 2026-12-23)

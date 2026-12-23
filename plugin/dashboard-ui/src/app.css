@@ -171,6 +171,11 @@ details[open]>summary>.chevron{transform:rotate(45deg)}
 .home-grid,.workspace-grid,.product-grid{display:grid;gap:var(--gap);align-items:start;grid-template-columns:minmax(0,2fr) minmax(320px,1fr)}
 .workspace-cards{display:grid;gap:var(--gap);grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
 .workspace-card .product-card-top{margin-bottom:-4px}
+.MuiPaper-root.workspace-card{position:relative;cursor:pointer}
+.MuiPaper-root.workspace-card:hover,.MuiPaper-root.workspace-card:focus-within{box-shadow:0 0 0 2px var(--ink)}
+.card-link{color:inherit;text-decoration:none}
+.card-link::after{content:'';position:absolute;inset:0;border-radius:inherit}
+.workspace-card-actions{position:relative;z-index:1}
 .workspace-meta{display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--muted)}
 .workspace-meta span{display:inline-flex;align-items:center;gap:6px}
 .workspace-col{display:grid;gap:var(--gap);min-width:0}

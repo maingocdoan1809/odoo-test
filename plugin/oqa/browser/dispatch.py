@@ -1,9 +1,11 @@
 """Execute one validated operation on the signed-in page and answer with an envelope: exit 0 ok, 1 assertion failed, 2 tool error."""
 from contextlib import nullcontext
+from datetime import date
 from functools import partial
 import json
 
 from ..errors import OqaError
+from ..recipe import moments
 from ..recipe.calls import call_for
 from ..ui.screen_map import screen_map
 from ..recipe.ops import ONCE, may_write
@@ -55,6 +57,8 @@ class Dispatcher:
         return {"field": field, **info, "controls": [{**c, "hint": hint(c, field)} for c in found]}
 
     def _invoke(self, name, args):
+        if name == "expect.rpc":                              # a condition on dates is written relative to the day of the run
+            args = {**args, "domain": moments.resolve(args["domain"], date.today())}
         path, positional, keyword = call_for(name, args)
         if name in ("filter", "group"):                       # a command sent twice must not switch it off again
             keyword.setdefault("enabled", True)
@@ -204,6 +208,6 @@ def _expected(name, args):
         return args["why"]
     if name == "expect.tooltip":
         return args["contains"]
-    if name.split(".")[1] in {"columns", "sorted", "choices", "state", "control", "page", "groups"}:
+    if name.split(".")[1] in {"columns", "sorted", "choices", "state", "control", "page", "groups", "rpc"}:
         return {k: v for k, v in args.items() if k != "op"}
     return next((args[k] for k in ("equals", "shown", "n", "text", "contains", "matches", "empty") if k in args), None)

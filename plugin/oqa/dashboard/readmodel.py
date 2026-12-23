@@ -44,7 +44,7 @@ def phase(folder: Path, analysis: dict, states: dict[str, dict]) -> str:
     paused = "PAUSED" in statuses.values()
     if paused and "RUNNING" not in statuses.values():
         return "paused"
-    if client.running_in(folder):                                             # started from a terminal; one paused case does not stop the others
+    if session.is_running(folder):                                            # started from a terminal; a browser left open is not a run
         return "running"
     if paused:
         return "paused"
@@ -63,6 +63,7 @@ def session_summary(folder: Path) -> dict:
     mode = "live" if current in ("running", "paused") else ("passed" if statuses and all(s == "PASS" for s in statuses) and current == "done" else "done" if current == "done" else "ready")
     return {"id": folder.name, "workspace": meta["workspace"], "source": analysis["source"].get("file", ""), "analysis": meta["analysis"],
             "created": id_epoch(folder.name), "phase": current, "mode": mode,
+            "alive": jobs.running_for(folder.name) is not None or session.is_running(folder),
             "counts": {k: statuses.count(k) for k in FINAL}}
 
 
