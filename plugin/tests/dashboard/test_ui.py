@@ -153,6 +153,41 @@ def test_opening_a_step_shows_the_picture_that_outlines_what_it_did(page, sessio
     page.locator(".case-columns").get_by_text("Bước 1", exact=True).first.click()
     page.get_by_text("Bước 1 · khoanh đỏ").wait_for()
     page.get_by_text("Bước 1. Mở").wait_for()                                                        # and says what the step is
+    page.get_by_label("Về ảnh mới nhất").click()
+    page.get_by_text("Bước 3 · khoanh đỏ").wait_for()
+    page.get_by_label("Về ảnh đầu tiên").click()                                                     # from the last picture to the first in one click
+    page.get_by_text("Bước 1 · khoanh đỏ").wait_for()
+    page.get_by_text("1/3", exact=False).first.wait_for()
+    assert page.get_by_label("Về ảnh đầu tiên").is_disabled()
+    page.get_by_label("Phóng to ảnh").click()
+    page.keyboard.press("End")
+    page.get_by_text("3/3").last.wait_for()
+    page.get_by_label("Ảnh đầu tiên", exact=True).click()
+    page.get_by_role("dialog").get_by_text("1/3").wait_for()
+
+
+def test_a_session_is_downloaded_and_then_deleted_from_the_storage_page(page, session_id):
+    folder = session.find(session_id)
+    step = {"n": 1, "action": "Mở", "expected": "Đúng", "actual": "Đúng", "status": "PASS", "shots": [], "commands": []}
+    home.write_json(folder / "results" / "TC-SO-01.json", {"id": "TC-SO-01", "title": "t", "status": "PASS", "reason": "", "paused": None, "steps": [step]})
+    home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PASS", "reason": "", "cursor": 1, "steps": {"1": step}, "paused": None})
+    page.goto(page.base + "/")
+    page.get_by_role("button", name="Dung lượng").click()
+    row = page.get_by_role("group", name=f"Phiên {session_id}")
+    row.get_by_text("rtd", exact=True).wait_for()
+    assert row.get_by_label(f"Xóa phiên {session_id}").is_disabled() and row.get_by_role("checkbox").is_disabled()
+    with page.expect_download() as saved:
+        row.get_by_label(f"Tải kết quả phiên {session_id}").click()
+    assert saved.value.suggested_filename == f"ban-hang-{session_id}.xlsx"
+    row.get_by_text("Tải lại").wait_for()                                                            # the user has the file: now it may go
+    row.get_by_role("checkbox").check()
+    page.get_by_role("button", name="Xóa 1 phiên").click()
+    page.get_by_role("button", name="Hủy").click()
+    assert folder.is_dir()
+    row.get_by_label(f"Xóa phiên {session_id}").click()
+    page.get_by_role("button", name="Xóa hẳn").click()
+    page.get_by_text("Chưa có phiên nào.").wait_for()
+    assert not folder.exists()
 
 
 def test_the_chat_shows_what_the_ai_does_and_sends_it_a_message(page, session_id):
@@ -273,7 +308,7 @@ def test_run_on_the_analysis_opens_the_session_starts_it_and_a_finished_run_goes
     page.wait_for_function("() => location.hash.endsWith('/run')")
     sid = current(page).split("/s/")[1].split("/")[0]
     folder = session.find(sid)
-    assert ran == [["run", sid, "--no-live", "--headless"]] and session.confirmed(folder) == ["TC-SO-01"] and inbox.all_requests() == []
+    assert ran == [["run", sid, "--no-live", "--wait-ai", "--headless"]] and session.confirmed(folder) == ["TC-SO-01"] and inbox.all_requests() == []
     home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PAUSED", "cursor": 2, "steps": {}, "paused": {"case": "TC-SO-01", "command": "c3"}})
     page.get_by_text("Tạm dừng ở TC-SO-01 · c3").wait_for()
     home.write_json(folder / "run-state" / "TC-SO-01.json", {"status": "PASS", "cursor": 4, "steps": {}, "paused": None})

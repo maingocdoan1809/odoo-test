@@ -35,7 +35,7 @@ class Dispatcher:
 
         self.o = o
         self.snapshot = Snapshot(o)
-        self._step = len(self.o.log["steps"])
+        self._step = getattr(o, "steps_before", 0) + len(self.o.log["steps"])
 
     def _state(self):
         o = self.o

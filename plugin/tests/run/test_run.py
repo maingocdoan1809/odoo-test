@@ -446,7 +446,7 @@ def keyed(case_id):
 
 
 def test_only_a_full_script_with_its_own_record_names_runs_beside_others():
-    from oqa.run.session_run import independent
+    from oqa.run.pool import independent
     assert independent(keyed("TC-SO-01"))
     assert not independent(GOOD) and not independent(None)                                            # fixed names, no script
     assert not independent({**keyed("TC-SO-01"), "handoff": True})
@@ -492,18 +492,19 @@ def test_two_cases_run_at_the_same_time_with_different_names(side_by_side):
 MISSING = envelope(2, "TOOL_GAP", "TOOL", "Button 'x' is not visible here.")
 
 
-def test_a_stuck_case_is_set_aside_and_starts_over_once_repaired(side_by_side):
+def test_stuck_cases_keep_their_screens_and_go_on_there_once_repaired(side_by_side):
     sid, folder, prepare = side_by_side
     prepare({"expect": ok(actual="Đã xác nhận"), "snapshot": ok(data={"controls": []}),
              "click": lambda r: envelope(0) if r["args"].get("label") == "Đúng" else MISSING})
     assert main(["run", sid, "--no-live", "--parallel", "1"]) == 20
     paused = {c: home.read_json(folder / "run-state" / f"{c}.json") for c in ("TC-SO-01", "TC-SO-02")}
-    assert all(s["status"] == "PAUSED" and s["aside"] and s["paused"]["screenshot"] for s in paused.values())          # one browser reached both
+    assert all(s["status"] == "PAUSED" and "aside" not in s and s["paused"]["screenshot"] for s in paused.values())
+    assert [s["browser"] for s in paused.values()] == [1, 2] and len(client.running_in(folder)) == 2                    # each its own screen
     for case_id, code in (("TC-SO-01", 20), ("TC-SO-02", 0)):
         home.write_json(folder / "repair" / f"{case_id}.patch.json", {"args": {"label": "Đúng"}})
         assert main(["run", sid, "--no-live", "--parallel", "1", "--resume"]) == code
         state = home.read_json(folder / "run-state" / f"{case_id}.json")
-        assert state["status"] == "PASS" and state["run_key"] != paused[case_id]["run_key"]                              # a new attempt, new names
+        assert state["status"] == "PASS" and state["run_key"] == paused[case_id]["run_key"]                              # the same attempt goes on
     assert client.running_in(folder) == []
 
 

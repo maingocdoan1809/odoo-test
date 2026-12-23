@@ -16,7 +16,7 @@ import time
 from .. import home, session
 from ..dashboard import activity, app, inbox, watch
 from ..errors import OqaError
-from ..run import drive, looks, repair
+from ..run import drive, looks, repair, session_run
 from .output import emit
 
 INSTRUCTIONS = {
@@ -27,7 +27,7 @@ INSTRUCTIONS = {
     "start": "Run /odoo-test:start for {workspace}, analysis {analysis}. Use the existing session and only params.cases when supplied. For each case first save the reliable opening and data entry commands with handoff=true, then extend to a full recipe where possible. Check each case separately. For confirmed cases approve valid scripts yourself; if unconfirmed ask before approval. Leave unsupported cases to AI drive and report why. Do not block the other cases. Then: oqa dashboard done {id}.",
     "review": "Session {session}: {cases} case(s) did not pass, in scripts that may never have run before. For each FAIL and BLOCKED (oqa session show {session}) open the pictures and decide: the screen is wrong (keep the result) or the script is wrong. A wrong script: correct recipes/CASE.json of the session without changing what the testcase expects, then oqa recipe approve {session} --case CASE and oqa run {session} --case CASE --rerun --headless --no-live. Then: oqa dashboard done {id} --message \"<n> real failures, <n> scripts corrected\".",
     "look": "Session {session}: {steps} step(s) of {cases} case(s) wait for your eyes. The scripts already ran. List them: oqa run {session} --looks. Open every picture, compare it with the expected result, write the answers to a JSON file and store them: oqa run {session} --judge FILE. Judge only what the picture shows, BLOCKED when it does not show it. Then: oqa dashboard done {id}.",
-    "repair": "Session {session}, case {case}, command {command}. Follow /odoo-test:run. Read repair/CASE.request.json. For mode drive use the same browser, continue from the current screen without repeating executed actions, record the remaining steps with --record, then oqa dashboard done {id} (continues automatically). Otherwise write repair/CASE.patch.json: new locating arguments, or {{\"restart\": true}} after you prepared data the script was missing. Then oqa dashboard done {id}: the run continues by itself. If you cannot get past it: oqa dashboard fail {id} --message REASON marks the case BLOCKED and the run goes on with the next one.",
+    "repair": "Session {session}, case {case}, command {command}. Follow /odoo-test:run. Read repair/CASE.request.json. For mode drive use the same browser, continue from the current screen without repeating executed actions, record the remaining steps with --record, then oqa dashboard done {id} (continues automatically). The browser named in the request shows the screen as the script left it (no name: only the picture is left). Otherwise write repair/CASE.patch.json: new locating arguments, {{\"retry\": true}} after you did on that screen what the script was missing, or {{\"restart\": true}} after you prepared data the script was missing. The other cases are running meanwhile: do not start oqa run. Then oqa dashboard done {id}: the case goes on by itself from that command. If you cannot get past it: oqa dashboard fail {id} --message REASON marks the case BLOCKED and the run goes on with the next one.",
 }
 
 
@@ -76,7 +76,8 @@ def run_open(args):
         folder, meta, _ = session.load(args.session)
         page = f"#/w/{meta['workspace']}/s/{args.session}/run"
     address = app.ensure_running(None if args.no_browser else page)
-    emit(args, {"url": address + page}, [f"Dashboard: {address}{page}"])
+    address = address if address.endswith(page) else address + page
+    emit(args, {"url": address}, [f"Dashboard: {address}"])
 
 
 def run_serve(args):
@@ -190,7 +191,11 @@ def check_patch(folder, case_id):
         raise OqaError(f"{case_id} is not paused any more. Finish with: oqa dashboard fail REQUEST --message REASON")
     patch = home.read_json(session.patch_file(folder, case_id))
     try:
-        repair.restarts(state, patch) or repair.validate(paused, patch)
+        if repair.restarts(state, patch):
+            folder, _, analysis = session.load(folder.name)
+            session_run.approved(folder, analysis, case_id)                  # a corrected script counts once it is approved
+        else:
+            repair.retries(patch) or repair.validate(paused, patch)
     except ValueError as error:
         raise OqaError(f"The repair of {case_id} is refused: {error}") from error
 

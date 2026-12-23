@@ -5,6 +5,12 @@ export const labels:Record<Status,string>={idle:'Chờ',live:'Đang chạy',ok:'
 
 export type Counts={PASS:number;FAIL:number;BLOCKED:number;STOPPED:number};
 export type SessionInfo={id:string;workspace:string;source:string;analysis:string;created:number;phase:Phase;mode:'live'|'done'|'passed'|'ready';counts:Counts};
+export type StoredSession=SessionInfo&{bytes:number;exported:boolean;busy:boolean};
+export type Storage={bytes:number;free:number;workspaces:{name:string;bytes:number;sessions:number}[];sessions:StoredSession[]};
+export function fileSize(bytes:number):string{
+ const [value,unit]=bytes>=1024**3?[bytes/1024**3,'GB']:bytes>=1024**2?[bytes/1024**2,'MB']:[bytes/1024,'KB'];
+ return value.toLocaleString('vi-VN',{maximumFractionDigits:value<10?1:0})+' '+unit;
+}
 export type AnalysisInfo={id:string;file:string;created:number;analysed:boolean;total:number|null;cases:number;ready:number;needsInfo:number};
 export type WorkspaceInfo={
  name:string;url:string;db:string;login:string;lang:string;envs:string[];profiles:string[];logins:Record<string,string>;sourceDir:string;bdRoots:string[];

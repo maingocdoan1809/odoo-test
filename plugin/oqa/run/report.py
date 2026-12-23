@@ -9,7 +9,8 @@ FILLS = {"PASS": "C6EFCE", "FAIL": "FFC7CE", "BLOCKED": "FFEB9C", "PAUSED": "E4D
 HEADERS = ("Step", "Action", "Expected", "Actual", "Status", "Screenshot", "Checked by")
 WIDTHS = (7, 44, 36, 36, 11, 52, 48)
 MAX_TEXT = 32000                 # Excel refuses a longer cell
-PICTURE = (360, 260)             # px: two of them still fit the tallest row Excel allows
+PICTURE = (360, 260)             # px
+TALLEST = 540                    # px: Excel allows no taller row
 
 
 def sheet_name(case_id, used):
@@ -46,10 +47,10 @@ def add_pictures(sheet, row, paths):
     from openpyxl.drawing.xdr import XDRPositiveSize2D
     from openpyxl.utils.units import pixels_to_EMU as emu
 
-    top = 0
+    top, tallest = 0, min(PICTURE[1], TALLEST // len(paths) - 4)
     for path in paths:
         image = Image(str(path))
-        scale = min(PICTURE[0] / image.width, PICTURE[1] / image.height)
+        scale = min(PICTURE[0] / image.width, tallest / image.height)
         width, height = round(image.width * scale), round(image.height * scale)
         image.anchor = OneCellAnchor(_from=AnchorMarker(col=5, row=row - 1, rowOff=emu(top)), ext=XDRPositiveSize2D(emu(width), emu(height)))
         sheet.add_image(image)
@@ -98,7 +99,7 @@ def write(folder: Path) -> Path:
                 sheet.cell(row, column).alignment = Alignment(wrap_text=True, vertical="top")
             shots = [folder / p for p in step["shots"] if p and (folder / p).is_file()]
             if shots:
-                sheet.row_dimensions[row].height = max(60, add_pictures(sheet, row, shots[-2:]) * 0.75)
+                sheet.row_dimensions[row].height = max(60, add_pictures(sheet, row, shots if len(shots) < 4 else [shots[0], *shots[-2:]]) * 0.75)
             else:
                 sheet.cell(row, 6).value = "no picture"
     target = folder / "report.xlsx"

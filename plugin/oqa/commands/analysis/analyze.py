@@ -193,7 +193,7 @@ def check_scripts(ws, analysis, later=False):
 def script_lines(scripts):
     lines = [f"Scripts: {len(scripts['full'])} run to the end, {len(scripts['ai'])} need the AI, {len(scripts['missing'])} missing."]
     lines += [f"{scripts['looks']} picture(s) for the AI to judge after a run."] if scripts["looks"] else []
-    lines += [f"Not tried yet ({len(scripts['untried'])}): {', '.join(scripts['untried'])}. Their first run tests them: a stuck case is set aside and repaired"] if scripts["untried"] else []
+    lines += [f"Not tried yet ({len(scripts['untried'])}): {', '.join(scripts['untried'])}. Their first run tests them: a stuck case is repaired while the others go on"] if scripts["untried"] else []
     lines += [f"  {case}: " + "; ".join(f"step {n}: {why}" for n, why in steps.items()) for case, steps in scripts["ai"].items()]
     return lines
 

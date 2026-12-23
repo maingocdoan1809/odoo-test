@@ -6,6 +6,7 @@ from pathlib import Path
 from .. import home, session
 from ..browser import client
 from ..errors import BLOCKED, FAILED, INCOMPLETE, PAUSED, OqaError
+from ..dashboard import helper
 from .output import emit
 from ..run import drive, looks, session_run
 from ..run.engine import BLOCKED as CASE_BLOCKED, FAIL, PAUSED as CASE_PAUSED, PASS, STOPPED
@@ -18,7 +19,8 @@ def add_parser(sub):
     parser.add_argument("--parallel", type=int, metavar="N", default=int(os.environ.get("ODOO_TEST_PARALLEL") or 3),
                         help="how many browsers may run cases at the same time (default: 3). Only cases with a full script that name their records with {run} run beside others")
     parser.add_argument("--headless", action="store_true", help="no browser window (default: a window opens so you can watch)")
-    parser.add_argument("--resume", action="store_true", help="continue a paused case with the repair written to repair/CASE.patch.json")
+    parser.add_argument("--resume", action="store_true", help="continue the paused cases whose repair is written to repair/CASE.patch.json. A run that is going on takes them by itself")
+    parser.add_argument("--wait-ai", action="store_true", help="stay open for the AI's repairs while an agent listens to the dashboard. Run it in the background: an agent that waits for it cannot answer it")
     parser.add_argument("--rerun", action="store_true", help="forget the result of --case (or of every case that did not PASS) and run it again")
     parser.add_argument("--record", metavar="FILE", help="hand in what the AI saw while driving --case itself (a case without a script)")
     parser.add_argument("--looks", action="store_true", help="list the pictures that wait for the AI to judge them, after the run")
@@ -71,6 +73,8 @@ def run(args):
         return 0
     if args.record:
         return record(args, folder, analysis)
+    if session.is_running(folder):
+        raise OqaError(f"{args.session} is running now. It takes repairs by itself, so do not start it again. To stop it: oqa run {args.session} --stop")
     (folder / "stop").unlink(missing_ok=True)
     if args.rerun:
         again = session_run.reset(folder, args.case)
@@ -82,7 +86,8 @@ def run(args):
         print(f"Live commands: {app.ensure_running(page)}{page}", flush=True)
     started = time.time()
     results, left_out = session_run.run(args.session, folder, meta, analysis, args.case, headed=not args.headless,
-                              resume=args.resume, parallel=max(1, args.parallel), report=lambda line: print(line, flush=True))
+                              parallel=max(1, args.parallel), report=lambda line: print(line, flush=True),
+                              ai=helper.Helper(args.session, meta["workspace"], args.headless, bool(args.case), args.parallel, args.wait_ai))
     code = exit_code(results, left_out)
     summary = count(results.values())
     everything = session_run.whole_session(folder, analysis, results, left_out)          # --case runs one case, the report still has them all

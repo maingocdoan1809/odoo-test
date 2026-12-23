@@ -31,6 +31,12 @@ SETTLE_S = 8.0          # max wait for Odoo to go quiet; then we act anyway and 
 STANDARD_VIEWS = ("form", "kanban", "list", "hierarchy", "calendar", "pivot", "graph", "activity")
 
 
+def last_numbers(folder):
+    """(step, picture) numbers already used there. A browser that is opened again goes on after them: the pictures of finished cases stay."""
+    found = [(int(m[1]), int(m[2] or 0)) for p in folder.glob("s*.png") if (m := re.match(r"s(\d+)_(\d+)?", p.name))]
+    return max((step for step, _ in found), default=0), max((shot for _, shot in found), default=0)
+
+
 class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
     intent = Intent()                                   # nothing required until a plan says so
     shadow = None                                       # the form simulation, set by __init__
@@ -45,6 +51,7 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
         self.shadow = Shadow(self)                      # Odoo's Form replayed beside the run: warnings only
         self.evidence_dir = Path(evidence_dir)
         self.evidence_dir.mkdir(parents=True, exist_ok=True)
+        self.steps_before, self.shots_before = last_numbers(self.evidence_dir)
         self.case = case
         self.under_test = {(m, op) for m, op in under_test}
         self.setup_allowed = None if setup_allowed is None else {tuple(entry) for entry in setup_allowed}
@@ -309,7 +316,7 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
             self.picture = self._shot_hashes[digest] if handles else self.picture
             return self._shot_hashes[digest]
         n = self.current["n"] if self.current else 0
-        path = self.evidence_dir / f"s{n:02d}_{len(self._shot_hashes) + 1:03d}.png"
+        path = self.evidence_dir / f"s{n:02d}_{self.shots_before + len(self._shot_hashes) + 1:03d}.png"
         path.write_bytes(data)
         item = {"path": str(path), "caption": caption, "ok": ok, "framed": bool(handles), "at": describe(self.where())}
         self._shot_hashes[digest] = item

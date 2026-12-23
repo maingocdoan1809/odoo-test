@@ -205,4 +205,4 @@ def session_detail(sid) -> dict:
             "unapproved": [c for c in ready_ids if not recipes[c]["approved"] and c not in states],
             "cases": [{**c, "index": i, **recipes[c["id"]]} for i, c in enumerate(analysis["cases"])],
             "results": results, "run": run_block(folder, analysis, recipes, states, events, latest, current_phase), "stepLog": log,
-            "report": (folder / "report.xlsx").is_file(), "requests": [r for r in inbox.all_requests(50) if r["params"].get("session") == sid][:5]}
+            "report": (folder / "report.xlsx").is_file(), "requests": [r for r in inbox.all_requests(50) if r["params"].get("session") == sid][:20]}

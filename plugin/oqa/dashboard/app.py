@@ -17,12 +17,13 @@ from ..errors import BLOCKED, FAILED, PAUSED, OqaError
 from ..run import looks
 from ..run import report as report_file
 from ..testcase import bd_store, reader, store
-from . import inbox, jobs, readmodel
+from . import helper, inbox, jobs, readmodel, storage
 from .server import open_url
 
 PORT = int(os.environ.get("ODOO_TEST_DASHBOARD_PORT") or 8787)      # fixed on purpose: one address to remember; the variable is for tests
 PAGE = Path(__file__).parent / "web" / "index.html"
 MAX_UPLOAD = 30 * 1024 * 1024
+CONTINUE_TRIES = 10
 HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 
 
@@ -48,7 +49,7 @@ def overview(timeout=15) -> dict | None:
 
 
 def on_job_exit(job):
-    """A run that stopped with exit PAUSED is paused for a repair: ask the agent for it."""
+    """A run asks for the repairs itself while an agent listens. One that ended with exit PAUSED had nobody to ask, or has pictures to judge."""
     if job["argv"][:1] != ["run"]:
         return
     sid = job["session"]
@@ -61,14 +62,12 @@ def on_job_exit(job):
         return
     if any(r["type"] in ("repair", "look") and r["params"].get("session") == sid and r["status"] in ("pending", "running") for r in inbox.all_requests(50)):
         return
+    if any((session.find(sid) / "repair").glob("*.patch.json")):              # answered while the run was ending: `done` starts it again
+        return
     detail = readmodel.session_detail(sid)
     paused = detail["run"]["paused"] or {}
-    params = {"session": sid, "workspace": detail["workspace"], "case": paused.get("case"), "command": paused.get("command"),
-              "headless": "--headless" in job["argv"], "single": "--case" in job["argv"]}
-    if paused.get("mode") == "drive":
-        params["mode"] = "drive"
-    if "--parallel" in job["argv"]:
-        params["parallel"] = job["argv"][job["argv"].index("--parallel") + 1]
+    parallel = job["argv"][job["argv"].index("--parallel") + 1] if "--parallel" in job["argv"] else None
+    params = helper.repair_params(sid, detail["workspace"], paused, "--headless" in job["argv"], "--case" in job["argv"], parallel)
     if paused.get("mode") == "look":
         waiting = looks.pending(session.find(sid))
         inbox.create("look", {**{k: v for k, v in params.items() if k not in ("case", "command")}, "steps": len(waiting), "cases": len({row["case"] for row in waiting})})
@@ -77,18 +76,27 @@ def on_job_exit(job):
 
 
 def continue_run(params):
-    """Return control to the server that owns the run, including its job tracking and next AI request."""
+    """Return control to the server that owns the run, including its job tracking and next AI request. Nothing to do while the run goes on: it
+    takes the answer by itself."""
     sid = home.valid_name(params["session"])
-    action = "resume" if any((session.find(sid) / "repair").glob("*.patch.json")) else "run"
+    folder = session.find(sid)
+    if session.is_running(folder):
+        return None
+    action = "resume" if any((folder / "repair").glob("*.patch.json")) else "run"
     body = {"headless": params.get("headless", False), "parallel": params.get("parallel")}
     if params.get("single"):
         body["case"] = params["case"]
     request = urllib.request.Request(url(f"api/sessions/{sid}/{action}"), data=json.dumps(body).encode(), headers={"X-OQA": "1"})
-    try:
-        with urllib.request.urlopen(request, timeout=10) as reply:
-            return json.load(reply)
-    except (OSError, ValueError) as error:
-        raise OqaError(f"Result saved. Could not continue the dashboard run: {error}. Run: oqa run {sid}") from error
+    for left in reversed(range(CONTINUE_TRIES)):
+        try:
+            with urllib.request.urlopen(request, timeout=10) as reply:
+                return json.load(reply)
+        except (OSError, ValueError) as error:
+            if session.is_running(folder):                                  # it saw the answer in its last look
+                return None
+            if not left or getattr(error, "code", None) != 400:               # 400: the run that just ended is still writing its report
+                raise OqaError(f"Result saved. Could not continue the dashboard run: {error}. Run: oqa run {sid}") from error
+        time.sleep(1)
 
 
 def safe_name(name) -> str:
@@ -167,6 +175,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"app": "oqa-dashboard", "pid": os.getpid()}
         if route == ["overview"]:
             return readmodel.overview()
+        if route == ["storage"]:
+            return storage.overview()
         if route[:1] == ["workspaces"] and len(route) == 3 and route[2] == "bd":
             from ..testcase import bd_context
             workspace.load(route[1])
@@ -198,7 +208,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.evidence_file(folder, (query.get("path") or [""])[0])
         if rest == ["report.xlsx"]:
             target = report_file.write(folder)
-            return self.send_bytes(200, target.read_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            self.send_bytes(200, target.read_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            return storage.mark_exported(folder)
         return self.fail("Not found", 404)
 
     def live_picture(self, folder, case_id):
@@ -326,13 +337,15 @@ class Handler(BaseHTTPRequestHandler):
         cases = [x for case in (body.get("cases") or []) for x in ("--case", case)]
         if action == "confirm":
             return self.confirm_cases(sid, body)
+        if action == "delete":
+            return storage.delete(sid)
         if action in ("approve", "check"):
             argv = ["recipe", action, sid, *cases] + (["--offline"] if body.get("offline") else [])
             return jobs.run(argv, f"recipe {action}", sid)
         if action in ("run", "resume", "rerun"):
             if jobs.running_for(sid):
                 raise OqaError("This session is already running.")
-            argv = ["run", sid, "--no-live"] + (["--headless"] if body.get("headless") else [])
+            argv = ["run", sid, "--no-live", "--wait-ai"] + (["--headless"] if body.get("headless") else [])
             argv += ["--parallel", str(int(body["parallel"]))] if body.get("parallel") else []
             argv += ["--resume"] * (action == "resume") + ["--rerun"] * (action == "rerun")
             argv += ["--case", body["case"]] if body.get("case") else []

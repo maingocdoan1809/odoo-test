@@ -1,10 +1,15 @@
 """A session: one analysis frozen for a run. `<home>/workspaces/<ws>/sessions/<sid>/`."""
+import os
+import time
 from pathlib import Path
 
 from . import home, workspace
 from .testcase import store
 from .recipe import prepare
 from .errors import OqaError
+
+
+RUN_SEEN_SECONDS = 30
 
 
 def create(ws, analysis_id, env="main", profile="admin") -> Path:
@@ -69,6 +74,23 @@ def request_file(folder, case_id) -> Path:
 def patch_file(folder, case_id) -> Path:
     """The agent's answer to a control that was not found."""
     return folder / "repair" / f"{case_id}.patch.json"
+
+
+def running_file(folder) -> Path:
+    return folder / "running.json"
+
+
+def mark_running(folder):
+    """Said again every few seconds by a run that is going on: it takes the answers of the agent by itself."""
+    home.write_json(running_file(folder), {"pid": os.getpid(), "at": time.time()})
+
+
+def unmark_running(folder):
+    running_file(folder).unlink(missing_ok=True)
+
+
+def is_running(folder) -> bool:
+    return time.time() - (home.read_json(running_file(folder)) or {}).get("at", 0) < RUN_SEEN_SECONDS
 
 
 def unreviewed(folder) -> list[str]:

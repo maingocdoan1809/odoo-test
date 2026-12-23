@@ -316,7 +316,7 @@ def test_dashboard_continues_once_after_agent_records_drive(dash, session_id, mo
     monkeypatch.setattr(jobs, "run", lambda argv, *a, **kw: runs.append(argv) or {"id": "job"})
     assert main(done) == 0
     assert main(done) == 2
-    assert runs == [["run", session_id, "--no-live", "--headless"]]
+    assert runs == [["run", session_id, "--no-live", "--wait-ai", "--headless"]]
 
 
 def test_choosing_cases_narrows_the_scope_and_asks_the_agent_for_nothing(dash, two_cases):
@@ -356,7 +356,7 @@ def test_a_repaired_locator_continues_the_run_without_the_user(paused, capsys):
     assert main(["dashboard", "done", task["id"]]) == 2 and "TC-SO-01.patch.json" in capsys.readouterr().err       # nothing was repaired yet
     home.write_json(session.patch_file(folder, "TC-SO-01"), {"args": {"label": "Validate"}})
     assert main(["dashboard", "done", task["id"]]) == 0
-    assert runs == [["run", folder.name, "--no-live", "--headless", "--parallel", "2", "--resume"]]
+    assert runs == [["run", folder.name, "--no-live", "--wait-ai", "--headless", "--parallel", "2", "--resume"]]
 
 
 def test_a_repair_given_up_blocks_its_case_and_the_run_goes_on(paused):
@@ -366,7 +366,7 @@ def test_a_repair_given_up_blocks_its_case_and_the_run_goes_on(paused):
     state = home.read_json(folder / "run-state/TC-SO-01.json")
     assert (state["status"], state["reason"], state["paused"]) == ("BLOCKED", "no such button", None)
     assert home.read_json(folder / "results/TC-SO-01.json")["status"] == "BLOCKED"
-    assert runs == [["run", folder.name, "--no-live", "--headless", "--parallel", "2"]]
+    assert runs == [["run", folder.name, "--no-live", "--wait-ai", "--headless", "--parallel", "2"]]
 
 
 @pytest.mark.parametrize("word", ["done", "fail"])
