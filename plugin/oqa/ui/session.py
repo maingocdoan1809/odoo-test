@@ -68,6 +68,7 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
         self._shot_hashes = {}                                # digest of a picture -> its evidence item
         from .listview import ListView
         from .script import Script
+        from .rpc_checks import RpcChecks
         from .widgets import Form
         self.form, self.list = Form(self), ListView(self)
         self.notebook = Notebook(self)
@@ -75,6 +76,7 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
         self.dialog, self.control = Dialog(self), Controls(self)
         self.free = Free(self)
         self.script = Script(self)
+        self.rpc_checks = RpcChecks(self)
         from .inspect import Inspect
         self.inspect = Inspect(self)
         self._pg = None

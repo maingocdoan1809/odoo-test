@@ -28,7 +28,7 @@ export function Home({workspaces,onCreate,onOpen,onStorage}:{workspaces:Workspac
      const passed=last?last.counts.PASS+'/'+(last.counts.PASS+last.counts.FAIL+last.counts.BLOCKED+last.counts.STOPPED)+' đạt':undefined;
      return <Paper component="article" elevation={0} className="product-card workspace-card" key={ws.name}>
       <div className="product-card-top"><span className="product-icon"><FolderRounded/></span>{last?<State kind={sessionState(last)}>{last.phase==='done'?passed:undefined}</State>:<State kind="idle">Chưa có session</State>}</div>
-      <h2>{ws.name}</h2><code className="host-name">{ws.url}</code>
+      <h2><a className="card-link" href={'#/w/'+ws.name}>{ws.name}</a></h2><code className="host-name">{ws.url}</code>
       <div className="workspace-meta"><span><DnsRounded className="mi"/>{ws.db}</span><span><HistoryRounded className="mi"/>{ws.sessions.length} phiên</span></div>
       <div className="workspace-card-actions"><Control tone="tonal" onClick={()=>onOpen(ws.name,last?.id)}>{last?'Mở phiên gần nhất':'Mở workspace'}</Control></div>
      </Paper>;

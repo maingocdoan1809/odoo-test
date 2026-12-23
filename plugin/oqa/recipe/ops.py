@@ -39,6 +39,7 @@ OPS = {
     "expect.count": (("n",), ("current_page",)),
     "expect.rows": ((), ("contains", "absent")),
     "expect.record": (("text",), ("exists", "field", "filter", "domain")),
+    "expect.rpc": (("column", "model", "domain", "field"), ()),
     "expect.field": (("name",), ("equals", "contains", "matches", "empty", "shown")),
     "expect.text": (("text",), ()),
     "expect.absent": ((), ("button", "text", "field")),

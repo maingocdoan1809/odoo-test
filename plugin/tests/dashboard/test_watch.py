@@ -17,13 +17,13 @@ class Clock:
 @pytest.fixture
 def world(ready_home):
     """(watch, clock, state): the state is what the dashboard would answer."""
-    state = {"requests": [], "workspaces": [{"sessions": [{"id": "s-1", "phase": "ready", "counts": dict(COUNTS)}]}]}
+    state = {"requests": [], "workspaces": [{"sessions": [{"id": "s-1", "phase": "ready", "alive": True, "counts": dict(COUNTS)}]}]}
     clock = Clock()
     return Watch(lambda: state, clock), clock, state
 
 
 def show(state, phase, **counts):
-    state["workspaces"][0]["sessions"][0] = {"id": "s-1", "phase": phase, "counts": {**COUNTS, **counts}}
+    state["workspaces"][0]["sessions"][0] = {"id": "s-1", "phase": phase, "alive": True, "counts": {**COUNTS, **counts}}
 
 
 def test_a_request_is_told_once_then_reminded_until_taken(world):
@@ -60,24 +60,24 @@ def test_a_taken_request_without_news_is_stuck(world):
     assert watch.state() == []
 
 
-def test_a_session_tells_its_changes_and_a_pause_nobody_answers(world):
+def test_a_session_tells_the_changes_of_a_run_that_is_alive(world):
     watch, _, state = world
     assert watch.state() == []
     show(state, "running")
     assert watch.state() == ["SESSION s-1: ready -> running (no result)"]
-    show(state, "paused", PASS=2)
-    assert watch.state() == ["SESSION s-1: running -> paused (2 PASS)", "STUCK s-1: paused with no request for the agent. Look: oqa session show s-1"]
-    assert watch.state() == []
+    show(state, "done", PASS=2)
+    assert watch.state() == ["SESSION s-1: running -> done (2 PASS)"]
 
 
-def test_a_pause_with_a_request_and_one_given_up_are_not_stuck(world):
-    watch, _, state = world
-    request = {"id": "r-1", "type": "repair", "status": "failed", "params": {"session": "s-1"}, "created": 900, "updated": 1000.0}
-    state["requests"] = [request]
-    show(state, "paused")
-    assert watch.state() == []                                                                  # the agent already gave this one up
-    request["status"] = "done"
-    assert watch.state()[0].startswith("STUCK s-1: paused")
+def test_a_run_that_was_cut_off_is_dropped_without_a_word(world):
+    watch, clock, state = world
+    show(state, "running")
+    watch.state()
+    for phase in ("paused", "ready"):
+        show(state, phase, PASS=2)
+        state["workspaces"][0]["sessions"][0]["alive"] = False
+        clock.now += 1000
+        assert watch.state() == []
 
 
 def test_a_run_without_new_results_is_stuck_and_a_result_resets_it(world):
