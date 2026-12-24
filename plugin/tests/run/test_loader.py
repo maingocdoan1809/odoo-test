@@ -387,3 +387,28 @@ def test_a_range_too_wide_changes_nothing(odoo, db, monkeypatch):
     with pytest.raises(OqaError, match="more than 1 real record.*Narrow the domain"):
         odoo.load(SCOPE, {"none": [{"model": "task", "domain": [["name", "=", "A"]]}], **ask("task", name="B")})
     assert not any(method in ("load", "write", "unlink") for _, method in db.calls)
+
+
+def test_records_are_as_new_as_if_they_were_created_one_after_the_other(odoo, db):
+    """A screen shows the older of two equal records: the first of the script has to be the older one."""
+    db.archives.add("task")
+    def rows(*names):
+        return {"records": [{"id": f"t{n}", "model": "task", "values": {"name": f"AUTO_TEST_{n}"}} for n in names]}
+    def ids(*names):
+        odoo.load(SCOPE, rows(*names))
+        made = [odoo.work[SCOPE][0].made[f"t{n}"][1][0] for n in names]
+        odoo.unload(SCOPE)
+        assert made == sorted(made)
+        return made
+    first = ids(18)
+    second = ids(1, 8, 18)
+    assert second[2] > first[0] and ids(1, 8, 18) == second and ids(1, 18) == [second[0], second[2]]
+    assert len(db.table("task")) == 3                                                                     # the first one serves as 1 later
+
+
+def test_an_existing_record_older_than_the_one_before_it_is_not_used(odoo, db):
+    db.rows["task"] = {1: {"name": "B"}, 2: {"name": "A"}, 3: {"name": "A"}}
+    data = {"none": [{"model": "task", "domain": [["name", "in", ["A", "B"]]]}],
+            "records": [{"id": "a", "model": "task", "count": 2, "values": {"name": "A"}}, {"id": "b", "model": "task", "values": {"name": "B"}}]}
+    assert odoo.load(SCOPE, data) == {"made": 1, "again": 0, "reused": 2, "hidden": 1}
+    assert odoo.work[SCOPE][0].made["a"][1] == [2, 3] and odoo.work[SCOPE][0].made["b"][1][0] > 100

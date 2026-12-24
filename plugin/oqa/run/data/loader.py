@@ -155,11 +155,13 @@ class Loader:
             work.check(spec["model"], dict.fromkeys(name for row in rows for name in row))
             labels = {*(free[number] if number < len(free) else ()), *data.get("may_differ", [])}
             found, asked = look.match(spec, rows, labels) if reuse and spec.get("reuse", True) else ({}, {})
-            work.made[spec["id"]] = spec["model"], [found.get(n) for n in range(len(rows))]
-            work.reused[spec["id"]] = sorted(asked)
-            work.asked[spec["model"]].update(asked)
             missing = [n for n in range(len(rows)) if n not in found]
-            work.again[spec["id"]] = look.again(spec["model"], rows, missing, self._idle(spec["model"], work), self.prefix) if missing else {}
+            again = look.again(spec["model"], rows, missing, self._idle(spec["model"], work), self.prefix) if missing else {}
+            fit = look.in_order(spec["model"], len(rows), {**found, **again})
+            work.made[spec["id"]] = spec["model"], [fit.get(n) if n in found else None for n in range(len(rows))]
+            work.reused[spec["id"]] = sorted(record for n, record in found.items() if n in fit)
+            work.again[spec["id"]] = {n: record for n, record in again.items() if n in fit}
+            work.asked[spec["model"]].update({record: asked[record] for record in work.reused[spec["id"]]})
             entries.append((spec, rows))
         return entries
 

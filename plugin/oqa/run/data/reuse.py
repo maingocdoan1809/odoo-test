@@ -20,6 +20,7 @@ class Reuse:
 
     def __init__(self, work, marked):
         self.work, self.setup, self.marked = work, work.setup, marked
+        self.newest = {}                                                 # model -> (the last record chosen, whether one has to be created)
 
     def match(self, spec, rows, free) -> tuple[dict[int, int], dict[int, dict]]:
         """({row number: record}, {record: the fields it was matched by}) for the rows that have one. `rows` as the script writes them."""
@@ -31,10 +32,24 @@ class Reuse:
         if len(groups) > LOOKUPS:
             return {}, {}
         for (values, picks), numbers in groups.values():
-            for n, (record, row) in zip(numbers, self._fitting(spec["model"], values, picks, len(numbers))):
+            for n, (record, row) in zip(numbers, sorted(self._fitting(spec["model"], values, picks, len(numbers)), key=lambda fit: fit[0])):
                 found[n] = record
                 asked[record] = row
         return found, asked
+
+    def in_order(self, model, count, chosen) -> dict[int, int]:
+        """Of `chosen`, {row number: record}, those that are as new as if all rows had been created one after the other: a screen may show the
+        older of two equal records first, and numbers are given out in that order. After one that has to be created all others have to."""
+        kept = {}
+        for n in range(count):
+            last, creating = self.newest.get(model, (0, False))
+            if creating or chosen.get(n, 0) <= last:
+                self.newest[model] = last, True
+                self.work.taken[model].discard(chosen.get(n))
+            else:
+                kept[n] = chosen[n]
+                self.newest[model] = chosen[n], False
+        return kept
 
     def _wanted(self, model, row, n):
         """(field values, borrowed fields) an existing record must have, or None when none can be looked for."""
@@ -79,7 +94,7 @@ class Reuse:
                 found[n] = newest[0]
                 free.remove(newest[0])
         for n in later:                                                  # a name nobody has: any of them can take it
-            if record := next((r for r in free if set(kept[r]) <= {*rows[n], "active"}), None):
+            if record := next((r for r in reversed(free) if set(kept[r]) <= {*rows[n], "active"}), None):
                 found[n] = record
                 free.remove(record)
         return found

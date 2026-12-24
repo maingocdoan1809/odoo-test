@@ -181,9 +181,10 @@ Dùng khi case cần bản ghi mà màn hình không tạo được, hoặc màn
   - Field Odoo tự tính (readonly, có `depends`) bị từ chối, case BLOCKED.
 - **Tool tự kiểm tra bộ dữ liệu.** Nạp xong, mọi field trong `data` được so với giá trị Odoo lưu. Chạy xong case thì so lại, kèm bản ghi đã `pick` và phạm vi `none`. Có gì khác thì BLOCKED. Field không liên quan tới điều đang kiểm tra, hoặc chính case làm đổi, thì khai báo `"may_differ": ["subject", "state"]`. Field không có trong `data` thì không so..
 - **Dùng lại trước, tạo sau.** `data` mô tả dữ liệu case cần, không phải lệnh tạo. Mặc định tool làm theo thứ tự:
-  1. Bản ghi có sẵn khớp **mọi** field trong `values` thì dùng, không sửa gì. Ticket test mà lần trước chỉ ẩn được thì bật lại.
+  1. Bản ghi có sẵn khớp **mọi** field trong `values` thì dùng, không sửa gì. Bản ghi test do chính máy này tạo mà Odoo chỉ ẩn được thì ghi giá trị mới lên và dùng lại.
   2. Thiếu bao nhiêu tạo bấy nhiêu, xong case thì xóa.
   3. Bản ghi có sẵn thừa trong phạm vi `none` thì ẩn tạm, xong case thì trả lại giá trị cũ.
+- Bản ghi dùng lại phải mới dần theo thứ tự ghi trong `records`, như khi tạo lần lượt. Cái nào phá thứ tự thì tool tạo mới. Vì vậy ghi bản ghi theo đúng thứ tự testcase, nhất là khi kiểm tra hai bản ghi bằng nhau thì hiện cái nào.
 - **Ghi đủ điều kiện.** Bản ghi dùng lại có thể mang giá trị khác ở field bạn không ghi. Field nào màn hình có lọc, nhóm hay cộng thì phải ghi, kể cả khi trống: `"account_id": false`.
 - Nhãn tự đặt (`AUTO_TEST_...`, có `{n}`, `{run}`, `{tag}`) không tính là điều kiện, trừ khi lệnh trong recipe có nhắc tới. Muốn dùng lại được nhiều thì đừng tìm bản ghi theo nhãn.
 - Case có ghi dữ liệu (`save`, `line.*`, nút bấm trên form, `handoff`) luôn dùng bản ghi tự tạo, để không sửa vào dữ liệu thật. Muốn luôn tạo mới cho một nhóm: `"reuse": false`.
