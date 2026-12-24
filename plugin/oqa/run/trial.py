@@ -29,7 +29,7 @@ def run(ws, analysis, case_id, browser, env="main", profile="admin"):
     slot = int(browser[-1]) if browser[-1:].isdigit() else 9            # writers try scripts at the same time: their records need different names
     executor.reset()
     started = time.time()
-    outcome = CaseRun(case, recipe, executor, home.Journal(target.parent / "journal.jsonl"), new_state(slot), lambda: None).run()
+    outcome = CaseRun(case, recipe, executor, home.Journal(target.parent / "journal.jsonl"), {**new_state(slot), "tag": f"try-{case_id}"}, lambda: None).run()
     paused = outcome["paused"] or {}
     ended = outcome["status"] != "PAUSED" or paused.get("mode") == "look" or bool(recipe.get("handoff")) and paused.get("command") == "drive"
     row = {"case": case_id, "status": outcome["status"] if outcome["status"] != "PAUSED" else "OK" if ended else "STUCK", "reason": outcome["reason"],

@@ -1,5 +1,6 @@
 """The room the sessions take: listing it, and deleting only what the user already has or no longer needs."""
 import os
+import threading
 
 import pytest
 
@@ -36,7 +37,12 @@ def test_a_finished_session_is_deleted_only_after_its_results_were_downloaded(da
     sid, address = finished.name, f"/api/sessions/{finished.name}"
     status, body = dash.post(address + "/delete")
     assert status == 400 and "not downloaded" in body["error"] and finished.is_dir()
-    assert dash.call(address + "/report.xlsx")[0] == 200 and dash.call("/api/storage")[1]["sessions"][0]["exported"]
+    assert dash.call(address + "/report.xlsx")[0] == 200
+    for _ in range(40):                                                                                  # noted after the last byte is sent, so a moment later
+        if exported := dash.call("/api/storage")[1]["sessions"][0]["exported"]:
+            break
+        threading.Event().wait(0.05)
+    assert exported
     later = finished / "results" / "TC-SO-01.json"
     os.utime(later, (later.stat().st_mtime + 100,) * 2)                                                  # a case ran again: the file the user has is old
     assert dash.post(address + "/delete")[0] == 400

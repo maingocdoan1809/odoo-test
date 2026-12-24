@@ -54,7 +54,7 @@ def _take(file, row) -> bool:
     turn = file.with_suffix(".takeover")                                 # of several runs that see a dead one, one at a time looks again and replaces it
     if not _create(turn, row):
         if not holder(turn):
-            turn.unlink(missing_ok=True)
+            home.remove(turn)
         return False
     try:
         if not file.exists() or holder(file):
@@ -62,7 +62,7 @@ def _take(file, row) -> bool:
         home.write_json(file, row)
         return True
     finally:
-        turn.unlink(missing_ok=True)
+        home.remove(turn)
 
 
 @contextmanager
@@ -93,4 +93,4 @@ def hold(url, db, sid, waiting=lambda other: None, stopped=lambda: False):
         done.set()
         alive.join()
         if (home.read_json(file) or {}).get("token") == token:
-            file.unlink(missing_ok=True)
+            home.remove(file)

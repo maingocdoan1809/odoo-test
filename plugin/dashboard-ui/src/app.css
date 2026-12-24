@@ -349,3 +349,8 @@ details[open]>summary>.chevron{transform:rotate(45deg)}
  .agent-compact{flex-wrap:wrap}
  .agent-compact-note{flex-basis:100%;white-space:normal}
 }
+.prepared{margin-bottom:12px;border:1px solid var(--line);border-radius:14px;padding:10px 12px;min-width:0}
+.prepared summary{display:flex;align-items:center;gap:10px;cursor:pointer}
+.prepared summary strong{flex:1;min-width:0;overflow-wrap:anywhere}
+.prepared-item{margin-top:12px;overflow-wrap:anywhere}
+.prepared-item ul{margin:4px 0 0;padding-left:18px}

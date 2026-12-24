@@ -37,6 +37,11 @@ def new_state(slot=1):
             "repairs": {}, "writes_locked": False, "paused": None, "clicked": {}, "closed": None}
 
 
+def tag(sid, case_id) -> str:
+    """Short enough for a name, and still leads to the session and the case."""
+    return f"{sid[-4:]}-{case_id}"
+
+
 def result_of(case, state):
     steps = [state["steps"][k] for k in sorted(state["steps"], key=int)]
     return {"id": case["id"], "title": case["title"], "status": state["status"], "reason": state["reason"], "steps": steps,
@@ -50,14 +55,15 @@ def drive_request(case, executor, why="no approved script: the AI drives this ca
 
 
 def resolve(value, state):
-    """The arguments a command really runs with: {"ref": id} is a value read earlier, {run} the key of this attempt, {num} its number."""
+    """The arguments a command really runs with: {"ref": id} is a value read earlier, {run} the key of this attempt, {num} its number,
+    {tag} the session and the case."""
     if isinstance(value, dict):
         return state["outputs"][value["ref"]] if set(value) == {"ref"} else {k: resolve(v, state) for k, v in value.items()}
     if isinstance(value, list):
         return [resolve(v, state) for v in value]
     if not isinstance(value, str):
         return value
-    return ops.NUM_KEY.sub(lambda found: str(state.get("num", 0) + int(found[1] or 0)), value.replace(ops.RUN_KEY, state.get("run_key", "")))
+    return ops.NUM_KEY.sub(lambda found: str(state.get("num", 0) + int(found[1] or 0)), value.replace(ops.RUN_KEY, state.get("run_key", "")).replace(ops.TAG_KEY, state.get("tag", "")))
 
 
 class CaseRun:

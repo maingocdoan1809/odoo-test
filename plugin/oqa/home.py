@@ -59,6 +59,11 @@ def _patiently(action, tries=40):
             time.sleep(0.025)
 
 
+def remove(path):
+    """Delete a file that may be gone already, and that another process may just be reading."""
+    _patiently(lambda: Path(path).unlink(missing_ok=True))
+
+
 def read_json(path, default=None):
     try:
         return json.loads(_patiently(lambda: Path(path).read_text(encoding="utf-8-sig")))

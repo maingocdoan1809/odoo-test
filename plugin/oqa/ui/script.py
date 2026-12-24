@@ -21,6 +21,20 @@ class Script:
     def __init__(self, o):
         self.o = o
         self._cdp, self._viewport = None, None
+        self._cdp_page = None
+
+    def _session(self, page):
+        """The DevTools session of `page`. One that belongs to a page that is gone, or that Chromium ended, is replaced."""
+        from playwright.sync_api import Error
+
+        if self._cdp and self._cdp_page is page:
+            try:
+                self._cdp.send("Page.getNavigationHistory")
+                return self._cdp
+            except Error:
+                pass
+        self._cdp, self._cdp_page = page.context.new_cdp_session(page), page
+        return self._cdp
 
     def _run(self, code, why):
         """Run `code` with `page`, `expect` (Playwright's) and `cdp` (DevTools session of the page); the value of the last expression."""
@@ -30,9 +44,8 @@ class Script:
             raise ToolError("playwright: `why` says what the code does, in a sentence.")
         page = self.o.page
         self._viewport = self._viewport or page.viewport_size
-        self._cdp = self._cdp or page.context.new_cdp_session(page)
         body, last = parse(code)
-        names = {"page": page, "expect": expect, "cdp": self._cdp}
+        names = {"page": page, "expect": expect, "cdp": self._session(page)}
         self.o.log.setdefault("free", []).append({"action": "playwright", "why": why, "params": {"code": code},
                                                   "step": (self.o.current or {}).get("n")})
         try:
@@ -62,7 +75,12 @@ class Script:
 
     def restore(self):
         """Before the next case: the window and timezone of a normal machine."""
+        from playwright.sync_api import Error
+
         if self._cdp:
-            self._cdp.send("Emulation.setTimezoneOverride", {"timezoneId": ""})
+            try:
+                self._cdp.send("Emulation.setTimezoneOverride", {"timezoneId": ""})
+            except Error:                                                # the session ended, and what it had set ended with it
+                self._cdp = None
         if self._viewport and self.o.page.viewport_size != self._viewport:
             self.o.page.set_viewport_size(self._viewport)

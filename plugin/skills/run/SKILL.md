@@ -22,7 +22,7 @@ Mã thoát: 0 tất cả PASS, 10 có case FAIL, 11 có case BLOCKED hoặc bị
 
 Browser chính (có cửa sổ) nhận case theo thứ tự trong file. Các browser phụ chạy ẩn và chỉ nhận case có đủ script, không `handoff`, đồng thời không ghi dữ liệu hoặc đặt tên bản ghi bằng `{run}`. Case còn lại chạy lần lượt trên browser chính. Case vướng giữ browser của nó (tối đa 5 browser), các case khác chạy tiếp trên browser khác. Case vướng cùng một nút đợi case đầu tiên: sửa đúng thì các case sau dùng luôn, không hỏi lại. Bộ case có thay đổi cài đặt chung của Odoo thì dùng `--parallel 1`.
 
-**Case có `data`.** Màn hình cộng số liệu cả DB thì các case chạy lần lượt trên browser chính, sau các case thường. Mỗi DB chỉ một phiên chạy một lúc, phiên sau in `Waiting for SESSION` rồi tự chạy khi tới lượt: không dừng phiên kia, không mở lượt chạy thứ hai. Case vướng thu hồi dữ liệu và nhường chỗ, sửa xong chạy lại từ đầu. Case do AI điều khiển thì dữ liệu còn nguyên trong lúc bạn thao tác. Không nạp được dữ liệu thì case BLOCKED kèm lý do. Lượt chạy bị ngắt để lại dữ liệu thì lượt sau tự dọn, hoặc `oqa workspace shell NAME --clean`.
+**Case có `data`.** Màn hình cộng số liệu cả DB thì các case chạy lần lượt trên browser chính, sau các case thường. Mỗi DB chỉ một phiên chạy một lúc, phiên sau in `Waiting for SESSION` rồi tự chạy khi tới lượt: không dừng phiên kia, không mở lượt chạy thứ hai. Case vướng thu hồi dữ liệu và nhường chỗ, sửa xong chạy lại từ đầu. Case do AI điều khiển thì dữ liệu còn nguyên trong lúc bạn thao tác. Không nạp được dữ liệu thì case BLOCKED kèm lý do. Lượt chạy bị ngắt để lại dữ liệu thì lượt sau tự dọn, hoặc `oqa workspace clean NAME`.
 
 ## Case chưa có script (AI tự điều khiển)
 
@@ -66,8 +66,14 @@ Xong thì `oqa dashboard done ID`, báo số lỗi thật và số script đã s
 |---|---|---|
 | Chọn dropdown xong số liệu ra 0 | `data` tạo bản ghi trùng tên với bản ghi có sẵn | Dùng bản ghi có sẵn |
 | `not enough existing records` | `pick` lọc hẹp quá, hoặc hai `pick` cùng field đã mượn hết | Bỏ bớt điều kiện của tập hiếm |
-| `real record(s) ... are where this case measures` | Phiên khác đang nạp dữ liệu, hoặc DB có bản ghi thật trong phạm vi `none` | `oqa dashboard status` trước, không xóa bản ghi thật |
-| `oqa analyze try` ra 0 ở case có `data` | `try` không nạp `data` | Bình thường. Muốn kiểm tra thì chạy loader trong `odoo shell` rồi rollback |
+| `real record(s) ... are where this case measures` | Có bản ghi thật trong phạm vi `none` mà tool không ẩn được: model không có `active`, hoặc quá 1.000 bản ghi | Thêm `hide`, hoặc thu hẹp `domain` cho đúng điều kiện màn hình đếm. Không xóa bản ghi thật |
+| `are still in ... after they were hidden` | `hide` đổi field mà `domain` không hỏi tới | Thêm điều kiện của field đó vào `domain` |
+| `oqa analyze try` ra 0 ở case có `data` | `try` không nạp `data` | Bình thường. Dữ liệu chỉ có khi `oqa run` |
+| `has no right to create MODEL, and may not make a server action` | Tài khoản chính (`admin`) của workspace thiếu quyền trên model đó và không có quyền Settings | Báo người dùng cấp một trong hai quyền, rồi chạy lại case. Không đổi sang tài khoản khác |
+| `its own logic changed the test data` | Code Python hoặc automation của Odoo lưu khác giá trị trong `data` | Đọc code của model. Nạp đầu vào để logic đó tự ra giá trị cần, không ép giá trị cuối |
+| `never deletes this model, it is only archived` | Code của dự án ghi đè `unlink`, bản ghi test bị ẩn chứ không mất | Đổi recipe sang `pick`. Báo người dùng số bản ghi còn lại |
+| `the test data changed while the case ran` | Cron, người khác, hoặc chính case đổi dữ liệu | Do case: khai báo `may_differ`. Do cron hoặc người khác: chạy lại case, không chấm theo ảnh cũ |
+| `test record(s) of another computer` | Máy khác cũng đang test trên DB này | Số liệu của màn hình cộng cả DB có thể lẫn. Báo người dùng, không xóa dữ liệu đó |
 | Menu báo `The screen did not open` | Màn hình tự viết không có view chuẩn | Đi bằng `playwright`, đợi một phần tử của màn hình |
 | Ảnh thiếu phần phải cuộn | `look` chỉ chụp một màn hình | Thêm `"full": true` |
 | Ảnh loading chụp sau khi tải xong | Request về trước khi chụp | `page.route` giữ request, đọc trạng thái, rồi `continue_()` |

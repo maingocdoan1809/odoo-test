@@ -137,13 +137,13 @@ class Odoo:
         other.user_context, other._fields = {**self.user_context, "lang": code}, {}
         return other
 
-    def call(self, model, method, args=None, kwargs=None, write=False):
+    def call(self, model, method, args=None, kwargs=None, write=False, timeout=60):
         if method not in READ_METHODS and (model, method) != ("ir.ui.menu", "load_menus") and not write:
             raise RpcError(f"{model}.{method} changes data: only setup code may call it (data.create / data.write / data.call).")
         kwargs = dict(kwargs or {})
         kwargs.setdefault("context", self.user_context)
         return self._post(f"/web/dataset/call_kw/{model}/{method}", {"model": model, "method": method, "args": args or [], "kwargs": kwargs},
-                          retry=not write and method in READ_METHODS)
+                          timeout, retry=not write and method in READ_METHODS)
 
     def search_read(self, model, domain=None, fields=None, limit=80, order=None):
         kw = {"fields": fields or ["display_name"], "limit": limit}
@@ -155,7 +155,7 @@ class Odoo:
         with self._lock:
             cached = self._fields.get(model)
         if cached is None:
-            cached = self.call(model, "fields_get", [], {"attributes": ["string", "type", "relation", "relation_field", "domain", "required", "readonly", "selection"]})
+            cached = self.call(model, "fields_get", [], {"attributes": ["string", "type", "relation", "relation_field", "domain", "required", "readonly", "selection", "depends"]})
             with self._lock:
                 self._fields[model] = cached
         return cached

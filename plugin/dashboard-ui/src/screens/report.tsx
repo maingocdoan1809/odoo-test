@@ -8,6 +8,7 @@ import { caseShots } from '../run';
 import { Control, Evidence, FilterChips, Gallery, Next, NumberTile, State, type Photo } from '../ui';
 import { StepList, resultOf } from '../steps';
 import { Empty, Heading } from './shared';
+import { PreparedData } from './prepared';
 
 const filters=[['all','Tất cả'],['issues','Sai và Bị chặn'],['fail','Sai'],['block','Bị chặn'],['ok','Đạt']] as const;
 type Props={detail:SessionDetail;onRun:()=>void;onCopy:(command:string)=>void;onNotice:(text:string)=>void};
@@ -56,6 +57,7 @@ function ReportCase({detail,c,kind,initiallyOpen,onPhoto}:{detail:SessionDetail;
   <summary><span className="chevron"/><code>{c.id}</code><strong>{c.title}</strong><span className="case-end">{result?.ai_judged?.length?<State kind="info">AI đánh giá {result.ai_judged.length} bước</State>:null}<State kind={kind}/></span></summary>
   {open&&<div className="expansion report-detail">
    <div>{result?.reason&&kind!=='ok'&&<Alert severity={kind==='fail'?'error':'warning'}>{result.reason}</Alert>}
+   {detail.prepared[c.id]&&<PreparedData log={detail.prepared[c.id]}/>}
    <StepList openStep={step} onOpen={n=>{setStep(n);const at=shots.findIndex(shot=>shot.step===n);if(at>=0)setImage(at)}} steps={c.steps.map(s=>{
     const done=result?.steps.find(x=>x.n===s.n);
     return {n:s.n,action:s.action,expected:s.expected,state:stepStatus(result,s.n,false),result:resultOf(done?.actual,done&&!s.expected?'Đã thực hiện':'Chưa thực hiện'),checks:done?.checks,judgedBy:done?.judged_by};

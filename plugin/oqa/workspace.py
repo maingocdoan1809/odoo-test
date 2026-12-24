@@ -150,27 +150,6 @@ def sitemap(name, env="main", profile="admin"):
     return build.build(rpc(name, env, profile), name, env, profile)
 
 
-def database_uuid(name, env="main", profile="admin") -> str:
-    """The identity of the database behind the address, or '' when Odoo does not tell this account."""
-    from .odoo import RpcError
-
-    try:
-        rows = rpc(name, env, profile).search_read("ir.config_parameter", [["key", "=", "database.uuid"]], ["value"])
-    except RpcError as error:
-        raise OqaError(str(error)) from error
-    return rows[0]["value"] if rows else ""
-
-
-def set_shell(name, python, odoo_bin, conf, pythonpath=""):
-    """Remember how to start `odoo shell` for this workspace. Only paths are kept: the password of the database stays in the Odoo config."""
-    stored = home.read_json(path(name))
-    if not stored:
-        raise OqaError(f"Workspace {name} does not exist. Create it: oqa workspace create {name}")
-    before = stored.get("odoo_shell")
-    home.write_json(path(name), {**stored, "odoo_shell": {"python": python, "odoo_bin": odoo_bin, "conf": conf, "pythonpath": pythonpath}})
-    return before
-
-
 def rpc(name, env="main", profile="admin"):
     """A logged-in Odoo RPC client for a profile of a workspace."""
     from .odoo.rpc import Odoo

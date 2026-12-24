@@ -174,14 +174,32 @@ Dùng khi case cần bản ghi mà màn hình không tạo được, hoặc màn
 }
 ```
 
-- `none`: phạm vi phải trống trước khi nạp. Bắt buộc khi case so trung vị, tỷ lệ, tổng. Có bản ghi thật thì case BLOCKED, không so với số bị lẫn.
+- **Không nạp sẵn đáp án.** `data` chỉ chứa đầu vào của logic đang kiểm tra, không chứa kết quả của nó.
+  - Case kiểm tra Odoo tính, chuyển trạng thái hay tự tạo bản ghi: nạp trạng thái trước đó rồi để thao tác trên màn hình tạo ra kết quả. Không gán trạng thái cuối.
+  - Dashboard, báo cáo đọc bản ghi thô (ví dụ đồng bộ từ hệ thống khác): được nạp bản ghi thô, đúng giá trị testcase ghi. Testcase kiểm tra chính việc đồng bộ thì không.
+  - Giá trị testcase không ghi thì lấy theo quy tắc nghiệp vụ trong BD, không chọn ngược từ kỳ vọng. FAIL thì không sửa `data` cho khớp.
+  - Field Odoo tự tính (readonly, có `depends`) bị từ chối, case BLOCKED.
+- **Tool tự kiểm tra bộ dữ liệu.** Nạp xong, mọi field trong `data` được so với giá trị Odoo lưu. Chạy xong case thì so lại, kèm bản ghi đã `pick` và phạm vi `none`. Có gì khác thì BLOCKED. Field không liên quan tới điều đang kiểm tra, hoặc chính case làm đổi, thì khai báo `"may_differ": ["subject", "state"]`. Field không có trong `data` thì không so..
+- **Dùng lại trước, tạo sau.** `data` mô tả dữ liệu case cần, không phải lệnh tạo. Mặc định tool làm theo thứ tự:
+  1. Bản ghi có sẵn khớp **mọi** field trong `values` thì dùng, không sửa gì. Ticket test mà lần trước chỉ ẩn được thì bật lại.
+  2. Thiếu bao nhiêu tạo bấy nhiêu, xong case thì xóa.
+  3. Bản ghi có sẵn thừa trong phạm vi `none` thì ẩn tạm, xong case thì trả lại giá trị cũ.
+- **Ghi đủ điều kiện.** Bản ghi dùng lại có thể mang giá trị khác ở field bạn không ghi. Field nào màn hình có lọc, nhóm hay cộng thì phải ghi, kể cả khi trống: `"account_id": false`.
+- Nhãn tự đặt (`AUTO_TEST_...`, có `{n}`, `{run}`, `{tag}`) không tính là điều kiện, trừ khi lệnh trong recipe có nhắc tới. Muốn dùng lại được nhiều thì đừng tìm bản ghi theo nhãn.
+- Case có ghi dữ liệu (`save`, `line.*`, nút bấm trên form, `handoff`) luôn dùng bản ghi tự tạo, để không sửa vào dữ liệu thật. Muốn luôn tạo mới cho một nhóm: `"reuse": false`.
+- `none`: phạm vi chỉ được có bản ghi của case. Bắt buộc khi so trung vị, tỷ lệ, tổng.
+  - `domain` ghi đúng điều kiện màn hình đếm (tháng, trạng thái, loại), càng hẹp càng ít bản ghi thật bị ẩn. Quá 1.000 bản ghi thì BLOCKED.
+  - Mặc định ẩn bằng `active = false`. Model không có `active` thì ghi `"hide": {"sn_sla_active": false}`, và field đó phải nằm trong `domain`. Tool kiểm tra ẩn xong bản ghi có thật sự ra khỏi phạm vi.
+  - Tránh được việc ẩn thì tránh: màn hình đọc tên hoặc ngưỡng từ system parameter thì dùng `change` trỏ sang tên của dữ liệu test.
 - `change`: sửa đúng một bản ghi có sẵn, chạy xong trả lại giá trị cũ.
-- `records`: `count` bản ghi giống nhau, hoặc `each` cho từng bản ghi. `{n}` là số thứ tự. `{"record": "<id>"}` trỏ tới bản ghi khai báo phía trên, thêm `"field"` để lấy một field.
+- `records`: cần `count` bản ghi giống nhau, hoặc `each` cho từng bản ghi. `{n}` là số thứ tự. `{"record": "<id>"}` trỏ tới bản ghi khai báo phía trên, thêm `"field"` để lấy một field.
 - `pick`: mượn bản ghi có sẵn mà tài khoản chạy nhìn thấy, mỗi lần một bản ghi khác. `"as": "X"` để dùng lại đúng bản ghi đó. `"unique": true` khi giá trị field phải không trùng. Ưu tiên mượn hơn tạo mới, để không gửi mail hay gọi hệ thống ngoài.
 - `fill`: tạo thêm tới mốc `k × page + over` gần nhất phía trên số đang có.
 - Ngày: `{today}`, `{today-1}`, `{month+0:first}`, `{month-1:last}`, `{month+0:10}`, `{week+0:mon}`, `{month+0:days}`, thêm `|%Y/%m/%d` để đổi cách viết. Ngày giờ gõ theo timezone của tài khoản chạy.
 - Tool tự nạp trước case, tự thu hồi sau case, tự xếp case nào phải chạy lần lượt. Không cần `alone`. Case có `data` giống hệt nhau dùng chung một lần nạp, nên viết giống nhau khi tiền đề giống nhau.
-- Cần `odoo shell` trên cùng máy, đăng ký một lần: `oqa workspace shell NAME --python PYTHON --odoo-bin ODOO_BIN --conf CONF`. Chưa đăng ký thì case BLOCKED. Người dùng thấy số bản ghi sẽ nạp trên trang trước khi bấm Run.
+- Nạp và thu hồi qua RPC bằng profile `admin` của workspace, nên chạy được với Odoo ở máy khác. Tài khoản thiếu quyền trên model nào thì tool tạo một server action tạm chạy bằng superuser, xong lượt thì xóa. Cần quyền Settings, không có thì case BLOCKED.
+- Tạo bản ghi có thể gửi mail hoặc gọi hệ thống ngoài: đọc `create` của model trước. Có model không cho xóa, `unlink` chỉ ẩn bản ghi (ví dụ `sh.helpdesk.ticket`), nên mỗi lượt chạy để lại bản ghi ẩn. Hai trường hợp này thì dùng `pick`. Người dùng thấy số bản ghi sẽ nạp trên trang trước khi bấm Run.
+- `{tag}` thành đuôi mã phiên và mã case, ví dụ `a523-SLO-01`. Đặt vào field tên hoặc mã tự do: `"name": "AUTO_TEST_{tag}_{n}"`, tìm lại trong lệnh cũng bằng `{tag}`. Không dùng cho tên mà testcase hoặc màn hình yêu cầu đúng chữ. Có `{tag}` thì case nạp dữ liệu riêng, không dùng chung với case khác. Muốn chạy song song thì vẫn cần `{run}`.
 
 ## Script một phần
 

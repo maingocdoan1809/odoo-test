@@ -6,6 +6,7 @@ import pytest
 
 from oqa import home, session
 from oqa.dashboard import app, inbox
+from oqa.run import prepared
 from make_workbook import sample
 from recipes import GOOD
 from tests.test_recipe import write_recipe
@@ -480,3 +481,21 @@ def test_typing_an_answer_draws_only_its_box_and_nothing_typed_is_lost(page, ope
     page.reload()
     page.get_by_role("button", name="Gửi yêu cầu cho AI (0 bỏ qua · 1 trả lời)").wait_for()
     assert box.input_value() == "Azure Interior"
+
+
+def test_the_report_shows_the_data_a_case_was_given(page, two_cases):
+    folder, _, _ = session.load(two_cases)
+    result = {"id": "TC-SO-01", "title": "", "status": "PASS", "reason": "", "steps": [], "ai_judged": [], "paused": None}
+    home.write_json(folder / "results" / "TC-SO-01.json", result)
+    home.write_json(session.state_file(folder, "TC-SO-01"), {"status": "PASS", "reason": "", "steps": {}, "paused": None})
+    data = {"change": [{"model": "ir.config_parameter", "domain": [], "values": {"value": "10"}}], "records": [{"id": "a", "model": "task", "count": 9}]}
+    found = {"change": [{"count": 1, "stored": [{"id": 5, "name": "limit", "values": {"value": "10"}, "before": {"value": "17"}}]}],
+             "records": [{"count": 9, "stored": [{"id": 7, "name": "R0", "values": {}}]}]}
+    prepared.loaded(folder, "TC-SO-01", "s", prepared.log_of(data, found))
+    prepared.checked(folder, "TC-SO-01", "changed", ["task 7 stage: 'a' -> 'b'"])
+    prepared.taken_back(folder, ["task 7"], "s")
+    page.goto(page.base + f"/w/rtd/s/{two_cases}/report")
+    page.locator(".result-row summary").first.click()
+    page.get_by_text("Dữ liệu chuẩn bị").click()
+    for text in ("Cần 9 task", "value: 17 → 10", "#7 R0", "Hiện 1 bản ghi đầu", "Dữ liệu đã đổi trong lúc case chạy", "task 7 stage", "Chưa thu hồi được: task 7"):
+        page.get_by_text(text).wait_for()

@@ -17,7 +17,7 @@ def whole(recipe) -> bool:
     data = (recipe or {}).get("data")
     if not data:
         return False
-    if data.keys() - {"records"} or any(ops.RUN_KEY not in json.dumps(spec) for spec in data["records"]) or recipe.get("handoff"):
+    if data.keys() - {"records", "may_differ"} or any(ops.RUN_KEY not in json.dumps(spec) for spec in data["records"]) or recipe.get("handoff"):
         return True
     found = False
     for command in recipe["commands"]:
@@ -29,6 +29,12 @@ def whole(recipe) -> bool:
         elif op in FINDS:
             found = op == "new" or ops.RUN_KEY in json.dumps(args)
     return False
+
+
+def writes(recipe) -> bool:
+    """The case itself may change records. On a screen that counts everything the clicks work its filters."""
+    harmless = ops.SHOWS | (MOVES | {"playwright"} if whole(recipe) else set())
+    return bool(recipe.get("handoff")) or any(ops.may_write(c["op"], c.get("args", {})) and c["op"] not in harmless for c in recipe["commands"])
 
 
 def shares(recipe) -> bool:

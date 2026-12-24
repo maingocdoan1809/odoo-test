@@ -8,6 +8,7 @@ from oqa.browser.dispatch import Dispatcher
 from oqa.home import Journal
 from oqa.run import engine, report
 from oqa.ui.downloads import file_shot
+from oqa.ui.script import Script
 from tests.run.test_engine import CASE, RECIPE, FakeExecutor
 from tests.ui.forms.test_form_browser import odoo, page  # noqa: F401 - fixture
 
@@ -130,3 +131,13 @@ def test_the_report_can_be_made_while_the_session_runs_and_with_any_actual_value
 @pytest.mark.parametrize("value,text", [(None, None), (3, 3), (["a", 1], "a\n1"), ("a\x0bb", "ab"), ("x" * 40000, "x" * 32000)])
 def test_what_a_cell_shows(value, text):
     assert report.cell_text(value) == text
+
+
+def test_a_devtools_session_that_ended_does_not_cost_the_browser(page, tmp_path):  # noqa: F811
+    script = Script(odoo(page, tmp_path, {}))
+    assert script.expect_playwright("cdp.send('Page.getNavigationHistory')['currentIndex'] >= 0", "The session answers") is not None
+    script._cdp.detach()                                                              # Chromium does this by itself now and then
+    script.restore()
+    script.expect_playwright("cdp.send('Page.getNavigationHistory')['currentIndex'] >= 0", "A new session answers")
+    script._cdp.detach()
+    script.expect_playwright("cdp.send('Page.getNavigationHistory')['currentIndex'] >= 0", "Also without a reset in between")
