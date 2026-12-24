@@ -33,7 +33,7 @@ export type AnalysisCase={bd_note?:string;bd_refs?:DesignReference[];id:string;t
 export type Answer={case:string;question:string;ref:string;answer:string;at:number};
 // Test records by model that a script loads into the database, and takes back after the case.
 export type Loads=Record<string,number>;
-export type AnalysisDetail={data:Record<string,Loads>;scripts:Record<string,Record<string,string>|null>;currentSession:string|null;id:string;workspace:string;analysed:boolean;total:number|null;answers:Answer[];skipped:string[];analysis:{source:{file:string};cases:AnalysisCase[]}|null;sheets:{name:string;hidden:boolean;cells:number}[]};
+export type AnalysisDetail={assumed:Record<string,Record<string,string>>;data:Record<string,Loads>;scripts:Record<string,Record<string,string>|null>;currentSession:string|null;id:string;workspace:string;analysed:boolean;total:number|null;answers:Answer[];skipped:string[];analysis:{source:{file:string};cases:AnalysisCase[]}|null;sheets:{name:string;hidden:boolean;cells:number}[]};
 
 export type RecipeCase=Omit<AnalysisCase,'data'>&{data:Loads;handoff?:boolean;checks:Check[];index:number;recipe:boolean;commands:number;writes:number;problems:string[];approved:boolean;changed:boolean};
 export type Logged={case:string;step:number;command:string;op:string;input:unknown;at:number;running:boolean;ok?:boolean;message?:string|null;data?:unknown;actual?:unknown;ms?:number;evidence?:string[]};
@@ -44,7 +44,7 @@ export type PausedInfo={mode?:'drive'|'look';remaining?:number[];case:string;com
 export type CaseResult={id:string;status:'PASS'|'FAIL'|'BLOCKED'|'STOPPED'|'RUNNING'|'PAUSED';reason:string;steps:StepResult[];ai_judged?:number[];paused:PausedInfo|null};
 // What was done to the database for a case. A value read back from Odoo is in words already.
 export type PreparedItem={kind:'none'|'change'|'records'|'fill';model:string;asked:unknown[];count:number|null;seen?:number|null;reused?:number;stored:{id:number;name:string;values:Record<string,unknown>;before?:Record<string,unknown>}[]};
-export type Prepared={status:'LOADED'|'NOT_LOADED';reason:string;at:string;back:string;left:string[];items:PreparedItem[];checked?:{at:string;note:string;changes:string[]}};
+export type Prepared={status:'LOADED'|'NOT_LOADED';reason:string;at:string;back:string;left:string[];items:PreparedItem[];checked?:{at:string;note:string;changes:string[]};assumed?:Record<string,string>;changed_after_fail?:string};
 export type RunBlock={total:number;done:number;elapsed:number;startedAt:number|null;active:{case:string;step:number|null;command:string|null;op:string|null;input:unknown}[];paused:PausedInfo|null;job:{id:string;status:string}|null;waitsFor:string};
 export type SessionDetail={
  id:string;workspace:string;env:string;profile:string;analysis:string;source:string;created:number;phase:Phase;approvedAt:string|null;approved:boolean;

@@ -7,6 +7,7 @@
            others are created
 `fill`     records to create until a list holds a little more than some full pages
 `may_differ`  names of fields that may differ from what is written here: the case does not depend on them, or changes them itself
+`from`     where the values come from, see origin.py
 A value may be {"record": id} (a record created above, or one `field` of it) or {"pick": model, "domain", "field"} (an existing record, another
 one each time; `as` gives it a name to use it again).
 """
@@ -84,12 +85,15 @@ def _item_problem(part, item, known):
 
 def problems(data) -> list[str]:
     """Everything wrong with the `data` of a recipe."""
-    if not isinstance(data, dict) or not data or data.keys() - KEYS.keys() - {"may_differ"} or not data.keys() & KEYS.keys():
+    if not isinstance(data, dict) or not data or data.keys() - KEYS.keys() - {"may_differ", "from"} or not data.keys() & KEYS.keys():
         return [f"data must be an object with some of {', '.join(KEYS)}"]
     found, known = [], set()
     changes = data.get("may_differ", [])
     if not isinstance(changes, list) or not all(isinstance(name, str) and FIELD.match(name) for name in changes):
         found.append("data.may_differ must be a list of technical field names")
+    sources = data.get("from", {})
+    if not isinstance(sources, dict) or not all(isinstance(names, list) and names and all(isinstance(n, str) for n in names) for names in sources.values()):
+        found.append('data.from must be {"Sheet!C12": ["field"], "assumed: why": ["field"]}')
     for part in KEYS:
         items = data.get(part, [])
         if not isinstance(items, list) or part in data and not items:
@@ -102,7 +106,7 @@ def problems(data) -> list[str]:
                 known.add(item["id"])
     if not found:
         try:
-            moments.resolve(data, SAMPLE_DAY)
+            moments.resolve({part: rows for part, rows in data.items() if part != "from"}, SAMPLE_DAY)
         except ValueError as error:
             found.append(f"data: {error}")
     return found

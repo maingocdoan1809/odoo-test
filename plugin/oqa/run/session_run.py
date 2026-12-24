@@ -5,12 +5,17 @@ from contextlib import contextmanager
 
 from .. import home, session, workspace
 from ..errors import OqaError
-from ..recipe import check
+from ..recipe import check, origin
 from .case_data import CaseData
 from .data.ledger import Ledger
 from .data.loader import Loader
 from .engine import PAUSED, RUNNING, result_of
 from .pool import NoAgent, Pool
+
+
+def has_failed(folder, case_id) -> bool:
+    """In any run of the session, also when its result was forgotten since."""
+    return any(row["event"] == "case-end" and row.get("case") == case_id and row.get("status") == "FAIL" for row in home.read_journal(folder / "journal.jsonl"))
 
 
 def approved(folder, analysis, only=None):
@@ -31,6 +36,7 @@ def approved(folder, analysis, only=None):
         recipe = home.read_json(folder / "recipes" / f"{case['id']}.json")
         if recipe and case["id"] not in digests and chosen is not None and case["id"] in chosen and not check.problems(recipe, case):
             digests[case["id"]] = check.digest(recipe)
+            origin.remember(approval, case["id"], recipe, has_failed(folder, case["id"]))
             home.write_json(folder / "approval.json", approval)
         if not recipe or case["id"] not in digests:
             rows.append((case, None))

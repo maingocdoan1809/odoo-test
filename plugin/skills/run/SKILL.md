@@ -56,7 +56,9 @@ Với `click` và `dialog.click`, ưu tiên sửa bằng tên kỹ thuật ổn 
 Script chạy lần đầu có thể sai, nên FAIL và BLOCKED chưa chắc là lỗi màn hình. Với từng case: xem ảnh và lệnh cuối, tự hỏi người test làm tay có ra kết quả đó không.
 
 - **Màn hình sai thật**: giữ nguyên kết quả.
-- **Script sai** (nhìn nhầm trang, thiếu dữ liệu, so sai chỗ): sửa `recipes/CASE.json` của phiên, `oqa recipe approve SESSION --case CASE`, `oqa run SESSION --case CASE --rerun --headless --no-live`. Không đổi kỳ vọng của testcase để được PASS.
+- **Script sai** (nhìn nhầm trang, thiếu bước, so sai chỗ): sửa `recipes/CASE.json` của phiên, `oqa recipe approve SESSION --case CASE`, `oqa run SESSION --case CASE --rerun --headless --no-live`. Không đổi kỳ vọng của testcase để được PASS.
+- **`data` sai**: chỉ sửa khi nó khác điều testcase hoặc BD ghi, và nêu được ô nào. Giữ nguyên `from`, thêm nguồn cho giá trị mới.
+- **Không rõ vì sao FAIL**: để nguyên FAIL và nói rõ. **Cấm sửa `data` cho vừa kỳ vọng**: case sẽ PASS mà không chứng minh gì. Tool ghi lại mọi lần sửa `data` sau FAIL, báo đỏ trong báo cáo, và bạn phải nói với người dùng đã sửa gì, vì sao.
 
 Xong thì `oqa dashboard done ID`, báo số lỗi thật và số script đã sửa. Script sửa đúng thì chép về `analyses/ID/recipes/` để lần sau dùng.
 
@@ -64,15 +66,15 @@ Xong thì `oqa dashboard done ID`, báo số lỗi thật và số script đã s
 
 | Thấy gì | Nguyên nhân hay gặp | Làm gì |
 |---|---|---|
-| Chọn dropdown xong số liệu ra 0 | `data` tạo bản ghi trùng tên với bản ghi có sẵn | Dùng bản ghi có sẵn |
-| `not enough existing records` | `pick` lọc hẹp quá, hoặc hai `pick` cùng field đã mượn hết | Bỏ bớt điều kiện của tập hiếm |
+| Chọn dropdown xong số liệu ra 0 | `data` tạo bản ghi trùng tên với bản ghi có sẵn | Dùng `pick` lấy bản ghi có sẵn |
+| `not enough existing records` | `pick` lọc hẹp quá, hai `pick` cùng field đã mượn hết, hoặc tài khoản đang dùng ngôn ngữ khác nên tên không khớp | Xem ngôn ngữ của tài khoản trước, rồi mới bỏ bớt điều kiện |
 | `real record(s) ... are where this case measures` | Có bản ghi thật trong phạm vi `none` mà tool không ẩn được: model không có `active`, hoặc quá 1.000 bản ghi | Thêm `hide`, hoặc thu hẹp `domain` cho đúng điều kiện màn hình đếm. Không xóa bản ghi thật |
 | `are still in ... after they were hidden` | `hide` đổi field mà `domain` không hỏi tới | Thêm điều kiện của field đó vào `domain` |
 | `oqa analyze try` ra 0 ở case có `data` | `try` không nạp `data` | Bình thường. Dữ liệu chỉ có khi `oqa run` |
 | `has no right to create MODEL, and may not make a server action` | Tài khoản chính (`admin`) của workspace thiếu quyền trên model đó và không có quyền Settings | Báo người dùng cấp một trong hai quyền, rồi chạy lại case. Không đổi sang tài khoản khác |
-| `its own logic changed the test data` | Code Python hoặc automation của Odoo lưu khác giá trị trong `data` | Đọc code của model. Nạp đầu vào để logic đó tự ra giá trị cần, không ép giá trị cuối |
-| `never deletes this model, it is only archived` | Code của dự án ghi đè `unlink`, bản ghi test bị ẩn chứ không mất | Đổi recipe sang `pick`. Báo người dùng số bản ghi còn lại |
-| `the test data changed while the case ran` | Cron, người khác, hoặc chính case đổi dữ liệu | Do case: khai báo `may_differ`. Do cron hoặc người khác: chạy lại case, không chấm theo ảnh cũ |
+| `its own logic changed the test data` | Code Python hoặc automation của Odoo lưu khác giá trị trong `data` | Đọc code của model. Nạp đầu vào để logic đó tự ra giá trị cần, không ép giá trị cuối. Chỉ dùng `may_differ` khi field không liên quan tới kỳ vọng |
+| `test record(s) are archived, because Odoo never deletes them` | Code của dự án ghi đè `unlink`, bản ghi test bị ẩn chứ không mất | Không phải lỗi, lần sau tool dùng lại. Chỉ báo người dùng |
+| `the test data changed while the case ran` | Cron, người khác, hoặc chính case đổi dữ liệu | Do case: khai báo `may_differ`, trừ field mà kỳ vọng dựa vào. Do cron hoặc người khác: chạy lại case, không chấm theo ảnh cũ |
 | `test record(s) of another computer` | Máy khác cũng đang test trên DB này | Số liệu của màn hình cộng cả DB có thể lẫn. Báo người dùng, không xóa dữ liệu đó |
 | Menu báo `The screen did not open` | Màn hình tự viết không có view chuẩn | Đi bằng `playwright`, đợi một phần tử của màn hình |
 | Ảnh thiếu phần phải cuộn | `look` chỉ chụp một màn hình | Thêm `"full": true` |

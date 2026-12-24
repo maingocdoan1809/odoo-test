@@ -8,7 +8,7 @@ argument-hint: "<workspace> [--analysis ID]"
 
 Đầu vào: workspace và id của một analysis đã lưu (hỏi nếu thiếu, thư mục `~/.odoo-test/workspaces/NAME/analyses/`). Phiên có thể gồm case có script đầy đủ, case có script một phần và case do AI điều khiển từ đầu.
 
-Danh sách thao tác, định dạng recipe và các mẫu thao tác khó nằm ở [recipe-reference.md](recipe-reference.md). Đọc file đó trước khi soạn.
+Danh sách thao tác, định dạng recipe và các mẫu thao tác khó nằm ở [recipe-reference.md](recipe-reference.md). Đọc file đó trước khi soạn. Case cần khóa `data` thì đọc thêm [data-reference.md](data-reference.md).
 
 ## 0. Phạm vi chuẩn bị
 
