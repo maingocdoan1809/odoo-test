@@ -14,8 +14,10 @@ Doan chốt ngày 2026-12-24, là mặc định cho mọi case có `data`.
 
 Giới hạn đi kèm:
 - Case có ghi dữ liệu thì không dùng lại bản ghi thật.
-- Bản ghi thật đang bị ẩn thì không bật lên. Chỉ bật bản ghi test mang `test_prefix` của workspace.
+- Bản ghi thật đang bị ẩn thì không bật lên.
 - Không dùng bản ghi có external_id `__oqa__` của lượt khác, vì nó có thể bị xóa bất cứ lúc nào.
+- Bản ghi dùng lại phải có id tăng dần theo thứ tự trong recipe. Dữ liệu đúng từng field mà sai thứ tự vẫn làm sai case kiểm tra "bằng nhau thì hiện số nhỏ hơn" (TC-029 của D0067).
+- Bản ghi test Odoo chỉ ẩn được thì tool nhớ trong sổ `kept` và ghi giá trị mới lên cho lần sau. Không đoán theo tên: DB có nhiều bản ghi ẩn trùng tên.
 - Ẩn tối đa 1.000 bản ghi mỗi phạm vi. Quá thì BLOCKED, vì `domain` đang rộng hơn cái màn hình đếm.
 
 **Why:** Tạo mới mọi thứ thì dễ thiếu quyền, dễ kích hoạt mail và để lại rác. `sh.helpdesk.ticket` không xóa được, D0067 mỗi lượt để lại khoảng 875 ticket ẩn. Trước đó có bản ghi thật trong phạm vi đo là BLOCKED ngay, nên case ít khi sẵn sàng trên server có dữ liệu thật.
