@@ -1,8 +1,13 @@
 """Choose the cases of a session to run, run them, and put their results together."""
-from .. import home, session
+import signal
+import threading
+from contextlib import contextmanager
+
+from .. import home, session, workspace
 from ..errors import OqaError
 from ..recipe import check
 from .case_data import CaseData
+from .data.ledger import Ledger
 from .data.loader import Loader
 from .engine import PAUSED, RUNNING, result_of
 from .pool import NoAgent, Pool
@@ -70,6 +75,28 @@ def kept(states) -> set[str]:
     return {s["data"] for s in states.values() if s.get("data") and s.get("status") == PAUSED and (s.get("paused") or {}).get("mode") != "look" and not s.get("aside")}
 
 
+@contextmanager
+def _ended_like_ctrl_c():
+    """A closed terminal or a `kill` ends the run the way Ctrl+C does, because real records may be hidden for the case and have to come back.
+    Yields a function that makes the rest deaf to them: from then on the data is being put back."""
+    known = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, name)] if threading.current_thread() is threading.main_thread() else []
+
+    def stop(*_):
+        raise KeyboardInterrupt
+    before = {number: signal.signal(number, stop) for number in known}
+    try:
+        yield lambda: [signal.signal(number, signal.SIG_IGN) for number in known]
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+
+
+def _left_behind(meta) -> bool:
+    """An earlier run ended badly: real records may still be hidden, so also a run without data puts that right first."""
+    target = workspace.env(workspace.load(meta["workspace"]), meta["env"])
+    return bool(Ledger(target["url"], target["db"]).scopes())
+
+
 def run(sid, folder, meta, analysis, only=None, headed=False, parallel=1, report=print, ai=None):
     """Run every approved case that has no final result yet, on up to `parallel` browsers. Returns ({case_id: result}, {case id: why it was
     left out}). A stuck case holds its browser and `ai` is asked at once. A case left out is not tested: the session is not complete until it is."""
@@ -85,14 +112,16 @@ def run(sid, folder, meta, analysis, only=None, headed=False, parallel=1, report
             return recipe
     states = {case["id"]: home.read_json(session.state_file(folder, case["id"])) or {} for case, _ in cases}
     loader = None
-    if any((recipe or {}).get("data") and states[case["id"]].get("status", RUNNING) in (RUNNING, PAUSED) for case, recipe in cases):
+    if _left_behind(meta) or any((recipe or {}).get("data") and states[case["id"]].get("status", RUNNING) in (RUNNING, PAUSED) for case, recipe in cases):
         loader = Loader(meta["workspace"], meta["env"], meta["profile"], keep=kept(states))
-    data = CaseData(sid, loader, report)
+    data = CaseData(sid, loader, report, folder)
     pool = Pool(sid, folder, meta, headed, report, latest, ai or NoAgent(), data)
     pool.load(cases)
-    data.begin()
-    try:
-        pool.run(parallel)
-    finally:
-        data.end(kept({case_id: home.read_json(session.state_file(folder, case_id)) or {} for case_id in states}))
+    with _ended_like_ctrl_c() as undisturbed:
+        try:
+            data.begin()
+            pool.run(parallel)
+        finally:
+            undisturbed()
+            data.end(kept({case_id: home.read_json(session.state_file(folder, case_id)) or {} for case_id in states}))
     return {case["id"]: pool.results[case["id"]] for case, _ in cases if case["id"] in pool.results}, left_out

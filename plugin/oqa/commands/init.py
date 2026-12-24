@@ -11,7 +11,7 @@ from ..errors import MISSING, OqaError
 from .output import emit, status_line
 from .launcher import ensure_on_path, write_launchers
 
-PACKAGES = ["playwright>=1.45", "openpyxl>=3.1", "pydantic>=2", "pillow>=10"]
+PACKAGES = ["playwright>=1.45", "openpyxl>=3.1", "pydantic>=2", "pillow>=10", "tzdata"]
 PLUGIN = Path(__file__).resolve().parents[2]
 
 
@@ -57,6 +57,8 @@ def run(args, runner=subprocess.run):
         record("venv", venv_works(python, runner), str(python.parent.parent), created=True)
         if rebuilt:
             results[-1]["detail"] += " (rebuilt)"
+    if runner([str(python), "-c", "import tzdata"], capture_output=True).returncode:          # new in 3.5.13, and Windows has no time zones without it
+        runner([str(python), "-m", "pip", "install", "--disable-pip-version-check", "-q", "tzdata"], check=False)
 
     browser = runner([str(python), "-m", "playwright", "install", "chromium"], capture_output=True, text=True)
     record("chromium", browser.returncode == 0,

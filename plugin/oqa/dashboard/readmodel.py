@@ -7,7 +7,7 @@ from .. import home, session, workspace
 from ..browser import client
 from ..recipe import check, ops, prepare
 from ..recipe import data as plan
-from ..run import looks
+from ..run import looks, prepared
 from ..run.executor import typed_args
 from . import inbox, jobs
 
@@ -213,5 +213,5 @@ def session_detail(sid) -> dict:
             "approvedAt": approval.get("approved_at"), "approved": any(recipes[c]["approved"] for c in ready_ids), "runnable": sorted(covered), "confirmed": session.confirmed(folder), "scope": ready_ids,
             "unapproved": [c for c in ready_ids if not recipes[c]["approved"] and c not in states],
             "cases": [{**c, "index": i, **recipes[c["id"]]} for i, c in enumerate(analysis["cases"])],
-            "results": results, "run": run_block(folder, analysis, recipes, states, events, latest, current_phase), "stepLog": log,
+            "results": results, "prepared": {c: made for c in results if (made := prepared.of(folder, c))}, "run": run_block(folder, analysis, recipes, states, events, latest, current_phase), "stepLog": log,
             "report": (folder / "report.xlsx").is_file(), "requests": [r for r in inbox.all_requests(50) if r["params"].get("session") == sid][:20]}

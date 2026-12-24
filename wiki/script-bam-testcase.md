@@ -12,7 +12,7 @@ Doan chốt ngày 2026-12-23: testcase ghi thế nào thì kiểm tra đúng th�
 
 **Gotcha khi viết script có `data`:**
 - Trước khi tạo bản ghi danh mục (Group, Account), đọc **tên** các bản ghi đã có. Trùng tên thì dropdown chọn nhầm cái cũ và số liệu ra 0.
-- `oqa analyze try` không nạp `data`, kết quả 0 ở đó không nói gì. Muốn kiểm tra phần nạp thì chạy loader trong `odoo shell` rồi rollback.
+- `oqa analyze try` không nạp `data`, kết quả 0 ở đó không nói gì.
 - `pick` hai tập khác nhau trên cùng field dùng chung danh sách đã mượn. Tập hiếm (ticket inactive) đừng lọc thêm điều kiện.
 
 **How to apply:** Khi soạn hoặc sửa recipe. Chạy lại thì chạy từng case đã sửa (`--case`), `--rerun` không có `--case` kéo theo cả case lỗi thật.

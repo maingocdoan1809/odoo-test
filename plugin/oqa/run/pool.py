@@ -16,7 +16,7 @@ from ..home import Journal
 from ..recipe import ops, scope
 from . import drive, repair
 from .case_data import CaseData
-from .engine import BLOCKED, PASS, PAUSED, RUNNING, STOPPED, CaseRun, drive_request, new_state, resolve, result_of
+from .engine import BLOCKED, FAIL, PASS, PAUSED, RUNNING, STOPPED, CaseRun, drive_request, new_state, resolve, result_of, tag
 from .executor import DaemonExecutor
 
 HELD_BROWSERS = 5                    # stuck cases that keep their screen at the same time
@@ -101,7 +101,7 @@ class Pool:
         self.sid, self.folder, self.meta, self.headed, self.report, self.latest, self.ai = sid, folder, meta, headed, report, latest, ai
         self.journal, self.stop_flag, self.lock = Journal(folder / "journal.jsonl"), folder / "stop", threading.Lock()
         self.results, self.button_fixes = {}, []
-        self.data = data or CaseData(sid, None, report)
+        self.data = data or CaseData(sid, None, report, folder)
         self.waiting = []                                                # rows (case, recipe, state) a worker may take
         self.running = {}                                                # case id -> recipe
         self.held = {}                                                   # case id -> Held
@@ -272,7 +272,7 @@ class Pool:
         costs one case and not all that follow."""
         name = session.browser_name(self.sid, slot)
         if slot in self.started and not client.alive(client.meta(name)):
-            self.reopen(slot)
+            self.reopen(slot, "it does not answer")
         if slot not in self.started:
             fresh = not client.alive(client.meta(name))
             client.start(name, self.meta["workspace"], self.meta["env"], self.meta["profile"], self.headed and main)
@@ -280,9 +280,9 @@ class Pool:
             return self.started[slot]
         return self.started[slot][0], False
 
-    def reopen(self, slot):
+    def reopen(self, slot, why):
         self.report(f"browser {slot} was closed: opening a new one")
-        self.journal.add("browser-lost", browser=slot)
+        self.journal.add("browser-lost", browser=slot, reason=why)
         del self.started[slot]
         self.used.discard(slot)
 
@@ -292,8 +292,8 @@ class Pool:
         if begins and (slot in self.used or not fresh):
             try:
                 executor.reset()
-            except (OqaError, OSError):                                  # the window is gone although its process still answered
-                self.reopen(slot)
+            except (OqaError, OSError) as error:                         # the window is gone although its process still answered
+                self.reopen(slot, str(error))
                 executor, fresh = self.executor(slot, main)
         self.used.add(slot)
         return executor, fresh
@@ -307,9 +307,14 @@ class Pool:
 
     def run_case(self, slot, main, case, recipe, state) -> bool:
         """Run or continue one case. True when it keeps this browser for the AI."""
+        if state is None and self.stopped():                             # nothing is opened or loaded for a case that will not run
+            state = {**new_state(slot), "status": STOPPED, "reason": "stopped by the user"}
+            self.store(case, state, result_of(case, state))
+            return False
         executor, fresh = self.ready(slot, state is None or bool(state.get("aside")), main)
         executor.case = case["id"]
         half_done, state = state is not None, state or new_state(slot)
+        state["tag"] = tag(self.sid, case["id"])
         if recipe is None:
             return self.hand_over(slot, case, state, executor)
         path = session.state_file(self.folder, case["id"])
@@ -361,6 +366,9 @@ class Pool:
         # data of a screen that counts everything: the next case needs its own there.
         gives_way = bool(recipe.get("cleanup")) or scope.whole(recipe)
         aside = unknown or bool(paused) and not paused.get("mode") and repeatable(recipe) and (gives_way or not self.keeps_screen(case["id"]))
+        if (looks or result["status"] in (PASS, FAIL)) and (why := self.data.recheck(case["id"], recipe, state)):
+            state["paused"], paused, looks = None, {}, False
+            result = attempt.finish(BLOCKED, why)
         if not paused or looks or aside:                                 # its browser goes on
             attempt.clean_up()
         if unknown and state.get("again", 0) < TRIES_AGAIN:
@@ -498,6 +506,10 @@ class Pool:
             self.waiting.append((held.case, recipe, state))
 
     def release(self, held, state):
+        if state["status"] in (PASS, FAIL) and (why := self.data.recheck(held.case["id"], held.recipe, state)):
+            state.update(status=BLOCKED, reason=why)
+            home.write_json(session.state_file(self.folder, held.case["id"]), state)
+            home.write_json(self.folder / "results" / f"{held.case['id']}.json", result_of(held.case, state))
         result = result_of(held.case, state)
         self.results[held.case["id"]] = result
         self.report(f"case {held.case['id']}: {result['status']} (from the AI)")

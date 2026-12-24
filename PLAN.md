@@ -119,7 +119,7 @@ Theo cơ chế Hybrid hiện có (R1–R4 ở `studio-hybrid:docs/OQA-HYBRID-PLA
 
 ### 3.6 report và dashboard
 
-- `oqa report SID`: đọc kết quả hiện có của từng case (phiên đang chạy cũng xuất được) và `evidence/`, ghi `report.xlsx` vào thư mục session. Mỗi case một sheet, cột Step, Action, Expected, Actual, Status, ảnh và Checked by (lệnh đã so, hoặc AI đánh giá). Chạy lại được bất kỳ lúc nào, không đụng đến kết quả đã ghi. Run xong tự gọi `report`, lỗi xuất báo cáo không đổi kết quả test.
+- `oqa report SID`: đọc kết quả hiện có của từng case (phiên đang chạy cũng xuất được) và `evidence/`, ghi `report.xlsx` vào thư mục session. Mỗi case một sheet, cột Step, Action, Expected, Actual, Status, ảnh và Checked by (lệnh đã so, hoặc AI đánh giá). Case có `data` thêm các dòng `Data` phía trên bước 1. Chạy lại được bất kỳ lúc nào, không đụng đến kết quả đã ghi. Run xong tự gọi `report`, lỗi xuất báo cáo không đổi kết quả test.
 - `oqa dashboard`: mở `127.0.0.1` trên cổng trống, token dùng một lần trong URL. Trang gồm danh sách workspace, session, từng case với bước, expected, actual và ảnh. Đọc trực tiếp `result.json` và journal nên xem được cả khi session đang chạy hoặc tạm dừng. Cùng server này phục vụ form tạo workspace ở 3.3.
 
 - Dọn dung lượng: trang `#/storage` của dashboard, hoặc `oqa session list` và `oqa session delete SID`. Liệt kê mọi phiên với workspace, trạng thái, dung lượng, và tổng của từng workspace. Phiên đã xong chỉ xóa được sau khi tải báo cáo từ dashboard (`exported.json`, mất hiệu lực khi có case chạy lại), `--force` bỏ qua điều này. Phiên đang chạy không xóa được. Xóa phiên giữ lại analysis, script của analysis và dữ liệu trên Odoo.
@@ -339,10 +339,10 @@ Lý do của từng quyết định nằm ở `wiki/`: `du-lieu-cho-case`, `man-
 }
 ```
 
-- `none`: phạm vi phải trống trước khi nạp, có bản ghi thật thì BLOCKED. `change`: sửa rồi trả lại. `pick`: mượn bản ghi có sẵn, mỗi lần một bản ghi khác. `fill`: tạo thêm tới mốc `k × page + over` gần nhất phía trên.
-- External_id: `__oqa__.<phiên>__<nhóm>__<id>_<số>`. Bắt đầu lượt chạy thì xóa mọi `__oqa__` còn sót của phiên không còn chạy.
-- Module mới: `recipe/data.py` (kiểm tra `data`), `recipe/moments.py` (thay ngày), `recipe/scope.py` (phân loại case), `run/data/worker.py` (chạy trong `odoo shell`, nhận lệnh JSON từng dòng qua socket nội bộ vì shell đọc hết stdin rồi mới chạy), `run/data/loader.py` (giữ một tiến trình suốt lượt chạy), `run/data/lock.py`. `run/case_data.py` quyết định lúc nào nạp và thu hồi. Odoo ở máy khác: hiện báo BLOCKED, chưa làm nhánh RPC.
-- `workspace.json` thêm `odoo_shell` (đường dẫn Python, odoo-bin, config). `oqa workspace shell` đăng ký, mở thử, so `database.uuid` với server đang test.
+- `records`: dùng bản ghi có sẵn khớp mọi field trước, thiếu mới tạo (`run/data/reuse.py`). `none`: phạm vi chỉ có bản ghi của case, bản ghi thật thì ẩn tạm bằng `hide` rồi trả lại. `change`: sửa rồi trả lại. `pick`: mượn bản ghi có sẵn, mỗi lần một bản ghi khác. `fill`: tạo thêm tới mốc `k × page + over` gần nhất phía trên.
+- External_id: `__oqa__.<phiên>__<nhóm>__<id>_<số>`. Bắt đầu lượt chạy thì thu hồi những gì máy này còn để sót, không đụng tới `__oqa__` của máy khác.
+- Module mới: `recipe/data.py` (kiểm tra `data`), `recipe/moments.py` (thay ngày), `recipe/scope.py` (phân loại case), `run/data/values.py` (đổi `data` thành dòng import, mượn bản ghi), `run/data/loader.py` (nạp bằng `load` của Odoo qua RPC, ghi sổ, thu hồi), `run/data/lock.py`. `run/case_data.py` quyết định lúc nào nạp và thu hồi. `run/prepared.py` lưu `sessions/<sid>/data/<case>.json` (yêu cầu gì, Odoo lưu gì khi đọc lại, thu hồi lúc nào) cho `report.xlsx` và trang báo cáo.
+- Sổ của mỗi lần nạp nằm ở `~/.odoo-test/data/<băm url và db>/<scope>.json`, ghi trước và sau từng lần gọi. Chỉ thu hồi những gì có trong sổ của máy này. Dọn tay: `oqa workspace clean NAME`.
 - Trang hiện danh sách model và số bản ghi của từng case trước khi duyệt.
 
 ### 10.2 Xếp case và khóa DB

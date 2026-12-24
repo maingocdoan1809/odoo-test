@@ -16,13 +16,19 @@ class FakeOdoo:
                 params = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["params"]
                 if self.path == "/web/session/authenticate":
                     good = (params["db"], params["login"], params["password"]) == (owner.db, owner.login, owner.password)
-                    result = {"uid": 2, "user_context": {}, "server_version_info": [owner.version, 0]} if good else {"uid": False}
+                    result = owner.session() if good else {"uid": False}
                 elif self.path == "/web/webclient/version_info":
                     result = {"server_version": f"{owner.version}.0", "server_version_info": [owner.version, 0]}
                 else:
                     owner.calls.append((params["model"], params["method"]))
-                    result = owner.answers.get((params["model"], params["method"]), [])
-                body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": result}).encode()
+                    try:
+                        result = owner.answer(params)
+                    except ValueError as error:
+                        return self.reply({"error": {"message": "Odoo Server Error", "data": {"message": str(error)}}})
+                self.reply({"result": result})
+
+            def reply(self, said):
+                body = json.dumps({"jsonrpc": "2.0", "id": 1, **said}).encode()
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -34,6 +40,12 @@ class FakeOdoo:
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def session(self):
+        return {"uid": 2, "user_context": {}, "server_version_info": [self.version, 0]}
+
+    def answer(self, params):
+        return self.answers.get((params["model"], params["method"]), [])
 
     def close(self):
         self.server.shutdown()

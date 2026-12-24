@@ -75,7 +75,7 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
    <LinearProgress aria-label="Tiến độ phân tích" variant="determinate" value={percent}/>
    <p className="muted">Bạn có thể chọn bỏ qua và điền câu trả lời ngay. Bấm “Gửi yêu cầu cho AI” sau khi phân tích xong.</p>
   </Paper>}
-  {Object.keys(loads).length>0&&<Alert severity="info" sx={{mb:2}}>Khi chạy, tool nạp dữ liệu test vào database {workspace.db}: {loadsText(loads)}. Xong case nào thu hồi dữ liệu của case đó. Bấm Run là đồng ý.</Alert>}
+  {Object.keys(loads).length>0&&<Alert severity="info" sx={{mb:2}}>Khi chạy, tool chuẩn bị dữ liệu trong database {workspace.db}: {loadsText(loads)}. Bản ghi có sẵn khớp điều kiện thì dùng lại, thiếu thì tạo thêm. Bản ghi thật thừa trong phạm vi đo thì ẩn tạm, người khác cũng không thấy trong lúc đó. Xong case thì trả lại như cũ. Bấm Run là đồng ý.</Alert>}
   <div className="totals"><NumberTile kind="ok" label="Sẵn sàng" value={ready.length}/><NumberTile kind="info" value={info.length}/><NumberTile kind="idle" label="Bỏ qua" value={skipped.length}/>
    <NumberTile kind="ok" label="Script chạy hết" value={ready.filter(full).length}/><NumberTile kind="info" label="Cần AI làm tiếp" value={ready.filter(c=>!full(c)).length}/></div>
   <div className="plan-grid">
@@ -106,7 +106,7 @@ const CaseRow=memo(function CaseRow({c,script,loads,skipped,onToggle}:{c:Analysi
   {open&&<div className="expansion">{c.verdict==='skip'?<Alert severity="info">{c.skip_reason}</Alert>:<StepList steps={c.steps.map(s=>({n:s.n,action:s.action,expected:s.expected,resultLabel:'Trích từ file',source:s.expected?null:s.action_source,
    result:s.expected_source&&<span className="quote"><code>{s.expected_source.ref}</code> “{s.expected_source.quote}”</span>}))}/>}
    {Object.entries(script??{}).map(([n,why])=><p key={n}>AI làm bước {n} · {why}</p>)}
-   {c.role&&<p>Vai trò · {c.role}</p>}{c.precondition&&<p>Điều kiện · {c.precondition}</p>}{c.data&&<p>Dữ liệu · {c.data}</p>}{loads&&<p>Nạp rồi thu hồi · {loadsText(loads)}</p>}
+   {c.role&&<p>Vai trò · {c.role}</p>}{c.precondition&&<p>Điều kiện · {c.precondition}</p>}{c.data&&<p>Dữ liệu · {c.data}</p>}{loads&&<p>Dữ liệu cần có · {loadsText(loads)}</p>}
    {c.bd_note&&<p>Basic Design · {c.bd_note}</p>}
    {c.bd_refs?.map((b,i)=><div className="bd-ref" key={i}>
     <strong>BD · {b.screen}{b.step?' · Bước '+b.step:''}</strong>

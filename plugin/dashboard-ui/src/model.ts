@@ -42,10 +42,13 @@ export type Check={op:string;args:Record<string,unknown>;step?:number;ok?:boolea
 export type StepResult={judged_by?:'tool'|'ai';checks?:Check[];n:number;action:string;expected:string;actual:unknown;status:'PASS'|'FAIL'|'BLOCKED'|'DONE'|'NOT_RUN'|'LOOK';shots:string[];commands:{id:string;op:string;status:string}[]};
 export type PausedInfo={mode?:'drive'|'look';remaining?:number[];case:string;command:string;op:string;args:unknown;error:string;controls:{ref?:string;name?:string;label?:string}[];screenshot:string};
 export type CaseResult={id:string;status:'PASS'|'FAIL'|'BLOCKED'|'STOPPED'|'RUNNING'|'PAUSED';reason:string;steps:StepResult[];ai_judged?:number[];paused:PausedInfo|null};
+// What was done to the database for a case. A value read back from Odoo is in words already.
+export type PreparedItem={kind:'none'|'change'|'records'|'fill';model:string;asked:unknown[];count:number|null;seen?:number|null;reused?:number;stored:{id:number;name:string;values:Record<string,unknown>;before?:Record<string,unknown>}[]};
+export type Prepared={status:'LOADED'|'NOT_LOADED';reason:string;at:string;back:string;left:string[];items:PreparedItem[];checked?:{at:string;note:string;changes:string[]}};
 export type RunBlock={total:number;done:number;elapsed:number;startedAt:number|null;active:{case:string;step:number|null;command:string|null;op:string|null;input:unknown}[];paused:PausedInfo|null;job:{id:string;status:string}|null;waitsFor:string};
 export type SessionDetail={
  id:string;workspace:string;env:string;profile:string;analysis:string;source:string;created:number;phase:Phase;approvedAt:string|null;approved:boolean;
- cases:RecipeCase[];runnable:string[];unapproved:string[];confirmed:string[]|null;scope:string[];results:Record<string,CaseResult>;run:RunBlock;stepLog:Record<string,Record<string,Logged[]>>;report:boolean;requests:RequestInfo[];
+ cases:RecipeCase[];runnable:string[];unapproved:string[];confirmed:string[]|null;scope:string[];results:Record<string,CaseResult>;prepared:Record<string,Prepared>;run:RunBlock;stepLog:Record<string,Record<string,Logged[]>>;report:boolean;requests:RequestInfo[];
 };
 export type Job={id:string;label:string;status:'running'|'done'|'failed';exit:number|null;output:string[]};
 

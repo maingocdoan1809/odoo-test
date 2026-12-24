@@ -28,7 +28,7 @@ Người dùng đi qua 5 skill, mỗi skill ứng với một nhóm lệnh `oqa`
 - Analyze do AI đọc file, không có script parse theo mẫu. Script duy nhất là bộ đọc ô gộp để AI không đọc sai dòng. AI viết lại câu cho rõ nghĩa dựa vào BD và context của workspace, nhưng `quote` phải trích đúng chữ trong file.
 - Analyze soạn luôn recipe (danh sách lệnh UI) cho case đủ thông tin. Trên dashboard người dùng chỉ trả lời chỗ chưa rõ rồi bấm Run, hệ thống đóng băng bằng digest. `start` chỉ còn dùng khi làm bằng chat.
 - Run thực hiện từng lệnh, ghi journal bền vững. Mặc định chạy tối đa 3 case cùng lúc, mỗi case một browser. Case thiếu script hoặc không đặt tên dữ liệu bằng `{run}` chỉ chạy trên browser chính. Chỉ gặp lỗi kỹ thuật mới nhờ AI sửa cách thao tác: case vướng giữ nguyên browser và gọi AI ngay, các case khác chạy tiếp, sửa xong thì case đó làm tiếp từ đúng lệnh bị vướng (lý do ở `wiki/run-goi-ai-ngay.md`). Không bao giờ sửa kỳ vọng.
-- Kết quả đến từ màn hình. Giá trị kỳ vọng lấy từ testcase, giá trị thực tế đọc từ UI. Dữ liệu test khai báo trong `data` của recipe đã duyệt, nạp qua `odoo shell` và thu hồi theo external_id `__oqa__`. RPC không ghi.
+- Kết quả đến từ màn hình. Giá trị kỳ vọng lấy từ testcase, giá trị thực tế đọc từ UI. Dữ liệu test khai báo trong `data` của recipe đã duyệt, nạp qua RPC bằng tài khoản chính của workspace (thiếu quyền thì qua server action tạm) và thu hồi theo external_id `__oqa__`. Ngoài phần nạp và thu hồi này, RPC không ghi.
 
 ## 3. Thư mục dữ liệu `~/.odoo-test`
 
@@ -58,7 +58,7 @@ plugin/
     commands/    mỗi nhóm lệnh một file, chỉ đọc đối số rồi gọi module khác
     testcase/    đọc Excel (ô gộp), schema và kiểm tra analysis.json
     recipe/      thao tác cho phép, kiểm tra recipe, digest, dữ liệu của case (data.py), ngày tương đối (moments.py), phân loại case (scope.py)
-    run/data/    nạp và thu hồi dữ liệu qua odoo shell, khóa DB
+    run/data/    nạp và thu hồi dữ liệu qua RPC, khóa DB
     run/         engine, repair, executor, pool (chia case cho browser, gọi AI), session_run, report.xlsx
     browser/     daemon giữ browser, client, dispatch thao tác
     dashboard/   máy chủ cổng 8787 (app.py), đọc dữ liệu (readmodel.py), job và hàng đợi cho agent (jobs.py, inbox.py, helper.py), dung lượng và xóa phiên (storage.py), web/index.html đã build

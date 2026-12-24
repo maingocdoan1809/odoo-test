@@ -1,9 +1,12 @@
 """What the `data` of a recipe may hold, and whether the case then looks at its own records or at everything in the database.
 
-`none`     searches that must find nothing before the data is loaded: a median or a rate would count real records too
+`none`     ranges that hold only the records of the case: a median or a rate would count real ones too. Those are hidden for the time of the
+           case by writing `hide` (default: active = false)
 `change`   existing records to change, one each; their old values are put back afterwards
-`records`  records to create: `count` alike, or one for every item of `each`
+`records`  records the case needs: `count` alike, or one for every item of `each`. Existing ones that fit are used, unless `reuse` is false; the
+           others are created
 `fill`     records to create until a list holds a little more than some full pages
+`may_differ`  names of fields that may differ from what is written here: the case does not depend on them, or changes them itself
 A value may be {"record": id} (a record created above, or one `field` of it) or {"pick": model, "domain", "field"} (an existing record, another
 one each time; `as` gives it a name to use it again).
 """
@@ -15,12 +18,13 @@ from datetime import date
 
 from . import moments
 
-KEYS = {"none": {"model", "domain"}, "change": {"model", "domain", "values"}, "records": {"id", "model", "values", "count", "each"},
+KEYS = {"none": {"model", "domain", "hide"}, "change": {"model", "domain", "values"}, "records": {"id", "model", "values", "count", "each", "reuse"},
         "fill": {"model", "domain", "values", "page", "over"}}
 NEEDED = {"none": {"model", "domain"}, "change": {"model", "domain", "values"}, "records": {"id", "model"}, "fill": {"model", "domain", "values", "page"}}
 MODEL = re.compile(r"[a-z][a-z0-9_]*(\.[a-z0-9_]+)*\Z")
 FIELD = re.compile(r"[a-z][a-z0-9_]*\Z")
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9]{0,39}\Z")
+LABEL = re.compile(r"\{(?:n|run|tag|num(?:[+-]\d{1,2})?)\}")
 MOST = 20000
 SAMPLE_DAY = date(2024, 2, 29)
 
@@ -70,15 +74,22 @@ def _item_problem(part, item, known):
             return "id must be letters and digits, different from the ids before it"
         if "each" in item and ("count" in item or not isinstance(item["each"], list) or not item["each"]):
             return "each is a list with the values of every record, instead of count"
-    rows = item.get("each", []) + ([item["values"]] if "values" in item else [])
+    if not isinstance(item.get("reuse", False), bool):
+        return "reuse is true or false"
+    if "hide" in item and (not item["hide"] or not isinstance(item["hide"], dict) or any(isinstance(v, (dict, list)) for v in item["hide"].values())):
+        return "hide is an object with the plain values that take a record out of the range"
+    rows = item.get("each", []) + ([item["values"]] if "values" in item else []) + ([item["hide"]] if "hide" in item else [])
     return next((p for values in rows if (p := _values_problem(values, known))), "")
 
 
 def problems(data) -> list[str]:
     """Everything wrong with the `data` of a recipe."""
-    if not isinstance(data, dict) or not data or data.keys() - KEYS.keys():
+    if not isinstance(data, dict) or not data or data.keys() - KEYS.keys() - {"may_differ"} or not data.keys() & KEYS.keys():
         return [f"data must be an object with some of {', '.join(KEYS)}"]
     found, known = [], set()
+    changes = data.get("may_differ", [])
+    if not isinstance(changes, list) or not all(isinstance(name, str) and FIELD.match(name) for name in changes):
+        found.append("data.may_differ must be a list of technical field names")
     for part in KEYS:
         items = data.get(part, [])
         if not isinstance(items, list) or part in data and not items:
@@ -107,6 +118,24 @@ def summary(data) -> dict[str, int]:
     for spec in (data or {}).get("fill", []):
         made[f"{spec['model']} (up to {spec['page']} more)"] += 1
     return dict(made)
+
+
+def labels(recipe, prefix) -> list[list[str]]:
+    """For every entry of `records`, the text fields that only are a label: made up by the script and looked for by none of its commands. An
+    existing record may have any other text there."""
+    said = json.dumps([recipe["commands"], recipe.get("cleanup", [])], ensure_ascii=False)
+
+    def free(value):
+        if not isinstance(value, str):
+            return False
+        tokens, ours = LABEL.findall(value), bool(prefix) and value.startswith(prefix)
+        parts = [part for part in LABEL.split(value) if part.strip()]
+        return bool(tokens or ours) and not (ours and prefix in said) and not any(part in said for part in parts[:1]) and not any(t in said for t in tokens if t != "{n}")
+    found = []
+    for spec in (recipe.get("data") or {}).get("records", []):
+        rows = [{**spec.get("values", {}), **row} for row in spec.get("each") or [{}]]
+        found.append(sorted({name for row in rows for name in row if all(free(other[name]) for other in rows if name in other)}))
+    return found
 
 
 def key(data) -> str:

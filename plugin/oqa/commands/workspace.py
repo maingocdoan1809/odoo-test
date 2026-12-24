@@ -48,14 +48,10 @@ def add_parser(sub):
     source.add_argument("path")
     source.set_defaults(run=run_source)
 
-    shell = group.add_parser("shell", help="register how to start `odoo shell`, which loads the data of cases (only for an Odoo on this computer)")
-    shell.add_argument("name")
-    shell.add_argument("--python", help="the Python that runs Odoo")
-    shell.add_argument("--odoo-bin", help="odoo-bin, or the odoo script of the source folder")
-    shell.add_argument("--conf", help="the Odoo config file of the tested server")
-    shell.add_argument("--pythonpath", default="", help="folder with the odoo package, when that Python does not find it by itself")
-    shell.add_argument("--clean", action="store_true", help="remove the test data that runs left behind")
-    shell.set_defaults(run=run_shell)
+    clean = group.add_parser("clean", help="remove the test data that runs of this computer left in the database")
+    clean.add_argument("name")
+    clean.add_argument("--env", default="main")
+    clean.set_defaults(run=run_clean)
 
     bd = group.add_parser("bd", help="register Basic Design folders used as context").add_subparsers(dest="bd_action", required=True)
     add = bd.add_parser("add")
@@ -127,32 +123,23 @@ def run_sitemap(args):
          [f"Sitemap of {args.name}/{args.env}/{args.profile}: {len(data['actions'])} actions, Odoo {data['version']}."])
 
 
-def run_shell(args):
-    """Register the shell when paths are given, then open it once: the check that it reaches the tested database."""
+def run_clean(args):
+    from ..run.data import lock
     from ..run.data.loader import Loader
 
-    before = workspace.load(args.name).get("odoo_shell")
-    given = [args.python, args.odoo_bin, args.conf]
-    if any(given):
-        if not all(given):
-            raise OqaError("Give all of --python, --odoo-bin and --conf")
-        paths = [str(Path(p).expanduser().absolute()) for p in given]           # not resolved: a venv finds its packages by the path of its link
-        missing = [p for p in paths if not Path(p).is_file()]
-        if missing:
-            raise OqaError(f"Not a file: {', '.join(missing)}")
-        workspace.set_shell(args.name, *paths, args.pythonpath)
-    loader = Loader(args.name)
+    loader = Loader(args.name, args.env)
+    if other := lock.holder(lock.path(loader.url, loader.db)):
+        raise OqaError(f"{other['session']} is running on this database and uses its data. Clean up when it is done.")
     try:
-        about = loader.open().about
-        swept = loader.sweep() if args.clean else None
-    except OqaError:
-        if any(given):
-            workspace.set_shell(args.name, **(before or dict.fromkeys(("python", "odoo_bin", "conf", "pythonpath"), "")))
-        raise
+        swept = loader.sweep()
     finally:
         loader.close()
-    emit(args, {**about, "swept": swept}, [f"Odoo shell of {args.name} OK: database {about['db']}, today is {about['today']} ({about['tz']})."] +
-         ([f"Removed {swept['found'] - len(swept['left'])} test record(s)." + (f" Odoo refused to delete: {', '.join(swept['left'][:10])}" if swept["left"] else "")] if swept else []))
+    lines = [f"Removed {swept['found'] - len(swept['left'])} test record(s) from {loader.db}."]
+    if swept["left"]:
+        lines.append(f"Not taken back: {', '.join(swept['left'][:10])}")
+    if swept["others"]:
+        lines.append(f"{swept['others']} test record(s) of another computer were left alone.")
+    emit(args, swept, lines)
 
 
 def run_bd_add(args):
