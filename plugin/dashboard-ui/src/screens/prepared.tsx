@@ -12,6 +12,8 @@ const checkText=(note:string)=>({changed:'Dữ liệu đã đổi trong lúc cas
 export function PreparedData({log}:{log:Prepared}){
  return <details className="prepared">
   <summary><span className="chevron"/><strong>Dữ liệu chuẩn bị</strong>{log.status==='LOADED'?<State kind="ok">Đã nạp</State>:<State kind="block">Không nạp được</State>}</summary>
+  {log.changed_after_fail&&<Alert severity="error" sx={{mt:1}}>Dữ liệu test đã bị sửa sau khi case FAIL ({log.changed_after_fail}). Cần xem lại vì sao sửa.</Alert>}
+  {Object.entries(log.assumed??{}).map(([name,why])=><Alert key={name} severity="info" sx={{mt:1}}>AI tự điền {name}: {why}</Alert>)}
   {log.reason&&<Alert severity="warning" sx={{mt:1}}>{log.reason}</Alert>}
   {log.at&&<p className="muted">Nạp lúc {log.at}. {log.back?'Thu hồi lúc '+log.back+'.':'Chưa thu hồi.'}</p>}
   {log.checked&&(log.checked.note==='same'?<p className="muted">Sau khi case chạy, dữ liệu vẫn đúng như lúc nạp.</p>

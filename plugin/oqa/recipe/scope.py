@@ -17,7 +17,7 @@ def whole(recipe) -> bool:
     data = (recipe or {}).get("data")
     if not data:
         return False
-    if data.keys() - {"records", "may_differ"} or any(ops.RUN_KEY not in json.dumps(spec) for spec in data["records"]) or recipe.get("handoff"):
+    if data.keys() - {"records", "may_differ", "from"} or any(ops.RUN_KEY not in json.dumps(spec) for spec in data["records"]) or recipe.get("handoff"):
         return True
     found = False
     for command in recipe["commands"]:

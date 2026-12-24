@@ -63,8 +63,10 @@ def data_rows(log):
     again = log.get("checked") or {}
     checked = f"Compared again after the case {again['at']}: {again['note']}" if again else ""
     asked = "Every field was compared with the script after loading" if log["at"] else ""
+    changed = f"THE TEST DATA WAS CHANGED AFTER THIS CASE HAD FAILED ({log['changed_after_fail']}): review it" if log.get("changed_after_fail") else ""
+    assumed = [f"Assumed by the AI, not in the testcase: {name} ({why})" for name, why in log.get("assumed", {}).items()]
     left = f"Not taken back: {', '.join(log['left'])}" if log["left"] else ""
-    rows = [("Data", "Test data", "", done, log["status"], "\n".join(filter(None, [asked, checked, *again.get("changes", []), back, left])))]
+    rows = [("Data", "Test data", "", done, log["status"], "\n".join(filter(None, [changed, *assumed, asked, checked, *again.get("changes", []), back, left])))]
     for item in log["items"]:
         count, shown = item["count"], item["stored"]
         asked = json.dumps(item["asked"][0], ensure_ascii=False) if item["kind"] == "none" else "\n\n".join(map(words, item["asked"]))
@@ -79,7 +81,8 @@ def data_rows(log):
 
 def data_summary(log) -> str:
     made = [f"{i['count']} {i['model']}" + (" (changed)" if i["kind"] == "change" else "") for i in (log or {}).get("items", []) if i["count"] and i["kind"] != "none"]
-    return ", ".join(made) + ("" if not made or log["status"] == prepared.LOADED else f" ({log['status']})")
+    note = " - DATA CHANGED AFTER A FAIL" if (log or {}).get("changed_after_fail") else ""
+    return ", ".join(made) + note + ("" if not made or log["status"] == prepared.LOADED else f" ({log['status']})")
 
 
 def add_pictures(sheet, row, paths):

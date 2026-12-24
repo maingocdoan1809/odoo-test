@@ -4,7 +4,8 @@ import time
 from .. import home, session
 from ..errors import OqaError
 from .output import emit
-from ..recipe import check
+from ..recipe import check, origin
+from ..run.session_run import has_failed
 
 
 def add_parser(sub):
@@ -102,6 +103,8 @@ def run_approve(args):
     folder = session.find(args.session)
     approval = home.read_json(folder / "approval.json", {"digests": {}})
     approval["digests"].update({c["id"]: check.digest(r) for c, r, _ in rows})
+    changed = [c["id"] for c, r, _ in rows if origin.remember(approval, c["id"], r, has_failed(folder, c["id"]))]
     approval["approved_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
     home.write_json(folder / "approval.json", approval)
-    emit(args, approval, [f"Approved {len(rows)} case(s). Recipes are now frozen: any change needs a new approval."] + ([note] if note else []))
+    emit(args, approval, [f"Approved {len(rows)} case(s). Recipes are now frozen: any change needs a new approval."]
+         + ([f"The test data of {', '.join(changed)} changed after the case had failed. The report says so, and the user has to be told why."] if changed else []) + ([note] if note else []))

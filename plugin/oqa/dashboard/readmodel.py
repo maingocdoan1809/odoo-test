@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .. import home, session, workspace
 from ..browser import client
-from ..recipe import check, ops, prepare
+from ..recipe import check, ops, origin, prepare
 from ..recipe import data as plan
 from ..run import looks, prepared
 from ..run.executor import typed_args
@@ -131,11 +131,17 @@ def script_data(ws, analysis) -> dict:
     return {case: plan.summary(recipe["data"]) for case, (recipe, wrong) in rows.items() if recipe and not wrong and recipe.get("data")}
 
 
+def script_assumptions(ws, analysis) -> dict:
+    """{case id: {field: why}}: test data the AI chose itself, for the user to agree to."""
+    rows = {c["id"]: prepare.written(ws, analysis, c)[0] for c in analysis["cases"] if c["verdict"] == "ready"}
+    return {case: found for case, recipe in rows.items() if isinstance(recipe, dict) and (found := origin.assumed(recipe.get("data")))}
+
+
 def analysis_detail(ws, analysis_id) -> dict:
     folder = home.workspace_dir(ws) / "analyses" / home.valid_name(analysis_id)
     data, final, total = analysis_snapshot(folder)
     current = matching_session(ws, data) if final else None
-    return {"id": analysis_id, "workspace": ws, "analysed": final, "scripts": script_states(ws, data) if data else {}, "data": script_data(ws, data) if data else {}, "total": total, "analysis": data, "currentSession": current.name if current else None,
+    return {"id": analysis_id, "workspace": ws, "analysed": final, "scripts": script_states(ws, data) if data else {}, "data": script_data(ws, data) if data else {}, "assumed": script_assumptions(ws, data) if data else {}, "total": total, "analysis": data, "currentSession": current.name if current else None,
             "answers": home.read_json(folder / "answers.json", []) or [], "skipped": home.read_json(folder / "skipped.json", []) or [],
             "sheets": [{"name": s["name"], "hidden": s["hidden"], "cells": len(s["cells"])} for s in (home.read_json(folder / "cells.json") or {}).get("sheets", [])]}
 

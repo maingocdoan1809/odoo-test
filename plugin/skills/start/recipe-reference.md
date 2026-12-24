@@ -31,7 +31,7 @@ Thử từng lệnh trước bằng `oqa browser do OP --args '{...}'`: tên tha
 - `id` duy nhất trong case. `step` là số `n` của một step trong analysis, tăng dần.
 - Mỗi lệnh `expect.*` (và `save` với `expect_error`) phải nằm trong `expected` đúng một lần, cùng step. Mỗi step mà script hoàn thành phải có ít nhất một mục `expected` nếu analysis có kỳ vọng. AI kiểm tra các bước còn lại khi có `handoff`.
 - Giá trị đọc ở lệnh trước dùng lại bằng `{"ref": "c8"}` (chỉ ref tới lệnh `read` đứng trước).
-- Không CSS, id kỹ thuật, số action, sleep. Dữ liệu tạo ra có tiền tố `AUTO_TEST_`.
+- Không CSS, id kỹ thuật, số action, sleep (trừ `playwright`, xem mục "Màn hình tự viết"). Dữ liệu tạo ra có tiền tố `AUTO_TEST_`.
 - `{run}` trong chữ của tham số được thay bằng khóa của lượt chạy: `AUTO_TEST_KH_{run}`. Mọi bản ghi recipe tự tạo đều đặt tên như vậy để chạy lại không trùng. Case ghi dữ liệu mà không dùng `{run}` không được chạy song song với case khác.
 - `{num}` là số nguyên riêng của lượt chạy, dùng cho field số phải duy nhất (thứ tự hiển thị): `{"sequence": "{num}"}`. Cần số liền kề thì `{num+1}`, `{num-2}` (từ -2 đến +7). Đừng để giá trị mặc định khi tạo bản ghi, hai browser cùng tạo sẽ trùng số. So lại bằng `expect.field {"name": "sequence", "equals": "{num}"}`.
 - Analysis tách mỗi step thành một thao tác, nên thường mỗi step ứng với một lệnh.
@@ -157,50 +157,7 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 
 ## Dữ liệu cho case (`data`)
 
-Dùng khi case cần bản ghi mà màn hình không tạo được, hoặc màn hình cộng số liệu của cả DB (dashboard, báo cáo). Tạo được bằng `new`, `set`, `save` với tên có `{run}` thì vẫn dùng cách đó.
-
-```json
-"data": {
-  "none": [{"model": "helpdesk.sla.status", "domain": [["sla_id.name", "=ilike", "Phản hồi đầu tiên"]]}],
-  "change": [{"model": "ir.config_parameter", "domain": [["key", "=", "app.limit"]], "values": {"value": "10"}}],
-  "records": [
-    {"id": "sla", "model": "helpdesk.sla", "values": {"name": "Phản hồi đầu tiên", "duration_seconds": 1800}},
-    {"id": "row", "model": "helpdesk.sla.status",
-     "values": {"code": "OQA-{n}", "sla_id": {"record": "sla"}, "start_time": "{month+0:10} 12:00",
-                "ticket_number": {"pick": "helpdesk.ticket", "domain": [["priority.name", "=", "P1"]], "field": "number", "unique": true}},
-     "each": [{"elapsed_seconds": 360}, {"elapsed_seconds": 720}]}
-  ],
-  "fill": [{"model": "res.partner", "domain": [["is_company", "=", true]], "values": {"name": "AUTO_TEST_{n}", "is_company": true}, "page": 80, "over": 1}]
-}
-```
-
-- **Không nạp sẵn đáp án.** `data` chỉ chứa đầu vào của logic đang kiểm tra, không chứa kết quả của nó.
-  - Case kiểm tra Odoo tính, chuyển trạng thái hay tự tạo bản ghi: nạp trạng thái trước đó rồi để thao tác trên màn hình tạo ra kết quả. Không gán trạng thái cuối.
-  - Dashboard, báo cáo đọc bản ghi thô (ví dụ đồng bộ từ hệ thống khác): được nạp bản ghi thô, đúng giá trị testcase ghi. Testcase kiểm tra chính việc đồng bộ thì không.
-  - Giá trị testcase không ghi thì lấy theo quy tắc nghiệp vụ trong BD, không chọn ngược từ kỳ vọng. FAIL thì không sửa `data` cho khớp.
-  - Field Odoo tự tính (readonly, có `depends`) bị từ chối, case BLOCKED.
-- **Tool tự kiểm tra bộ dữ liệu.** Nạp xong, mọi field trong `data` được so với giá trị Odoo lưu. Chạy xong case thì so lại, kèm bản ghi đã `pick` và phạm vi `none`. Có gì khác thì BLOCKED. Field không liên quan tới điều đang kiểm tra, hoặc chính case làm đổi, thì khai báo `"may_differ": ["subject", "state"]`. Field không có trong `data` thì không so..
-- **Dùng lại trước, tạo sau.** `data` mô tả dữ liệu case cần, không phải lệnh tạo. Mặc định tool làm theo thứ tự:
-  1. Bản ghi có sẵn khớp **mọi** field trong `values` thì dùng, không sửa gì. Bản ghi test do chính máy này tạo mà Odoo chỉ ẩn được thì ghi giá trị mới lên và dùng lại.
-  2. Thiếu bao nhiêu tạo bấy nhiêu, xong case thì xóa.
-  3. Bản ghi có sẵn thừa trong phạm vi `none` thì ẩn tạm, xong case thì trả lại giá trị cũ.
-- Bản ghi dùng lại phải mới dần theo thứ tự ghi trong `records`, như khi tạo lần lượt. Cái nào phá thứ tự thì tool tạo mới. Vì vậy ghi bản ghi theo đúng thứ tự testcase, nhất là khi kiểm tra hai bản ghi bằng nhau thì hiện cái nào.
-- **Ghi đủ điều kiện.** Bản ghi dùng lại có thể mang giá trị khác ở field bạn không ghi. Field nào màn hình có lọc, nhóm hay cộng thì phải ghi, kể cả khi trống: `"account_id": false`.
-- Nhãn tự đặt (`AUTO_TEST_...`, có `{n}`, `{run}`, `{tag}`) không tính là điều kiện, trừ khi lệnh trong recipe có nhắc tới. Muốn dùng lại được nhiều thì đừng tìm bản ghi theo nhãn.
-- Case có ghi dữ liệu (`save`, `line.*`, nút bấm trên form, `handoff`) luôn dùng bản ghi tự tạo, để không sửa vào dữ liệu thật. Muốn luôn tạo mới cho một nhóm: `"reuse": false`.
-- `none`: phạm vi chỉ được có bản ghi của case. Bắt buộc khi so trung vị, tỷ lệ, tổng.
-  - `domain` ghi đúng điều kiện màn hình đếm (tháng, trạng thái, loại), càng hẹp càng ít bản ghi thật bị ẩn. Quá 1.000 bản ghi thì BLOCKED.
-  - Mặc định ẩn bằng `active = false`. Model không có `active` thì ghi `"hide": {"sn_sla_active": false}`, và field đó phải nằm trong `domain`. Tool kiểm tra ẩn xong bản ghi có thật sự ra khỏi phạm vi.
-  - Tránh được việc ẩn thì tránh: màn hình đọc tên hoặc ngưỡng từ system parameter thì dùng `change` trỏ sang tên của dữ liệu test.
-- `change`: sửa đúng một bản ghi có sẵn, chạy xong trả lại giá trị cũ.
-- `records`: cần `count` bản ghi giống nhau, hoặc `each` cho từng bản ghi. `{n}` là số thứ tự. `{"record": "<id>"}` trỏ tới bản ghi khai báo phía trên, thêm `"field"` để lấy một field.
-- `pick`: mượn bản ghi có sẵn mà tài khoản chạy nhìn thấy, mỗi lần một bản ghi khác. `"as": "X"` để dùng lại đúng bản ghi đó. `"unique": true` khi giá trị field phải không trùng. Ưu tiên mượn hơn tạo mới, để không gửi mail hay gọi hệ thống ngoài.
-- `fill`: tạo thêm tới mốc `k × page + over` gần nhất phía trên số đang có.
-- Ngày: `{today}`, `{today-1}`, `{month+0:first}`, `{month-1:last}`, `{month+0:10}`, `{week+0:mon}`, `{month+0:days}`, thêm `|%Y/%m/%d` để đổi cách viết. Ngày giờ gõ theo timezone của tài khoản chạy.
-- Tool tự nạp trước case, tự thu hồi sau case, tự xếp case nào phải chạy lần lượt. Không cần `alone`. Case có `data` giống hệt nhau dùng chung một lần nạp, nên viết giống nhau khi tiền đề giống nhau.
-- Nạp và thu hồi qua RPC bằng profile `admin` của workspace, nên chạy được với Odoo ở máy khác. Tài khoản thiếu quyền trên model nào thì tool tạo một server action tạm chạy bằng superuser, xong lượt thì xóa. Cần quyền Settings, không có thì case BLOCKED.
-- Tạo bản ghi có thể gửi mail hoặc gọi hệ thống ngoài: đọc `create` của model trước. Có model không cho xóa, `unlink` chỉ ẩn bản ghi (ví dụ `sh.helpdesk.ticket`), nên mỗi lượt chạy để lại bản ghi ẩn. Hai trường hợp này thì dùng `pick`. Người dùng thấy số bản ghi sẽ nạp trên trang trước khi bấm Run.
-- `{tag}` thành đuôi mã phiên và mã case, ví dụ `a523-SLO-01`. Đặt vào field tên hoặc mã tự do: `"name": "AUTO_TEST_{tag}_{n}"`, tìm lại trong lệnh cũng bằng `{tag}`. Không dùng cho tên mà testcase hoặc màn hình yêu cầu đúng chữ. Có `{tag}` thì case nạp dữ liệu riêng, không dùng chung với case khác. Muốn chạy song song thì vẫn cần `{run}`.
+Case cần bản ghi mà màn hình không tạo được, hoặc màn hình cộng số liệu của cả DB: khai báo khóa `data`. **Đọc [data-reference.md](data-reference.md) trước khi viết hoặc sửa `data`.** Tạo được trên giao diện bằng `new`, `set`, `save` với tên có `{run}` thì dùng cách đó.
 
 ## Script một phần
 

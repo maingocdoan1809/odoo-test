@@ -5,6 +5,7 @@ import time
 
 from .. import home
 from ..recipe import data as plan
+from ..recipe import origin
 
 SAMPLE = 5
 LOADED, NOT_LOADED, NOT_RECORDED = "LOADED", "NOT_LOADED", "NOT_RECORDED"
@@ -37,7 +38,7 @@ def loaded(folder, case_id, scope, log):
 
 
 def log_of(data, found) -> dict:
-    return {"status": LOADED, "reason": "", "at": time.strftime(home.STAMP), "back": "", "left": [], "items": items(data, found)}
+    return {"status": LOADED, "reason": "", "at": time.strftime(home.STAMP), "back": "", "left": [], "items": items(data, found), "assumed": origin.assumed(data)}
 
 
 def refused(folder, case_id, data, reason):
@@ -61,6 +62,8 @@ def taken_back(folder, left, scope=None, keep=()):
 def of(folder, case_id, recipe=None) -> dict | None:
     """What is known about the data of a case. None when it needs none. A run of an older version kept nothing: then only the plan is told."""
     log = home.read_json(_path(folder, case_id))
-    if log or not (recipe or {}).get("data"):
-        return log
+    if log:
+        return {**log, "changed_after_fail": (home.read_json(folder / "approval.json", {}) or {}).get("data_changed", {}).get(case_id, "")}
+    if not (recipe or {}).get("data"):
+        return None
     return {"scope": "", "status": NOT_RECORDED, "reason": "", "at": "", "back": "", "left": [], "items": items(recipe["data"])}

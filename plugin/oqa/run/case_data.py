@@ -49,7 +49,8 @@ class CaseData:
             if scope.whole(recipe):
                 text = json.dumps(recipe["data"])
                 personal = ops.RUN_KEY in text or ops.TAG_KEY in text    # its records carry its own name
-                group = plan.key([recipe["data"], self._how(recipe)]) + (case_id if personal else "")
+                same = {part: rows for part, rows in recipe["data"].items() if part != "from"}
+                group = plan.key([same, self._how(recipe)]) + (case_id if personal else "")
             known = self.groups[case_id] = (recipe, group)
         return known[1]
 
@@ -109,13 +110,14 @@ class CaseData:
             return
         if group and self.current and self.current != name:
             self._remove(self.current)
-        data = moments.resolve(resolve(recipe["data"]), self.today)
+        sources = recipe["data"].get("from", {})
+        data = moments.resolve(resolve({part: rows for part, rows in recipe["data"].items() if part != "from"}), self.today)
         free, reuse = self._how(recipe)
         done = self.loader.load(name, data, free, reuse)
         if done["reused"] or done["hidden"] or done["again"]:
             self.report(f"data {name}: {done['made']} created, {done['again']} archived test records used again, {done['reused']} existing used, "
                         f"{done['hidden']} existing hidden until the case is over")
-        self.logs[name] = prepared.log_of(data, self._stored(name, data))
+        self.logs[name] = prepared.log_of({**data, "from": sources}, self._stored(name, data))
         self._loaded(name, group, recipe)
 
     def _how(self, recipe):
