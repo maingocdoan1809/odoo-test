@@ -37,10 +37,10 @@ def cell_text(value):
     return ILLEGAL_CHARACTERS_RE.sub("", text)[:MAX_TEXT]
 
 
-def checked_by(step):
+def checked_by(step, loose=""):
     """The comparison behind the status of a step. A result nobody compared by command is the AI's reading of the picture."""
     who = {"tool": "Tool", "ai": "AI judged, review the picture"}.get(step.get("judged_by"), "")
-    return "\n".join([who, *(f"{'ok' if c['ok'] else 'failed'}: {c['op']} {json.dumps(c['args'], ensure_ascii=False)}" for c in step.get("checks", []))]).strip()
+    return "\n".join([who, *([f"Looser than the testcase: {loose}"] if loose else []), *(f"{'ok' if c['ok'] else 'failed'}: {c['op']} {json.dumps(c['args'], ensure_ascii=False)}" for c in step.get("checks", []))]).strip()
 
 
 def words(values) -> str:
@@ -124,7 +124,8 @@ def write(folder: Path) -> Path:
     cases = cases_of(folder)
     if not cases:
         raise FileNotFoundError("No case of this session has a result yet: run it first.")
-    logs = {c["id"]: prepared.of(folder, c["id"], home.read_json(folder / "recipes" / f"{c['id']}.json")) for c in cases}
+    recipes = {c["id"]: home.read_json(folder / "recipes" / f"{c['id']}.json") or {} for c in cases}
+    logs = {c["id"]: prepared.of(folder, c["id"], recipes[c["id"]]) for c in cases}
     book, used = Workbook(), set()
     summary = book.active
     summary.title = "Summary"
@@ -149,7 +150,7 @@ def write(folder: Path) -> Path:
             sheet.append([number, action, cell_text(asked), cell_text(found), status, "", cell_text(note)])
             dress(sheet, sheet.max_row, status)
         for step in case["steps"]:
-            sheet.append([step["n"], step["action"], step["expected"], cell_text(step["actual"]), step["status"], "", checked_by(step)])
+            sheet.append([step["n"], step["action"], step["expected"], cell_text(step["actual"]), step["status"], "", checked_by(step, recipes[case["id"]].get("loose", {}).get(str(step["n"]), ""))])
             row = sheet.max_row
             dress(sheet, row, step["status"])
             shots = [folder / p for p in step["shots"] if p and (folder / p).is_file()]

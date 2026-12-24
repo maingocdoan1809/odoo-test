@@ -412,3 +412,14 @@ def test_an_existing_record_older_than_the_one_before_it_is_not_used(odoo, db):
             "records": [{"id": "a", "model": "task", "count": 2, "values": {"name": "A"}}, {"id": "b", "model": "task", "values": {"name": "B"}}]}
     assert odoo.load(SCOPE, data) == {"made": 1, "again": 0, "reused": 2, "hidden": 1}
     assert odoo.work[SCOPE][0].made["a"][1] == [2, 3] and odoo.work[SCOPE][0].made["b"][1][0] > 100
+
+
+def test_times_in_a_domain_are_in_the_zone_of_the_user_too(odoo, db):
+    """The first hours of the month in Tokyo are still the month before in UTC."""
+    db.rows["task"] = {1: {"name": "in", "start": "2026-08-31 15:00:00"}, 2: {"name": "out", "start": "2026-08-31 14:59:59"}, 3: {"name": "out", "start": "2026-09-30 15:00:00"}}
+    month = [["start", ">=", "2026-09-01"], ["start", "<", "2026-10-01 00:00"]]
+    assert odoo.load(SCOPE, {"none": [{"model": "task", "domain": month}], **ask("task", name="A", start="2026-09-01 00:00")})["hidden"] == 1
+    assert [t["name"] for t in db.table("task").values() if not t.get("active", True)] == ["in"] and odoo.changes(SCOPE) == []
+    work = odoo.work[SCOPE][0]
+    pick = {"pick": "task", "domain": [["parent.start", "=", "2026-09-01 09:00"], "|", ["name", "=", "2026-09-01"]]}
+    assert work.in_utc({"values": {"x": pick}})["values"]["x"]["domain"] == [["parent.start", "=", "2026-09-01 00:00:00"], "|", ["name", "=", "2026-09-01"]]

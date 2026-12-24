@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ... import home, workspace
 from ...errors import OqaError
-from ...recipe import origin, prepare, split
+from ...recipe import origin, prepare, split, strict
 from ...run import trial
 from ...run.data.preflight import Preflight
 from ...testcase import bd_context, reader, store
@@ -124,9 +124,9 @@ def run_submit(args):
         raise OqaError(f"Expected {previous['total']} cases, got {len(ids)}. Publish progress again if the total changed.")
     stored = analysis.model_dump(mode="json")
     scripts = check_scripts(args.ws, stored, args.without_scripts)
-    wrong, note = check_data(args.ws, stored, home.read_json(folder / "cells.json"))
+    wrong, note = check_honesty(args.ws, stored, home.read_json(folder / "cells.json"))
     if wrong:
-        raise OqaError("Analysis rejected. Fix the test data of these scripts and submit again:\n" + "\n".join(wrong))
+        raise OqaError("Analysis rejected. Fix these scripts and submit again:\n" + "\n".join(wrong))
     home.write_json(final, stored)
     progress.unlink(missing_ok=True)
     counts = {v: sum(c.verdict == v for c in analysis.cases) for v in ("ready", "needs_info", "skip")}
@@ -164,19 +164,22 @@ def run_try(args):
     return 0 if row["status"] in ("PASS", "OK") else 10
 
 
-def check_data(ws, analysis, book) -> tuple[list[str], str]:
-    """(what is wrong with the test data of the scripts, a note when the database could not be asked)."""
+def check_honesty(ws, analysis, book) -> tuple[list[str], str]:
+    """(checks looser than the testcase and test data nobody can account for, a note when the database could not be asked)."""
     prefix, cells, wrong, look, note = workspace.load(ws)["test_prefix"], Cells(book), [], None, ""
     for case in (c for c in analysis["cases"] if c["verdict"] == "ready"):
         recipe, found = prepare.written(ws, analysis, case)
-        if not recipe or found or not recipe.get("data"):
+        if not recipe or found:
             continue
-        found = origin.problems(recipe, cells.text, prefix)
+        found = strict.problems(recipe, case) + origin.problems(recipe, cells.text, prefix)
+        if not recipe.get("data") and not any(c["op"] == "open" for c in recipe["commands"]):
+            wrong += [f"recipes/{case['id']}.json: {problem}" for problem in found]
+            continue
         try:
             look = look or (None if note else Preflight(ws))
-            found += look.problems(recipe["data"], date.today()) if look else []
+            found += look.screens(recipe["commands"]) + (look.problems(recipe["data"], date.today()) if recipe.get("data") else []) if look else []
         except OqaError as error:
-            note = f"The test data was not compared with Odoo: {error}"
+            note = f"The scripts were not compared with Odoo: {error}"
         wrong += [f"recipes/{case['id']}.json: {problem}" for problem in found]
     return wrong, note
 

@@ -37,7 +37,7 @@ argument-hint: "<file.xlsx> --ws NAME [--agents 0|2|3]"
    - Thử từng đoạn code khác loại bằng `oqa browser do playwright` trước khi nộp.
    - `look` chỉ cho thứ code không đọc được (thẩm mỹ). Không `handoff`.
 
-   **Ưu tiên khi chọn lệnh.** Testcase ghi thế nào thì kiểm tra đúng thế (tên màn hình, định dạng, hover, tooltip). Màn hình lệch thì để FAIL, không nới điều kiện cho PASS. Dùng mức trên trước:
+   **Ưu tiên khi chọn lệnh.** Testcase ghi thế nào thì kiểm tra đúng thế (tên màn hình, định dạng, hover, tooltip). Màn hình hiện chữ khác testcase thì vẫn kiểm tra đúng chữ của testcase và để FAIL: đó là lỗi cần báo. Cấm viết kiểm tra theo chữ thấy trên màn hình. `submit` từ chối bước mà lệnh kiểm tra thiếu chữ của testcase. Chữ đó không phải chữ trên màn hình (tên khái niệm) thì ghi lý do ở khóa `"loose": {"<step>": "<lý do>"}`, người dùng sẽ thấy. Dùng mức trên trước:
    1. Thao tác chuẩn và `expect.*` (`expect.field`, `expect.record`, `expect.columns`...): view Odoo thường, màn hình hiện đủ thứ cần so. Danh sách thì xác nhận đúng những bản ghi nào, đếm số dòng không đủ.
    2. `playwright`, `expect.playwright`: màn hình tự viết. Đọc giá trị thật (kể cả dữ liệu biểu đồ), không chỉ kiểm tra phần tử còn hiển thị.
    3. `expect.rpc`: chỉ khi màn hình không hiện điều kiện hoặc không có cách nào xác nhận trên đó.

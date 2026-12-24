@@ -46,7 +46,7 @@ class FakeDatabase(FakeOdoo):
         if operator == "=like":
             return str(have).startswith(value.replace("\\_", "_").rstrip("%"))
         return {"=": have == value, "!=": have != value, "in": operator == "in" and have in value, "not in": operator == "not in" and have not in value,
-                "<": operator == "<" and have and have < value}[operator]
+                "<": operator == "<" and have and have < value, ">=": operator == ">=" and have and have >= value}[operator]
 
     def fits(self, row, domain):
         either = any if domain and domain[0] == "|" else all                                             # all the domains here are one or the other

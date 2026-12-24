@@ -42,11 +42,27 @@ class Preflight:
                 return None
         return self._once(["count", model, domain, every], look)
 
+    def screens(self, commands) -> list[str]:
+        """Screens that `open` cannot open: they are missing, or the project draws them itself."""
+        def look(xmlid):
+            try:
+                self.rpc.action(xmlid)
+                return ""
+            except RpcError as error:
+                return str(error)
+        return [f"command {c['id']}: {why}" for c in commands if c["op"] == "open" and (why := self._once(["open", c["args"]["action"]], lambda: look(c["args"]["action"])))]
+
     def problems(self, data, today) -> list[str]:
         data, found = moments.resolve({part: rows for part, rows in data.items() if part != "from"}, today), []
         for part in ("none", "change", "records", "fill"):
             for spec in data.get(part, []):
                 fields, why = self._model(spec["model"])
+                try:
+                    spec = self.values.in_utc(spec)
+                except RpcError:                                         # a model this account may not read: the run can
+                    pass
+                except OqaError as error:
+                    found.append(f"data.{part}: {error}")
                 if fields is None:
                     found += [f"data.{part}: {why}"] if why else []
                     continue
