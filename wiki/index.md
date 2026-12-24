@@ -13,3 +13,5 @@
 - [dung-lai-truoc-tao-sau](dung-lai-truoc-tao-sau.md) — dùng bản ghi có sẵn khớp điều kiện, thiếu mới tạo, thừa thì ẩn tạm rồi trả lại (oqa analyze, run, updated: 2026-12-24)
 - [khong-nap-san-dap-an](khong-nap-san-dap-an.md) — `data` chỉ chứa đầu vào của logic đang test, field Odoo tự tính bị từ chối (oqa analyze, run, updated: 2026-12-24)
 - [script-bam-testcase](script-bam-testcase.md) — không nới kỳ vọng khi FAIL, gotcha khi viết `data` từ D0064 (oqa analyze, run, updated: 2026-12-23)
+- [thu-skill-bang-agent](thu-skill-bang-agent.md) — sửa skill xong cho agent Sonnet làm thử ở home riêng, rồi chạy thật recipe nó viết (skills, updated: 2026-12-24)
+- [nhan-biet-phu-thuoc-thoi-gian](nhan-biet-phu-thuoc-thoi-gian.md) — CHƯA LÀM: mỗi case khai báo `time`, survey chỉ ra chỗ màn hình dùng giờ server (oqa analyze, survey, updated: 2026-12-24)

@@ -37,7 +37,7 @@
   ],
   "from": {
     "TC!C12": ["value", "name", "duration_seconds", "in_scope", "start_time"],
-    "Data!B7:F9": ["elapsed_seconds"],
+    "Data!B7:F9": ["elapsed_seconds", "ticket_number"],
     "assumed: BD 5.1 định nghĩa vi phạm là quá duration của SLA, testcase không ghi": ["breached"]
   }
 }
@@ -59,7 +59,7 @@
 
 ## Phạm vi đo (`none`)
 
-Bắt buộc khi so trung vị, tỷ lệ, tổng, số đếm.
+Bắt buộc khi so trung vị, tỷ lệ, tổng, số đếm. Case chỉ xem layout, không so số thì không cần.
 
 1. **Cách ly trước, ẩn sau.** Màn hình đọc tên hoặc ngưỡng từ system parameter thì dùng `change` trỏ sang tên của dữ liệu test, khỏi phải ẩn gì.
 2. `domain` ghi đúng điều kiện màn hình đếm: loại, trạng thái, khoảng ngày. Càng hẹp càng ít bản ghi thật bị ẩn. Quá 1.000 bản ghi thì BLOCKED.
@@ -73,8 +73,15 @@ Bắt buộc khi so trung vị, tỷ lệ, tổng, số đếm.
 - `pick`: mượn một giá trị của bản ghi có sẵn mà tài khoản chạy nhìn thấy, mỗi lần một bản ghi khác. `"as": "X"` để dùng lại đúng bản ghi đó, `"unique": true` khi giá trị phải không trùng. Tên trong `domain` viết theo ngôn ngữ của tài khoản chạy.
 - `fill`: tạo thêm cho list dài hơn vài trang đầy. `"page": 80, "over": 1` nghĩa là tới mốc `k × 80 + 1` gần nhất phía trên số đang có.
 - `may_differ`: field không liên quan tới điều đang kiểm tra, hoặc chính case làm đổi. Không được liệt kê field mà kỳ vọng dựa vào.
-- `from`: nguồn của từng field. Khóa là ô Excel (`TC!C12`, `Data!B7:F9`), `BD ...`, hoặc `assumed: <lý do>`. Không cần ghi cho nhãn `AUTO_TEST_`, `{"record"}`, `{"pick"}` và field trong `may_differ`. Người dùng thấy mọi field `assumed` trước khi bấm Run.
-- Ngày: `{today}`, `{today-1}`, `{month+0:first}`, `{month-1:last}`, `{month+0:10}`, `{week+0:mon}`, `{month+0:days}`, thêm `|%Y/%m/%d` để đổi cách viết. Ngày giờ gõ theo timezone của tài khoản chạy.
+- `from`: nguồn của từng field. Khóa là ô Excel (`TC!C12`, `Data!B7:F9`), `BD ...`, hoặc `assumed: <lý do>`. Tên field áp dụng cho mọi bản ghi, `"sla.name"` chỉ cho bản ghi có `id` là `sla`. `pick` có `domain` cũng phải ghi nguồn, nhất là khi điều kiện khác testcase (testcase ghi P5, DB không có nên mượn mức khác). Không cần ghi cho nhãn `AUTO_TEST_`, `{"record"}` và field trong `may_differ`. Người dùng thấy mọi field `assumed` trước khi bấm Run.
+- Ngày: `{today}`, `{today-1}`, `{month+0:first}`, `{month-1:last}`, `{month+0:10}`, `{week+0:mon}`, `{month+0:days}`, thêm `|%Y/%m/%d` để đổi cách viết. Mọi ngày giờ trong `data`, kể cả trong `domain`, gõ theo timezone của tài khoản chạy. Không tự đổi sang UTC.
+
+## Testcase ghi "Ngày hệ thống = X"
+
+- `data` dùng ngày cố định quanh X, đúng như testcase.
+- Lệnh đầu tiên, **trước khi mở màn hình**: `playwright` với `page.clock.set_system_time(...)` đặt giờ browser về X. Trả lại giờ thật trong `cleanup`.
+- Chỉ đổi được giờ browser. Đọc code màn hình: ngày lấy ở server (`fields.Date.today`, `now()` trong SQL, cron) thì không giả được, dùng ngày tương đối `{today}`, `{month+0:...}` nếu kỳ vọng cho phép, không thì `needs_info`.
+- Testcase không ghi ngày hệ thống thì dùng ngày tương đối, để lần chạy sau vẫn đúng.
 
 ## Đặt tên
 

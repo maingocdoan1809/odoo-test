@@ -57,6 +57,7 @@ Script chạy lần đầu có thể sai, nên FAIL và BLOCKED chưa chắc là
 
 - **Màn hình sai thật**: giữ nguyên kết quả.
 - **Script sai** (nhìn nhầm trang, thiếu bước, so sai chỗ): sửa `recipes/CASE.json` của phiên, `oqa recipe approve SESSION --case CASE`, `oqa run SESSION --case CASE --rerun --headless --no-live`. Không đổi kỳ vọng của testcase để được PASS.
+- **Màn hình hiện chữ khác testcase**: là lỗi thật. Không sửa lệnh kiểm tra theo chữ trên màn hình.
 - **`data` sai**: chỉ sửa khi nó khác điều testcase hoặc BD ghi, và nêu được ô nào. Giữ nguyên `from`, thêm nguồn cho giá trị mới.
 - **Không rõ vì sao FAIL**: để nguyên FAIL và nói rõ. **Cấm sửa `data` cho vừa kỳ vọng**: case sẽ PASS mà không chứng minh gì. Tool ghi lại mọi lần sửa `data` sau FAIL, báo đỏ trong báo cáo, và bạn phải nói với người dùng đã sửa gì, vì sao.
 

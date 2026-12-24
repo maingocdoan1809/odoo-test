@@ -170,6 +170,8 @@ class Odoo:
 
     def action(self, xmlid):
         model, rid = self.xmlid(xmlid)
+        if model == "ir.actions.client":
+            raise RpcError(f"{xmlid} is a screen the project draws itself (client action). Go there with `playwright` through its menu, and look at it with `oqa browser map`.")
         rows = self.call(model, "read", [[rid]], {"fields": ["res_model", "name", "domain", "context", "view_mode", "type", "views", "view_id", "search_view_id"]})
         if not rows:
             raise RpcError(f"Action {xmlid} is not readable by this user.")

@@ -1,7 +1,7 @@
 """Where the values of the test data come from. The writer of a script names a source for every field, so a value that was made up is seen by
 the user, and one that was chosen to fit the expected result cannot pass as given by the testcase.
 
-`from` of `data`: {source: [fields]}. A source is a cell of the workbook (`TC!C12`, `Data!B7:I16`), `BD ...` for the Basic Design, or
+`from` of `data`: {source: [fields]}. A field stands for all records that write it, `id.field` for one of them. A source is a cell of the workbook (`TC!C12`, `Data!B7:I16`), `BD ...` for the Basic Design, or
 `assumed: <why>`.
 """
 import time
@@ -14,16 +14,18 @@ SHORTEST = 10
 
 
 def _written(data, free, prefix):
-    """{field: models} of every value the script writes out itself: not a label, not a link to another record, not a borrowed value."""
-    found = {}
+    """(entry, field) of every value the script writes out itself or looks an existing record up by. Not a label, and not a link to a record of
+    the script. The entry is the id of the record, or the model where there is none."""
+    found = set()
     for part in ("change", "records", "fill"):
         for number, spec in enumerate(data.get(part, [])):
             labels = free[number] if part == "records" else ()
             for row in [spec.get("values", {}), *spec.get("each", [])]:
                 for name, value in row.items():
-                    named = isinstance(value, str) and bool(prefix) and value.startswith(prefix)
-                    if not named and name not in labels and not isinstance(value, dict) and name not in data.get("may_differ", []):
-                        found.setdefault(name, set()).add(spec["model"])
+                    if name in labels or name in data.get("may_differ", []) or isinstance(value, str) and prefix and value.startswith(prefix):
+                        continue
+                    if not isinstance(value, dict) or value.get("domain"):
+                        found.add((spec.get("id", spec["model"]), name))
     return found
 
 
@@ -50,9 +52,11 @@ def problems(recipe, text_of, prefix) -> list[str]:
         return []
     written, sources, found = _written(data, plan.labels(recipe, prefix), prefix), data.get("from", {}), list(_range_problems(data))
     named = {name for fields in sources.values() for name in fields}
-    if missing := sorted(set(written) - named):
+    open_ones = {(who, name) for who, name in written if name not in named and f"{who}.{name}" not in named}
+    partly = {name for who, name in written - open_ones}                 # only some records have a source for it: say which one has not
+    if missing := sorted({f"{who}.{name}" if name in partly else name for who, name in open_ones}):
         found.append(f"data.from names no source for {', '.join(missing)}. Write the cell of the testcase, \"BD ...\", or \"assumed: <why>\"")
-    if unknown := sorted(named - set(written)):
+    if unknown := sorted(named - {name for _, name in written} - {f"{who}.{name}" for who, name in written}):
         found.append(f"data.from names {', '.join(unknown)}, which data does not write")
     for source in sources:
         if source.startswith(ASSUMED):

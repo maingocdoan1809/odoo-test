@@ -64,6 +64,34 @@ class Values:
         self.reused = {}                                                 # entry of `records` -> the existing records it uses
         self.asked, self.borrowed = collections.defaultdict(dict), []     # to compare with later: {model: {id: values}}, and what was picked
 
+    def in_utc(self, data):
+        """The same data, with every date and time in a domain as Odoo stores it. The script writes all of them in the zone of the user."""
+        def visit(value):
+            if isinstance(value, list):
+                return [visit(item) for item in value]
+            if not isinstance(value, dict):
+                return value
+            model = value.get("pick") or value.get("model")
+            return {key: self._domain(model, item) if key == "domain" else visit(item) for key, item in value.items()}
+        return visit(data)
+
+    def _domain(self, model, domain):
+        def term(leaf):
+            if not isinstance(leaf, list) or self._kind(model, leaf[0]) != "datetime":
+                return leaf
+            value = leaf[2]
+            return [leaf[0], leaf[1], [to_utc(v, self.tz) for v in value] if isinstance(value, list) else to_utc(value, self.tz) if isinstance(value, str) else value]
+        return [term(leaf) for leaf in domain]
+
+    def _kind(self, model, path) -> str:
+        """The type of a field of a domain, also through links: sla_id.start."""
+        for name in path.split("."):
+            field = self.setup.fields(model).get(name) if model else None
+            if not field:
+                return ""
+            model = field.get("relation")
+        return field["type"]
+
     def check(self, model, given):
         """Raises OqaError when the script names a field it may not set."""
         fields = self.setup.fields(model)

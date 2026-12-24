@@ -137,11 +137,17 @@ def script_assumptions(ws, analysis) -> dict:
     return {case: found for case, recipe in rows.items() if isinstance(recipe, dict) and (found := origin.assumed(recipe.get("data")))}
 
 
+def script_loose(ws, analysis) -> dict:
+    """{case id: {step: why}}: checks that ask for less than the testcase says."""
+    rows = {c["id"]: prepare.written(ws, analysis, c)[0] for c in analysis["cases"] if c["verdict"] == "ready"}
+    return {case: recipe["loose"] for case, recipe in rows.items() if isinstance(recipe, dict) and recipe.get("loose")}
+
+
 def analysis_detail(ws, analysis_id) -> dict:
     folder = home.workspace_dir(ws) / "analyses" / home.valid_name(analysis_id)
     data, final, total = analysis_snapshot(folder)
     current = matching_session(ws, data) if final else None
-    return {"id": analysis_id, "workspace": ws, "analysed": final, "scripts": script_states(ws, data) if data else {}, "data": script_data(ws, data) if data else {}, "assumed": script_assumptions(ws, data) if data else {}, "total": total, "analysis": data, "currentSession": current.name if current else None,
+    return {"id": analysis_id, "workspace": ws, "analysed": final, "scripts": script_states(ws, data) if data else {}, "data": script_data(ws, data) if data else {}, "assumed": script_assumptions(ws, data) if data else {}, "loose": script_loose(ws, data) if data else {}, "total": total, "analysis": data, "currentSession": current.name if current else None,
             "answers": home.read_json(folder / "answers.json", []) or [], "skipped": home.read_json(folder / "skipped.json", []) or [],
             "sheets": [{"name": s["name"], "hidden": s["hidden"], "cells": len(s["cells"])} for s in (home.read_json(folder / "cells.json") or {}).get("sheets", [])]}
 
@@ -149,12 +155,12 @@ def analysis_detail(ws, analysis_id) -> dict:
 def recipe_row(folder: Path, case: dict, approval: dict) -> dict:
     recipe = home.read_json(folder / "recipes" / f"{case['id']}.json")
     if recipe is None:
-        return {"recipe": False, "commands": 0, "writes": 0, "checks": [], "problems": [], "data": {}, "approved": False, "changed": False}
+        return {"recipe": False, "commands": 0, "writes": 0, "checks": [], "loose": {}, "problems": [], "data": {}, "approved": False, "changed": False}
     problems = check.problems(recipe, case)
     commands = [] if problems else recipe["commands"]
     approved = approval.get("digests", {}).get(case["id"])
     unchanged = approved == check.digest(recipe)
-    return {"recipe": True, "commands": len(commands), "writes": sum(ops.may_write(c["op"], c.get("args", {})) for c in commands),
+    return {"recipe": True, "loose": {} if problems else recipe.get("loose", {}), "commands": len(commands), "writes": sum(ops.may_write(c["op"], c.get("args", {})) for c in commands),
             "checks": [{"step": c["step"], "op": c["op"], "args": c.get("args", {})} for c in commands if ops.is_assertion(c["op"], c.get("args", {}))],
             "handoff": not problems and bool(recipe.get("handoff")), "data": {} if problems else plan.summary(recipe.get("data")),
             "problems": problems, "approved": bool(approved) and unchanged, "changed": bool(approved) and not unchanged}

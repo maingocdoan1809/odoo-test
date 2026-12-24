@@ -124,6 +124,7 @@ class Loader:
                 raise OqaError(f"Odoo refused to delete what was loaded before: {', '.join(left[:5])}")
             self._need([(spec["model"], "read") for part in ("none", "change", "records", "fill") for spec in data.get(part, [])])
             work = Values(self.setup, self.viewer, self.tz)
+            data = work.in_utc(data)
             entries = self._find(data, free, work, reuse)
             surplus = [self._surplus(spec, work) for spec in data.get("none", [])]
             self._need([(spec["model"], right) for spec, rows in entries if None in work.made[spec["id"]][1] for right in ("create", "write", "unlink")]

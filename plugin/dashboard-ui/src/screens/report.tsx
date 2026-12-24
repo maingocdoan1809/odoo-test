@@ -57,6 +57,7 @@ function ReportCase({detail,c,kind,initiallyOpen,onPhoto}:{detail:SessionDetail;
   <summary><span className="chevron"/><code>{c.id}</code><strong>{c.title}</strong><span className="case-end">{result?.ai_judged?.length?<State kind="info">AI đánh giá {result.ai_judged.length} bước</State>:null}<State kind={kind}/></span></summary>
   {open&&<div className="expansion report-detail">
    <div>{result?.reason&&kind!=='ok'&&<Alert severity={kind==='fail'?'error':'warning'}>{result.reason}</Alert>}
+   {Object.entries(c.loose).map(([n,why])=><Alert key={n} severity="warning" sx={{mb:1}}>Bước {n} kiểm tra lỏng hơn testcase: {why}</Alert>)}
    {detail.prepared[c.id]&&<PreparedData log={detail.prepared[c.id]}/>}
    <StepList openStep={step} onOpen={n=>{setStep(n);const at=shots.findIndex(shot=>shot.step===n);if(at>=0)setImage(at)}} steps={c.steps.map(s=>{
     const done=result?.steps.find(x=>x.n===s.n);

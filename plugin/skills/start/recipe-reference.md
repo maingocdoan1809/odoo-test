@@ -34,6 +34,8 @@ Thử từng lệnh trước bằng `oqa browser do OP --args '{...}'`: tên tha
 - Không CSS, id kỹ thuật, số action, sleep (trừ `playwright`, xem mục "Màn hình tự viết"). Dữ liệu tạo ra có tiền tố `AUTO_TEST_`.
 - `{run}` trong chữ của tham số được thay bằng khóa của lượt chạy: `AUTO_TEST_KH_{run}`. Mọi bản ghi recipe tự tạo đều đặt tên như vậy để chạy lại không trùng. Case ghi dữ liệu mà không dùng `{run}` không được chạy song song với case khác.
 - `{num}` là số nguyên riêng của lượt chạy, dùng cho field số phải duy nhất (thứ tự hiển thị): `{"sequence": "{num}"}`. Cần số liền kề thì `{num+1}`, `{num-2}` (từ -2 đến +7). Đừng để giá trị mặc định khi tạo bản ghi, hai browser cùng tạo sẽ trùng số. So lại bằng `expect.field {"name": "sequence", "equals": "{num}"}`.
+- `menu`: `path` là một chuỗi, các nhãn ngăn bằng `/`: `{"path": "Sales/Orders/Quotations"}`. `open` và `menu` chỉ dùng cho view chuẩn của Odoo.
+- `why` của `playwright`, `expect.playwright` là một câu nói code làm gì.
 - Analysis tách mỗi step thành một thao tác, nên thường mỗi step ứng với một lệnh.
 - Xóa hết thẻ của field many2many (ví dụ thuế mặc định): `set {"values": {"taxes_id": ""}}`.
 
@@ -133,9 +135,9 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 - **Chatter**: `chatter.note {"text": "..."}` (ghi chú nội bộ), kiểm bằng `expect.chatter {"text": "..."}`.
 - **Tệp đính kèm**: `upload {"name": "attachment_ids", "file": "<đường dẫn tuyệt đối>"}`.
 - **Nút trong một dòng của danh sách** (Restore, Validate...): `row.click {"text": "<chữ của dòng>", "label": "<nút>"}`.
-- **Màn hình tự viết, không có field Odoo**: `label.fill` cho ô chữ và `label.choose` cho ô chọn bản ghi, danh sách xổ xuống hoặc nhóm nút tròn (ví dụ chọn màu trong hộp "Configure your product"), tìm theo nhãn đang hiện.
+- **Màn hình tự viết, không có field Odoo**: `label.fill` cho ô chữ và `label.choose` cho ô chọn bản ghi, danh sách xổ xuống chuẩn hoặc nhóm nút tròn (ví dụ chọn màu trong hộp "Configure your product"), tìm theo nhãn đang hiện.
 - **Bản ghi còn hay không còn trên list**: dùng một lệnh `expect.record {"text": "AUTO_TEST_{run} X"}`. Không còn thì thêm `"exists": false`. Cần lọc thêm thì theo thứ tự: testcase nêu tên filter thì `"filter": "アーカイブ済"` (đúng nhãn trên màn hình), màn hình không có filter đó (xem mục "search view" của `oqa survey`) thì `"domain": [["active", "=", false]]`. Ghi cả hai thì filter được dùng trước. Lệnh tự xóa bộ lọc cũ, bật điều kiện lọc, tìm theo `field` (mặc định `name`), chờ Odoo tải xong rồi mới so. Không ghép `clear`, `filter`, `search`, `expect.rows` cho việc này. Sau lệnh, list vẫn đang tìm bản ghi đó nên `row.open`, `row.select` làm tiếp được. Riêng khi dùng `domain`, màn hình được tải lại vì tool phải bật rồi tắt debug mode.
-- **Điều kiện nằm ở bản ghi mà list không hiện** (list Case mở từ dashboard, điều kiện nằm ở bản ghi SLA): dùng `expect.rpc`, không dùng `look`. `expect.rpc {"column": "sn_number", "model": "sn.task.sla", "domain": [["sn_has_breached", "=", true]], "field": "sn_task_number"}` đọc Odoo bằng RPC (chỉ đọc) rồi so đủ và đúng với cột `column` của list, và lưu ảnh ghi lại request, câu trả lời RPC. Domain dùng được `{month+0:first}`; giá trị cần tra trước (sys_id của một tên) viết `{"search": "<model>", "domain": [...], "field": "<field>"}`. List phải nằm trong một trang.
+- **Điều kiện nằm ở bản ghi mà list không hiện** (list Case mở từ dashboard, điều kiện nằm ở bản ghi SLA): dùng `expect.rpc`, không dùng `look`. `expect.rpc {"column": "sn_number", "model": "sn.task.sla", "domain": [["sn_has_breached", "=", true]], "field": "sn_task_number"}` đọc Odoo bằng RPC (chỉ đọc) rồi so đủ và đúng với cột `column` của list, và lưu ảnh ghi lại request, câu trả lời RPC. Ngày giờ trong domain của `expect.rpc` là **UTC**, khác với `data`. Dùng thêm khi cần biết list hiện đúng những bản ghi nào mà tên bản ghi chỉ có lúc chạy (`pick`). Domain dùng được `{month+0:first}`; giá trị cần tra trước (sys_id của một tên) viết `{"search": "<model>", "domain": [...], "field": "<field>"}`. List phải nằm trong một trang.
 - **`expect.rows`** chỉ dùng khi testcase kiểm tra kết quả của chính bộ lọc hay ô tìm kiếm. Bản ghi `{run}` phải `search` trước, script thiếu bước này bị từ chối.
 - **`row.open`, `row.select`** tự tìm theo tên khi dòng nằm ở trang khác và list chưa có từ khóa tìm.
 - **Nhìn bằng mắt**: `look {"ask": "Layout list có bị vỡ không?"}` chụp màn hình đang mở rồi chạy tiếp. Câu hỏi về cả trang (layout khi zoom, phần phải cuộn) thì thêm `"full": true`: khung cuộn lớn nhất được cuộn và ghép thành một ảnh, không đổi kích thước cửa sổ. Tính như một lệnh kiểm tra, phải có trong `expected`. Mở đúng chỗ cần nhìn trước, vì AI chỉ thấy ảnh, không bấm thêm được.
@@ -145,6 +147,7 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 - **Trạng thái**: `expect.state {"name": "code", "readonly": true}`, thêm `required`, `visible`. `expect.control {"label": "次へ", "enabled": false}` cho nút bị disable.
 - **Độ dài tối đa**: `set` chuỗi 256 ký tự, `save`, rồi `expect.field {"name": "name", "matches": "^.{255}$"}`.
 - **File export**: `expect.file {"header": ["コード", "名称"], "rows": 5}`. Số dòng bằng tổng trên list: `read.count` trước với id `c4`, rồi `"rows": {"ref": "c4"}`.
+- **Kiểm tra lỏng hơn testcase**: khóa `"loose": {"4": "<lý do>"}` ở ngoài cùng recipe, khi chữ trong kỳ vọng không phải chữ hiện trên màn hình. Không dùng khi màn hình hiện chữ khác: lúc đó để FAIL.
 - **Chạy riêng**: khóa `"alone": "<lý do>"` ở ngoài cùng recipe, case chạy khi không còn case nào khác chạy cùng.
 - **Trả lại như cũ**: khóa `"cleanup"` ở ngoài cùng recipe, là danh sách các nhóm lệnh `{"op", "args"}`, không có `id`, `step`, `expect.*` và `ref`. Chạy sau case dù PASS, FAIL hay bị dừng giữa chừng. Nhóm nào vướng thì bỏ qua nhóm đó, kết quả case không đổi. Ví dụ `"cleanup": [[{"op": "account", "args": {"profile": "admin"}}, {"op": "open", "args": {"action": "x.y"}}, {"op": "row.open", "args": {"text": "AUTO_TEST_{run} max"}}, {"op": "set", "args": {"values": {"sequence": "{num}"}}}, {"op": "save", "args": {}}]]`. Đừng đặt các lệnh này ở cuối `commands`: script dừng giữa chừng thì chúng không chạy.
 - **Sắp xếp, phân trang, nhóm**: `sort {"field": "<cột>", "direction": "descending"}`, `pager {"first": 1, "last": 2}` đổi số record mỗi trang, `group_by {"field": "<field>"}` là "Custom Group". `group` chỉ dùng cho thẻ group có sẵn.
@@ -181,7 +184,7 @@ Dùng action và dữ liệu của testcase thực tế. Các bước trước b
 
 ## Màn hình tự viết (client action)
 
-Màn hình dự án tự vẽ không có cấu trúc cố định, nên không có thao tác riêng cho nó. View chuẩn của Odoo vẫn dùng các thao tác ở trên. Với màn hình tự viết chỉ dùng hai lệnh, `code` là Python Playwright bất kỳ, chạy trên browser đang mở:
+Màn hình dự án tự vẽ không có cấu trúc cố định, nên không có thao tác riêng cho nó. `open`, `menu`, `oqa survey` đều không mở được. Vào bằng `playwright`: bấm menu ứng dụng, bấm menu con theo nhãn, rồi đợi một phần tử của màn hình hiện ra và hết `.o_blockUI`. View chuẩn của Odoo vẫn dùng các thao tác ở trên. Với màn hình tự viết chỉ dùng hai lệnh, `code` là Python Playwright bất kỳ, chạy trên browser đang mở:
 
 - `playwright {"code": "page.locator('#g').click()\npage.get_by_role('menuitem', name='G1').click()", "why": "Chọn group G1"}`
 - `expect.playwright {"code": "expect(page.locator('.card').first).to_contain_text('0.4')", "why": "Thẻ trung vị hiện 0.4", "highlight": ".card"}`

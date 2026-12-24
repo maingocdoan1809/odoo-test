@@ -4,7 +4,7 @@ import json
 import re
 
 from . import data as plan
-from . import ops
+from . import ops, strict
 
 KEY = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,79}\Z")
 FORMAT = "oqa.recipe/1"
@@ -92,13 +92,15 @@ def problems(recipe, case) -> list[str]:
 def _problems(recipe, case):
     if not isinstance(recipe, dict) or recipe.get("format") != FORMAT or recipe.get("case") != case["id"]:
         return [f"format must be {FORMAT!r} and case must be {case['id']!r}"]
-    unknown = recipe.keys() - {"format", "case", "commands", "expected", "handoff", "alone", "cleanup", "data"}
+    unknown = recipe.keys() - {"format", "case", "commands", "expected", "handoff", "alone", "cleanup", "data", "loose"}
     if unknown:
         return [f"unknown keys {sorted(unknown)}"]
     if not isinstance(recipe.get("handoff", False), (bool, dict)):
         return ['handoff must be {"<step>": "<why the tool cannot do it>"} (or true, for a script still being written)']
     if "alone" in recipe and not (isinstance(recipe["alone"], str) and recipe["alone"].strip()):
         return ["alone must say why no other case may run at the same time"]
+    if "loose" in recipe and (wrong := strict.shape(recipe["loose"], case)):
+        return wrong
     if case["verdict"] != "ready":
         return [f"case {case['id']} is {case['verdict']}, only ready cases get a recipe"]
     wrong = _cleanup_problems(recipe.get("cleanup", [])) + (plan.problems(recipe["data"]) if "data" in recipe else [])

@@ -10,6 +10,8 @@ Doan chốt ngày 2026-12-23: testcase ghi thế nào thì kiểm tra đúng th�
 
 **Why:** Nới điều kiện làm PASS không chứng minh được gì. Lần chạy đầu có 13 case sai vì script.
 
+**Code chặn:** `submit` so chữ Nhật và chữ trong ngoặc kép của kỳ vọng với lệnh kiểm tra cùng bước (`recipe/strict.py`), thiếu thì phải sửa hoặc khai `loose`. Lời dặn trong skill không đủ: Sonnet vẫn đổi `ケース一覧` thành `ケース` cho PASS. Đo trên D0064, D0067: gắn cờ 30 trong 641 bước, trong đó 9 case D0067 bỏ qua tên màn hình `ケース一覧`.
+
 **Gotcha khi viết script có `data`:**
 - Trước khi tạo bản ghi danh mục (Group, Account), đọc **tên** các bản ghi đã có. Trùng tên thì dropdown chọn nhầm cái cũ và số liệu ra 0.
 - `oqa analyze try` không nạp `data`, kết quả 0 ở đó không nói gì.

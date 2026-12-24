@@ -84,6 +84,7 @@ SHOWS = {"back", "open", "menu", "new", "tab", "row.open"}         # may write b
 # Doing one of these twice is not the same as doing it once: a second line, a second note, a second confirmation.
 ONCE = {"save", "click", "dialog.confirm", "dialog.click", "dialog.choose", "dialog.choose_many", "action-menu", "favorite.save", "favorite.delete", "press",
         "row.click", "line.add", "line.remove", "upload", "chatter.note", "playwright"}
+SENTENCE = 8                                                # letters: shorter is no sentence
 KEYS = ("Tab", "Shift+Tab", "Enter", "Escape")
 NUMBERS = ("first", "last", "times", "number", "total", "rows")
 BOOLEAN = {"exists", "enabled", "selected", "open_unique", "current_page", "expect_error", "empty", "confirm", "accepted", "default", "shared", "visible", "readonly", "required", "unique"}
@@ -186,6 +187,10 @@ def check_new_args(op, args):
 
 
 def _check_types(op, args):
+    if op == "menu" and not isinstance(args["path"], str):
+        raise ValueError("menu: path is one text, the labels separated by /: \"Sales/Orders/Quotations\"")
+    if "why" in args and len(str(args["why"]).strip()) < SENTENCE:
+        raise ValueError(f"{op}: why says what the code does, in a sentence")
     for key in BOOLEAN & args.keys():
         if type(args[key]) is not bool:
             raise ValueError(f"{op}: {key} must be true or false")

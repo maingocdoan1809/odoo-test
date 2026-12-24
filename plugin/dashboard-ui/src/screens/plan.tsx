@@ -76,6 +76,7 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
    <p className="muted">Bạn có thể chọn bỏ qua và điền câu trả lời ngay. Bấm “Gửi yêu cầu cho AI” sau khi phân tích xong.</p>
   </Paper>}
   {Object.keys(loads).length>0&&<Alert severity="info" sx={{mb:2}}>Khi chạy, tool chuẩn bị dữ liệu trong database {workspace.db}: {loadsText(loads)}. Bản ghi có sẵn khớp điều kiện thì dùng lại, thiếu thì tạo thêm. Bản ghi thật thừa trong phạm vi đo thì ẩn tạm, người khác cũng không thấy trong lúc đó. Xong case thì trả lại như cũ. Bấm Run là đồng ý.</Alert>}
+  {ready.some(c=>detail.loose[c.id])&&<Alert severity="warning" sx={{mb:2}}>{ready.filter(c=>detail.loose[c.id]).length} case có bước kiểm tra lỏng hơn testcase. Mở từng case để xem lý do trước khi Run.</Alert>}
   {ready.some(c=>detail.assumed[c.id])&&<Alert severity="warning" sx={{mb:2}}>{ready.filter(c=>detail.assumed[c.id]).length} case có dữ liệu do AI tự điền vì testcase không ghi. Mở từng case để xem, sai thì gửi yêu cầu sửa trước khi Run.</Alert>}
   <div className="totals"><NumberTile kind="ok" label="Sẵn sàng" value={ready.length}/><NumberTile kind="info" value={info.length}/><NumberTile kind="idle" label="Bỏ qua" value={skipped.length}/>
    <NumberTile kind="ok" label="Script chạy hết" value={ready.filter(full).length}/><NumberTile kind="info" label="Cần AI làm tiếp" value={ready.filter(c=>!full(c)).length}/></div>
@@ -87,7 +88,7 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
     </div>
     {sheets.map(sheet=><details className="sheet" key={sheet} open>
      <summary><span className="chevron"/><strong>Sheet {sheet}</strong><small>{shown.filter(c=>c.sheet===sheet).length} case</small></summary>
-     {shown.filter(c=>c.sheet===sheet).map(c=><CaseRow key={c.id} c={c} script={detail.scripts[c.id]} loads={detail.data[c.id]} assumed={detail.assumed[c.id]} skipped={feedback.skipped.includes(c.id)} onToggle={feedback.toggleSkip}/>)}
+     {shown.filter(c=>c.sheet===sheet).map(c=><CaseRow key={c.id} c={c} script={detail.scripts[c.id]} loads={detail.data[c.id]} assumed={detail.assumed[c.id]} loose={detail.loose[c.id]} skipped={feedback.skipped.includes(c.id)} onToggle={feedback.toggleSkip}/>)}
     </details>)}
     {!shown.length&&<p className="muted">Không có case trong bộ lọc này.</p>}
    </Paper>
@@ -100,7 +101,7 @@ export function AnalyzeView({workspace,detail,requests,agent,onCopy,onSession,on
  </>;
 }
 // Drawn again only when its case or its skip changes. The steps of a closed case are not in the page at all.
-const CaseRow=memo(function CaseRow({c,script,loads,assumed,skipped,onToggle}:{c:AnalysisCase;script?:Record<string,string>|null;loads?:Loads;assumed?:Record<string,string>;skipped:boolean;onToggle:(id:string)=>void}){
+const CaseRow=memo(function CaseRow({c,script,loads,assumed,loose,skipped,onToggle}:{c:AnalysisCase;script?:Record<string,string>|null;loads?:Loads;assumed?:Record<string,string>;loose?:Record<string,string>;skipped:boolean;onToggle:(id:string)=>void}){
  const [open,setOpen]=useState(false);
  return <div className={'case-row'+(skipped?' skipped':'')}><details onToggle={event=>setOpen(event.currentTarget.open)}><summary><span className="chevron"/><code>{c.id}</code><strong>{c.title}</strong>
   {c.verdict==='skip'?<State kind="idle">Đã bỏ qua</State>:skipped?<State kind="idle">Sẽ bỏ qua</State>:c.verdict==='needs_info'?<State kind="info"/>:<State kind={script&&!Object.keys(script).length?'ok':'info'}>{c.steps.length} bước · {!script?'Script chưa xong':Object.keys(script).length?'AI làm bước '+Object.keys(script).join(', '):'Chạy hết'}</State>}</summary>
@@ -108,6 +109,7 @@ const CaseRow=memo(function CaseRow({c,script,loads,assumed,skipped,onToggle}:{c
    result:s.expected_source&&<span className="quote"><code>{s.expected_source.ref}</code> “{s.expected_source.quote}”</span>}))}/>}
    {Object.entries(script??{}).map(([n,why])=><p key={n}>AI làm bước {n} · {why}</p>)}
    {c.role&&<p>Vai trò · {c.role}</p>}{c.precondition&&<p>Điều kiện · {c.precondition}</p>}{c.data&&<p>Dữ liệu · {c.data}</p>}{loads&&<p>Dữ liệu cần có · {loadsText(loads)}</p>}
+   {Object.entries(loose??{}).map(([n,why])=><Alert key={'loose'+n} severity="warning">Bước {n} kiểm tra lỏng hơn testcase: {why}</Alert>)}
    {Object.entries(assumed??{}).map(([name,why])=><Alert key={name} severity="warning">AI tự điền {name}: {why}</Alert>)}
    {c.bd_note&&<p>Basic Design · {c.bd_note}</p>}
    {c.bd_refs?.map((b,i)=><div className="bd-ref" key={i}>

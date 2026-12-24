@@ -33,9 +33,9 @@ export type AnalysisCase={bd_note?:string;bd_refs?:DesignReference[];id:string;t
 export type Answer={case:string;question:string;ref:string;answer:string;at:number};
 // Test records by model that a script loads into the database, and takes back after the case.
 export type Loads=Record<string,number>;
-export type AnalysisDetail={assumed:Record<string,Record<string,string>>;data:Record<string,Loads>;scripts:Record<string,Record<string,string>|null>;currentSession:string|null;id:string;workspace:string;analysed:boolean;total:number|null;answers:Answer[];skipped:string[];analysis:{source:{file:string};cases:AnalysisCase[]}|null;sheets:{name:string;hidden:boolean;cells:number}[]};
+export type AnalysisDetail={assumed:Record<string,Record<string,string>>;loose:Record<string,Record<string,string>>;data:Record<string,Loads>;scripts:Record<string,Record<string,string>|null>;currentSession:string|null;id:string;workspace:string;analysed:boolean;total:number|null;answers:Answer[];skipped:string[];analysis:{source:{file:string};cases:AnalysisCase[]}|null;sheets:{name:string;hidden:boolean;cells:number}[]};
 
-export type RecipeCase=Omit<AnalysisCase,'data'>&{data:Loads;handoff?:boolean;checks:Check[];index:number;recipe:boolean;commands:number;writes:number;problems:string[];approved:boolean;changed:boolean};
+export type RecipeCase=Omit<AnalysisCase,'data'>&{data:Loads;loose:Record<string,string>;handoff?:boolean;checks:Check[];index:number;recipe:boolean;commands:number;writes:number;problems:string[];approved:boolean;changed:boolean};
 export type Logged={case:string;step:number;command:string;op:string;input:unknown;at:number;running:boolean;ok?:boolean;message?:string|null;data?:unknown;actual?:unknown;ms?:number;evidence?:string[]};
 // One comparison made by the tool: an approved assertion of a recipe, or its outcome on screen.
 export type Check={op:string;args:Record<string,unknown>;step?:number;ok?:boolean;actual?:unknown};

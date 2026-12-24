@@ -10,7 +10,8 @@ from fake_database import FakeDatabase
 from oqa import home, workspace
 from oqa.cli import main
 from oqa.recipe import data as plan
-from oqa.recipe import origin
+from oqa.recipe import origin, strict
+from oqa.run import report as report_module
 from oqa.run.data.preflight import Preflight
 
 REFERENCE = Path(__file__).resolve().parents[2] / "skills" / "start" / "data-reference.md"
@@ -110,3 +111,39 @@ def test_data_changed_after_a_fail_is_noted(two_cases, capsys):
     note = report.data_rows(log)[0][5]
     assert "CHANGED AFTER THIS CASE HAD FAILED" in note and "Assumed by the AI, not in the testcase: stage (nobody says it)" in note
     assert report.data_summary(log).endswith("DATA CHANGED AFTER A FAIL")
+
+
+def test_a_source_can_be_for_one_record_and_a_borrowed_one_needs_its_own():
+    data = {"records": [{"id": "sla", "model": "sla", "values": {"name": "A"}}, {"id": "acc", "model": "acc", "values": {"name": "B", "level": {"pick": "p", "domain": [["name", "=", "low"]]}}}],
+            "from": {"TC!C12": ["sla.name"]}}
+    assert "no source for acc.name, level." in check(data)[0]
+    data["from"]["assumed: the database has no P5, low is outside P1 to P4 too"] = ["acc.name", "level"]
+    assert check(data) == []
+
+
+def test_open_cannot_open_a_screen_the_project_draws(ask, monkeypatch):
+    from oqa.odoo.rpc import Odoo
+    monkeypatch.setattr(Odoo, "xmlid", lambda self, xmlid: ("ir.actions.client", 3))
+    problems, _ = ask
+    look = problems.__closure__[0].cell_contents
+    assert "Go there with `playwright`" in look.screens([{"id": "c1", "op": "open", "args": {"action": "x.y"}}, {"id": "c2", "op": "new", "args": {}}])[0]
+
+
+def looks(code, why="Check that this is ケース一覧", **more):
+    return {"commands": [{"step": 4, "op": "expect.playwright", "args": {"code": code, "why": why}}], **more}
+
+
+STEP = {"steps": [{"n": 4, "expected": 'the screen is ケース一覧, "Case List"', "expected_source": {"quote": 'Go to ケース一覧 "Case List"'}}]}
+
+
+@pytest.mark.parametrize("recipe,missing", [
+    (looks("has_text('ケース')"), "ケース一覧, Case List"), (looks("has_text('ケース 一覧') or has_text('Case List')"), None), (looks("x", loose={"4": "it is the name of the design, no text"}), None),
+    ({"commands": [{"step": 3, "op": "click", "args": {}}]}, None)])
+def test_a_check_asks_for_the_words_of_the_testcase(recipe, missing):
+    found = strict.problems(recipe, STEP)
+    assert (f"the testcase says {missing}, but" in found[0]) if missing else found == []
+
+
+def test_what_is_written_about_a_loose_check():
+    assert strict.shape({"4": "it is the name of the design"}, STEP) == [] and strict.shape({"9": "it is the name of the design"}, STEP) and strict.shape({"4": "ok"}, STEP)
+    assert "Looser than the testcase: because" in report_module.checked_by({"judged_by": "tool"}, "because")

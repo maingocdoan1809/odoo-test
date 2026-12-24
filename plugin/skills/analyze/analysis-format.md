@@ -64,7 +64,8 @@ Bỏ `step` nếu quy tắc áp dụng cho cả case. Lệnh submit lưu tên m�
 - `entry_action` là XML ID tùy chọn của action mở màn hình ở bước đầu tiên, lấy từ sitemap. Bỏ trống khi chưa rõ.
 - `ready` không còn câu hỏi và cần ít nhất một step có `expected`.
 - `n` của step duy nhất và tăng dần trong một case. Một step chỉ chứa một dòng đánh số và một thao tác. `submit` từ chối `action` hoặc `expected` gồm nhiều câu.
-- Step thao tác không có `expected`. Step kiểm tra bắt đầu bằng `Xác nhận:`, có `expected` và lấy `action_source` cùng ô với `expected_source`.
+- Step thao tác không có `expected`. Step kiểm tra bắt đầu bằng `Xác nhận:`, có `expected`. Cột thao tác có dòng yêu cầu kiểm tra ("3. Kiểm tra 3 thẻ") thì `action_source` trích dòng đó, không thêm step độn. Không có thì lấy `action_source` cùng ô với `expected_source`.
+- Mỗi dòng đánh số trong ô nguồn phải được ít nhất một step trích, ở `action_source` hoặc `expected_source`. Dòng chỉ là tiêu đề nhóm ("1. Mặc định:") thì trích liền cả tiêu đề và dòng con đầu tiên dưới nó trong một `quote`.
 - `ref` là ô (`TC!D5`) hoặc khoảng (`TC!D5:D9`). Ref nằm trong ô gộp vẫn đúng.
 - `quote` phải xuất hiện trong chữ của ô `ref`, so sánh sau khi gộp khoảng trắng. Mỗi `expected` phải có `expected_source`.
 - `questions`: `{"ref": "TC!B5", "quote": "<chữ gây nghi ngờ>", "text": "<câu hỏi>"}`.
