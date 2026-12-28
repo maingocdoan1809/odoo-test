@@ -337,6 +337,8 @@ class Handler(BaseHTTPRequestHandler):
         cases = [x for case in (body.get("cases") or []) for x in ("--case", case)]
         if action == "confirm":
             return self.confirm_cases(sid, body)
+        if action in ("accept", "reject"):
+            return jobs.run(["run", sid, f"--{action}", body.get("case") or ""], f"run {action}", sid)
         if action == "delete":
             return storage.delete(sid)
         if action in ("approve", "check"):

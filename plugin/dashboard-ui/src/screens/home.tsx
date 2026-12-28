@@ -13,7 +13,7 @@ export function sessionState(session:SessionInfo):Status{
  if(session.phase==='running')return 'live';
  if(session.phase==='paused')return 'pause';
  if(session.phase==='ready')return 'idle';
- return session.counts.FAIL+session.counts.BLOCKED+session.counts.STOPPED?'fail':'ok';
+ return session.counts.FAIL+session.counts.BLOCKED+session.counts.STOPPED?'fail':session.counts.REVIEW?'review':'ok';
 }
 export function Home({workspaces,onCreate,onOpen,onStorage}:{workspaces:WorkspaceInfo[];onCreate:()=>void;onStorage:()=>void;onOpen:(name:string,sid?:string)=>void}){
  const recent=workspaces.flatMap(ws=>ws.sessions.map(session=>({workspace:ws.name,session}))).sort((a,b)=>b.session.created-a.session.created).slice(0,6);
@@ -25,7 +25,7 @@ export function Home({workspaces,onCreate,onOpen,onStorage}:{workspaces:Workspac
    <section aria-label="Danh sách workspace" className="workspace-cards">
     {workspaces.map(ws=>{
      const last=ws.sessions[0];
-     const passed=last?last.counts.PASS+'/'+(last.counts.PASS+last.counts.FAIL+last.counts.BLOCKED+last.counts.STOPPED)+' đạt':undefined;
+     const passed=last?last.counts.PASS+'/'+(last.counts.PASS+last.counts.REVIEW+last.counts.FAIL+last.counts.BLOCKED+last.counts.STOPPED)+' đạt':undefined;
      return <Paper component="article" elevation={0} className="product-card workspace-card" key={ws.name}>
       <div className="product-card-top"><span className="product-icon"><FolderRounded/></span>{last?<State kind={sessionState(last)}>{last.phase==='done'?passed:undefined}</State>:<State kind="idle">Chưa có session</State>}</div>
       <h2><a className="card-link" href={'#/w/'+ws.name}>{ws.name}</a></h2><code className="host-name">{ws.url}</code>

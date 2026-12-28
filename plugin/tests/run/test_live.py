@@ -4,7 +4,7 @@ import threading
 import pytest
 
 from oqa import home, session
-from oqa.run import live, report
+from oqa.run import history, live, report, session_run
 from tests.run.test_pool import Executor, Reviewer, of, run_pool, script, statuses, until  # noqa: F401 - fixtures
 
 
@@ -49,26 +49,26 @@ def test_the_corrected_case_runs_beside_the_main_lane_and_the_run_ends_after_bot
     live.ask(folder, "TC-001", now["TC-001"])
     agent.open.clear()
     result = folder / "results" / "TC-001.json"
-    assert until(lambda: (home.read_json(result) or {}).get("status") == "PASS")     # while TC-002 is still in the main lane
+    assert until(lambda: (home.read_json(result) or {}).get("status") == "REVIEW")   # while TC-002 is still in the main lane
     assert thread.is_alive() and not (folder / "results" / "TC-002.json").is_file()
     odoo_that_shows_done.set()
     thread.join(20)
     made = ended[0][0]
-    assert statuses(made) == ["PASS", "PASS"]
+    assert statuses(made) == ["PASS", "REVIEW"] or statuses(made) == ["REVIEW", "PASS"]
     lanes = {row[4] for row in of(run_pool.browsers, "TC-001") if row[3].find("Right") >= 0}
     assert lanes and lanes.isdisjoint(row[4] for row in of(run_pool.browsers, "TC-002"))
     first = made.results["TC-001"]["first"]
     assert first["status"] == "FAIL" and first["changes"][0].startswith("changed c1:")
-    assert "First run: FAIL" in report.first_run(made.results["TC-001"])
+    assert "NOT ACCEPTED YET" in report.first_run(made.results["TC-001"])
 
 
 def failed(recipe, **more):
-    return {"status": "FAIL", "promised": live.promise(recipe), "steps": {}, **more}
+    return {"status": "FAIL", "promised": history.promise(recipe), "steps": {}, **more}
 
 
 @pytest.mark.parametrize("state,after,why", [
-    ({}, case_script(expected="Draft"), "expected result"),
-    ({}, case_script(commands=[{"id": "c1", "step": 1, "op": "click", "args": {"label": "Right"}}]), "expected result"),
+    ({}, case_script(expected="Draft"), "a check or an action"),
+    ({}, case_script(commands=[{"id": "c1", "step": 1, "op": "click", "args": {"label": "Right"}}]), "a check or an action"),
     ({}, {**case_script(), "data": {"records": []}}, "test data"),
     ({"reruns": live.AGAIN_LIMIT}, case_script(), "already ran again"),
     ({"status": "PASS"}, case_script(), "did not pass"),
@@ -78,12 +78,57 @@ def test_a_rerun_that_could_prove_less_is_refused(state, after, why):
     assert why in live.refusal({**failed(case_script()), **state}, after)
 
 
-def test_changing_where_to_look_is_allowed_and_entered_values_are_not_changed():
-    before = case_script()
-    after = case_script()
-    after["commands"][2]["args"]["name"] = "stage"
-    assert live.refusal(failed(before), after) == ""
-    assert "enters" in live.refusal(failed(script()), {**script(), "commands": [{**script()["commands"][0], "args": {"values": {"name": "B{run}"}}}, *script()["commands"][1:]]})
+def commands(*wanted):
+    base = {"a": ("open", {"action": "x.form"}), "b": ("set", {"values": {"name": "A{run}"}}), "c": ("save", {}), "d": ("expect.field", {"name": "total", "equals": "100"}),
+            "other_field": ("expect.field", {"name": "other", "equals": "100"}), "button": ("click", {"label": "Recompute"}), "elsewhere": ("open", {"action": "y.form"}),
+            "typed": ("set", {"values": {"name": "B{run}"}})}
+    return {"commands": [{"id": i, "step": 1, "op": base[i][0], "args": base[i][1]} for i in wanted]}
+
+
+@pytest.mark.parametrize("after", [("a", "b", "c", "other_field"), ("a", "b", "d", "c"), ("a", "b", "c", "button", "d"), ("a", "b", "d")],
+                         ids=["another field is checked", "the check moved before the save", "a button was added", "the save was dropped"])
+def test_a_change_that_could_hide_a_failure_is_refused(after):
+    assert "a check or an action" in live.refusal(failed(commands("a", "b", "c", "d")), commands(*after))
+
+
+def test_another_screen_may_be_opened_and_entered_values_may_not_change():
+    state = failed(commands("a", "b", "c", "d"))
+    assert live.refusal(state, commands("elsewhere", "b", "c", "d")) == ""
+    assert "enters" in live.refusal(state, commands("a", "typed", "c", "d"))
+
+
+def rerun_after_the_run(folder, recipe):
+    """What `--rerun` does once a run is over: the result is forgotten, the new attempt passes."""
+    home.write_json(session.state_file(folder, "TC-001"), {"status": "FAIL", "reason": "saw Draft", "promised": history.promise(case_script()), "steps": {}})
+    session_run.reset(folder, "TC-001")
+    return {"status": "PASS", "reason": "", "steps": {}, **history.start(folder, "TC-001", recipe)}
+
+
+def test_a_pass_with_the_same_script_is_a_pass_that_remembers_the_failure(tmp_path):
+    state = rerun_after_the_run(tmp_path, case_script())
+    assert not history.waits(state) and state["first"]["status"] == "FAIL"
+    assert "Earlier attempts:" in report.first_run(state) and "The script is the same." in report.first_run(state)
+
+
+@pytest.mark.parametrize("accepted,status", [(True, "REVIEW"), (False, "REVIEW")], ids=["accepted", "rejected"])
+def test_a_pass_with_another_script_waits_for_the_user(tmp_path, accepted, status):
+    state = rerun_after_the_run(tmp_path, case_script("Other button"))
+    case = {"id": "TC-001", "title": "", "steps": [{"n": 1, "action": "a", "expected": "e"}]}
+    home.write_json(session.state_file(tmp_path, "TC-001"), state)
+    assert history.waits(state) and session_run.result_of(case, state)["status"] == status
+    assert session_run.decide(tmp_path, {"cases": [case]}, "TC-001", accepted) == ("PASS" if accepted else "FAIL")
+    after = home.read_json(tmp_path / "results" / "TC-001.json")
+    assert ("Accepted" if accepted else "Rejected") in report.first_run(after)
+    with pytest.raises(ValueError):
+        session_run.decide(tmp_path, {"cases": [case]}, "TC-001", accepted)
+
+
+def test_an_accepted_script_is_not_asked_about_again(tmp_path):
+    case = {"id": "TC-001", "title": "", "steps": []}
+    home.write_json(session.state_file(tmp_path, "TC-001"), rerun_after_the_run(tmp_path, case_script("Other button")))
+    session_run.decide(tmp_path, {"cases": [case]}, "TC-001", True)
+    session_run.reset(tmp_path, "TC-001")
+    assert not history.waits({"status": "PASS", "reason": "", **history.start(tmp_path, "TC-001", case_script("Other button"))})
 
 
 def test_the_run_refuses_a_script_that_changed_the_expected_value(run_pool, odoo_that_shows_done):

@@ -15,7 +15,7 @@ The state (cursor, outputs, steps, patches) is saved after every command. A paus
 import time
 
 from ..recipe import ops
-from . import repair
+from . import history, repair
 from ..home import STAMP, Journal
 
 RUNNING, PAUSED, PASS, FAIL, BLOCKED, STOPPED = "RUNNING", "PAUSED", "PASS", "FAIL", "BLOCKED", "STOPPED"
@@ -63,6 +63,8 @@ def result_of(case, state):
             failed[failure["step"]] = failure["status"]
     steps = [{**step, "status": failed[step["n"]]} if step["n"] in failed else step for step in steps]
     status, reason = verdict(state, state["status"], state["reason"])
+    if history.waits({**state, "status": status}):                       # passed, with another script than the one that failed
+        status = history.NEEDS_USER
     return {"id": case["id"], "title": case["title"], "status": status, "reason": reason, "steps": steps, **({"first": state["first"]} if state.get("first") else {}),
             "ai_judged": [s["n"] for s in steps if s.get("judged_by") == "ai"], "paused": state.get("paused")}
 

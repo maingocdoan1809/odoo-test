@@ -23,7 +23,7 @@ import { labels, type Status } from './model';
 
 export const symbols:Record<Status,SvgIconComponent>={
  ok:CheckCircleRounded,fail:CancelRounded,block:BlockRounded,idle:ScheduleRounded,
- live:TimelapseRounded,pause:PauseRounded,info:HelpRounded,
+ live:TimelapseRounded,pause:PauseRounded,info:HelpRounded,review:HelpRounded,
 };
 export function theme(dark:boolean){
  const primary=dark?'#d0bcff':'#6750a4';

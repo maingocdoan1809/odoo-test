@@ -6,7 +6,7 @@ from .. import home
 from . import prepared
 from .session_run import whole_session
 
-FILLS = {"PASS": "C6EFCE", "FAIL": "FFC7CE", "BLOCKED": "FFEB9C", "PAUSED": "E4D9F7", "STOPPED": "D9D9D9", "DONE": "DDEBF7", "NOT_RUN": "EEEEEE",
+FILLS = {"PASS": "C6EFCE", "REVIEW": "F4B183", "FAIL": "FFC7CE", "BLOCKED": "FFEB9C", "PAUSED": "E4D9F7", "STOPPED": "D9D9D9", "DONE": "DDEBF7", "NOT_RUN": "EEEEEE",
          prepared.LOADED: "C6EFCE", prepared.NOT_LOADED: "FFEB9C", prepared.NOT_RECORDED: "EEEEEE"}
 KINDS = {"none": "Must hold no record", "change": "Change", "records": "Use or create", "fill": "Create until the page is full"}
 HEADERS = ("Step", "Action", "Expected", "Actual", "Status", "Screenshot", "Checked by")
@@ -86,11 +86,16 @@ def data_summary(log) -> str:
 
 
 def first_run(case) -> str:
-    """What a case found before its script was corrected and run again: whoever reads the result has to know."""
+    """What a case found before it ran again: whoever reads the result has to know."""
     first = case.get("first")
     if not first:
         return ""
-    return "\n".join([f"Ran again with a corrected script. First run: {first['status']} ({first['reason']})", *first["changes"]])
+    decided = first.get("decision")
+    verdict = ("NOT ACCEPTED YET: it passed only after a failure, look before you count it" if first["needs_user"]
+               else f"{'Accepted' if decided['accepted'] else 'Rejected'} by the user {decided['at']}" if decided else "")
+    past = [f"{a['at']} {a['status']}: {a['reason']}" for a in first["attempts"]]
+    script = ["The script was changed:", *first["changes"]] if first["changes"] else ["The script is the same."]
+    return "\n".join(filter(None, [verdict, "Earlier attempts:", *past, *script]))
 
 
 def pictures(step):

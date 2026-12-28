@@ -11,7 +11,7 @@ from ..run import looks, prepared
 from ..run.executor import typed_args
 from . import inbox, jobs
 
-FINAL = ("PASS", "FAIL", "BLOCKED", "STOPPED")
+FINAL = ("PASS", "REVIEW", "FAIL", "BLOCKED", "STOPPED")
 STAMP = re.compile(r"(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})")
 
 

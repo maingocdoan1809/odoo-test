@@ -14,7 +14,7 @@ from ..errors import OqaError
 from ..home import Journal
 from ..recipe import scope
 from ..recipe.scope import repeatable
-from . import drive, live, repair
+from . import drive, history, live, repair
 from .case_data import CaseData
 from .engine import BLOCKED, FAIL, PASS, PAUSED, RUNNING, STOPPED, CaseRun, drive_request, new_state, resolve, result_of, tag
 from .executor import DaemonExecutor
@@ -327,9 +327,8 @@ class Pool:
         executor, fresh = self.ready(slot, state is None or bool(state.get("aside")), main)
         executor.case = case["id"]
         half_done, state = state is not None, state or new_state(slot)
-        if recipe and not half_done:
-            state.update(live.history(self.folder, case["id"]))          # what the attempts before this one found and promised
-            state.setdefault("promised", live.promise(recipe))
+        if not half_done:
+            state.update(history.start(self.folder, case["id"], recipe))  # what the attempts before this one found and promised
         state["tag"] = tag(self.sid, case["id"])
         if recipe is None:
             return self.hand_over(slot, case, state, executor)
@@ -383,7 +382,7 @@ class Pool:
         # data of a screen that counts everything: the next case needs its own there.
         gives_way = bool(recipe.get("cleanup")) or scope.whole(recipe)
         aside = unknown or bool(paused) and not paused.get("mode") and repeatable(recipe) and (gives_way or not self.keeps_screen(case["id"]))
-        if (looks or result["status"] in (PASS, FAIL)) and (why := self.data.recheck(case["id"], recipe, state)):
+        if (looks or result["status"] in (PASS, history.NEEDS_USER, FAIL)) and (why := self.data.recheck(case["id"], recipe, state)):
             state["paused"], paused, looks = None, {}, False
             state["failures"] = []
             result = attempt.finish(BLOCKED, why)
@@ -499,7 +498,7 @@ class Pool:
             self.report(f"case {case_id}: not run again ({error})")
             return
         with self.lock:
-            live.accept(self.folder, case_id, state, recipe)
+            live.accept(self.folder, case_id)
             self.results.pop(case_id, None)
             self.cases[case_id] = case, recipe
             self.urgent.add(case_id)

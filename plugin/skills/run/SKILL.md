@@ -53,7 +53,7 @@ Với `click` và `dialog.click`, ưu tiên sửa bằng tên kỹ thuật ổn 
 
 ## Xem lại case không PASS (yêu cầu `review`)
 
-**Trong lúc lượt đang chạy** (yêu cầu có `case`): case FAIL hoặc BLOCKED được gửi tới ngay, các case khác vẫn chạy. Script sai thì sửa cách tìm và thao tác, `oqa recipe approve SESSION --case CASE`, rồi `oqa run SESSION --case CASE --rerun`: lượt đang chạy nhận case vào luồng phụ và chạy lại ngay, không dừng và không mở lượt mới. Lệnh bị từ chối khi kỳ vọng, giá trị nhập hoặc `data` bị đổi, khi đã chạy lại 2 lần, hoặc khi chạy lại sẽ tạo bản ghi trùng: để nguyên kết quả và nói rõ trong `--message`. Lượt chạy đợi bạn `done` mới kết thúc. Báo cáo ghi kết quả lần đầu và các lệnh đã đổi.
+**Trong lúc lượt đang chạy** (yêu cầu có `case`): case FAIL hoặc BLOCKED được gửi tới ngay, các case khác vẫn chạy. Script sai thì sửa cách tìm và thao tác, `oqa recipe approve SESSION --case CASE`, rồi `oqa run SESSION --case CASE --rerun`: lượt đang chạy nhận case vào luồng phụ và chạy lại ngay, không dừng và không mở lượt mới. Lệnh bị từ chối khi một bước kiểm tra hoặc thao tác ghi (bấm, Lưu, nhập) bị đổi, thêm, bỏ hay chuyển chỗ, khi giá trị nhập hoặc `data` bị đổi, khi đã chạy lại 1 lần, hoặc khi chạy lại sẽ tạo bản ghi trùng: để nguyên kết quả và nói rõ trong `--message`. Case đạt sau khi chạy lại mang trạng thái `REVIEW` (Cần duyệt), chưa phải PASS. Chỉ người dùng duyệt: trên dashboard, hoặc họ bảo bạn chạy `oqa run SESSION --accept CASE` hay `--reject CASE`. Không tự chạy hai lệnh này. Lượt chạy đợi bạn `done` mới kết thúc. Báo cáo ghi kết quả lần đầu và các lệnh đã đổi.
 
 **Sau khi lượt đã xong** (yêu cầu không có `case`):
 
