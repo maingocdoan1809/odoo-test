@@ -145,7 +145,7 @@ export function RunView({detail,workspace,agent,note,onChat,onNavigate,onCopy,on
 // What a picture shows, from the name the tool gave it: `s12_034` outlines what was clicked or compared, `step-3-2` is the screen after the step.
 const pictureOf=(path:string)=>{
  const name=(path.split(/[\\/]/).pop()??'').replace('.png','');
- return name.endsWith('_file')?'nội dung file':/^s\d+_(after|before)$/.test(name)||name.startsWith('step-')?'màn hình sau bước':/^s\d+_/.test(name)?'khoanh đỏ':name.startsWith('look-')?'ảnh AI chấm':name;
+ return name.endsWith('_file')?'nội dung file':/^s\d+_(after|before)$/.test(name)||name.startsWith('step-')?'màn hình sau bước':/^s\d+_/.test(name)?'khoanh vùng':name.startsWith('look-')?'ảnh AI chấm':name;
 };
 // The pictures of one case: every shot its steps saved, oldest first. An action has the control it used first, then the screen after it.
 export function caseShots(detail:SessionDetail,id:string):Shot[]{
