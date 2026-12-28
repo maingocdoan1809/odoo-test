@@ -344,6 +344,8 @@ class Handler(BaseHTTPRequestHandler):
             return jobs.run(argv, f"recipe {action}", sid)
         if action in ("run", "resume", "rerun"):
             if jobs.running_for(sid):
+                if action == "rerun" and body.get("case"):             # the run that goes on takes it
+                    return jobs.run(["run", sid, "--case", body["case"], "--rerun"], "run again", sid)
                 raise OqaError("This session is already running.")
             argv = ["run", sid, "--no-live", "--wait-ai"] + (["--headless"] if body.get("headless") else [])
             argv += ["--parallel", str(int(body["parallel"]))] if body.get("parallel") else []

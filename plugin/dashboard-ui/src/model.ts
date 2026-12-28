@@ -41,7 +41,7 @@ export type Logged={case:string;step:number;command:string;op:string;input:unkno
 export type Check={op:string;args:Record<string,unknown>;step?:number;ok?:boolean;actual?:unknown};
 export type StepResult={judged_by?:'tool'|'ai';checks?:Check[];n:number;action:string;expected:string;actual:unknown;status:'PASS'|'FAIL'|'BLOCKED'|'DONE'|'NOT_RUN'|'LOOK';shots:string[];commands:{id:string;op:string;status:string}[]};
 export type PausedInfo={mode?:'drive'|'look';remaining?:number[];case:string;command:string;op:string;args:unknown;error:string;controls:{ref?:string;name?:string;label?:string}[];screenshot:string};
-export type CaseResult={id:string;status:'PASS'|'FAIL'|'BLOCKED'|'STOPPED'|'RUNNING'|'PAUSED';reason:string;steps:StepResult[];ai_judged?:number[];paused:PausedInfo|null};
+export type CaseResult={id:string;status:'PASS'|'FAIL'|'BLOCKED'|'STOPPED'|'RUNNING'|'PAUSED';reason:string;steps:StepResult[];ai_judged?:number[];paused:PausedInfo|null;first?:{status:string;reason:string;changes:string[]}};
 // What was done to the database for a case. A value read back from Odoo is in words already.
 export type PreparedItem={kind:'none'|'change'|'records'|'fill';model:string;asked:unknown[];count:number|null;seen?:number|null;reused?:number;stored:{id:number;name:string;values:Record<string,unknown>;before?:Record<string,unknown>}[]};
 export type Prepared={status:'LOADED'|'NOT_LOADED';reason:string;at:string;back:string;left:string[];items:PreparedItem[];checked?:{at:string;note:string;changes:string[]};assumed?:Record<string,string>;changed_after_fail?:string};
