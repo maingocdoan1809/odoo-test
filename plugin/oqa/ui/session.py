@@ -37,6 +37,10 @@ def last_numbers(folder):
     return max((step for step, _ in found), default=0), max((shot for _, shot in found), default=0)
 
 
+# Outline colours of a picture: a check that saw what it expected, one that did not, a control an action used
+PASSED, WRONG, USED = "#1a7f37", "#e5383b", "#1971c2"
+
+
 class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
     intent = Intent()                                   # nothing required until a plan says so
     shadow = None                                       # the form simulation, set by __init__
@@ -276,8 +280,9 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
         rec["evidence"].append({"path": str(path), "caption": "Trước bước" if phase == "before" else "Sau bước", "ok": True,
                                 "framed": False, "phase": phase, "at": describe(self.where())})
 
-    def shot(self, caption, targets=(), ok=True):
-        """Screenshot with the targets outlined. Identical pictures are kept once."""
+    def shot(self, caption, targets=(), ok=True, *, checked=False):
+        """Screenshot with the targets outlined: red when `ok` is False, green when a check proves it (`checked`), else blue.
+        Identical pictures are kept once."""
         if self.compact_evidence and ok:
             return None
         handles = []
@@ -298,7 +303,7 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
                     self.page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
             except Exception:
                 pass
-            self.page.evaluate(js.HIGHLIGHT, handles)
+            self.page.evaluate(js.HIGHLIGHT, [handles, WRONG if not ok else PASSED if checked else USED])
         regions = []
         for h in handles:
             try:
@@ -340,7 +345,7 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
         self.current["checks"].append(record)
         if screenshot and not self.compact_evidence:
             self.picture = None                                 # not a control the check used on its way
-            self.shot(detail, targets)
+            self.shot(detail, targets, checked=True)
             if targets:
                 from .evidence_context import capture_form_header
                 capture_form_header(self)

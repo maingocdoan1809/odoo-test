@@ -58,7 +58,7 @@
 
   // The frame is a separate fixed layer on top of the page, one box per target. An outline on the element itself is clipped by
   // every ancestor with overflow (toolbars, list cells, button groups) and painted over by the next sibling: a "C" instead of a frame.
-  highlight: (els) => {
+  highlight: ([els, color]) => {
     document.getElementById('__oqa_frames')?.remove();
     const layer = document.createElement('div');
     layer.id = '__oqa_frames'; layer.setAttribute('aria-hidden', 'true');
@@ -67,7 +67,7 @@
       const r = e.getBoundingClientRect();
       if (!r.width && !r.height) continue;
       const pad = 4, box = document.createElement('div');
-      box.style.cssText = 'position:fixed;box-sizing:border-box;border:3px solid #e5383b;border-radius:7px;' +
+      box.style.cssText = 'position:fixed;box-sizing:border-box;border:3px solid ' + color + ';border-radius:7px;' +
         'left:' + (r.left - pad) + 'px;top:' + (r.top - pad) + 'px;width:' + (r.width + 2 * pad) + 'px;height:' + (r.height + 2 * pad) + 'px;';
       layer.appendChild(box);
     }

@@ -1,7 +1,7 @@
 """The picture of a step shows what the step is about: the value compared or the control used, outlined, taken at that moment."""
 import openpyxl
 import pytest
-from PIL import Image
+from PIL import Image, ImageColor
 
 from oqa import home, session
 from oqa.browser.dispatch import Dispatcher
@@ -9,6 +9,7 @@ from oqa.home import Journal
 from oqa.run import engine, report
 from oqa.ui.downloads import file_shot
 from oqa.ui.script import Script
+from oqa.ui.session import PASSED, USED
 from tests.run.test_engine import CASE, RECIPE, FakeExecutor
 from tests.ui.forms.test_form_browser import odoo, page  # noqa: F401 - fixture
 
@@ -75,8 +76,10 @@ def test_a_case_that_stops_keeps_the_screen_it_stopped_on(tmp_path, script, last
     assert shots(tmp_path, script)[1][-1] == last
 
 
-def red(path):
-    return sum(1 for r, g, b in Image.open(path).convert("RGB").resize((640, 360)).get_flattened_data() if r > 180 and g < 110 and b < 110)
+def outlined(path, colour):
+    """How many pixels of the picture have the outline colour."""
+    want = ImageColor.getrgb(colour)
+    return sum(1 for pixel in Image.open(path).convert("RGB").get_flattened_data() if all(abs(a - b) < 12 for a, b in zip(pixel, want)))
 
 
 def test_the_browser_answers_with_the_outlined_picture_of_each_command(page, tmp_path):  # noqa: F811
@@ -85,7 +88,7 @@ def test_the_browser_answers_with_the_outlined_picture_of_each_command(page, tmp
     clicked = dispatcher.execute({"command": "click", "args": {"name": "go"}})
     checked = dispatcher.execute({"command": "expect", "args": {"op": "text", "text": "Confirmed"}})
     again = dispatcher.execute({"command": "expect", "args": {"op": "text", "text": "Confirmed"}})
-    assert red(clicked["picture"]) and red(checked["picture"])
+    assert outlined(clicked["picture"], USED) and outlined(checked["picture"], PASSED)
     assert again["picture"] == checked["picture"]                                     # the same picture is stored once, and still belongs to both
     missing = dispatcher.execute({"command": "expect", "args": {"op": "text", "text": "Missing"}})
     assert missing["picture"] is None and missing["actual"] == "absent"                 # words for the report, not the whole screen
