@@ -9,6 +9,7 @@ from ..recipe import check, origin
 from .case_data import CaseData
 from .data.ledger import Ledger
 from .data.loader import Loader
+from . import live
 from .engine import PAUSED, RUNNING, result_of
 from .pool import NoAgent, Pool
 
@@ -59,6 +60,7 @@ def reset(folder, case_id=None):
         if (case_id and path.stem == case_id) or (not case_id and state.get("status") in ("FAIL", "BLOCKED", "STOPPED")):
             for target in (path, folder / "results" / path.name, session.request_file(folder, path.stem)):
                 target.unlink(missing_ok=True)
+            live.forget(folder, path.stem)
             cleared.append(path.stem)
     return cleared
 

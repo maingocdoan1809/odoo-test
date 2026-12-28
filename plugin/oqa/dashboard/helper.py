@@ -17,10 +17,10 @@ def repairs(sid) -> list[dict]:
     return [r for r in inbox.all_requests(50) if r["type"] == "repair" and r["params"].get("session") == sid and r["status"] in ("pending", "running")]
 
 
-def reviews(sid) -> list[str]:
+def reviews(sid, statuses=("pending", "running")) -> list[str]:
     """The cases that did not pass and that the agent is still looking over."""
     return [r["params"].get("case") for r in inbox.all_requests(200)
-            if r["type"] == "review" and r["params"].get("session") == sid and r["status"] in ("pending", "running")]
+            if r["type"] == "review" and r["params"].get("session") == sid and r["status"] in statuses]
 
 
 class Helper:
@@ -38,7 +38,7 @@ class Helper:
 
     def review(self, case_id):
         """A case did not pass: the agent looks at it now, while the other cases run."""
-        if case_id not in reviews(self.sid):
+        if case_id not in reviews(self.sid, ("pending",)):     # one the agent works on may be about the attempt before
             inbox.create("review", {"session": self.sid, "workspace": self.workspace, "case": case_id, "cases": 1})
 
     def reviewing(self) -> list[str]:

@@ -53,6 +53,10 @@ Với `click` và `dialog.click`, ưu tiên sửa bằng tên kỹ thuật ổn 
 
 ## Xem lại case không PASS (yêu cầu `review`)
 
+**Trong lúc lượt đang chạy** (yêu cầu có `case`): case FAIL hoặc BLOCKED được gửi tới ngay, các case khác vẫn chạy. Script sai thì sửa cách tìm và thao tác, `oqa recipe approve SESSION --case CASE`, rồi `oqa run SESSION --case CASE --rerun`: lượt đang chạy nhận case vào luồng phụ và chạy lại ngay, không dừng và không mở lượt mới. Lệnh bị từ chối khi kỳ vọng, giá trị nhập hoặc `data` bị đổi, khi đã chạy lại 2 lần, hoặc khi chạy lại sẽ tạo bản ghi trùng: để nguyên kết quả và nói rõ trong `--message`. Lượt chạy đợi bạn `done` mới kết thúc. Báo cáo ghi kết quả lần đầu và các lệnh đã đổi.
+
+**Sau khi lượt đã xong** (yêu cầu không có `case`):
+
 Script chạy lần đầu có thể sai, nên FAIL và BLOCKED chưa chắc là lỗi màn hình. Với từng case: xem ảnh và lệnh cuối, tự hỏi người test làm tay có ra kết quả đó không.
 
 - **Màn hình sai thật**: giữ nguyên kết quả.

@@ -63,7 +63,7 @@ def result_of(case, state):
             failed[failure["step"]] = failure["status"]
     steps = [{**step, "status": failed[step["n"]]} if step["n"] in failed else step for step in steps]
     status, reason = verdict(state, state["status"], state["reason"])
-    return {"id": case["id"], "title": case["title"], "status": status, "reason": reason, "steps": steps,
+    return {"id": case["id"], "title": case["title"], "status": status, "reason": reason, "steps": steps, **({"first": state["first"]} if state.get("first") else {}),
             "ai_judged": [s["n"] for s in steps if s.get("judged_by") == "ai"], "paused": state.get("paused")}
 
 

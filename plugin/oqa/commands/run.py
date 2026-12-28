@@ -8,7 +8,7 @@ from ..browser import client
 from ..errors import BLOCKED, FAILED, INCOMPLETE, PAUSED, OqaError
 from ..dashboard import helper
 from .output import emit
-from ..run import drive, looks, session_run
+from ..run import drive, live, looks, session_run
 from ..run.data import lock
 from ..run.engine import BLOCKED as CASE_BLOCKED, FAIL, PAUSED as CASE_PAUSED, PASS, STOPPED
 
@@ -57,6 +57,16 @@ def record(args, folder, analysis):
     return 0
 
 
+def run_again(args, folder, analysis):
+    """The run that goes on takes the case: nothing is started here."""
+    try:
+        live.ask(folder, args.case, session_run.approved(folder, analysis, args.case)[0][0][1])
+    except ValueError as error:
+        raise OqaError(str(error)) from error
+    emit(args, {"session": args.session, "queued": args.case}, [f"{args.case} is queued: the run that goes on runs it again now."])
+    return 0
+
+
 def turn(folder, db):
     """What a run does while another session uses the database: say so once, and stay marked as running so it is not started twice."""
     told = []
@@ -86,6 +96,8 @@ def run(args):
         return 0
     if args.record:
         return record(args, folder, analysis)
+    if session.is_running(folder) and args.rerun and args.case and not args.resume:
+        return run_again(args, folder, analysis)
     if session.is_running(folder):
         raise OqaError(f"{args.session} is running now. It takes repairs by itself, so do not start it again. To stop it: oqa run {args.session} --stop")
     (folder / "stop").unlink(missing_ok=True)

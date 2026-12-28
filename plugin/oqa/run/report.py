@@ -85,6 +85,14 @@ def data_summary(log) -> str:
     return ", ".join(made) + note + ("" if not made or log["status"] == prepared.LOADED else f" ({log['status']})")
 
 
+def first_run(case) -> str:
+    """What a case found before its script was corrected and run again: whoever reads the result has to know."""
+    first = case.get("first")
+    if not first:
+        return ""
+    return "\n".join([f"Ran again with a corrected script. First run: {first['status']} ({first['reason']})", *first["changes"]])
+
+
 def pictures(step):
     """The pictures of a step the report shows: the first, the last two, and every one of a failed check."""
     shots = [p for p in step["shots"] if p]
@@ -140,7 +148,7 @@ def write(folder: Path) -> Path:
     summary.title = "Summary"
     summary.append(["Case", "Title", "Status", "Reason", "Judged by AI", "Test data"])
     for case in cases:
-        summary.append([case["id"], case["title"], case["status"], case["reason"],
+        summary.append([case["id"], case["title"], case["status"], cell_text("\n".join(filter(None, [case["reason"], first_run(case)]))),
                         ", ".join(f"step {n}" for n in case.get("ai_judged", [])), data_summary(logs[case["id"]])])
         summary.cell(summary.max_row, 3).fill = PatternFill("solid", fgColor=FILLS.get(case["status"], "FFFFFF"))
     for cell in summary[1]:

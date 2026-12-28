@@ -372,6 +372,8 @@ Lý do của từng quyết định nằm ở `wiki/`: `du-lieu-cho-case`, `man-
 - `inbox.agent_busy`, `watch.requests`, `watch._session` bỏ qua loại `run` khi xét bận, STUCK và đang chờ. `watch` báo cả phiên mới xuất hiện đã ở trạng thái chạy.
 - `Helper` tạo yêu cầu `look` ngay khi một case có ảnh chờ. Đã có một yêu cầu `look` đang chờ thì gộp vào. Kết quả `--judge` ghi trong lúc chạy phải được `pool` đọc lại trước khi ghi `result.json`.
 
+Case FAIL hoặc BLOCKED trong lượt chạy `--wait-ai` tạo ngay yêu cầu `review` cho riêng nó. AI sửa script rồi `oqa run SESSION --case X --rerun`: `run/live.py` kiểm tra kỳ vọng, giá trị nhập, `data` không đổi, ghi file `rerun/X.request.json`, pool đang chạy nhận vào luồng phụ (một browser riêng). Case không chạy song song được thì các case khác nhường chỗ. Lượt chạy kết thúc khi không còn case nào chạy, không còn yêu cầu chạy lại và AI không còn xem case nào.
+
 ### 10.6 Thứ tự làm
 
 1. 10.1 và 10.2. Xong khi TC-07–TC-26 của D0064 chạy từ nút Run và hiện đúng dữ liệu từng case.
