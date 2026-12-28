@@ -19,6 +19,7 @@ from .free import Free
 from .identity import Identity
 from .list_checks import ListChecks
 from .intent import Intent
+from . import legend
 from .proof import Proof, forms
 from .shadow import Shadow
 from .location import describe, where as locate
@@ -156,9 +157,11 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
             yield rec
         except ExpectFailed as e:
             rec.update(status="FAIL", error=str(e), at=describe(self.where()))
-            self.shot("FAIL: " + str(e)[:120], ok=False)
             if self.picture and self.picture["ok"]:             # it outlines something that was right, or what the check clicked on its way
                 self.picture = None
+            outlined = self.picture
+            self.shot("FAIL: " + str(e), ok=False)
+            self.picture = outlined or self.picture             # the picture that outlines what was wrong says more than this one
             raise
         except Blocked as e:
             rec.update(status="BLOCKED", error=str(e))
@@ -166,7 +169,9 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
         except Exception as e:
             rec.update(status="ERROR", error=str(e), diagnosis=getattr(e, "diagnosis", None) or self.diagnose(),
                        at=describe(self.where()))
-            self.shot("ERROR: " + str(e)[:120], ok=False)
+            before = self.picture
+            self.shot("ERROR: " + str(e), ok=False)
+            self.picture = before                               # a tool error is no picture of a check
             raise
         else:
             if not rec["checks"]:
@@ -282,9 +287,12 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
 
     def shot(self, caption, targets=(), ok=True, *, checked=False):
         """Screenshot with the targets outlined: red when `ok` is False, green when a check proves it (`checked`), else blue.
+        The picture of a check, right or wrong, numbers its outlines and explains them in a strip under the screen.
         Identical pictures are kept once."""
         if self.compact_evidence and ok:
             return None
+        explained = checked or not ok
+        colour = WRONG if not ok else PASSED if checked else USED
         handles = []
         for t in targets:
             try:
@@ -303,7 +311,7 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
                     self.page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
             except Exception:
                 pass
-            self.page.evaluate(js.HIGHLIGHT, [handles, WRONG if not ok else PASSED if checked else USED])
+            self.page.evaluate(js.HIGHLIGHT, [handles, colour, explained])
         regions = []
         for h in handles:
             try:
@@ -320,16 +328,18 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
                     self.page.evaluate(js.UNHIGHLIGHT, handles)
                 except Exception:
                     pass
+        if explained:
+            data = legend.below(self.page, data, legend.words(caption, ok, len(regions)), colour)
         digest = hashlib.sha1(data).hexdigest()
         if digest in self._shot_hashes:
-            self.picture = self._shot_hashes[digest] if handles else self.picture
+            self.picture = self._shot_hashes[digest] if handles or explained else self.picture
             return self._shot_hashes[digest]
         n = self.current["n"] if self.current else 0
         path = self.evidence_dir / f"s{n:02d}_{self.shots_before + len(self._shot_hashes) + 1:03d}.png"
         path.write_bytes(data)
         item = {"path": str(path), "caption": caption, "ok": ok, "framed": bool(handles), "at": describe(self.where())}
         self._shot_hashes[digest] = item
-        self.picture = item if handles else self.picture
+        self.picture = item if handles or explained else self.picture
         if regions:
             item["regions"], item["viewport"] = regions, self.page.viewport_size and [self.page.viewport_size["width"], self.page.viewport_size["height"]]
         if self.current is not None:

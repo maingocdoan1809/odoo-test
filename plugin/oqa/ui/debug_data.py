@@ -79,7 +79,7 @@ class DebugData:
             try:
                 parsed = json.loads(text)
             except ValueError:
-                self.o.shot("Developer mode: record data", [dialog], ok=False)
+                self.o.shot("ERROR: Developer mode: record data", [dialog], ok=False)
                 raise ToolError("The record data dialog did not hold readable JSON.", self.o.diagnose())
             highlighted = False
             if highlight:

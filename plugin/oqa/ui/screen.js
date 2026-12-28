@@ -58,11 +58,12 @@
 
   // The frame is a separate fixed layer on top of the page, one box per target. An outline on the element itself is clipped by
   // every ancestor with overflow (toolbars, list cells, button groups) and painted over by the next sibling: a "C" instead of a frame.
-  highlight: ([els, color]) => {
+  highlight: ([els, color, numbered]) => {
     document.getElementById('__oqa_frames')?.remove();
     const layer = document.createElement('div');
     layer.id = '__oqa_frames'; layer.setAttribute('aria-hidden', 'true');
     layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
+    let number = 0;
     for (const e of els) {
       const r = e.getBoundingClientRect();
       if (!r.width && !r.height) continue;
@@ -70,6 +71,13 @@
       box.style.cssText = 'position:fixed;box-sizing:border-box;border:3px solid ' + color + ';border-radius:7px;' +
         'left:' + (r.left - pad) + 'px;top:' + (r.top - pad) + 'px;width:' + (r.width + 2 * pad) + 'px;height:' + (r.height + 2 * pad) + 'px;';
       layer.appendChild(box);
+      if (!numbered) continue;
+      const badge = document.createElement('div');          // the number the explanation under the picture refers to
+      badge.textContent = ++number;
+      badge.style.cssText = 'position:fixed;min-width:18px;height:18px;border-radius:9px;color:#fff;text-align:center;' +
+        'font:700 12px/18px sans-serif;background:' + color + ';' +
+        'left:' + Math.min(r.right + pad - 9, window.innerWidth - 18) + 'px;top:' + Math.max(r.top - pad - 9, 0) + 'px;';
+      layer.appendChild(badge);
     }
     document.documentElement.appendChild(layer);
   },

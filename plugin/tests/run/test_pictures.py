@@ -7,9 +7,10 @@ from oqa import home, session
 from oqa.browser.dispatch import Dispatcher
 from oqa.home import Journal
 from oqa.run import engine, report
+from oqa.ui import legend
 from oqa.ui.downloads import file_shot
 from oqa.ui.script import Script
-from oqa.ui.session import PASSED, USED
+from oqa.ui.session import PASSED, USED, WRONG
 from tests.run.test_engine import CASE, RECIPE, FakeExecutor
 from tests.ui.forms.test_form_browser import odoo, page  # noqa: F401 - fixture
 
@@ -91,7 +92,9 @@ def test_the_browser_answers_with_the_outlined_picture_of_each_command(page, tmp
     assert outlined(clicked["picture"], USED) and outlined(checked["picture"], PASSED)
     assert again["picture"] == checked["picture"]                                     # the same picture is stored once, and still belongs to both
     missing = dispatcher.execute({"command": "expect", "args": {"op": "text", "text": "Missing"}})
-    assert missing["picture"] is None and missing["actual"] == "absent"                 # words for the report, not the whole screen
+    assert missing["actual"] == "absent" and outlined(missing["picture"], WRONG)        # nothing to outline: the strip under the screen says it
+    height = lambda path: Image.open(path).height
+    assert height(checked["picture"]) > height(clicked["picture"]) == page.viewport_size["height"]   # only a check is explained
 
 
 def test_a_browser_opened_again_leaves_the_pictures_of_finished_cases_alone(page, tmp_path):  # noqa: F811
@@ -144,3 +147,9 @@ def test_a_devtools_session_that_ended_does_not_cost_the_browser(page, tmp_path)
     script.expect_playwright("cdp.send('Page.getNavigationHistory')['currentIndex'] >= 0", "A new session answers")
     script._cdp.detach()
     script.expect_playwright("cdp.send('Page.getNavigationHistory')['currentIndex'] >= 0", "Also without a reset in between")
+
+
+def test_the_strip_under_a_picture_names_the_outlines_and_the_verdict():
+    assert legend.words("state = 'Draft' ✓", True, 2) == "1, 2  ✓ OK — state = 'Draft'"
+    assert legend.words("FAIL: expected 'A', got 'B'", False, 1) == "1  ✗ FAIL — expected 'A', got 'B'"
+    assert legend.words("ERROR: no such button", False, 0) == "✗ ERROR — no such button"

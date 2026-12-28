@@ -14,6 +14,8 @@ Doan yêu cầu ngày 2026-12-23: bước "Tạo ticket" phải có ảnh khoanh
 
 Màu khung (Doan chốt 2026-12-28): xanh lá là check đúng, đỏ là check sai, xanh dương là nút đã bấm (không phải kết quả kiểm tra).
 
+Ảnh kiểm tra đánh số khung và giải thích ở dải dưới ảnh (`ui/legend.py`). Không đặt chữ cạnh khung: đã thử và nó che mất ô bên cạnh.
+
 **Why:** Người xem cần thấy từ màn hình này sang màn hình kia bằng nút nào. Giữ hết ảnh nhập liệu thì một bước 12 field ra 12 ảnh gần giống nhau.
 
 **Gotcha:** Browser mở lại từng đánh số ảnh từ 001 và ghi đè ảnh của case đã xong. Số ảnh phải nối tiếp số lớn nhất đang có trong thư mục.
