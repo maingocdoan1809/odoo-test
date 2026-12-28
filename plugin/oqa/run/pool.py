@@ -353,6 +353,7 @@ class Pool:
 
     def without_data(self, case, state, attempt, reason) -> bool:
         """Never test a case on data that is not its own: what the screen shows would be taken for a fault of Odoo."""
+        state["failures"] = []                                           # seen on data that was not the case's own
         self.store(case, state, attempt.finish(BLOCKED, reason))
         self.report(f"case {case['id']}: {BLOCKED} ({reason})")
         return False
@@ -368,6 +369,7 @@ class Pool:
         aside = unknown or bool(paused) and not paused.get("mode") and repeatable(recipe) and (gives_way or not self.keeps_screen(case["id"]))
         if (looks or result["status"] in (PASS, FAIL)) and (why := self.data.recheck(case["id"], recipe, state)):
             state["paused"], paused, looks = None, {}, False
+            state["failures"] = []
             result = attempt.finish(BLOCKED, why)
         if not paused or looks or aside:                                 # its browser goes on
             attempt.clean_up()
@@ -507,7 +509,7 @@ class Pool:
 
     def release(self, held, state):
         if state["status"] in (PASS, FAIL) and (why := self.data.recheck(held.case["id"], held.recipe, state)):
-            state.update(status=BLOCKED, reason=why)
+            state.update(status=BLOCKED, reason=why, failures=[])
             home.write_json(session.state_file(self.folder, held.case["id"]), state)
             home.write_json(self.folder / "results" / f"{held.case['id']}.json", result_of(held.case, state))
         result = result_of(held.case, state)

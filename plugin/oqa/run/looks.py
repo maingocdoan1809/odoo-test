@@ -6,7 +6,7 @@ import time
 
 from .. import home, session
 from ..errors import OqaError
-from .engine import BLOCKED, FAIL, LOOK, PASS, PAUSED, result_of
+from .engine import BLOCKED, FAIL, LOOK, PASS, PAUSED, result_of, verdict
 
 
 def first_pause(pauses):
@@ -65,7 +65,8 @@ def _store(folder, case, state) -> bool:
         found = {s["status"] for s in steps}
         status = FAIL if FAIL in found else BLOCKED if BLOCKED in found else PASS
         first = next((s for s in steps if s["status"] == status), None)
-        state.update(status=status, paused=None, reason="" if status == PASS else f"step {first['n']}: {first['actual']}")
+        status, reason = verdict(state, status, "" if status == PASS else f"step {first['n']}: {first['actual']}")
+        state.update(status=status, paused=None, reason=reason)
         home.Journal(folder / "journal.jsonl").add("case-end", case=case["id"], status=status, reason=state["reason"], at=time.time())
     home.write_json(session.state_file(folder, case["id"]), state)
     home.write_json(folder / "results" / f"{case['id']}.json", result_of(case, state))

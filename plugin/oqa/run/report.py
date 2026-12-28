@@ -85,6 +85,15 @@ def data_summary(log) -> str:
     return ", ".join(made) + note + ("" if not made or log["status"] == prepared.LOADED else f" ({log['status']})")
 
 
+def pictures(step):
+    """The pictures of a step the report shows: the first, the last two, and every one of a failed check."""
+    shots = [p for p in step["shots"] if p]
+    if len(shots) < 4:
+        return shots
+    keep = {shots[0], *shots[-2:], *step.get("failed_shots", [])}
+    return [p for p in dict.fromkeys(shots) if p in keep]
+
+
 def add_pictures(sheet, row, paths):
     """The pictures of a step under each other in its cell. Returns the height they take, in px."""
     from openpyxl.drawing.image import Image
@@ -153,9 +162,13 @@ def write(folder: Path) -> Path:
             sheet.append([step["n"], step["action"], step["expected"], cell_text(step["actual"]), step["status"], "", checked_by(step, recipes[case["id"]].get("loose", {}).get(str(step["n"]), ""))])
             row = sheet.max_row
             dress(sheet, row, step["status"])
-            shots = [folder / p for p in step["shots"] if p and (folder / p).is_file()]
+            shots = [folder / p for p in pictures(step) if (folder / p).is_file()]
             if shots:
-                sheet.row_dimensions[row].height = max(60, add_pictures(sheet, row, shots if len(shots) < 4 else [shots[0], *shots[-2:]]) * 0.75)
+                for start in range(0, len(shots), 3):          # every failed check keeps its picture: the rest goes on the rows below
+                    if start:
+                        sheet.append([step["n"]])
+                    height = add_pictures(sheet, sheet.max_row, shots[start:start + 3])
+                    sheet.row_dimensions[sheet.max_row].height = max(60, height * 0.75)
             else:
                 sheet.cell(row, 6).value = "no picture"
     target = folder / "report.xlsx"
