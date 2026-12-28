@@ -55,7 +55,7 @@ def on_job_exit(job):
     sid = job["session"]
     if job["exit"] in (FAILED, BLOCKED):
         doubtful = session.unreviewed(session.find(sid))
-        if doubtful:
+        if doubtful and not helper.reviews(sid):                             # the agent may still be on those the run asked about
             inbox.create("review", {"session": sid, "workspace": session.load(sid)[1]["workspace"], "cases": len(doubtful)})
         return
     if job["exit"] != PAUSED:

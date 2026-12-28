@@ -106,10 +106,10 @@ def unreviewed(folder) -> list[str]:
     return [case for case, s in states.items() if s.get("status") in ("FAIL", "BLOCKED") and seen.get(case) != s.get("run_key")]
 
 
-def review(folder):
-    """What did not pass is a result of the screen, not of the script: the agent looked at every one."""
+def review(folder, case_id=None):
+    """What did not pass is a result of the screen, not of the script: the agent looked at every one, or at `case_id`."""
     seen = home.read_json(folder / "reviewed.json", {}) or {}
-    for case in unreviewed(folder):
+    for case in [c for c in unreviewed(folder) if case_id in (None, c)]:
         seen[case] = (home.read_json(state_file(folder, case)) or {}).get("run_key")
     home.write_json(folder / "reviewed.json", seen)
 

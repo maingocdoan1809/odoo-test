@@ -76,6 +76,12 @@ class NoAgent:
     def ask(self, paused):
         pass
 
+    def review(self, case_id):
+        pass
+
+    def reviewing(self):
+        return []
+
 
 @dataclass
 class Held:
@@ -175,11 +181,11 @@ class Pool:
             return row
 
     def over(self) -> bool:
-        """Nothing runs, nothing can start, and no answer of the AI is to be expected."""
+        """Nothing runs, nothing can start, and no answer of the AI is to be expected: no stuck case, none it still looks over."""
         with self.lock:
             if self.running or any(self.rank(row, True) is not None for row in self.waiting):
                 return False
-            return not self.held or self.stop_flag.exists() or not self.expecting
+            return self.stop_flag.exists() or not self.expecting or not self.held and not self.ai.reviewing()
 
     # Workers
 
@@ -386,6 +392,7 @@ class Pool:
             self.button_fixes.extend(state.get("button_fixes", []))
         self.store(case, state, result)
         self.report(f"case {case['id']}: {result['status']}" + (f" ({result['reason']})" if result["reason"] and result["status"] != PASS else ""))
+        self.look_over(case["id"], result)
         if not paused or looks:
             return False
         self.keep(case, recipe, state, None if aside else slot)
@@ -397,6 +404,11 @@ class Pool:
         self.results[case["id"]] = result
         if result["status"] != PAUSED:
             self.stuck.pop(case["id"], None)
+
+    def look_over(self, case_id, result):
+        """A script runs for the first time in a real run, so it may be what is wrong: the AI looks at a case that did not pass at once."""
+        if result["status"] in (FAIL, BLOCKED) and self.expecting:
+            self.ai.review(case_id)
 
     def keeps_screen(self, case_id) -> bool:
         """A place among the held browsers for this case, or False. It is booked at once: two cases can get stuck at the same moment."""
@@ -515,6 +527,8 @@ class Pool:
         result = result_of(held.case, state)
         self.results[held.case["id"]] = result
         self.report(f"case {held.case['id']}: {result['status']} (from the AI)")
+        if not held.driven:                                              # one the AI drove, it has already seen
+            self.look_over(held.case["id"], result)
         with self.lock:
             del self.held[held.case["id"]]
             self.stuck.pop(held.case["id"], None)
