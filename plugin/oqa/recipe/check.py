@@ -92,11 +92,13 @@ def problems(recipe, case) -> list[str]:
 def _problems(recipe, case):
     if not isinstance(recipe, dict) or recipe.get("format") != FORMAT or recipe.get("case") != case["id"]:
         return [f"format must be {FORMAT!r} and case must be {case['id']!r}"]
-    unknown = recipe.keys() - {"format", "case", "commands", "expected", "handoff", "alone", "cleanup", "data", "loose"}
+    unknown = recipe.keys() - {"format", "case", "commands", "expected", "handoff", "alone", "cleanup", "data", "loose", "keep_going"}
     if unknown:
         return [f"unknown keys {sorted(unknown)}"]
     if not isinstance(recipe.get("handoff", False), (bool, dict)):
         return ['handoff must be {"<step>": "<why the tool cannot do it>"} (or true, for a script still being written)']
+    if "keep_going" in recipe and (recipe["keep_going"] is not True or recipe.get("handoff")):
+        return ["keep_going must be true, and only in a script without handoff"]
     if "alone" in recipe and not (isinstance(recipe["alone"], str) and recipe["alone"].strip()):
         return ["alone must say why no other case may run at the same time"]
     if "loose" in recipe and (wrong := strict.shape(recipe["loose"], case)):

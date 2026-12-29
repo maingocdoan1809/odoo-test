@@ -73,6 +73,13 @@ def test_a_workspace_is_created_with_the_password_checked_and_listed(dash, odoo)
     assert dash.call("/api/overview")[1]["workspaces"][0]["sitemap"]["actions"] == 0
 
 
+def test_screens_read_before_the_first_full_sitemap_do_not_break_the_page(dash, odoo, ready_home):
+    dash.post("/api/workspaces", {"name": "rtd", "url": odoo.url, "db": "demo", "login": "admin", "password": "secret"})
+    (ready_home / "workspaces" / "rtd" / "sitemap.main.admin.json").write_text('{"actions": [], "screens": {}}', encoding="utf-8")
+    status, page = dash.call("/api/overview")
+    assert status == 200 and page["workspaces"][0]["sitemap"] is None
+
+
 def test_an_upload_is_kept_under_the_home_and_only_workbooks_are_accepted(dash, ready_home):
     status, saved = dash.post("/api/uploads", raw=b"PK-bytes", headers={"X-Filename": "ban%20h%C3%A0ng.xlsx"})
     assert status == 200 and saved["name"] == "ban hàng.xlsx" and (ready_home / "uploads").is_dir()

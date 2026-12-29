@@ -40,3 +40,11 @@ def writes(recipe) -> bool:
 def shares(recipe) -> bool:
     """It changes nothing at all, so cases with the same data can look at it at the same time."""
     return not recipe.get("handoff") and all(c["op"] in ONLY_LOOKS or ops.is_assertion(c["op"], c.get("args", {})) for c in recipe["commands"])
+
+
+def repeatable(recipe) -> bool:
+    """The script can start over: its records carry the key of the attempt, so a second one meets nothing the first one left. On a screen that
+    counts everything the clicks work its filters, and the data is loaded again for the second attempt."""
+    harmless = ops.SHOWS | (MOVES if whole(recipe) else set())
+    writing = any(ops.may_write(c["op"], c.get("args", {})) and c["op"] not in harmless for c in recipe["commands"])
+    return not writing or ops.RUN_KEY in json.dumps(recipe["commands"])

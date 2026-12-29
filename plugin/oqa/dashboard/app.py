@@ -55,7 +55,7 @@ def on_job_exit(job):
     sid = job["session"]
     if job["exit"] in (FAILED, BLOCKED):
         doubtful = session.unreviewed(session.find(sid))
-        if doubtful:
+        if doubtful and not helper.reviews(sid):                             # the agent may still be on those the run asked about
             inbox.create("review", {"session": sid, "workspace": session.load(sid)[1]["workspace"], "cases": len(doubtful)})
         return
     if job["exit"] != PAUSED:
@@ -337,6 +337,8 @@ class Handler(BaseHTTPRequestHandler):
         cases = [x for case in (body.get("cases") or []) for x in ("--case", case)]
         if action == "confirm":
             return self.confirm_cases(sid, body)
+        if action in ("accept", "reject"):
+            return jobs.run(["run", sid, f"--{action}", body.get("case") or ""], f"run {action}", sid)
         if action == "delete":
             return storage.delete(sid)
         if action in ("approve", "check"):
@@ -344,6 +346,8 @@ class Handler(BaseHTTPRequestHandler):
             return jobs.run(argv, f"recipe {action}", sid)
         if action in ("run", "resume", "rerun"):
             if jobs.running_for(sid):
+                if action == "rerun" and body.get("case"):             # the run that goes on takes it
+                    return jobs.run(["run", sid, "--case", body["case"], "--rerun"], "run again", sid)
                 raise OqaError("This session is already running.")
             argv = ["run", sid, "--no-live", "--wait-ai"] + (["--headless"] if body.get("headless") else [])
             argv += ["--parallel", str(int(body["parallel"]))] if body.get("parallel") else []

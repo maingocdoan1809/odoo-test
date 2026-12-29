@@ -6,7 +6,7 @@ from .. import home
 from . import prepared
 from .session_run import whole_session
 
-FILLS = {"PASS": "C6EFCE", "FAIL": "FFC7CE", "BLOCKED": "FFEB9C", "PAUSED": "E4D9F7", "STOPPED": "D9D9D9", "DONE": "DDEBF7", "NOT_RUN": "EEEEEE",
+FILLS = {"PASS": "C6EFCE", "REVIEW": "F4B183", "FAIL": "FFC7CE", "BLOCKED": "FFEB9C", "PAUSED": "E4D9F7", "STOPPED": "D9D9D9", "DONE": "DDEBF7", "NOT_RUN": "EEEEEE",
          prepared.LOADED: "C6EFCE", prepared.NOT_LOADED: "FFEB9C", prepared.NOT_RECORDED: "EEEEEE"}
 KINDS = {"none": "Must hold no record", "change": "Change", "records": "Use or create", "fill": "Create until the page is full"}
 HEADERS = ("Step", "Action", "Expected", "Actual", "Status", "Screenshot", "Checked by")
@@ -85,6 +85,28 @@ def data_summary(log) -> str:
     return ", ".join(made) + note + ("" if not made or log["status"] == prepared.LOADED else f" ({log['status']})")
 
 
+def first_run(case) -> str:
+    """What a case found before it ran again: whoever reads the result has to know."""
+    first = case.get("first")
+    if not first:
+        return ""
+    decided = first.get("decision")
+    verdict = ("NOT ACCEPTED YET: it passed only after a failure, look before you count it" if first["needs_user"]
+               else f"{'Accepted' if decided['accepted'] else 'Rejected'} by the user {decided['at']}" if decided else "")
+    past = [f"{a['at']} {a['status']}: {a['reason']}" for a in first["attempts"]]
+    script = ["The script was changed:", *first["changes"]] if first["changes"] else ["The script is the same."]
+    return "\n".join(filter(None, [verdict, "Earlier attempts:", *past, *script]))
+
+
+def pictures(step):
+    """The pictures of a step the report shows: the first, the last two, and every one of a failed check."""
+    shots = [p for p in step["shots"] if p]
+    if len(shots) < 4:
+        return shots
+    keep = {shots[0], *shots[-2:], *step.get("failed_shots", [])}
+    return [p for p in dict.fromkeys(shots) if p in keep]
+
+
 def add_pictures(sheet, row, paths):
     """The pictures of a step under each other in its cell. Returns the height they take, in px."""
     from openpyxl.drawing.image import Image
@@ -131,7 +153,7 @@ def write(folder: Path) -> Path:
     summary.title = "Summary"
     summary.append(["Case", "Title", "Status", "Reason", "Judged by AI", "Test data"])
     for case in cases:
-        summary.append([case["id"], case["title"], case["status"], case["reason"],
+        summary.append([case["id"], case["title"], case["status"], cell_text("\n".join(filter(None, [case["reason"], first_run(case)]))),
                         ", ".join(f"step {n}" for n in case.get("ai_judged", [])), data_summary(logs[case["id"]])])
         summary.cell(summary.max_row, 3).fill = PatternFill("solid", fgColor=FILLS.get(case["status"], "FFFFFF"))
     for cell in summary[1]:
@@ -153,9 +175,13 @@ def write(folder: Path) -> Path:
             sheet.append([step["n"], step["action"], step["expected"], cell_text(step["actual"]), step["status"], "", checked_by(step, recipes[case["id"]].get("loose", {}).get(str(step["n"]), ""))])
             row = sheet.max_row
             dress(sheet, row, step["status"])
-            shots = [folder / p for p in step["shots"] if p and (folder / p).is_file()]
+            shots = [folder / p for p in pictures(step) if (folder / p).is_file()]
             if shots:
-                sheet.row_dimensions[row].height = max(60, add_pictures(sheet, row, shots if len(shots) < 4 else [shots[0], *shots[-2:]]) * 0.75)
+                for start in range(0, len(shots), 3):          # every failed check keeps its picture: the rest goes on the rows below
+                    if start:
+                        sheet.append([step["n"]])
+                    height = add_pictures(sheet, sheet.max_row, shots[start:start + 3])
+                    sheet.row_dimensions[sheet.max_row].height = max(60, height * 0.75)
             else:
                 sheet.cell(row, 6).value = "no picture"
     target = folder / "report.xlsx"

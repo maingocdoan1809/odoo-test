@@ -11,7 +11,7 @@ from ..run import looks, prepared
 from ..run.executor import typed_args
 from . import inbox, jobs
 
-FINAL = ("PASS", "FAIL", "BLOCKED", "STOPPED")
+FINAL = ("PASS", "REVIEW", "FAIL", "BLOCKED", "STOPPED")
 STAMP = re.compile(r"(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})")
 
 
@@ -100,7 +100,7 @@ def workspace_summary(name) -> dict:
     return {"name": name, "url": target["url"], "db": target["db"], "login": login, "lang": data["lang"], "envs": list(data["envs"]),
             "profiles": list(data["profiles"]),
             "logins": {key: value.get("login", "") for key, value in data["profiles"].items()}, "sourceDir": data.get("source_dir", ""), "bdRoots": data["bd_roots"],
-            "sitemap": {"builtAt": built["built"], "actions": len(built["actions"])} if built else None,
+            "sitemap": {"builtAt": built["built"], "actions": len(built["actions"])} if built and "built" in built else None,     # screens alone: no full sitemap yet
             "sessions": [session_summary(f) for f in session_dirs(name)], "analyses": analysis_summaries(name)}
 
 

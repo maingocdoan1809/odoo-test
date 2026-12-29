@@ -17,6 +17,12 @@ def repairs(sid) -> list[dict]:
     return [r for r in inbox.all_requests(50) if r["type"] == "repair" and r["params"].get("session") == sid and r["status"] in ("pending", "running")]
 
 
+def reviews(sid, statuses=("pending", "running")) -> list[str]:
+    """The cases that did not pass and that the agent is still looking over."""
+    return [r["params"].get("case") for r in inbox.all_requests(200)
+            if r["type"] == "review" and r["params"].get("session") == sid and r["status"] in statuses]
+
+
 class Helper:
     """`wait`: the run stays open for the answers while an agent listens. An agent that runs `oqa run` in the foreground cannot answer it, so
     this is asked for with --wait-ai."""
@@ -29,6 +35,14 @@ class Helper:
 
     def working_on(self, case_id) -> bool:
         return any(r["params"].get("case") == case_id and r["status"] == "running" for r in repairs(self.sid))
+
+    def review(self, case_id):
+        """A case did not pass: the agent looks at it now, while the other cases run."""
+        if case_id not in reviews(self.sid, ("pending",)):     # one the agent works on may be about the attempt before
+            inbox.create("review", {"session": self.sid, "workspace": self.workspace, "case": case_id, "cases": 1})
+
+    def reviewing(self) -> list[str]:
+        return reviews(self.sid)
 
     def ask(self, paused):
         if not any(r["params"].get("case") == paused["case"] for r in repairs(self.sid)):

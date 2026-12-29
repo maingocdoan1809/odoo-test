@@ -15,7 +15,7 @@ The state (cursor, outputs, steps, patches) is saved after every command. A paus
 import time
 
 from ..recipe import ops
-from . import repair
+from . import history, repair
 from ..home import STAMP, Journal
 
 RUNNING, PAUSED, PASS, FAIL, BLOCKED, STOPPED = "RUNNING", "PAUSED", "PASS", "FAIL", "BLOCKED", "STOPPED"
@@ -34,7 +34,7 @@ def attempt_number(slot):
 def new_state(slot=1):
     """`slot` is the browser of the case. It is part of the run key, so two cases that start in the same second do not share names."""
     return {"status": RUNNING, "reason": "", "browser": slot, "run_key": time.strftime("%m%d%H%M%S") + str(slot), "num": attempt_number(slot), "cursor": 0, "outputs": {}, "steps": {}, "patches": {},
-            "repairs": {}, "writes_locked": False, "paused": None, "clicked": {}, "closed": None}
+            "repairs": {}, "failures": [], "writes_locked": False, "paused": None, "clicked": {}, "closed": None}
 
 
 def tag(sid, case_id) -> str:
@@ -42,9 +42,30 @@ def tag(sid, case_id) -> str:
     return f"{sid[-4:]}-{case_id}"
 
 
+def verdict(state, status, reason):
+    """The status and reason of a case that went on after failed checks: whatever happened later, it did not pass."""
+    failures = state.get("failures") or []
+    if not failures or status not in (PASS, FAIL, BLOCKED):
+        return status, reason
+    said = f"{len(failures)} check(s) failed: " + "; ".join(f"step {f['step']}: {f['message']}" for f in failures)
+    if reason and not reason.startswith(said):
+        said += f". Then: {reason}"
+    elif reason:
+        said = reason
+    return FAIL if status == FAIL or any(f["status"] == FAIL for f in failures) else BLOCKED, said
+
+
 def result_of(case, state):
     steps = [state["steps"][k] for k in sorted(state["steps"], key=int)]
-    return {"id": case["id"], "title": case["title"], "status": state["status"], "reason": state["reason"], "steps": steps,
+    failed = {}
+    for failure in state.get("failures") or []:
+        if failed.get(failure["step"]) != FAIL:
+            failed[failure["step"]] = failure["status"]
+    steps = [{**step, "status": failed[step["n"]]} if step["n"] in failed else step for step in steps]
+    status, reason = verdict(state, state["status"], state["reason"])
+    if history.waits({**state, "status": status}):                       # passed, with another script than the one that failed
+        status = history.NEEDS_USER
+    return {"id": case["id"], "title": case["title"], "status": status, "reason": reason, "steps": steps, **({"first": state["first"]} if state.get("first") else {}),
             "ai_judged": [s["n"] for s in steps if s.get("judged_by") == "ai"], "paused": state.get("paused")}
 
 
@@ -103,7 +124,7 @@ class CaseRun:
             stuck = paused["command"]
             self.journal.add("restart", case=self.case["id"], reason="the agent prepared the data or corrected the script", command=stuck)
             self.state["repairs"][stuck] = self.state["repairs"].get(stuck, 0) + 1
-            self.state.update(paused=None, status=RUNNING, cursor=0, steps={}, outputs={}, clicked={}, closed=None)
+            self.state.update(paused=None, status=RUNNING, cursor=0, steps={}, outputs={}, failures=[], clicked={}, closed=None)
             return self.save()
         command = next((c for c in map(self.command, range(len(self.commands))) if c["id"] == paused["command"]), None)
         if command is None:
@@ -152,6 +173,7 @@ class CaseRun:
         return PAUSED, reason
 
     def finish(self, status, reason=""):
+        status, reason = verdict(self.state, status, reason)
         if status not in (PASS, PAUSED):                       # the case failed elsewhere: its pictures are kept, nobody has to judge them
             for step in self.state["steps"].values():
                 step["status"] = "NOT_RUN" if step["status"] == LOOK else step["status"]
@@ -265,6 +287,22 @@ class CaseRun:
             if shot not in step["shots"]:
                 step["shots"].append(shot)
 
+    def goes_on(self, command):
+        """Whether a failed check of this command leaves the case running: a `keep_going` script looks for everything that is wrong.
+        Only a check that reads the screen: an action that failed leaves a screen the next commands were not written for."""
+        return bool(self.recipe.get("keep_going")) and command["id"] in self.checks and command["op"].startswith("expect.")
+
+    def note_failure(self, step, command, result, status):
+        """Keep what one failed check of a `keep_going` script saw, with its picture, and let the case go on."""
+        message = result.get("message") or f"{command['id']}: the screen does not show the expected result"
+        if result["status"] != "mismatch":                  # the control was not found: no comparison, so no picture yet
+            step["shots"].append(self.picture_of(step["n"]))
+        step.setdefault("failed_shots", []).append(result.get("shot") or step["shots"][-1])
+        self.state.setdefault("failures", []).append({"step": step["n"], "command": command["id"], "status": status, "message": message})
+        seen = [f["message"] for f in self.state["failures"] if f["step"] == step["n"]]
+        worst = FAIL if status == FAIL or step["status"] == FAIL else BLOCKED
+        step.update(actual="\n".join(seen), status=worst)
+
     def add_check(self, step, command, result, ok):
         """What was compared, so a reader can judge whether it proves the expected result."""
         if command["id"] in self.checks:
@@ -280,7 +318,7 @@ class CaseRun:
         step.setdefault("looks", []).append({"ask": command["args"]["ask"], "shot": shot})
         step["shots"].append(shot)
         step["commands"].append({"id": command["id"], "op": "look", "status": "ok"})
-        step["status"] = LOOK
+        step["status"] = LOOK                                  # a failed check of this step stays in `failures`
         return PASS, ""
 
     def execute(self, command):
@@ -304,10 +342,14 @@ class CaseRun:
                     self.state["outputs"][command["id"]] = result["value"]
                 if command["id"] in self.checks:
                     self.add_check(step, command, result, True)
-                    step.update(actual=result.get("actual"), status=LOOK if step["status"] == LOOK else "PASS")
+                    if step["status"] not in (FAIL, BLOCKED):      # a later check that passes hides no earlier one that did not
+                        step.update(actual=result.get("actual"), status=LOOK if step["status"] == LOOK else "PASS")
                 return PASS, ""
             if status in ("mismatch", "refused"):
                 self.add_check(step, command, result, False)
+                if status == "mismatch" and self.goes_on(command):
+                    self.note_failure(step, command, result, FAIL)
+                    return PASS, ""
                 step.update(actual=result.get("actual") if status == "mismatch" else result.get("message"), status="FAIL")
                 return FAIL, result.get("message") or f"{command['id']}: the screen does not show the expected result"
             if status == "blocked":
@@ -316,6 +358,9 @@ class CaseRun:
                 continue
             if status == "unknown":
                 return self.effect_unknown(command, result.get("message", ""))
+        if self.goes_on(command):
+            self.note_failure(step, command, result, BLOCKED)
+            return PASS, ""
         if ops.is_assertion(command["op"], command["args"]) or self.state["repairs"].get(command["id"], 0) >= repair.MAX_REPAIRS:
             return BLOCKED, f"{command['id']}: {result.get('message', 'control not found')}"
         request = {"case": self.case["id"], "command": command["id"], "browser": self.executor.name, "op": command["op"], "args": command["args"],

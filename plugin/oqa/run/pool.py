@@ -3,7 +3,6 @@
 A case that gets stuck keeps its browser as it is and the AI is asked at once, while the other cases go on in other browsers. The run looks for
 the answer all the time: a repaired case goes on from the very command it stopped at, on the same screen. Nobody has to start the run again.
 """
-import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -13,8 +12,9 @@ from .. import home, session
 from ..browser import client
 from ..errors import OqaError
 from ..home import Journal
-from ..recipe import ops, scope
-from . import drive, repair
+from ..recipe import scope
+from ..recipe.scope import repeatable
+from . import drive, history, live, repair
 from .case_data import CaseData
 from .engine import BLOCKED, FAIL, PASS, PAUSED, RUNNING, STOPPED, CaseRun, drive_request, new_state, resolve, result_of, tag
 from .executor import DaemonExecutor
@@ -25,14 +25,6 @@ TICK = 0.1
 LISTEN_EVERY = 1
 BEAT_EVERY = 2
 AWAKE_EVERY = 60                     # a browser nobody talks to closes by itself after two hours
-
-
-def repeatable(recipe) -> bool:
-    """The script can start over: its records carry the key of the attempt, so a second one meets nothing the first one left. On a screen that
-    counts everything the clicks work its filters, and the data is loaded again for the second attempt."""
-    harmless = ops.SHOWS | (scope.MOVES if scope.whole(recipe) else set())
-    writes = any(ops.may_write(c["op"], c.get("args", {})) and c["op"] not in harmless for c in recipe["commands"])
-    return not writes or ops.RUN_KEY in json.dumps(recipe["commands"])
 
 
 def independent(recipe) -> bool:
@@ -76,6 +68,12 @@ class NoAgent:
     def ask(self, paused):
         pass
 
+    def review(self, case_id):
+        pass
+
+    def reviewing(self):
+        return []
+
 
 @dataclass
 class Held:
@@ -109,11 +107,14 @@ class Pool:
         self.stuck = {}                                                  # case id -> the button it stopped at, in the order they stopped
         self.taken = set()                                               # numbers of the browsers that hold a case or belong to a worker
         self.started, self.used = {}, set()                              # browsers this run talked to, and those that already ran a case
-        self.halted = self.interrupted = self.expecting = False
+        self.halted = self.interrupted = self.expecting = self.lane = False
         self.due = {}
+        self.cases, self.urgent = {}, set()                              # every case of the run; those that run again before the rest
 
     def load(self, cases):
         for case, recipe in cases:
+            self.cases[case["id"]] = case, recipe
+            live.answered(self.folder, case["id"])                       # asked of a run that ended before it could answer
             state = home.read_json(session.state_file(self.folder, case["id"]))
             if state and state["status"] == PAUSED:
                 self.results[case["id"]] = result_of(case, state)
@@ -133,9 +134,16 @@ class Pool:
 
     # Which case is next
 
-    def rank(self, row, main):
-        """When this worker may take the case: the lowest first. None: not now."""
+    def rank(self, row, main, lane=False):
+        """When this worker may take the case: the lowest first. None: not now. A case that runs again goes before all others: in the side
+        lane when it may run beside the rest, else the others make room for it."""
         case, recipe, state = row
+        urgent = case["id"] in self.urgent
+        beside = urgent and self.lane and (independent(recipe) or shares(recipe))
+        if lane != beside and (lane or beside):
+            return None
+        if not urgent and self.running and any(c["id"] in self.urgent and not independent(r) for c, r, _ in self.waiting):
+            return None
         screens = [h for h in self.held.values() if h.slot]
         group = self.data.group(case["id"], recipe)
         if not main and not independent(recipe) and not shares(recipe) or any(alone(r) for r in self.running.values()):
@@ -145,8 +153,8 @@ class Pool:
         if self.expecting and any(alone(h.recipe) for h in screens):       # what it changed for everybody is not put back yet
             return None
         if alone(recipe):
-            return None if self.running or self.expecting and screens else 2
-        if state and not state.get("aside"):                             # half done, or repaired: its screen is waiting
+            return None if self.running or self.expecting and screens else 0 if urgent else 2
+        if urgent or state and not state.get("aside"):                   # runs again; half done, or repaired: its screen is waiting
             return 0
         later = 0 if not group else 1 if self.data.is_current(case["id"], recipe) else 2          # the data that is already there goes first
         if needs_ai(recipe):
@@ -165,9 +173,9 @@ class Pool:
         kept = [self.data.group(h.case["id"], h.recipe) for h in screens]
         return (not at_work or beside) and all(other is None or other == group and shares(recipe) for other in kept)
 
-    def take(self, main):
+    def take(self, main, lane=False):
         with self.lock:
-            ranked = [(rank, i) for i, row in enumerate(self.waiting) if (rank := self.rank(row, main)) is not None]
+            ranked = [(rank, i) for i, row in enumerate(self.waiting) if (rank := self.rank(row, main, lane)) is not None]
             if self.halted or not ranked:
                 return None
             row = self.waiting.pop(min(ranked)[1])
@@ -175,11 +183,13 @@ class Pool:
             return row
 
     def over(self) -> bool:
-        """Nothing runs, nothing can start, and no answer of the AI is to be expected."""
+        """Nothing runs, nothing can start, and no answer of the AI is to be expected: no stuck case, none it still looks over."""
         with self.lock:
-            if self.running or any(self.rank(row, True) is not None for row in self.waiting):
+            if self.running or any(self.rank(row, True) is not None or self.rank(row, False, True) is not None for row in self.waiting):
                 return False
-            return not self.held or self.stop_flag.exists() or not self.expecting
+            if live.asked(self.folder) and not self.stop_flag.exists():
+                return False
+            return self.stop_flag.exists() or not self.expecting or not self.held and not self.ai.reviewing()
 
     # Workers
 
@@ -191,8 +201,10 @@ class Pool:
             self.executor(held.slot, True)
         self.poll()                                                      # what was repaired before this run goes first
         count = min(parallel, max(1, sum(independent(recipe) or shares(recipe) for recipe, _ in rows)))
-        with ThreadPoolExecutor(count) as threads:
+        self.lane = self.ai.wait                                         # a run that waits for the AI can be asked to run a case again
+        with ThreadPoolExecutor(count + self.lane) as threads:
             workers = [threads.submit(self.work, number == 0) for number in range(count)]
+            workers += [threads.submit(self.work, False, True)] if self.lane else []
             try:
                 self.watch(workers)
             except KeyboardInterrupt:
@@ -226,11 +238,11 @@ class Pool:
         self.due[what] = now + seconds
         return True
 
-    def work(self, main):
+    def work(self, main, lane=False):
         slot = None                                                      # the browser this worker goes on with
         try:
             while not self.halted:
-                row = self.take(main)
+                row = self.take(main, lane)
                 if row is None:
                     time.sleep(TICK / 2)
                     continue
@@ -246,6 +258,7 @@ class Pool:
                 finally:
                     with self.lock:
                         del self.running[row[0]["id"]]
+                        self.urgent.discard(row[0]["id"])
                 if kept:
                     slot = None if use == slot else slot
                 elif use != slot:
@@ -314,6 +327,8 @@ class Pool:
         executor, fresh = self.ready(slot, state is None or bool(state.get("aside")), main)
         executor.case = case["id"]
         half_done, state = state is not None, state or new_state(slot)
+        if not half_done:
+            state.update(history.start(self.folder, case["id"], recipe))  # what the attempts before this one found and promised
         state["tag"] = tag(self.sid, case["id"])
         if recipe is None:
             return self.hand_over(slot, case, state, executor)
@@ -353,6 +368,7 @@ class Pool:
 
     def without_data(self, case, state, attempt, reason) -> bool:
         """Never test a case on data that is not its own: what the screen shows would be taken for a fault of Odoo."""
+        state["failures"] = []                                           # seen on data that was not the case's own
         self.store(case, state, attempt.finish(BLOCKED, reason))
         self.report(f"case {case['id']}: {BLOCKED} ({reason})")
         return False
@@ -366,8 +382,9 @@ class Pool:
         # data of a screen that counts everything: the next case needs its own there.
         gives_way = bool(recipe.get("cleanup")) or scope.whole(recipe)
         aside = unknown or bool(paused) and not paused.get("mode") and repeatable(recipe) and (gives_way or not self.keeps_screen(case["id"]))
-        if (looks or result["status"] in (PASS, FAIL)) and (why := self.data.recheck(case["id"], recipe, state)):
+        if (looks or result["status"] in (PASS, history.NEEDS_USER, FAIL)) and (why := self.data.recheck(case["id"], recipe, state)):
             state["paused"], paused, looks = None, {}, False
+            state["failures"] = []
             result = attempt.finish(BLOCKED, why)
         if not paused or looks or aside:                                 # its browser goes on
             attempt.clean_up()
@@ -384,6 +401,7 @@ class Pool:
             self.button_fixes.extend(state.get("button_fixes", []))
         self.store(case, state, result)
         self.report(f"case {case['id']}: {result['status']}" + (f" ({result['reason']})" if result["reason"] and result["status"] != PASS else ""))
+        self.look_over(case["id"], result)
         if not paused or looks:
             return False
         self.keep(case, recipe, state, None if aside else slot)
@@ -395,6 +413,11 @@ class Pool:
         self.results[case["id"]] = result
         if result["status"] != PAUSED:
             self.stuck.pop(case["id"], None)
+
+    def look_over(self, case_id, result):
+        """A script runs for the first time in a real run, so it may be what is wrong: the AI looks at a case that did not pass at once."""
+        if result["status"] in (FAIL, BLOCKED) and self.expecting:
+            self.ai.review(case_id)
 
     def keeps_screen(self, case_id) -> bool:
         """A place among the held browsers for this case, or False. It is booked at once: two cases can get stuck at the same moment."""
@@ -452,7 +475,40 @@ class Pool:
             if slot:
                 self.taken.add(slot)
 
+    def run_again(self, case_id):
+        """The AI corrected the script of a case that did not pass: it goes to the front, with the script approved now."""
+        with self.lock:
+            if case_id in self.running:                                  # not finished with it yet: looked at again in a moment
+                return
+        try:
+            if case_id in self.held:
+                raise ValueError("it still waits for the AI")
+            if case_id not in self.cases:
+                raise ValueError("it is not a case of this run")
+            case, known = self.cases[case_id]
+            recipe = self.latest(case, known)
+            if recipe != home.read_json(self.folder / "recipes" / f"{case_id}.json"):
+                raise ValueError("its corrected script is not approved")
+            state = home.read_json(session.state_file(self.folder, case_id)) or {}
+            if why := live.refusal(state, recipe):
+                raise ValueError(why)
+        except (ValueError, OqaError) as error:
+            live.answered(self.folder, case_id)
+            self.journal.add("rerun-refused", case=case_id, reason=str(error))
+            self.report(f"case {case_id}: not run again ({error})")
+            return
+        with self.lock:
+            live.accept(self.folder, case_id)
+            self.results.pop(case_id, None)
+            self.cases[case_id] = case, recipe
+            self.urgent.add(case_id)
+            self.waiting.append((case, recipe, None))
+        self.journal.add("rerun-live", case=case_id)
+        self.report(f"case {case_id}: runs again with its corrected script")
+
     def poll(self):
+        for case_id in live.asked(self.folder):
+            self.run_again(case_id)
         if self.every("listen", LISTEN_EVERY):
             listening = self.ai.listening()
             self.expecting = listening and self.ai.wait
@@ -507,12 +563,14 @@ class Pool:
 
     def release(self, held, state):
         if state["status"] in (PASS, FAIL) and (why := self.data.recheck(held.case["id"], held.recipe, state)):
-            state.update(status=BLOCKED, reason=why)
+            state.update(status=BLOCKED, reason=why, failures=[])
             home.write_json(session.state_file(self.folder, held.case["id"]), state)
             home.write_json(self.folder / "results" / f"{held.case['id']}.json", result_of(held.case, state))
         result = result_of(held.case, state)
         self.results[held.case["id"]] = result
         self.report(f"case {held.case['id']}: {result['status']} (from the AI)")
+        if not held.driven:                                              # one the AI drove, it has already seen
+            self.look_over(held.case["id"], result)
         with self.lock:
             del self.held[held.case["id"]]
             self.stuck.pop(held.case["id"], None)

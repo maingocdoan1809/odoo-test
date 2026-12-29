@@ -1,9 +1,9 @@
 // Types of what the Python server sends (plugin/oqa/dashboard/readmodel.py) and the small helpers the screens share.
-export type Status='idle'|'live'|'ok'|'fail'|'block'|'pause'|'info';
+export type Status='idle'|'live'|'ok'|'fail'|'block'|'pause'|'info'|'review';
 export type Phase='ready'|'running'|'paused'|'done';
-export const labels:Record<Status,string>={idle:'Chờ',live:'Đang chạy',ok:'Đạt',fail:'Sai',block:'Bị chặn',pause:'Tạm dừng',info:'Cần thông tin'};
+export const labels:Record<Status,string>={idle:'Chờ',live:'Đang chạy',ok:'Đạt',fail:'Sai',block:'Bị chặn',pause:'Tạm dừng',info:'Cần thông tin',review:'Cần duyệt'};
 
-export type Counts={PASS:number;FAIL:number;BLOCKED:number;STOPPED:number};
+export type Counts={PASS:number;REVIEW:number;FAIL:number;BLOCKED:number;STOPPED:number};
 export type SessionInfo={id:string;workspace:string;source:string;analysis:string;created:number;phase:Phase;mode:'live'|'done'|'passed'|'ready';counts:Counts};
 export type StoredSession=SessionInfo&{bytes:number;exported:boolean;busy:boolean};
 export type Storage={bytes:number;free:number;workspaces:{name:string;bytes:number;sessions:number}[];sessions:StoredSession[]};
@@ -41,7 +41,7 @@ export type Logged={case:string;step:number;command:string;op:string;input:unkno
 export type Check={op:string;args:Record<string,unknown>;step?:number;ok?:boolean;actual?:unknown};
 export type StepResult={judged_by?:'tool'|'ai';checks?:Check[];n:number;action:string;expected:string;actual:unknown;status:'PASS'|'FAIL'|'BLOCKED'|'DONE'|'NOT_RUN'|'LOOK';shots:string[];commands:{id:string;op:string;status:string}[]};
 export type PausedInfo={mode?:'drive'|'look';remaining?:number[];case:string;command:string;op:string;args:unknown;error:string;controls:{ref?:string;name?:string;label?:string}[];screenshot:string};
-export type CaseResult={id:string;status:'PASS'|'FAIL'|'BLOCKED'|'STOPPED'|'RUNNING'|'PAUSED';reason:string;steps:StepResult[];ai_judged?:number[];paused:PausedInfo|null};
+export type CaseResult={id:string;status:'PASS'|'REVIEW'|'FAIL'|'BLOCKED'|'STOPPED'|'RUNNING'|'PAUSED';reason:string;steps:StepResult[];ai_judged?:number[];paused:PausedInfo|null;first?:{status:string;reason:string;changes:string[];needs_user:boolean;decision?:{accepted:boolean;at:string};attempts:{at:string;status:string;reason:string;shots:string[]}[]}};
 // What was done to the database for a case. A value read back from Odoo is in words already.
 export type PreparedItem={kind:'none'|'change'|'records'|'fill';model:string;asked:unknown[];count:number|null;seen?:number|null;reused?:number;stored:{id:number;name:string;values:Record<string,unknown>;before?:Record<string,unknown>}[]};
 export type Prepared={status:'LOADED'|'NOT_LOADED';reason:string;at:string;back:string;left:string[];items:PreparedItem[];checked?:{at:string;note:string;changes:string[]};assumed?:Record<string,string>;changed_after_fail?:string};
@@ -57,7 +57,7 @@ export function caseStatus(detail:SessionDetail,id:string):Status{
  const result=detail.results[id];
  const verdict=detail.cases.find(c=>c.id===id)?.verdict;
  if(!result)return verdict==='needs_info'?'info':'idle';
- return ({PASS:'ok',FAIL:'fail',BLOCKED:'block',STOPPED:'block',RUNNING:'live',PAUSED:'pause'} as const)[result.status];
+ return ({PASS:'ok',REVIEW:'review',FAIL:'fail',BLOCKED:'block',STOPPED:'block',RUNNING:'live',PAUSED:'pause'} as const)[result.status];
 }
 export function stepStatus(result:CaseResult|undefined,n:number,live:boolean):Status{
  const step=result?.steps.find(s=>s.n===n);
@@ -71,7 +71,7 @@ export function stepStatus(result:CaseResult|undefined,n:number,live:boolean):St
 export function totals(detail:SessionDetail){
  const ids=detail.scope;
  const status=ids.map(id=>caseStatus(detail,id));
- return {ok:status.filter(s=>s==='ok').length,fail:status.filter(s=>s==='fail').length,block:status.filter(s=>s==='block').length,
+ return {ok:status.filter(s=>s==='ok').length,fail:status.filter(s=>s==='fail').length,block:status.filter(s=>s==='block').length,review:status.filter(s=>s==='review').length,
   idle:status.filter(s=>s==='idle'||s==='live'||s==='pause').length,all:ids.length};
 }
 // Ready cases that have no result yet: they are not tested, whatever else ran.

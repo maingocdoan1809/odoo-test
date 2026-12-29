@@ -12,7 +12,7 @@ import time
 from .. import home, session
 from ..errors import OqaError
 from ..recipe import ops
-from .engine import BLOCKED, FAIL, LOOK, PASS, PAUSED, new_state, result_of
+from .engine import BLOCKED, FAIL, LOOK, PASS, PAUSED, new_state, result_of, verdict
 from .executor import typed_args
 
 STEP_STATUS = (PASS, FAIL, BLOCKED)
@@ -98,10 +98,11 @@ def give_up(folder, case, reason):
     state = home.read_json(state_path)
     if not state or state["status"] != PAUSED:
         return False
-    state.update(status=BLOCKED, reason=reason or state["reason"], paused=None)
+    status, reason = verdict(state, BLOCKED, reason or state["reason"])
+    state.update(status=status, reason=reason, paused=None)
     home.write_json(state_path, state)
     home.write_json(folder / "results" / f"{case['id']}.json", result_of(case, state))
-    home.Journal(folder / "journal.jsonl").add("case-end", case=case["id"], status=BLOCKED, reason=state["reason"], at=time.time())
+    home.Journal(folder / "journal.jsonl").add("case-end", case=case["id"], status=status, reason=reason, at=time.time())
     session.request_file(folder, case["id"]).unlink(missing_ok=True)
     session.patch_file(folder, case["id"]).unlink(missing_ok=True)
     return True
@@ -123,6 +124,8 @@ def record(folder, case, data):
         previous = state["steps"].get(str(row["n"]), {})
         row["commands"] = previous.get("commands", [])
         row["shots"] = previous.get("shots", []) + row["shots"]
+        if previous.get("failed_shots"):
+            row["failed_shots"] = previous["failed_shots"]
     for row in rows:
         row["shots"] = [_inside(folder, row["n"], shot) for shot in row["shots"]]
     rows = request.get("completed", []) + rows
@@ -137,6 +140,7 @@ def record(folder, case, data):
         pause = {"case": case["id"], "command": "look", "mode": "look", "error": reason, "looks": looks}
     elif looks:
         rows = [{**r, "status": "NOT_RUN"} if r["status"] == LOOK else r for r in rows]
+    status, reason = verdict(state, status, reason)
     state = {**state, "status": status, "reason": reason, "paused": pause, "driven": True,
              "steps": {str(r["n"]): r for r in rows}}
     home.write_json(state_path, state)

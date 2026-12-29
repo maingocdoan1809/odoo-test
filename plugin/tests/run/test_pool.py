@@ -54,7 +54,7 @@ class Executor:
         pass
 
 
-class Agent:
+class Agent(pool.NoAgent):
     """An AI that answers one request after another, as `answer(paused)` says."""
 
     def __init__(self, folder, answer, wait=True):
@@ -315,3 +315,44 @@ def test_an_answer_given_while_the_run_was_ending_is_not_asked_for_again(side_by
     home.write_json(session.patch_file(folder, "TC-SO-01"), {"args": {"label": "y"}})
     app.on_job_exit({"argv": ["run", sid], "exit": 20, "session": sid})
     assert inbox.take_next() is None
+
+
+class Reviewer(Agent):
+    """Looks over a case that did not pass when `done` is called, not before."""
+
+    def __init__(self, folder):
+        super().__init__(folder, Agent.fix)
+        self.looked, self.open = [], []
+
+    def review(self, case_id):
+        self.looked.append(case_id)
+        self.open.append(case_id)
+
+    def reviewing(self):
+        return list(self.open)
+
+
+def wrong_answer():
+    return {"commands": [{"id": "c1", "step": 1, "op": "expect.field", "args": {"name": "state", "equals": "Other"}}], "expected": [{"step": 1, "check": "c1"}]}
+
+
+def test_a_case_that_fails_is_looked_over_at_once_and_the_run_stays_open_for_it(run_pool, monkeypatch):
+    monkeypatch.setattr(Executor, "perform", lambda self, command: {"status": "mismatch", "actual": "Done", "message": "not Other"}
+                        if command["args"].get("equals") == "Other" else {"status": "ok", "actual": "Done", "value": None})
+    agent, ended = Reviewer(run_pool.folder), []
+    thread = threading.Thread(target=lambda: ended.append(run_pool({"TC-001": wrong_answer(), "TC-002": script()}, agent)))
+    thread.start()
+    assert until(lambda: agent.looked == ["TC-001"] and (run_pool.folder / "results" / "TC-002.json").is_file())
+    until(lambda: not thread.is_alive(), 20)
+    assert thread.is_alive()                                             # both cases ran, the AI is still looking at one
+    agent.open.clear()
+    thread.join(20)
+    assert not thread.is_alive() and statuses(ended[0][0]) == ["FAIL", "PASS"]
+
+
+def test_without_a_waiting_run_nobody_is_asked_to_look_over(run_pool, monkeypatch):
+    monkeypatch.setattr(Executor, "perform", lambda self, command: {"status": "mismatch", "actual": "Done", "message": "no"})
+    agent = Reviewer(run_pool.folder)
+    agent.wait = False
+    run_pool({"TC-001": wrong_answer()}, agent)
+    assert agent.looked == []

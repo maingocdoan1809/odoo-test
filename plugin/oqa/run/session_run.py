@@ -4,11 +4,13 @@ import threading
 from contextlib import contextmanager
 
 from .. import home, session, workspace
+from ..home import Journal
 from ..errors import OqaError
 from ..recipe import check, origin
 from .case_data import CaseData
 from .data.ledger import Ledger
 from .data.loader import Loader
+from . import history, live
 from .engine import PAUSED, RUNNING, result_of
 from .pool import NoAgent, Pool
 
@@ -57,10 +59,23 @@ def reset(folder, case_id=None):
     for path in sorted((folder / "run-state").glob("*.json")):
         state = home.read_json(path) or {}
         if (case_id and path.stem == case_id) or (not case_id and state.get("status") in ("FAIL", "BLOCKED", "STOPPED")):
+            history.remember(folder, path.stem)
             for target in (path, folder / "results" / path.name, session.request_file(folder, path.stem)):
                 target.unlink(missing_ok=True)
+            live.answered(folder, path.stem)
             cleared.append(path.stem)
     return cleared
+
+
+def decide(folder, analysis, case_id, accepted) -> str:
+    """The user accepts or rejects a case that passed only with a changed script. Returns its status now."""
+    case = next((c for c in analysis["cases"] if c["id"] == case_id), None)
+    if not case:
+        raise ValueError(f"{case_id} is not a case of this session")
+    result = result_of(case, history.decide(folder, case_id, accepted))
+    home.write_json(folder / "results" / f"{case_id}.json", result)
+    Journal(folder / "journal.jsonl").add("verdict", case=case_id, accepted=accepted)
+    return result["status"]
 
 
 def whole_session(folder, analysis, results, left_out=()):

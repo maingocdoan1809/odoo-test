@@ -1,4 +1,4 @@
-"""oqa run SESSION: run the cases. A case with a script runs it (hybrid), a case without one pauses for the AI to drive it. Exit 0 all PASS, 10 a FAIL, 11 BLOCKED or stopped, 12 all that ran passed but some ready cases are not tested, 20 paused for a repair."""
+"""oqa run SESSION: run the cases. A case with a script runs it (hybrid), a case without one pauses for the AI to drive it. Exit 0 all PASS, 10 a FAIL, 11 BLOCKED or stopped, 12 all that ran passed but some ready cases are not tested or wait for the user's decision, 20 paused for a repair."""
 import os
 import time
 from pathlib import Path
@@ -8,7 +8,7 @@ from ..browser import client
 from ..errors import BLOCKED, FAILED, INCOMPLETE, PAUSED, OqaError
 from ..dashboard import helper
 from .output import emit
-from ..run import drive, looks, session_run
+from ..run import drive, history, live, looks, session_run
 from ..run.data import lock
 from ..run.engine import BLOCKED as CASE_BLOCKED, FAIL, PAUSED as CASE_PAUSED, PASS, STOPPED
 
@@ -22,6 +22,8 @@ def add_parser(sub):
     parser.add_argument("--headless", action="store_true", help="no browser window (default: a window opens so you can watch)")
     parser.add_argument("--resume", action="store_true", help="continue the paused cases whose repair is written to repair/CASE.patch.json. A run that is going on takes them by itself")
     parser.add_argument("--wait-ai", action="store_true", help="stay open for the AI's repairs while an agent listens to the dashboard. Run it in the background: an agent that waits for it cannot answer it")
+    parser.add_argument("--accept", metavar="CASE", help="the user's decision: count the PASS of a case that needed a changed script")
+    parser.add_argument("--reject", metavar="CASE", help="the user's decision: that case stays FAIL")
     parser.add_argument("--rerun", action="store_true", help="forget the result of --case (or of every case that did not PASS) and run it again")
     parser.add_argument("--record", metavar="FILE", help="hand in what the AI saw while driving --case itself (a case without a script)")
     parser.add_argument("--looks", action="store_true", help="list the pictures that wait for the AI to judge them, after the run")
@@ -39,11 +41,11 @@ def exit_code(results, left_out=()):
         return FAILED
     if statuses & {CASE_BLOCKED, STOPPED}:
         return BLOCKED
-    return INCOMPLETE if left_out else 0
+    return INCOMPLETE if left_out or history.NEEDS_USER in statuses else 0
 
 
 def count(results):
-    return {k: sum(1 for r in results if r and r["status"] == k) for k in (PASS, FAIL, CASE_BLOCKED, CASE_PAUSED, STOPPED)}
+    return {k: sum(1 for r in results if r and r["status"] == k) for k in (PASS, history.NEEDS_USER, FAIL, CASE_BLOCKED, CASE_PAUSED, STOPPED)}
 
 
 def record(args, folder, analysis):
@@ -54,6 +56,28 @@ def record(args, folder, analysis):
     result = drive.record(folder, case, data)
     emit(args, result, [f"{case['id']}: {result['status']}" + (f" ({result['reason']})" if result["reason"] else ""),
                         f"Dashboard agent: finish the request with oqa dashboard done ID. Manual run: continue with oqa run {args.session}."])
+    return 0
+
+
+def verdict(args, folder, analysis):
+    case_id = args.accept or args.reject
+    if session.is_running(folder):
+        raise OqaError("Decide after the run ends.")
+    try:
+        status = session_run.decide(folder, analysis, case_id, bool(args.accept))
+    except ValueError as error:
+        raise OqaError(str(error)) from error
+    emit(args, {"session": args.session, "case": case_id, "status": status}, [f"{case_id}: {status}"])
+    return 0
+
+
+def run_again(args, folder, analysis):
+    """The run that goes on takes the case: nothing is started here."""
+    try:
+        live.ask(folder, args.case, session_run.approved(folder, analysis, args.case)[0][0][1])
+    except ValueError as error:
+        raise OqaError(str(error)) from error
+    emit(args, {"session": args.session, "queued": args.case}, [f"{args.case} is queued: the run that goes on runs it again now."])
     return 0
 
 
@@ -86,6 +110,10 @@ def run(args):
         return 0
     if args.record:
         return record(args, folder, analysis)
+    if args.accept or args.reject:
+        return verdict(args, folder, analysis)
+    if session.is_running(folder) and args.rerun and args.case and not args.resume:
+        return run_again(args, folder, analysis)
     if session.is_running(folder):
         raise OqaError(f"{args.session} is running now. It takes repairs by itself, so do not start it again. To stop it: oqa run {args.session} --stop")
     (folder / "stop").unlink(missing_ok=True)
