@@ -70,6 +70,8 @@ CALLS = {
     "export.add_all": ("o.export_add_all", (), ()),
     "playwright": ("o.script.playwright", ("code", "why"), ()),
     "expect.playwright": ("o.script.expect_playwright", ("code", "why"), ("highlight",)),
+    "hold": ("o.script.hold", ("method",), ()),
+    "release": ("o.script.release", (), ()),
     "window": ("o.window", ("number",), ()),
     "account": ("o.account", ("profile",), ()),
 }

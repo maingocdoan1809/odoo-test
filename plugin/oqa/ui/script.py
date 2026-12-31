@@ -1,6 +1,7 @@
 """Screens a project draws itself have no fixed structure, so they get no fixed operations: a command carries Playwright code that
 runs on the page already open. Odoo's own views keep their operations."""
 import ast
+import re
 
 from .errors import ExpectFailed, ToolError
 
@@ -22,6 +23,35 @@ class Script:
         self.o = o
         self._cdp, self._viewport = None, None
         self._cdp_page = None
+        self._hold = None                                        # (pattern, requests waiting) while a server call is held
+
+    @property
+    def holding(self):
+        """A server call is held: the loading screen stays up, so nothing waits for Odoo to be quiet."""
+        return self._hold is not None
+
+    def hold(self, method):
+        """Keep the answer to the next calls of `method` back until `release`, so what the screen shows meanwhile can be checked and photographed."""
+        if self._hold:
+            raise ToolError("hold: a call is already held, release it first.")
+        pattern, waiting = re.compile(rf"/web/dataset/call_(kw|button)/[^?#]*\b{re.escape(method)}\b"), []
+        self.o.page.route(pattern, waiting.append)
+        self._hold = pattern, waiting
+
+    def release(self):
+        """Send the held calls to the server and wait for the screen to finish."""
+        if not self._hold:
+            raise ToolError("release: nothing is held.")
+        if not self._hold[1]:
+            raise ToolError("release: the screen never called the method named by `hold`, so nothing was checked while it was loading.")
+        self._let_go()
+        self.o.settle()
+
+    def _let_go(self):
+        (pattern, waiting), self._hold = self._hold, None
+        for route in waiting:
+            route.continue_()
+        self.o.page.unroute(pattern)
 
     def _session(self, page):
         """The DevTools session of `page`. One that belongs to a page that is gone, or that Chromium ended, is replaced."""
@@ -77,6 +107,11 @@ class Script:
         """Before the next case: the window and timezone of a normal machine."""
         from playwright.sync_api import Error
 
+        if self._hold:                                                   # the case stopped before `release`
+            try:
+                self._let_go()
+            except Error:
+                pass
         if self._cdp:
             try:
                 self._cdp.send("Emulation.setTimezoneOverride", {"timezoneId": ""})

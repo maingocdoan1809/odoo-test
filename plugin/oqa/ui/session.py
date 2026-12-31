@@ -186,6 +186,8 @@ class Odoo(ListChecks, Identity, Pointer, FormMemory, Expects, Proof):
             self._publish_step(rec)
 
     def settle(self, timeout=SETTLE_S):
+        if self.script.holding:
+            return
         try:
             self.page.wait_for_function(js.QUIET, timeout=timeout * 1000, polling=100)
         except Exception:

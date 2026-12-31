@@ -69,6 +69,9 @@ OPS = {
     "export.fields": ((), ()),
     "export.add_all": ((), ()),
     "window": (("number",), ()),
+    # Loading screens: the server call stays unanswered between the two, so checks and pictures see the screen blocked.
+    "hold": (("method",), ()),
+    "release": ((), ()),
     "account": (("profile",), ()),
     "shot": (("caption",), ()),
     "look": (("ask",), ("full",)),
@@ -79,7 +82,7 @@ OPS = {
 RUN_KEY = "{run}"                                          # in any text argument: replaced by the key of the attempt, so names never repeat
 TAG_KEY = "{tag}"                                          # replaced by the end of the session id and the case id: others on a shared server see whose record it is
 NUM_KEY = re.compile(r"\{num([+-]\d{1,2})?\}")            # a whole number of the attempt, for fields that hold a unique number: {num}, {num+3}, {num-1}
-NO_WRITE = {"look", "read", "read.count", "shot", "tab", "search", "where", "filter", "group", "clear", "sort", "pager", "group_by", "filter.fields", "export.fields", "export.add_all", "window", "account"}
+NO_WRITE = {"look", "read", "read.count", "shot", "tab", "search", "where", "filter", "group", "clear", "sort", "pager", "group_by", "filter.fields", "export.fields", "export.add_all", "window", "account", "hold", "release"}
 SHOWS = {"back", "open", "menu", "new", "tab", "row.open"}         # may write by the rules of approval, but only move around
 # Doing one of these twice is not the same as doing it once: a second line, a second note, a second confirmation.
 ONCE = {"save", "click", "dialog.confirm", "dialog.click", "dialog.choose", "dialog.choose_many", "action-menu", "favorite.save", "favorite.delete", "press",
@@ -164,6 +167,8 @@ def check_new_args(op, args):
         parse(args["code"])
         if len(str(args["why"]).strip()) < 8:
             raise ValueError(f"{op}: why says what the code does, in a sentence")
+    if op == "hold" and not (isinstance(args["method"], str) and FIELD.fullmatch(args["method"])):
+        raise ValueError("hold: method is the name of the server method the screen calls, such as web_search_read")
     if op == "press" and args["key"] not in KEYS:
         raise ValueError(f"press: key must be one of {', '.join(KEYS)}")
     if op == "account" and not (isinstance(args["profile"], str) and IDENT.fullmatch(args["profile"].replace("-", "_"))):

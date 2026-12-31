@@ -100,6 +100,8 @@ Cột "ghi" cho biết lệnh có thể thay đổi dữ liệu (điều hướn
 | `look` | `ask` | `full` | chỉ đọc |
 | `playwright` | `code`, `why` | - | có thể ghi |
 | `expect.playwright` | `code`, `why` | `highlight` | chỉ đọc |
+| `hold` | `method` |  | chỉ đọc |
+| `release` |  |  | chỉ đọc |
 | `sort` | `field` | `direction` | chỉ đọc |
 | `pager` | `first` | `last` | chỉ đọc |
 | `group_by` | `field` | - | chỉ đọc |
@@ -189,5 +191,7 @@ Màn hình dự án tự vẽ không có cấu trúc cố định, nên không c
 
 - `playwright {"code": "page.locator('#g').click()\npage.get_by_role('menuitem', name='G1').click()", "why": "Chọn group G1"}`
 - `expect.playwright {"code": "expect(page.locator('.card').first).to_contain_text('0.4')", "why": "Thẻ trung vị hiện 0.4", "highlight": ".card"}`
+
+Màn hình đang loading (Block UI): `hold {"method": "get_dashboard_data"}` giữ câu trả lời của method đó, rồi bấm nút, rồi `expect.playwright` kiểm tra overlay (ảnh chụp ngay lúc đó), xong `release`. Không tự làm chậm RPC bằng JS, và không chờ rồi mới kiểm tra: sau mỗi lệnh tool đợi màn hình load xong, trừ khi đang `hold`.
 
 Trong `code` có `page`, `expect` và `cdp` (DevTools, ví dụ đổi timezone). Giá trị của dòng cuối là kết quả lệnh. `expect.playwright` FAIL khi `assert` hay `expect` không đạt, hoặc dòng cuối là `False`. Nó chỉ đọc, không bấm, không ghi. Code không được gọi RPC ghi dữ liệu Odoo. Được dùng CSS selector lấy từ `oqa browser map`. Cổng zoom, giờ máy: `page.set_viewport_size`, `page.clock.set_system_time`, `cdp.send("Emulation.setTimezoneOverride", ...)`; browser tự trả lại trước case sau, trừ giờ máy phải đặt lại trong `cleanup`.

@@ -113,6 +113,9 @@ def _problems(recipe, case):
         return ["commands must be a non-empty list"]
     found, checks = _command_problems(commands, case)
     found += [] if found else _unsearched_rows(commands)
+    held = [c["op"] for c in commands if isinstance(c, dict) and c.get("op") in ("hold", "release")]
+    if held != ["hold", "release"] * (len(held) // 2):
+        found.append("every hold needs its release later in the same script, one call held at a time")
     last = commands[-1].get("step") if recipe.get("handoff") and not found else None
     if last is not None:
         found += _handoff_problems(commands, checks, case["steps"], last) + _reason_problems(recipe["handoff"], checks, case["steps"], last)
