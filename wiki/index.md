@@ -1,5 +1,7 @@
 # Project Wiki
 
+- [doc-ket-qua-tren-dashboard](doc-ket-qua-tren-dashboard.md) — lỗi viết theo lời người test, testcase gốc đặt cạnh kết quả (dashboard, updated: 2026-12-31)
+- [chup-luc-loading](chup-luc-loading.md) — kiểm tra Block UI bằng `hold`/`release`, không làm chậm RPC bằng JS (oqa run, recipe, updated: 2026-12-31)
 - [monitor-luong-phu](monitor-luong-phu.md) — case hỏng được AI sửa và chạy lại ngay ở luồng phụ, không đổi kỳ vọng (oqa run, dashboard, updated: 2026-12-28)
 - [vet-het-loi](vet-het-loi.md) — `keep_going`: case soi giao diện gặp check sai vẫn chạy tiếp, kết quả vẫn FAIL (oqa analyze, run, updated: 2026-12-28)
 - [run-goi-ai-ngay](run-goi-ai-ngay.md) — `oqa run` gọi AI ngay khi case vướng, giữ nguyên browser, làm tiếp đúng lệnh bị vướng (oqa run, updated: 2026-12-23)

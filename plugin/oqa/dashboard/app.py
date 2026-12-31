@@ -17,7 +17,7 @@ from ..errors import BLOCKED, FAILED, PAUSED, OqaError
 from ..run import looks
 from ..run import report as report_file
 from ..testcase import bd_store, reader, store
-from . import helper, inbox, jobs, readmodel, storage
+from . import helper, inbox, jobs, readmodel, storage, testcase_rows
 from .server import open_url
 
 PORT = int(os.environ.get("ODOO_TEST_DASHBOARD_PORT") or 8787)      # fixed on purpose: one address to remember; the variable is for tests
@@ -206,6 +206,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.live_picture(folder, (query.get("case") or [""])[0])
         if rest == ["file"]:
             return self.evidence_file(folder, (query.get("path") or [""])[0])
+        if rest == ["testcase"]:
+            return testcase_rows.rows(folder, (query.get("case") or [""])[0])
+        if rest == ["source.xlsx"]:
+            return self.send_bytes(200, testcase_rows.workbook(folder).read_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         if rest == ["report.xlsx"]:
             target = report_file.write(folder)
             self.send_bytes(200, target.read_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

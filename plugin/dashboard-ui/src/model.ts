@@ -92,6 +92,7 @@ export function commandLine(op:string,input:unknown){
 export function checkText({op,args}:Check){
  const quoted=(value:unknown)=>Array.isArray(value)?value.map(v=>'“'+v+'”').join(', '):value&&typeof value==='object'?'giá trị đã đọc ở lệnh trước':'“'+value+'”';
  const target=args.field?'trường '+args.field:args.button?'nút '+args.button:args.view?'dạng xem '+args.view:'chữ '+quoted(args.text);
+ if(op==='expect.playwright'&&args.why)return String(args.why);
  if(op==='expect.text')return 'Màn hình có chữ '+quoted(args.text);
  if(op==='expect.visible')return 'Có hiện '+target;
  if(op==='expect.absent')return 'Không hiện '+target;

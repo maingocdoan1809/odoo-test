@@ -1,3 +1,4 @@
+import { Finding, Original, technical } from './findings';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Box, ButtonBase, FormControlLabel, LinearProgress, MenuItem, Paper, Switch, TextField } from '@mui/material';
 import PsychologyRounded from '@mui/icons-material/PsychologyRounded';
@@ -149,16 +150,17 @@ const pictureOf=(path:string)=>{
 };
 // The pictures of one case: every shot its steps saved, oldest first. An action has the control it used first, then the screen after it.
 export function caseShots(detail:SessionDetail,id:string):Shot[]{
- return (detail.results[id]?.steps??[]).flatMap(step=>step.shots.filter(Boolean).map(path=>({src:evidenceUrl(detail.id,path),step:step.n,label:'Bước '+step.n+' · '+pictureOf(path),about:'Bước '+step.n+'. '+step.action,actual:step.expected?resultOf(step.actual,''):undefined})));
+ return (detail.results[id]?.steps??[]).flatMap(step=>step.shots.filter(Boolean).map(path=>({src:evidenceUrl(detail.id,path),step:step.n,label:'Bước '+step.n+' · '+pictureOf(path),about:'Bước '+step.n+'. '+step.action,actual:step.expected&&step.status==='PASS'?resultOf(step.actual,''):undefined})));
 }
 // What the case found before it passed: a PASS with a changed script counts only after the user has looked at both.
 function FirstRun({first,waits,running,onDecide,onOpen}:{first:NonNullable<CaseResult['first']>;waits:boolean;running:boolean;onDecide:(action:'accept'|'reject')=>void;onOpen:(shots:string[])=>void}){
  const shots=first.attempts.flatMap(a=>a.shots);
  return <Alert severity={waits?'warning':'info'} sx={{mb:2}}>
   <strong>{waits?'Đạt sau khi đã fail. Chưa tính là PASS cho tới khi bạn duyệt.':first.decision?(first.decision.accepted?'Bạn đã duyệt ':'Bạn đã từ chối ')+first.decision.at:'Case này từng fail.'}</strong>
-  {first.attempts.map(a=><div key={a.at}>{a.at} · {a.status} · {a.reason}</div>)}
-  <div>{first.changes.length?'Script đã đổi:':'Script không đổi.'}</div>
-  {first.changes.map(line=><div key={line}><code>{line}</code></div>)}
+  {first.attempts.map(a=><div key={a.at}>{a.at} · {a.status} · {a.reason.split(/: (?=Locator |expected )| Call log:/)[0]}</div>)}
+  <details><summary>{first.changes.length?'Script đã đổi '+first.changes.length+' chỗ':'Script không đổi'}</summary>
+   {first.attempts.map(a=><pre key={a.at} className="finding-raw">{a.reason}</pre>)}
+   {first.changes.map(line=><pre key={line} className="finding-raw">{line}</pre>)}</details>
   {shots.length>0&&<Box sx={{mt:1}}><Control size="small" onClick={()=>onOpen(shots)}>Xem ảnh lần fail</Control></Box>}
   {waits&&<Box sx={{mt:1,display:'flex',gap:1}}><Control tone="filled" disabled={running} onClick={()=>onDecide('accept')}>Duyệt là PASS</Control>
    <Control tone="tonal" disabled={running} onClick={()=>onDecide('reject')}>Giữ FAIL</Control></Box>}
@@ -185,18 +187,19 @@ function RunCase({detail,agent,c,running,onPhoto,onAgain,onDecide}:{detail:Sessi
    onOpen={shots=>onPhoto({title:c.id+' · lần fail',index:0,items:shots.map((path,i)=>({src:evidenceUrl(detail.id,path),label:'Lần fail · ảnh '+(i+1)}))})}/>}
   {c.handoff&&<Alert severity="info" sx={{mb:2}}>Script chạy phần đầu. AI tiếp tục trên cùng màn hình.</Alert>}
   {detail.unapproved.includes(c.id)&&!c.handoff&&!c.changed&&<Alert severity="warning" sx={{mb:2}}>Nếu chưa có script hợp lệ khi chạy, AI sẽ điều khiển trình duyệt từ bước đầu.</Alert>}
-  {result?.reason&&kind!=='ok'&&<Alert severity={kind==='fail'?'error':'warning'} sx={{mb:2}}>{result.reason}</Alert>}
+  {result?.reason&&kind!=='ok'&&<Finding c={c} result={result}/>}
   {detail.phase==='running'&&(kind==='fail'||kind==='block')&&<Box sx={{mb:2}}><Control tone="tonal" startIcon={<ReplayRounded/>} onClick={onAgain}
    title="Chạy lại case này trong lượt đang chạy, sau khi script đã sửa và duyệt">Chạy lại case này</Control></Box>}
   <div className="case-columns">
    <StepList openStep={visibleStep} onOpen={n=>{setStep(n);const at=shots.findIndex(shot=>shot.step===n);if(at>=0)setPicked({index:at,seen:total})}} steps={c.steps.map(def=>{
     const state=live&&liveStep===def.n?'live':stepStatus(result,def.n,true);
     const done=result?.steps.find(s=>s.n===def.n);
-    return {n:def.n,action:def.action,expected:def.expected,state,log:log[String(def.n)],checks:done?.checks,judgedBy:done?.judged_by,
-     result:resultOf(done?.actual,state==='live'?'Đang thao tác':done&&!def.expected&&done.status==='DONE'?'Đã thực hiện':'Chưa thực hiện')};
+    return {n:def.n,action:def.action,expected:def.expected,state,log:log[String(def.n)],checks:done?.checks,judgedBy:done?.judged_by,origin:def,
+     result:(state==='fail'||state==='block')&&technical(done?.actual)?'Không đạt, xem phần giải thích phía trên':resultOf(done?.actual,state==='live'?'Đang thao tác':done&&!def.expected&&done.status==='DONE'?'Đã thực hiện':'Chưa thực hiện')};
    })}/>
    <Evidence title={c.id} items={shots} index={photoIndex} live={live} onIndex={index=>setPicked(index>=total-1?null:{index,seen:total})}
     onOpen={index=>onPhoto({title:c.id+' · '+c.title,index,items:shots})}/>
   </div>
+  <Original session={detail.id} caseId={c.id}/>
  </Paper>;
 }
