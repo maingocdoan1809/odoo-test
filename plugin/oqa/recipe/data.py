@@ -4,7 +4,7 @@
            case by writing `hide` (default: active = false)
 `change`   existing records to change, one each; their old values are put back afterwards
 `records`  records the case needs: `count` alike, or one for every item of `each`. Existing ones that fit are used, unless `reuse` is false; the
-           others are created
+           others are created. `after`: fields written once more after creating, because Odoo's own create() overwrites them
 `fill`     records to create until a list holds a little more than some full pages
 `may_differ`  names of fields that may differ from what is written here: the case does not depend on them, or changes them itself
 `from`     where the values come from, see origin.py
@@ -19,7 +19,7 @@ from datetime import date
 
 from . import moments
 
-KEYS = {"none": {"model", "domain", "hide"}, "change": {"model", "domain", "values"}, "records": {"id", "model", "values", "count", "each", "reuse"},
+KEYS = {"none": {"model", "domain", "hide"}, "change": {"model", "domain", "values"}, "records": {"id", "model", "values", "count", "each", "reuse", "after"},
         "fill": {"model", "domain", "values", "page", "over"}}
 NEEDED = {"none": {"model", "domain"}, "change": {"model", "domain", "values"}, "records": {"id", "model"}, "fill": {"model", "domain", "values", "page"}}
 MODEL = re.compile(r"[a-z][a-z0-9_]*(\.[a-z0-9_]+)*\Z")
@@ -75,6 +75,11 @@ def _item_problem(part, item, known):
             return "id must be letters and digits, different from the ids before it"
         if "each" in item and ("count" in item or not isinstance(item["each"], list) or not item["each"]):
             return "each is a list with the values of every record, instead of count"
+    after = item.get("after", ["id"])
+    if not isinstance(after, list) or not after or not all(isinstance(name, str) and FIELD.match(name) for name in after):
+        return "after is a list of technical field names of values"
+    if "after" in item and set(after) - {name for row in [*item.get("each", [{}]), item.get("values", {})] for name in row}:
+        return "after names a field that values does not write"
     if not isinstance(item.get("reuse", False), bool):
         return "reuse is true or false"
     if "hide" in item and (not item["hide"] or not isinstance(item["hide"], dict) or any(isinstance(v, (dict, list)) for v in item["hide"].values())):

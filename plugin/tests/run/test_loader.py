@@ -7,6 +7,7 @@ from fake_database import FakeDatabase
 from oqa import home, workspace
 from oqa.cli import main
 from oqa.errors import OqaError
+from oqa.recipe.data import problems
 from oqa.run.data import loader, lock, values, verify
 
 SCOPE = "s1_TC1"
@@ -423,3 +424,25 @@ def test_times_in_a_domain_are_in_the_zone_of_the_user_too(odoo, db):
     work = odoo.work[SCOPE][0]
     pick = {"pick": "task", "domain": [["parent.start", "=", "2026-09-01 09:00"], "|", ["name", "=", "2026-09-01"]]}
     assert work.in_utc({"values": {"x": pick}})["values"]["x"]["domain"] == [["parent.start", "=", "2026-09-01 00:00:00"], "|", ["name", "=", "2026-09-01"]]
+
+
+def test_a_readonly_field_of_a_reused_test_record_is_written(odoo, db):
+    db.archives.add("task")
+    db.kept_by_import.add("lead")
+    for lead in ("60", "150"):
+        odoo.load(SCOPE, {"records": [{"id": "a", "model": "task", "values": {"name": "AUTO_TEST_1", "lead": lead}}]})
+        assert [t["lead"] for t in db.table("task").values()] == [lead]
+        odoo.unload(SCOPE)
+
+
+def test_after_writes_again_what_create_overwrote(odoo, db):
+    db.logic["task"] = {"color": "blue"}                                                                  # create() computes its own value
+    data = {"records": [{"id": "a", "model": "task", "count": 2, "values": {"name": "T{n}", "color": "red"}, "after": ["color"]}]}
+    assert odoo.load(SCOPE, data)["made"] == 2
+    assert [t["color"] for t in db.table("task").values()] == ["red", "red"]
+    assert odoo.unload(SCOPE) == [] and not db.table("task")
+
+
+def test_after_names_only_fields_the_record_writes():
+    record = {"id": "a", "model": "task", "values": {"name": "x"}, "after": ["color"]}
+    assert problems({"records": [record]}) == ["data.records 1: after names a field that values does not write"]

@@ -69,6 +69,7 @@ Bắt buộc khi so trung vị, tỷ lệ, tổng, số đếm. Case chỉ xem l
 ## Các khóa
 
 - `records`: `count` bản ghi giống nhau, hoặc `each` cho từng bản ghi. `{n}` là số thứ tự. `{"record": "<id>"}` trỏ tới bản ghi khai báo phía trên, thêm `"field"` để lấy một field. `"reuse": false` để luôn tạo mới.
+- `"after": ["field"]`: ghi lại các field này sau khi tạo, dùng khi `create` của Odoo ghi đè giá trị đầu vào (ví dụ số phút Lead Time tính từ `create_date`). Đọc code xác nhận `write` không tính lại rồi mới dùng. Không dùng để gán đáp án của logic đang kiểm tra.
 - `change`: sửa đúng một bản ghi có sẵn.
 - `pick`: mượn một giá trị của bản ghi có sẵn mà tài khoản chạy nhìn thấy, mỗi lần một bản ghi khác. `"as": "X"` để dùng lại đúng bản ghi đó, `"unique": true` khi giá trị phải không trùng. Tên trong `domain` viết theo ngôn ngữ của tài khoản chạy.
 - `fill`: tạo thêm cho list dài hơn vài trang đầy. `"page": 80, "over": 1` nghĩa là tới mốc `k × 80 + 1` gần nhất phía trên số đang có.

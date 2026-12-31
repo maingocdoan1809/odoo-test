@@ -201,7 +201,11 @@ class Loader:
             if still:
                 raise OqaError(f"{len(still)} record(s) of {model} are still in {spec['domain']} after they were hidden: \"hide\" must change a field the domain asks for")
         for spec, given in entries:
-            self._create(scope, spec["id"], spec["model"], given, work, ledger, work.made[spec["id"]][1], work.again[spec["id"]])
+            ids = work.made[spec["id"]][1]
+            mine = [n for n, record in enumerate(ids) if record is None or n in work.again[spec["id"]]]     # borrowed records stay as they are
+            self._create(scope, spec["id"], spec["model"], given, work, ledger, ids, work.again[spec["id"]])
+            if "after" in spec:
+                self._write_after(spec, ids, mine, work)
         for number, spec in enumerate(data.get("fill", []), 1):
             work.check(spec["model"], spec["values"])
             have, over = self._ask(spec["model"], "search_count", spec["domain"]), spec.get("over", 0)
@@ -264,6 +268,17 @@ class Loader:
                     work.asked[model][record] = values
                 self.ledger.write(scope, ledger)
 
+    def _write_after(self, spec, ids, mine, work):
+        """Write the `after` fields of the records this load made: Odoo's create() had put its own values there."""
+        groups = {}
+        for n in mine:
+            asked = work.asked[spec["model"]][ids[n]]
+            values = {name: asked[name] for name in spec["after"] if name in asked}
+            groups.setdefault(json.dumps(values, sort_keys=True), (values, []))[1].append(ids[n])
+        for values, records in groups.values():
+            for chunk in chunks(records) if values else ():
+                self._write(spec["model"], "write", chunk, values)
+
     def _write_again(self, scope, entry, rows, work, ledger):
         """Give archived test records of this computer new values and a place in the scope, which archives them again in the end."""
         model = entry["model"]
@@ -281,6 +296,10 @@ class Loader:
                 if not answer.get("ids"):
                     raise OqaError(f"Odoo refused to write {model}: " + "; ".join(dict.fromkeys(str(m.get("message")) for m in answer.get("messages", [])[:3])))
                 work.asked[model].update(chunk)
+        fields = self.setup.fields(model)                                # the import of an existing record leaves a readonly field as it was
+        for record, values in rows:
+            if fixed := {name: value for name, value in values.items() if fields[name].get("readonly")}:
+                self._write(model, "write", [record], fixed)
 
     # What is there
 

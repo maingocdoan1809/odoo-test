@@ -13,6 +13,7 @@ class FakeDatabase(FakeOdoo):
         self.rows, self.next, self.tz = {"ir.model": {1: {"model": "res.partner"}}, **rows}, 100, tz
         self.elevated = False
         self.archives = set()                                            # models whose `unlink` only archives
+        self.kept_by_import = set()                                      # readonly fields an import leaves alone on an existing record
         self.denied = set()                                              # (model, operation) the account has no right to
         self.logic = {}                                                  # model -> what the Python code behind `create` does to the values
         self.lose = 0                                                    # answers of `load` that never arrive, although the records are made
@@ -34,7 +35,7 @@ class FakeDatabase(FakeOdoo):
 
     def fields_get(self, model, attributes=()):
         return {**{name: {"type": TYPES.get(name, "char"), "relation": "sla"} for name in NAMES},
-                "write_uid": {"type": "many2one", "relation": "res.users"}, "late": {"type": "boolean", "readonly": True, "depends": ["start"]}, "total": {"type": "float", "readonly": False, "depends": ["start"]}}
+                "write_uid": {"type": "many2one", "relation": "res.users"}, "lead": {"type": "char", "readonly": True}, "late": {"type": "boolean", "readonly": True, "depends": ["start"]}, "total": {"type": "float", "readonly": False, "depends": ["start"]}}
 
     def check_access_rights(self, model, operation, raise_exception=True):
         return (model, operation) not in self.denied
@@ -125,7 +126,8 @@ class FakeDatabase(FakeOdoo):
             if missing:                                                  # the import looks for the id with an ordinary search
                 return {"ids": False, "messages": [{"type": "error", "message": f"Unknown database identifier {missing[0]}"}]}
             for record, *cells in rows:
-                self.table(model)[int(record)].update(self.read_cells(columns[1:], cells))
+                values = self.read_cells(columns[1:], cells)
+                self.table(model)[int(record)].update({name: v for name, v in values.items() if name not in self.kept_by_import})
             return {"ids": [int(record) for record, *_ in rows], "messages": []}
         if model == "ir.model.data":
             return {"ids": [self.make(model, {**dict(zip(columns, row)), "res_id": int(row[3])}) for row in rows], "messages": []}
