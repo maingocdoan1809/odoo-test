@@ -7,6 +7,7 @@ import json
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .. import OqaError
@@ -115,12 +116,26 @@ class Odoo:
         v = self.version[0]
         return int(str(v).replace("saas~", "").split(".")[0]) if v else 0
 
+    def _bind_db(self):
+        """Put the database in the session cookie first, like a browser does. Without it Odoo authenticates with
+        `request.env` unset, and modules that read it during login (OCA auditlog) crash."""
+        url = f"{self.url}/web/login?{urllib.parse.urlencode({'db': self.db})}"
+        try:
+            if self.browser_request is not None:
+                self.browser_request.get(url, timeout=60000).dispose()
+            else:
+                with self._lock, self.opener.open(url, timeout=60) as resp:
+                    resp.read()
+        except Exception:
+            pass  # the login below reports what is wrong with the server
+
     def login(self, login, password):
         if not self.db:
             dbs = self._post("/web/database/list", {}) or []
             if len(dbs) != 1:
                 raise RpcError(f"Odoo at {self.url} has {len(dbs)} databases ({', '.join(dbs[:8])}): set db in the workspace environment.")
             self.db = dbs[0]
+        self._bind_db()
         info = self._post("/web/session/authenticate", {"db": self.db, "login": login, "password": password})
         if not info or not info.get("uid"):
             raise RpcError(f"Login {login} refused by {self.url} (db {self.db}): wrong password, or two-factor is on for this account.")
